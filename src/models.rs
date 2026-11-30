@@ -10,6 +10,143 @@ pub struct YtCustomTab {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct YtWatchLaterItem {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub channel: String,
+    #[serde(default)]
+    pub channel_id: String,
+    #[serde(default)]
+    pub channel_pfp: String,
+    #[serde(default)]
+    pub duration: String,
+    #[serde(default)]
+    pub duration_secs: u64,
+    #[serde(default)]
+    pub added_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct YtSubscription {
+    pub channel_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub pfp: String,
+    #[serde(default)]
+    pub subscribed_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct YtBlockedChannel {
+    #[serde(default)]
+    pub channel_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub blocked_at: String,
+}
+
+fn default_anki_url() -> String {
+    "http://127.0.0.1:8765".to_string()
+}
+fn default_anki_deck() -> String {
+    "Sango::Mining".to_string()
+}
+fn default_anki_note_type() -> String {
+    "Sango Mining".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_anki_tags() -> Vec<String> {
+    vec!["sango".to_string()]
+}
+fn default_mono_mode() -> String {
+    "auto".to_string()
+}
+fn default_maturity_days() -> u32 {
+    21
+}
+fn default_sub_font_family() -> String {
+    "gothic".to_string()
+}
+fn default_sub_font_weight() -> u16 {
+    500
+}
+fn default_sub_satin_depth() -> u8 {
+    82
+}
+fn default_sub_satin_spread() -> u8 {
+    24
+}
+fn default_sub_stroke_size() -> f32 {
+    1.2
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnkiConfig {
+    #[serde(default = "default_anki_url")]
+    pub url: String,
+    #[serde(default = "default_anki_deck")]
+    pub deck: String,
+    #[serde(default = "default_anki_note_type")]
+    pub note_type: String,
+    #[serde(default)]
+    pub field_map: BTreeMap<String, String>,
+    #[serde(default = "default_true")]
+    pub auto_send: bool,
+    #[serde(default)]
+    pub stay_in_video: bool,
+    #[serde(default = "default_anki_tags")]
+    pub tags: Vec<String>,
+    /// Monolingual card definition mode: "auto" (per-card readiness detection), "always", or "manual"
+    #[serde(default = "default_mono_mode")]
+    pub mono_mode: String,
+    /// Interval in days at which an Anki card is considered mature and promoted to Known (standard Anki = 21d)
+    #[serde(default = "default_maturity_days")]
+    pub maturity_days: u32,
+    /// Automatically mark mined/Anki target words as Learning and graduate mature cards to Known
+    #[serde(default = "default_true")]
+    pub auto_sync_vocab: bool,
+    /// Optional explicit list of Anki decks to track for Learning/Mature vocab sync (empty = auto-detect JP & Sango decks)
+    #[serde(default)]
+    pub tracked_decks: Vec<String>,
+    /// Default card front modality: "reading" (text front) or "audio" (listening audio front)
+    #[serde(default = "default_card_mode")]
+    pub card_mode: String,
+    /// Default card scope: "sentence" (sentence front) or "vocab" (target word front)
+    #[serde(default = "default_card_scope")]
+    pub card_scope: String,
+}
+
+fn default_card_mode() -> String { "reading".to_string() }
+fn default_card_scope() -> String { "sentence".to_string() }
+
+impl Default for AnkiConfig {
+    fn default() -> Self {
+        Self {
+            url: default_anki_url(),
+            deck: default_anki_deck(),
+            note_type: default_anki_note_type(),
+            field_map: BTreeMap::new(),
+            auto_send: true,
+            stay_in_video: false,
+            tags: default_anki_tags(),
+            mono_mode: default_mono_mode(),
+            maturity_days: default_maturity_days(),
+            auto_sync_vocab: true,
+            tracked_decks: Vec::new(),
+            card_mode: default_card_mode(),
+            card_scope: default_card_scope(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UserPrefs {
     pub t1_highlight: bool,
@@ -20,7 +157,41 @@ pub struct UserPrefs {
     pub reveal_all_lines: bool,
     pub dim_past_lines: bool,
     pub show_unknown_underlines: bool,
+    #[serde(default = "default_true")]
+    pub show_furigana: bool,
+    #[serde(default = "default_true")]
+    pub show_trace: bool,
+    #[serde(default = "default_true")]
+    pub contextual_dict: bool,
+    #[serde(default = "default_true")]
+    pub hl_star_1: bool,
+    #[serde(default = "default_true")]
+    pub hl_star_2: bool,
+    #[serde(default = "default_true")]
+    pub hl_star_3: bool,
+    #[serde(default = "default_true")]
+    pub hl_star_4: bool,
+    #[serde(default = "default_true")]
+    pub hl_star_5: bool,
+    #[serde(default = "default_true")]
+    pub yt_fresh_mixup: bool,
+    #[serde(default = "default_true")]
+    pub liquid_glass: bool,
     pub sub_font_size: u16,
+    #[serde(default = "default_sub_font_family")]
+    pub sub_font_family: String,
+    #[serde(default = "default_sub_font_weight")]
+    pub sub_font_weight: u16,
+    #[serde(default = "default_true")]
+    pub sub_satin_on: bool,
+    #[serde(default = "default_sub_satin_depth")]
+    pub sub_satin_depth: u8,
+    #[serde(default = "default_sub_satin_spread")]
+    pub sub_satin_spread: u8,
+    #[serde(default)]
+    pub sub_stroke_on: bool,
+    #[serde(default = "default_sub_stroke_size")]
+    pub sub_stroke_size: f32,
     pub default_audio_only: bool,
     pub theme: String,
 }
@@ -36,7 +207,24 @@ impl Default for UserPrefs {
             reveal_all_lines: false,
             dim_past_lines: true,
             show_unknown_underlines: true,
+            show_furigana: true,
+            show_trace: true,
+            contextual_dict: true,
+            hl_star_1: true,
+            hl_star_2: true,
+            hl_star_3: true,
+            hl_star_4: true,
+            hl_star_5: true,
+            yt_fresh_mixup: true,
+            liquid_glass: true,
             sub_font_size: 20,
+            sub_font_family: default_sub_font_family(),
+            sub_font_weight: default_sub_font_weight(),
+            sub_satin_on: true,
+            sub_satin_depth: default_sub_satin_depth(),
+            sub_satin_spread: default_sub_satin_spread(),
+            sub_stroke_on: false,
+            sub_stroke_size: default_sub_stroke_size(),
             default_audio_only: false,
             theme: "washi".to_string(),
         }
@@ -50,6 +238,10 @@ pub struct AccountRecord {
     pub display_name: String,
     #[serde(default = "default_avatar_color")]
     pub avatar_color: String,
+    #[serde(default)]
+    pub avatar_url: String,
+    #[serde(default)]
+    pub background_url: String,
     #[serde(default)]
     pub pin_hash: String,
     #[serde(default)]
@@ -68,8 +260,18 @@ pub struct PublicAccount {
     pub username: String,
     pub display_name: String,
     pub avatar_color: String,
+    #[serde(default)]
+    pub avatar_url: String,
+    #[serde(default)]
+    pub background_url: String,
     pub has_pin: bool,
     pub onboarded: bool,
+    #[serde(default)]
+    pub known_count: usize,
+    #[serde(default)]
+    pub daily_known: BTreeMap<String, usize>,
+    #[serde(default)]
+    pub recent_daily_mins: BTreeMap<String, f64>,
 }
 
 impl From<&AccountRecord> for PublicAccount {
@@ -79,8 +281,13 @@ impl From<&AccountRecord> for PublicAccount {
             username: a.username.clone(),
             display_name: a.display_name.clone(),
             avatar_color: a.avatar_color.clone(),
+            avatar_url: a.avatar_url.clone(),
+            background_url: a.background_url.clone(),
             has_pin: !a.pin_hash.is_empty(),
             onboarded: a.onboarded,
+            known_count: 0,
+            daily_known: BTreeMap::new(),
+            recent_daily_mins: BTreeMap::new(),
         }
     }
 }
@@ -97,6 +304,18 @@ fn default_tracking_mode() -> String {
     "builtin".to_string()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct YtOAuthTaste {
+    #[serde(default)]
+    pub liked_video_ids: Vec<String>,
+    #[serde(default)]
+    pub liked_channel_ids: Vec<String>,
+    #[serde(default)]
+    pub taste_keywords: Vec<String>,
+    #[serde(default)]
+    pub synced_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -107,6 +326,18 @@ pub struct AppConfig {
     pub cloud_sync_url: String,
     #[serde(default)]
     pub yt_tabs: Vec<YtCustomTab>,
+    #[serde(default)]
+    pub yt_watch_later: Vec<YtWatchLaterItem>,
+    #[serde(default)]
+    pub yt_subscriptions: Vec<YtSubscription>,
+    #[serde(default)]
+    pub yt_blocked_channels: Vec<YtBlockedChannel>,
+    #[serde(default)]
+    pub yt_oauth_taste: YtOAuthTaste,
+    #[serde(default)]
+    pub anki: AnkiConfig,
+    #[serde(default)]
+    pub dm_auto_share_to: Vec<String>,
     #[serde(default = "default_tracking_mode")]
     pub tracking_mode: String, // "builtin" | "toggl"
     #[serde(default)]
@@ -132,6 +363,12 @@ impl Default for AppConfig {
             gemini_api_key: String::new(),
             cloud_sync_url: String::new(),
             yt_tabs: Vec::new(),
+            yt_watch_later: Vec::new(),
+            yt_subscriptions: Vec::new(),
+            yt_blocked_channels: Vec::new(),
+            yt_oauth_taste: YtOAuthTaste::default(),
+            anki: AnkiConfig::default(),
+            dm_auto_share_to: Vec::new(),
             tracking_mode: "builtin".into(),
             onboarded: false,
             prefs: UserPrefs::default(),
@@ -149,9 +386,15 @@ impl Default for AppConfig {
     }
 }
 
+fn default_season_one() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Episode {
     pub id: String,
+    #[serde(default = "default_season_one")]
+    pub season: u32,
     pub number: u32,
     pub title: String,
     pub jp_title: String,
@@ -169,11 +412,261 @@ pub struct AnimeSeries {
     pub title: String,
     pub jp_title: String,
     pub subtitle: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub genres: Vec<String>,
     pub accent: String,
     pub has_cover: bool,
     pub cover_file: Option<String>,
     pub folder_path: String,
     pub episodes: Vec<Episode>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CardWordDef {
+    pub word: String,
+    #[serde(default)]
+    pub reading: String,
+    #[serde(default)]
+    pub pitch: Vec<String>,
+    #[serde(default)]
+    pub pos: String,
+    #[serde(default)]
+    pub meaning: String,
+    #[serde(default)]
+    pub is_monolingual: bool,
+    #[serde(default)]
+    pub mono_comp_pct: u8,
+    #[serde(default)]
+    pub english_fallback: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MingoCard {
+    pub id: String,
+    pub created_at: String,
+    pub source_kind: String,
+    #[serde(default)]
+    pub source_id: String,
+    #[serde(default)]
+    pub source_title: String,
+    #[serde(default)]
+    pub episode_id: String,
+    #[serde(default)]
+    pub start_secs: f64,
+    #[serde(default)]
+    pub end_secs: f64,
+    pub sentence: String,
+    #[serde(default)]
+    pub target_word: String,
+    #[serde(default)]
+    pub target_reading: String,
+    #[serde(default)]
+    pub target_pitch: Vec<String>,
+    #[serde(default)]
+    pub definitions: Vec<CardWordDef>,
+    #[serde(default)]
+    pub image_url: String,
+    #[serde(default)]
+    pub card_art_url: String,
+    #[serde(default)]
+    pub audio_url: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub anki_synced: bool,
+    #[serde(default)]
+    pub anki_note_id: Option<i64>,
+    #[serde(default)]
+    pub anki_interval_days: u32,
+    #[serde(default)]
+    pub anki_reps: u32,
+    #[serde(default)]
+    pub anki_lapses: u32,
+    #[serde(default)]
+    pub anki_mature: bool,
+    /// "reading" | "audio"
+    #[serde(default = "default_card_mode")]
+    pub card_mode: String,
+    /// "sentence" | "vocab"
+    #[serde(default = "default_card_scope")]
+    pub card_scope: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UserPresence {
+    pub account_id: String,
+    #[serde(default)]
+    pub activity: String, // "watching" | "listening" | "mining" | "calibrating" | "online"
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub source_kind: String, // "anime" | "youtube" | ""
+    #[serde(default)]
+    pub source_id: String,
+    #[serde(default)]
+    pub episode_id: String,
+    #[serde(default)]
+    pub updated_unix: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmContentShare {
+    pub kind: String, // "anime" | "youtube"
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub episode_id: String,
+    #[serde(default)]
+    pub thumb_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmWordShare {
+    pub word: String,
+    #[serde(default)]
+    pub reading: String,
+    #[serde(default)]
+    pub pitch: Vec<String>,
+    #[serde(default)]
+    pub meaning: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmWordGameItem {
+    pub word: String,
+    #[serde(default)]
+    pub reading: String,
+    #[serde(default)]
+    pub pitch: Vec<String>,
+    #[serde(default)]
+    pub meaning: String,
+    #[serde(default)]
+    pub checked_by: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmWordGame {
+    pub title: String,
+    pub items: Vec<DmWordGameItem>,
+    #[serde(default)]
+    pub turn_owner: String,
+    #[serde(default)]
+    pub submitted_by: Vec<String>,
+    #[serde(default)]
+    pub phase: String,          // "" (legacy) | "invite" | "playing" | "finished" | "declined"
+    #[serde(default)]
+    pub duration_secs: u64,     // per-turn timer (30 | 45 | 60)
+    #[serde(default)]
+    pub started_at_unix: u64,   // 0 until active turn_owner begins their turn
+    #[serde(default)]
+    pub joined_by: Vec<String>,
+    #[serde(default)]
+    pub winner_id: String,      // "" = tie, else winning account id
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmDrawStroke {
+    pub color: String,
+    #[serde(default)]
+    pub size: u8,
+    /// Flattened normalized coords [x0, y0, x1, y1, ...] in 0..1000 space
+    #[serde(default)]
+    pub pts: Vec<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmDrawGuess {
+    pub from_account: String,
+    pub text: String,
+    #[serde(default)]
+    pub correct: bool,
+    #[serde(default)]
+    pub at_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmDrawRoundSummary {
+    pub round_num: u32,
+    pub drawer_id: String,
+    pub guesser_id: String,
+    pub word: String,
+    pub reading: String,
+    pub meaning: String,
+    pub solved: bool,
+    pub guesser_pts: u32,
+    pub drawer_pts: u32,
+    #[serde(default)]
+    pub strokes: Vec<DmDrawStroke>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmDrawGame {
+    pub phase: String, // "invite" | "drawing" | "guessing" | "round_over" | "finished" | "declined"
+    #[serde(default)]
+    pub round_num: u32,
+    #[serde(default)]
+    pub total_rounds: u32,
+    pub drawer_id: String,
+    pub guesser_id: String,
+    #[serde(default)]
+    pub turn_owner: String,
+    #[serde(default)]
+    pub duration_secs: u64,
+    #[serde(default)]
+    pub guess_duration_secs: u64,
+    #[serde(default)]
+    pub started_at_unix: u64,
+    #[serde(default)]
+    pub secret_word: String,
+    #[serde(default)]
+    pub secret_reading: String,
+    #[serde(default)]
+    pub secret_meaning: String,
+    #[serde(default)]
+    pub hint_len: usize,
+    #[serde(default)]
+    pub hint_first: String,
+    #[serde(default)]
+    pub strokes: Vec<DmDrawStroke>,
+    #[serde(default)]
+    pub guesses: Vec<DmDrawGuess>,
+    #[serde(default)]
+    pub max_guesses: u32,
+    #[serde(default)]
+    pub scores: std::collections::HashMap<String, u32>,
+    #[serde(default)]
+    pub used_words: Vec<String>,
+    #[serde(default)]
+    pub history: Vec<DmDrawRoundSummary>,
+    #[serde(default)]
+    pub winner_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmMessage {
+    pub id: String,
+    pub from_account: String,
+    pub to_account: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub card: Option<MingoCard>,
+    #[serde(default)]
+    pub content: Option<DmContentShare>,
+    #[serde(default)]
+    pub word: Option<DmWordShare>,
+    #[serde(default)]
+    pub game: Option<DmWordGame>,
+    #[serde(default)]
+    pub draw_game: Option<DmDrawGame>,
+    #[serde(default)]
+    pub read: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +752,8 @@ pub struct PersistedData {
     pub history: Vec<HistoryEntry>,
     #[serde(default)]
     pub progress: BTreeMap<String, EpisodeProgress>,
+    #[serde(default)]
+    pub anki_card_counts: BTreeMap<String, u32>,
 }
 
 /// Clean portable user profile stored in `profile/profile.json` (safe to commit & sync via git — zero secrets!).
@@ -278,6 +773,8 @@ pub struct UserProfile {
     pub progress: BTreeMap<String, EpisodeProgress>,
     #[serde(default)]
     pub custom_anime: Vec<CustomAnimeMeta>,
+    #[serde(default)]
+    pub anki_card_counts: BTreeMap<String, u32>,
 }
 
 fn default_profile_name() -> String {
@@ -301,6 +798,21 @@ pub struct GoogleOAuthSecrets {
     pub email: String,
 }
 
+/// Per-profile YouTube OAuth 2.0 tokens stored strictly in gitignored `data/secrets.json` (never committed).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct YouTubeOAuthTokens {
+    #[serde(default)]
+    pub access_token: String,
+    #[serde(default)]
+    pub refresh_token: String,
+    #[serde(default)]
+    pub expires_at_unix: u64,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub synced_at: String,
+}
+
 /// Machine-local credentials stored in gitignored `data/secrets.json` (never committed).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct LocalSecrets {
@@ -312,6 +824,8 @@ pub struct LocalSecrets {
     pub cloud_sync_secret: String,
     #[serde(default)]
     pub google_oauth: GoogleOAuthSecrets,
+    #[serde(default)]
+    pub profile_yt_oauth: std::collections::HashMap<String, YouTubeOAuthTokens>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -346,12 +860,21 @@ pub struct PublicConfig {
     pub google_oauth_email: String,
     pub google_oauth_client_id: String,
     pub has_google_client_secret: bool,
+    pub yt_oauth_connected: bool,
+    pub yt_oauth_email: String,
+    pub yt_oauth_synced_at: String,
+    pub yt_oauth_liked_count: usize,
     pub gemini_cli_installed: bool,
     pub gemini_cli_signed_in: bool,
     pub has_ai_auth: bool,
     pub cloud_sync_url: String,
     pub has_cloud_sync_secret: bool,
     pub yt_tabs: Vec<YtCustomTab>,
+    pub yt_watch_later: Vec<YtWatchLaterItem>,
+    pub yt_subscriptions: Vec<YtSubscription>,
+    pub yt_blocked_channels: Vec<YtBlockedChannel>,
+    pub anki: AnkiConfig,
+    pub dm_auto_share_to: Vec<String>,
     pub tracking_mode: String,
     pub onboarded: bool,
     pub prefs: UserPrefs,
@@ -389,12 +912,21 @@ impl From<&AppConfig> for PublicConfig {
             google_oauth_email: String::new(),
             google_oauth_client_id: String::new(),
             has_google_client_secret: false,
+            yt_oauth_connected: false,
+            yt_oauth_email: String::new(),
+            yt_oauth_synced_at: c.yt_oauth_taste.synced_at.clone(),
+            yt_oauth_liked_count: c.yt_oauth_taste.liked_video_ids.len(),
             gemini_cli_installed: false,
             gemini_cli_signed_in: false,
             has_ai_auth: has_gem,
             cloud_sync_url: c.cloud_sync_url.clone(),
             has_cloud_sync_secret: false,
             yt_tabs: c.yt_tabs.clone(),
+            yt_watch_later: c.yt_watch_later.clone(),
+            yt_subscriptions: c.yt_subscriptions.clone(),
+            yt_blocked_channels: c.yt_blocked_channels.clone(),
+            anki: c.anki.clone(),
+            dm_auto_share_to: c.dm_auto_share_to.clone(),
             tracking_mode: if c.tracking_mode == "toggl" { "toggl".into() } else { "builtin".into() },
             onboarded: c.onboarded,
             prefs: c.prefs.clone(),

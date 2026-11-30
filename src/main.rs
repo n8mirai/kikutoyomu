@@ -3,12 +3,15 @@
 mod agent;
 mod cloud_sync;
 mod dict;
+mod kitsunekko;
 mod knowledge;
 mod library;
 mod models;
 mod morph;
 mod oauth;
+mod seeder;
 mod server;
+mod skip;
 mod subs;
 mod synopsis;
 mod timeutil;
@@ -79,28 +82,38 @@ fn resolve_app_root() -> PathBuf {
 }
 
 fn launch_desktop_window(url: &str, app_root: &PathBuf) {
-    let profile_dir = app_root.join("data").join("edge-profile");
-    let _ = std::fs::create_dir_all(&profile_dir);
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app_root;
+        let _ = Command::new("open").arg(url).spawn();
+        return;
+    }
 
-    let edge_candidates = [
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-    ];
-    for edge in edge_candidates {
-        if std::path::Path::new(edge).exists() {
-            let launched = Command::new(edge)
-                .arg(format!("--app={}", url))
-                .arg("--window-size=1280,820")
-                .arg(format!("--user-data-dir={}", profile_dir.to_string_lossy()))
-                .arg("--class=MingoImmersionDesk")
-                .spawn();
-            if launched.is_ok() {
-                return;
+    #[cfg(not(target_os = "macos"))]
+    {
+        let profile_dir = app_root.join("data").join("edge-profile");
+        let _ = std::fs::create_dir_all(&profile_dir);
+
+        let edge_candidates = [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        ];
+        for edge in edge_candidates {
+            if std::path::Path::new(edge).exists() {
+                let launched = Command::new(edge)
+                    .arg(format!("--app={}", url))
+                    .arg("--window-size=1280,820")
+                    .arg(format!("--user-data-dir={}", profile_dir.to_string_lossy()))
+                    .arg("--class=SangoImmersionDesk")
+                    .spawn();
+                if launched.is_ok() {
+                    return;
+                }
             }
         }
+        // Fallback: open in default browser
+        let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
     }
-    // Fallback: open in default browser
-    let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
 }
 
 fn main() {
@@ -145,7 +158,7 @@ fn main() {
     };
 
     let url = format!("http://127.0.0.1:{}", bound_port);
-    println!("Mingo — Japanese Immersion Desk");
+    println!("Sango (珊瑚) — Japanese Immersion Desk");
     println!("  URL:   {}", url);
     println!("  Media: {}", app_root.join("media").display());
 

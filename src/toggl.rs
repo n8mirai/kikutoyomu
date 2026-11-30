@@ -210,12 +210,60 @@ fn https_request(
 
 #[cfg(not(windows))]
 fn https_request(
-    _method: &str,
-    _path: &str,
-    _auth: &str,
-    _body: Option<&str>,
+    method: &str,
+    path: &str,
+    auth: &str,
+    body: Option<&str>,
 ) -> Result<(u16, String), String> {
-    Err("WinHTTP client is Windows-only".into())
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let url = format!("https://api.track.toggl.com{}", path);
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.args([
+        "-sS",
+        "--max-time",
+        "15",
+        "-X",
+        method,
+        "-H",
+        &format!("Authorization: {}", auth),
+        "-H",
+        "Content-Type: application/json",
+        "-H",
+        "Accept: application/json",
+        "-H",
+        "User-Agent: kiku-jp-immersion/0.1",
+        "-w",
+        "\n%{http_code}",
+    ]);
+    if body.is_some() {
+        cmd.args(["--data-binary", "@-"]);
+        cmd.stdin(Stdio::piped());
+    }
+    cmd.arg(&url).stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed spawning curl: {}", e))?;
+    if let Some(b) = body {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(b.as_bytes());
+        }
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("curl wait failed: {}", e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "Toggl request failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let (resp_body, code_s) = raw.rsplit_once('\n').unwrap_or((&raw, "0"));
+    let status: u16 = code_s.trim().parse().unwrap_or(0);
+    Ok((status, resp_body.to_string()))
 }
 
 fn check_status(status: u16, body: &str) -> Result<(), String> {

@@ -4,16 +4,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use serde::Deserialize;
 
-use crate::models::GoogleOAuthSecrets;
+use crate::models::{GoogleOAuthSecrets, YouTubeOAuthTokens};
 
 pub const GOOGLE_SCOPES: &str =
     "openid email https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/generative-language.retriever";
+
+pub const YOUTUBE_READONLY_SCOPES: &str =
+    "openid email https://www.googleapis.com/auth/youtube.readonly";
 
 #[derive(Debug, Clone)]
 pub struct PendingOAuth {
     pub state: String,
     pub code_verifier: String,
     pub redirect_uri: String,
+    pub account_id: String,
 }
 
 #[derive(Debug, Clone)]
@@ -117,6 +121,15 @@ fn url_encode(s: &str) -> String {
 }
 
 pub fn start_google_pkce(client_id: &str, redirect_uri: &str) -> (PendingOAuth, String) {
+    start_google_pkce_with_scopes(client_id, redirect_uri, GOOGLE_SCOPES, "")
+}
+
+pub fn start_google_pkce_with_scopes(
+    client_id: &str,
+    redirect_uri: &str,
+    scopes: &str,
+    account_id: &str,
+) -> (PendingOAuth, String) {
     let state = random_url_token("kiku-oauth-state");
     let code_verifier = format!("{}{}", random_url_token("pkce-a"), random_url_token("pkce-b"));
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha256(code_verifier.as_bytes()));
@@ -125,7 +138,7 @@ pub fn start_google_pkce(client_id: &str, redirect_uri: &str) -> (PendingOAuth, 
         "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&state={}&code_challenge={}&code_challenge_method=S256",
         url_encode(client_id.trim()),
         url_encode(redirect_uri),
-        url_encode(GOOGLE_SCOPES),
+        url_encode(scopes),
         url_encode(&state),
         url_encode(&challenge),
     );
@@ -134,6 +147,7 @@ pub fn start_google_pkce(client_id: &str, redirect_uri: &str) -> (PendingOAuth, 
             state,
             code_verifier,
             redirect_uri: redirect_uri.to_string(),
+            account_id: account_id.to_string(),
         },
         auth_url,
     )
@@ -267,8 +281,52 @@ fn winhttp_post_form(host_s: &str, path_s: &str, form_body: &str) -> Result<(u16
 }
 
 #[cfg(not(windows))]
-fn winhttp_post_form(_host_s: &str, _path_s: &str, _form_body: &str) -> Result<(u16, String), String> {
-    Err("OAuth token exchange requires Windows WinHTTP".into())
+fn winhttp_post_form(host_s: &str, path_s: &str, form_body: &str) -> Result<(u16, String), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let url = format!("https://{}{}", host_s, path_s);
+    let mut child = Command::new("/usr/bin/curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "15",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/x-www-form-urlencoded",
+            "-H",
+            "Accept: application/json",
+            "-H",
+            "User-Agent: kiku-jp-immersion/0.1",
+            "--data-binary",
+            "@-",
+            "-w",
+            "\n%{http_code}",
+            &url,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed spawning curl: {}", e))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(form_body.as_bytes());
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("curl wait failed: {}", e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "OAuth token request failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let (resp_body, code_s) = raw.rsplit_once('\n').unwrap_or((&raw, "0"));
+    let status: u16 = code_s.trim().parse().unwrap_or(0);
+    Ok((status, resp_body.to_string()))
 }
 
 pub fn exchange_google_code(
@@ -331,4 +389,195 @@ pub fn refresh_google_token(secrets: &mut GoogleOAuthSecrets) -> Result<(), Stri
     secrets.access_token = parsed.access_token;
     secrets.expires_at_unix = now_unix_secs() + parsed.expires_in.max(60);
     Ok(())
+}
+
+pub fn exchange_youtube_code(
+    client_id: &str,
+    client_secret: &str,
+    code: &str,
+    pending: &PendingOAuth,
+) -> Result<YouTubeOAuthTokens, String> {
+    let mut form = format!(
+        "code={}&client_id={}&redirect_uri={}&code_verifier={}&grant_type=authorization_code",
+        url_encode(code),
+        url_encode(client_id.trim()),
+        url_encode(&pending.redirect_uri),
+        url_encode(&pending.code_verifier),
+    );
+    if !client_secret.trim().is_empty() {
+        form.push_str("&client_secret=");
+        form.push_str(&url_encode(client_secret.trim()));
+    }
+    let (status, body) = winhttp_post_form("oauth2.googleapis.com", "/token", &form)?;
+    if status < 200 || status >= 300 {
+        return Err(format!(
+            "Google token exchange HTTP {}: {}",
+            status,
+            body.chars().take(240).collect::<String>()
+        ));
+    }
+    let parsed: TokenResp =
+        serde_json::from_str(&body).map_err(|e| format!("Invalid token JSON: {}", e))?;
+    let email = parsed
+        .id_token
+        .as_deref()
+        .and_then(extract_email_from_id_token)
+        .unwrap_or_default();
+    Ok(YouTubeOAuthTokens {
+        access_token: parsed.access_token,
+        refresh_token: parsed.refresh_token.unwrap_or_default(),
+        expires_at_unix: now_unix_secs() + parsed.expires_in.max(60),
+        email,
+        synced_at: String::new(),
+    })
+}
+
+pub fn refresh_youtube_token(
+    client_id: &str,
+    client_secret: &str,
+    tokens: &mut YouTubeOAuthTokens,
+) -> Result<(), String> {
+    if tokens.refresh_token.trim().is_empty() || client_id.trim().is_empty() {
+        return Err("YouTube OAuth refresh token missing — please reconnect Google".into());
+    }
+    let mut form = format!(
+        "client_id={}&refresh_token={}&grant_type=refresh_token",
+        url_encode(client_id.trim()),
+        url_encode(tokens.refresh_token.trim()),
+    );
+    if !client_secret.trim().is_empty() {
+        form.push_str("&client_secret=");
+        form.push_str(&url_encode(client_secret.trim()));
+    }
+    let (status, body) = winhttp_post_form("oauth2.googleapis.com", "/token", &form)?;
+    if status < 200 || status >= 300 {
+        return Err(format!(
+            "YouTube token refresh HTTP {}: {}",
+            status,
+            body.chars().take(240).collect::<String>()
+        ));
+    }
+    let parsed: TokenResp =
+        serde_json::from_str(&body).map_err(|e| format!("Invalid refresh JSON: {}", e))?;
+    tokens.access_token = parsed.access_token;
+    tokens.expires_at_unix = now_unix_secs() + parsed.expires_in.max(60);
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn https_get_bearer(url: &str, access_token: &str) -> Result<(u16, String), String> {
+    use std::process::Command;
+    let auth_hdr = format!("Authorization: Bearer {}", access_token.trim());
+    let out = Command::new("/usr/bin/curl")
+        .args([
+            "-sS",
+            "--max-time",
+            "18",
+            "-H",
+            &auth_hdr,
+            "-H",
+            "Accept: application/json",
+            "-H",
+            "User-Agent: sango-jp-immersion/0.1",
+            "-w",
+            "\n%{http_code}",
+            url,
+        ])
+        .output()
+        .map_err(|e| format!("Failed spawning curl: {}", e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "HTTPS GET failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let (resp_body, code_s) = raw.rsplit_once('\n').unwrap_or((&raw, "0"));
+    let status: u16 = code_s.trim().parse().unwrap_or(0);
+    Ok((status, resp_body.to_string()))
+}
+
+#[cfg(windows)]
+pub fn https_get_bearer(url: &str, access_token: &str) -> Result<(u16, String), String> {
+    use std::ffi::c_void;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::Networking::WinHttp::*;
+
+    let stripped = url
+        .strip_prefix("https://")
+        .ok_or_else(|| "Only https:// URLs supported".to_string())?;
+    let (host_s, path_s) = match stripped.find('/') {
+        Some(i) => (&stripped[..i], &stripped[i..]),
+        None => (stripped, "/"),
+    };
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+    struct Handle(*mut c_void);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { WinHttpCloseHandle(self.0); }
+            }
+        }
+    }
+    let agent = to_wide("sango-jp-immersion/0.1");
+    let host = to_wide(host_s);
+    let verb = to_wide("GET");
+    let path = to_wide(path_s);
+    let session = Handle(unsafe {
+        WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null(), null(), 0)
+    });
+    if session.0.is_null() {
+        return Err(format!("WinHttpOpen failed ({})", unsafe { GetLastError() }));
+    }
+    unsafe { WinHttpSetTimeouts(session.0, 10_000, 10_000, 15_000, 20_000); }
+    let connect = Handle(unsafe {
+        WinHttpConnect(session.0, host.as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0)
+    });
+    if connect.0.is_null() {
+        return Err(format!("WinHttpConnect failed ({})", unsafe { GetLastError() }));
+    }
+    let request = Handle(unsafe {
+        WinHttpOpenRequest(connect.0, verb.as_ptr(), path.as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE)
+    });
+    if request.0.is_null() {
+        return Err(format!("WinHttpOpenRequest failed ({})", unsafe { GetLastError() }));
+    }
+    let hdr_str = format!("Authorization: Bearer {}\r\nAccept: application/json\r\n", access_token.trim());
+    let headers = to_wide(&hdr_str);
+    if unsafe { WinHttpSendRequest(request.0, headers.as_ptr(), (headers.len() - 1) as u32, null_mut(), 0, 0, 0) } == 0 {
+        return Err(format!("HTTPS send failed ({})", unsafe { GetLastError() }));
+    }
+    if unsafe { WinHttpReceiveResponse(request.0, null_mut()) } == 0 {
+        return Err(format!("HTTPS receive failed ({})", unsafe { GetLastError() }));
+    }
+    let mut status: u32 = 0;
+    let mut slen: u32 = std::mem::size_of::<u32>() as u32;
+    unsafe {
+        WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            null(),
+            &mut status as *mut u32 as *mut c_void,
+            &mut slen,
+            null_mut(),
+        );
+    }
+    let mut resp_bytes = Vec::new();
+    loop {
+        let mut avail: u32 = 0;
+        if unsafe { WinHttpQueryDataAvailable(request.0, &mut avail) } == 0 || avail == 0 {
+            break;
+        }
+        let mut chunk = vec![0u8; avail as usize];
+        let mut read: u32 = 0;
+        if unsafe { WinHttpReadData(request.0, chunk.as_mut_ptr() as *mut c_void, avail, &mut read) } == 0 || read == 0 {
+            break;
+        }
+        chunk.truncate(read as usize);
+        resp_bytes.extend_from_slice(&chunk);
+    }
+    Ok((status as u16, String::from_utf8_lossy(&resp_bytes).to_string()))
 }

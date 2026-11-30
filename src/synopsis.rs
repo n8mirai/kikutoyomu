@@ -341,7 +341,72 @@ pub fn build_offline_beats(
     beats
 }
 
-/// Optional 1-click AI narrative scene-trace & synopsis generator using Gemini 2.5 Flash.
+/// Builds a timestamped Japanese transcript for Gemini Trace generation.
+/// - For videos <= 60 minutes (or transcripts <= max_bytes): preserves every dialogue cue verbatim.
+/// - For long videos (> 60 minutes or > max_bytes): runs a **Compaction Protocol** that partitions
+///   the entire duration [0..last_ts] into even temporal buckets and packs representative lines from
+///   every single bucket so Trace stays accurate from minute 0 all the way to the final minute.
+fn build_compacted_transcript(cues: &[SubtitleCue], max_bytes: usize) -> (String, bool) {
+    let last_ts = cues.last().map(|c| c.start).unwrap_or(0.0);
+    let mut raw = String::new();
+    let mut fits_raw = last_ts <= 3600.0;
+    if fits_raw {
+        for c in cues {
+            let txt = c.text.trim();
+            if txt.is_empty() {
+                continue;
+            }
+            let m = (c.start as u64) / 60;
+            let s = (c.start as u64) % 60;
+            let line = format!("[{:02}:{:02}|{}s] {}\n", m, s, c.start as u64, txt);
+            if raw.len() + line.len() > max_bytes {
+                fits_raw = false;
+                break;
+            }
+            raw.push_str(&line);
+        }
+    }
+    if fits_raw {
+        return (raw, false);
+    }
+
+    // Compaction Protocol for long videos (>60 min or >max_bytes):
+    // Divide full timeline into ~180 even buckets (~20s-60s each) and sample cleanly across ALL buckets.
+    let num_buckets: usize = 180;
+    let total_secs = last_ts.max(60.0);
+    let bucket_secs = (total_secs / num_buckets as f64).max(20.0);
+    let per_bucket_budget = (max_bytes / num_buckets).max(240);
+
+    let mut out = String::with_capacity(max_bytes.min(128_000));
+    let mut cur_bucket: i64 = -1;
+    let mut bucket_bytes: usize = 0;
+
+    for c in cues {
+        let txt = c.text.trim();
+        if txt.is_empty() {
+            continue;
+        }
+        let b = (c.start / bucket_secs).floor() as i64;
+        if b != cur_bucket {
+            cur_bucket = b;
+            bucket_bytes = 0;
+        }
+        if bucket_bytes >= per_bucket_budget {
+            continue;
+        }
+        let m = (c.start as u64) / 60;
+        let s = (c.start as u64) % 60;
+        let line = format!("[{:02}:{:02}|{}s] {}\n", m, s, c.start as u64, txt);
+        if out.len() + line.len() > max_bytes {
+            break;
+        }
+        out.push_str(&line);
+        bucket_bytes += line.len();
+    }
+    (out, true)
+}
+
+/// Optional 1-click AI narrative scene-trace & synopsis generator using Gemini Flash.
 /// Supports: (1) Official `gemini` CLI (personal Google / Google AI Plus sign-in),
 /// (2) Google OAuth 2.0 Bearer token, and (3) plain Gemini API key.
 #[cfg(windows)]
@@ -363,26 +428,26 @@ pub fn generate_ai_synopsis(
         return Err("No subtitles available for this episode".into());
     }
 
-    // Build compact timestamped transcript (capped to ~14,000 chars so prompt stays fast & clean)
-    let mut transcript = String::new();
-    for c in cues {
-        let m = (c.start as u64) / 60;
-        let s = (c.start as u64) % 60;
-        let line = format!("[{:02}:{:02} | {}s] {}\n", m, s, c.start as u64, c.text.trim());
-        if transcript.len() + line.len() > 14_000 {
-            break;
-        }
-        transcript.push_str(&line);
-    }
-
+    let (transcript, compacted) = build_compacted_transcript(cues, 120_000);
+    let last_ts = cues.last().map(|c| c.start as u64).unwrap_or(0);
+    let cadence = if compacted { "every 45-90 seconds" } else { "every 20-35 seconds" };
     let prompt = format!(
-        "You are an English immersion companion for a Japanese learner listening to \"{}\" ({}).\n\
-        Given the timestamped Japanese transcript below, return ONLY valid JSON (no markdown fences) with this exact shape:\n\
-        {{\"episode_summary\":\"2-3 concise English sentences summarizing this episode/chapter.\",\n\
-          \"series_summary\":\"2 concise English sentences summarizing the overall series/work.\",\n\
-          \"beats\":[{{\"start\":0,\"text\":\"One short evocative present-tense English line (<= 95 chars) describing what is happening in this moment\"}}]}}\n\
-        Generate one beat roughly every 25-45 seconds of audio (covering the full transcript). Keep each beat subtle, natural, and present-tense like a calm scene trace.\n\nTranscript:\n{}",
-        series_title, episode_title, transcript
+        "You are an English immersion companion for a Japanese learner watching/listening to \"{}\" ({}).\n\
+        Given the timestamped Japanese transcript below (running through {}s{}), return ONLY valid JSON (no markdown fences) with this exact shape:\n\
+        {{\"episode_summary\":\"2 concise spoiler-free English sentences setting the premise of this episode/chapter.\",\n\
+          \"series_summary\":\"2 concise spoiler-free English sentences summarizing the overall series/work.\",\n\
+          \"beats\":[{{\"start\":0,\"text\":\"One short evocative English line (<= 95 chars) reflecting ONLY what is happening right at this timestamp or just happened before it\"}}]}}\n\
+        CRITICAL RULES FOR BEATS:\n\
+        1. NEVER spoil, foreshadow, or mention anything from dialogue AFTER a beat's \"start\" timestamp.\n\
+        2. A beat at \"start\": T may ONLY describe what is already happening at T or just happened immediately before T — place \"start\" AT OR SLIGHTLY AFTER the line/event it describes, never before.\n\
+        3. Cover the ENTIRE video evenly from start all the way to {}s — roughly one beat {} (do NOT stop early!). Keep each line subtle and grounded in the immediate moment.\n\nTranscript:\n{}",
+        series_title,
+        episode_title,
+        last_ts,
+        if compacted { ", evenly compacted across full runtime" } else { "" },
+        last_ts,
+        cadence,
+        transcript
     );
 
     if let AiAuth::GeminiCli(bin_path) = auth {
@@ -390,7 +455,7 @@ pub fn generate_ai_synopsis(
         cmd.arg("/C")
             .arg(bin_path)
             .arg("-m")
-            .arg("gemini-2.5-flash")
+            .arg("gemini-3.5-flash")
             .arg("--output-format")
             .arg("text")
             .stdin(Stdio::piped())
@@ -461,14 +526,14 @@ pub fn generate_ai_synopsis(
     let verb = to_wide("POST");
     let (path_str, hdr_str) = match auth {
         AiAuth::Bearer(tok) => (
-            "/v1beta/models/gemini-3.8-flash:generateContent".to_string(),
+            "/v1beta/models/gemini-3.5-flash:generateContent".to_string(),
             format!(
                 "Content-Type: application/json\r\nAccept: application/json\r\nAuthorization: Bearer {}\r\n",
                 tok.trim()
             ),
         ),
         AiAuth::ApiKey(key) => (
-            format!("/v1beta/models/gemini-3.8-flash:generateContent?key={}", key.trim()),
+            format!("/v1beta/models/gemini-3.5-flash:generateContent?key={}", key.trim()),
             "Content-Type: application/json\r\nAccept: application/json\r\n".to_string(),
         ),
         AiAuth::GeminiCli(_) => unreachable!(),
@@ -582,10 +647,63 @@ pub fn generate_ai_synopsis(
 
 #[cfg(not(windows))]
 pub fn generate_ai_synopsis(
-    _auth: &AiAuth,
-    _series_title: &str,
-    _episode_title: &str,
-    _cues: &[SubtitleCue],
+    auth: &AiAuth,
+    series_title: &str,
+    episode_title: &str,
+    cues: &[SubtitleCue],
 ) -> Result<EpisodeSynopsis, String> {
-    Err("AI synopsis generation requires Windows WinHTTP".into())
+    if cues.is_empty() {
+        return Err("No subtitles available for this episode".into());
+    }
+
+    let (transcript, compacted) = build_compacted_transcript(cues, 120_000);
+    let last_ts = cues.last().map(|c| c.start as u64).unwrap_or(0);
+    let cadence = if compacted { "every 45-90 seconds" } else { "every 20-35 seconds" };
+    let prompt = format!(
+        "You are an English immersion companion for a Japanese learner watching/listening to \"{}\" ({}).\n\
+        Given the timestamped Japanese transcript below (running through {}s{}), return ONLY valid JSON (no markdown fences) with this exact shape:\n\
+        {{\"episode_summary\":\"2 concise spoiler-free English sentences setting the premise of this episode/chapter.\",\n\
+          \"series_summary\":\"2 concise spoiler-free English sentences summarizing the overall series/work.\",\n\
+          \"beats\":[{{\"start\":0,\"text\":\"One short evocative English line (<= 95 chars) reflecting ONLY what is happening right at this timestamp or just happened before it\"}}]}}\n\
+        CRITICAL RULES FOR BEATS:\n\
+        1. NEVER spoil, foreshadow, or mention anything from dialogue AFTER a beat's \"start\" timestamp.\n\
+        2. A beat at \"start\": T may ONLY describe what is already happening at T or just happened immediately before T — place \"start\" AT OR SLIGHTLY AFTER the line/event it describes, never before.\n\
+        3. Cover the ENTIRE video evenly from start all the way to {}s — roughly one beat {} (do NOT stop early!). Keep each line subtle and grounded in the immediate moment.\n\nTranscript:\n{}",
+        series_title,
+        episode_title,
+        last_ts,
+        if compacted { ", evenly compacted across full runtime" } else { "" },
+        last_ts,
+        cadence,
+        transcript
+    );
+
+    let payload = serde_json::json!({
+        "contents": [{
+            "role": "user",
+            "parts": [{ "text": prompt }]
+        }],
+        "generationConfig": {
+            "temperature": 0.35,
+            "responseMimeType": "application/json"
+        }
+    });
+
+    let root = crate::agent::gemini_generate_flash(auth, &payload)?;
+    let text = root["candidates"][0]["content"]["parts"][0]["text"]
+        .as_str()
+        .ok_or_else(|| "Empty Gemini response".to_string())?;
+    let clean = text
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+
+    let mut parsed: EpisodeSynopsis =
+        serde_json::from_str(clean).map_err(|e| format!("Failed parsing synopsis JSON: {}", e))?;
+    parsed.ai_generated = true;
+    parsed.series_title = series_title.to_string();
+    parsed.beats.sort_by(|a, b| a.start.total_cmp(&b.start));
+    Ok(parsed)
 }

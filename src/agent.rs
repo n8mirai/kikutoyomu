@@ -103,8 +103,29 @@ fn winhttp_get_bytes(host_s: &str, path_s: &str) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(not(windows))]
-fn winhttp_get_bytes(_host_s: &str, _path_s: &str) -> Result<Vec<u8>, String> {
-    Err("Windows WinHTTP required".into())
+fn winhttp_get_bytes(host_s: &str, path_s: &str) -> Result<Vec<u8>, String> {
+    use std::process::Command;
+
+    let url = format!("https://{}{}", host_s, path_s);
+    let out = Command::new("/usr/bin/curl")
+        .args([
+            "-sSL",
+            "--max-time",
+            "12",
+            "-H",
+            "User-Agent: kiku-jp-immersion/0.1",
+            &url,
+        ])
+        .output()
+        .map_err(|e| format!("Failed running curl: {}", e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "HTTP GET {} failed: {}",
+            host_s,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(out.stdout)
 }
 
 #[cfg(windows)]
@@ -233,24 +254,101 @@ pub fn gemini_generate_raw(
 
 #[cfg(not(windows))]
 pub fn gemini_generate_raw(
-    _auth: &AiAuth,
-    _model: &str,
-    _payload: &serde_json::Value,
+    auth: &AiAuth,
+    model: &str,
+    payload: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    Err("Windows WinHTTP required".into())
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let (url, auth_hdr) = match auth {
+        AiAuth::ApiKey(key) => (
+            format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+                model,
+                key.trim()
+            ),
+            None,
+        ),
+        AiAuth::Bearer(tok) => (
+            format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
+                model
+            ),
+            Some(format!("Authorization: Bearer {}", tok.trim())),
+        ),
+        AiAuth::GeminiCli(_) => {
+            return Err("Add a Gemini API key in Settings (Google deprecated individual Gemini CLI login)".into());
+        }
+    };
+
+    let req_body = payload.to_string();
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.args([
+        "-sS",
+        "--max-time",
+        "12",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+        "-H",
+        "Accept: application/json",
+        "-H",
+        "User-Agent: kiku-jp-immersion/0.1",
+        "--data-binary",
+        "@-",
+        "-w",
+        "\n%{http_code}",
+    ]);
+    if let Some(ref h) = auth_hdr {
+        cmd.args(["-H", h]);
+    }
+    cmd.arg(&url)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed spawning curl: {}", e))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(req_body.as_bytes());
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("curl wait failed: {}", e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "Gemini request failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let (resp_str, code_s) = raw.rsplit_once('\n').unwrap_or((&raw, "0"));
+    let status: u16 = code_s.trim().parse().unwrap_or(0);
+    if status < 200 || status >= 300 {
+        return Err(format!(
+            "Gemini HTTP {}: {}",
+            status,
+            resp_str.chars().take(200).collect::<String>()
+        ));
+    }
+    serde_json::from_str(resp_str).map_err(|e| format!("Invalid Gemini JSON: {}", e))
 }
 
-/// Resilient modern Gemini Flash cascade: fails over cleanly across timeouts (12002), 503, 429, and 404.
+/// Resilient modern Gemini Flash cascade: puts fast, low-latency Flash models first and fails over cleanly across timeouts, 503, 429, and 404.
 pub fn gemini_generate_flash(
     auth: &AiAuth,
     payload: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     let models = [
-        "gemini-flash-latest",
-        "gemini-3.7-flash",
-        "gemini-3.6-flash",
         "gemini-3.5-flash",
+        "gemini-flash-lite-latest",
+        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-flash-latest",
     ];
     let mut last_err = String::from("No Gemini model succeeded");
     for m in models {
@@ -258,9 +356,16 @@ pub fn gemini_generate_flash(
             Ok(v) => return Ok(v),
             Err(e) => {
                 let retryable = e.contains("HTTP 503")
+                    || e.contains("HTTP 500")
+                    || e.contains("HTTP 502")
+                    || e.contains("HTTP 504")
                     || e.contains("HTTP 404")
                     || e.contains("HTTP 429")
                     || e.contains("12002")
+                    || e.contains("timed out")
+                    || e.contains("timeout")
+                    || e.contains("Gemini request failed")
+                    || e.contains("DEADLINE_EXCEEDED")
                     || e.contains("UNAVAILABLE");
                 last_err = e;
                 if !retryable {
@@ -270,6 +375,196 @@ pub fn gemini_generate_flash(
         }
     }
     Err(last_err)
+}
+
+/// Ultra-fast Flash-Lite-first Gemini cascade tailored for real-time contextual dictionary disambiguation.
+pub fn gemini_generate_fast_dict(
+    auth: &AiAuth,
+    payload: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let models = [
+        "gemini-flash-lite-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-flash-latest",
+        "gemini-3-flash-preview",
+    ];
+    let mut last_err = String::from("No Gemini model succeeded");
+    for m in models {
+        match gemini_generate_raw(auth, m, payload) {
+            Ok(v) => return Ok(v),
+            Err(e) => {
+                let retryable = e.contains("HTTP 503")
+                    || e.contains("HTTP 500")
+                    || e.contains("HTTP 502")
+                    || e.contains("HTTP 504")
+                    || e.contains("HTTP 404")
+                    || e.contains("HTTP 429")
+                    || e.contains("12002")
+                    || e.contains("timed out")
+                    || e.contains("timeout")
+                    || e.contains("Gemini request failed")
+                    || e.contains("DEADLINE_EXCEEDED")
+                    || e.contains("UNAVAILABLE");
+                last_err = e;
+                if !retryable {
+                    return Err(last_err);
+                }
+            }
+        }
+    }
+    Err(last_err)
+}
+
+fn default_neg_one() -> i32 {
+    -1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ContextualDictResult {
+    #[serde(default)]
+    pub headword: String,
+    #[serde(default)]
+    pub reading: String,
+    #[serde(default)]
+    pub phrase: String,
+    #[serde(default)]
+    pub pos: String,
+    #[serde(default)]
+    pub contextual_meaning: String,
+    #[serde(default)]
+    pub nuance: String,
+    #[serde(default)]
+    pub mono_gloss: String,
+    #[serde(default = "default_neg_one")]
+    pub selected_entry_idx: i32,
+    #[serde(default = "default_neg_one")]
+    pub selected_sense_idx: i32,
+    #[serde(default)]
+    pub reground_word: String,
+    #[serde(default)]
+    pub reground_reading: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regrounded_entry: Option<crate::dict::DictEntry>,
+}
+
+/// Context-aware Japanese dictionary disambiguation using fast Gemini Flash-Lite/Flash:
+/// Resolves exact in-sentence meaning, polysemous senses (`する`, `かける`, `つく`, `ところ`, `分`, `よく`),
+/// multi-word idioms & suru-verbs (`爆発する`, `気にする`, `戦う分には`), domain/gaming/anime terminology (`火力`, `振り方`),
+/// and parser contraction edge cases (`わかん` -> `分かる`, `ござい` -> `ござる`)!
+#[allow(clippy::too_many_arguments)]
+pub fn contextual_dict_lookup(
+    auth: &AiAuth,
+    surface: &str,
+    lemma: &str,
+    pos: &str,
+    reading: &str,
+    before: &str,
+    after: &str,
+    sentence: &str,
+    prev_cue: &str,
+    next_cue: &str,
+    media_title: &str,
+    scene_context: &str,
+    candidates: &[crate::dict::DictEntry],
+) -> Result<ContextualDictResult, String> {
+    // Build clearly bracketed sentence so the model knows the EXACT token occurrence
+    let marked_sent = if !before.is_empty() || !after.is_empty() {
+        format!("{}【{}】{}", before, surface, after)
+    } else if !sentence.is_empty() && !surface.is_empty() {
+        sentence.replacen(surface, &format!("【{}】", surface), 1)
+    } else {
+        format!("【{}】", surface)
+    };
+
+    let mut cand_lines = String::new();
+    for (ei, e) in candidates.iter().take(4).enumerate() {
+        cand_lines.push_str(&format!("[{}] {} ({})", ei, e.word, e.reading));
+        for (si, s) in e.senses.iter().take(6).enumerate() {
+            let defs = s.defs.iter().take(3).cloned().collect::<Vec<_>>().join("; ");
+            let info_s = if !s.info.is_empty() {
+                format!(" [{}]", s.info[0])
+            } else {
+                String::new()
+            };
+            cand_lines.push_str(&format!(" | {}: {}{}", si, defs, info_s));
+        }
+        cand_lines.push('\n');
+    }
+
+    let mut extra_ctx = String::new();
+    if !prev_cue.trim().is_empty() {
+        extra_ctx.push_str(&format!("Prev line: {}\n", prev_cue.trim()));
+    }
+    if !next_cue.trim().is_empty() {
+        extra_ctx.push_str(&format!("Next line: {}\n", next_cue.trim()));
+    }
+    if !media_title.trim().is_empty() {
+        extra_ctx.push_str(&format!("Media: {}\n", media_title.trim()));
+    }
+    if !scene_context.trim().is_empty() {
+        extra_ctx.push_str(&format!("Scene: {}\n", scene_context.trim()));
+    }
+
+    let prompt = format!(
+        "You are an expert Japanese-to-English contextual immersion dictionary.\n\
+         Explain ONLY what the bracketed span 【{surface}】 means in this exact sentence.\n\
+         Sentence: {marked_sent}\n\
+         {extra_ctx}\
+         Parser hint: lemma={lemma}, pos={pos}, reading={reading}\n\
+         Local JMdict candidates:\n\
+         {cand_lines}\n\
+         RULES:\n\
+         1. Pick the TRUE contextual meaning in THIS sentence and media domain (e.g. gaming/anime/spoken slang/colloquialism).\n\
+         2. NEVER pick an unrelated homophone (e.g. 刷る/擦る/掏る for する, 和姦 for わかん, 五罪 for ござい) just because the kana matches.\n\
+         3. If 【{surface}】 is part of a suru-verb, idiom, grammar pattern, or colloquial contraction (e.g. 爆発する, わかんねえ -> 分かる, 気にする, 戦う分には, ところではございます, いいにおいがする), set \"phrase\" to that exact in-sentence phrase (otherwise \"\").\n\
+         4. If one of the Local JMdict candidates matches, set \"selected_entry_idx\" and \"selected_sense_idx\" to its exact 0-based indices. If NONE match (e.g. parser missed a contraction like わかん->分かる, or wrong kanji/reading), set both to -1 and fill \"reground_word\" (canonical dictionary base word) + \"reground_reading\" (hiragana).\n\
+         5. \"contextual_meaning\": crisp dictionary-style English gloss for THIS sentence (<= 90 chars, semicolon-separated, NO meta-phrases like 'In this sentence').\n\
+         6. \"nuance\": optional ultra-concise 1-sentence note (<= 115 chars) ONLY if grammar/idiom/tone/contraction/domain nuance helps; otherwise \"\".\n\
+         7. \"mono_gloss\": natural concise Japanese gloss for this context (<= 55 chars).\n\
+         Return ONLY valid JSON (no markdown fences) with keys:\n\
+         {{\"headword\":\"\",\"reading\":\"\",\"phrase\":\"\",\"pos\":\"\",\"contextual_meaning\":\"\",\"nuance\":\"\",\"mono_gloss\":\"\",\"selected_entry_idx\":0,\"selected_sense_idx\":0,\"reground_word\":\"\",\"reground_reading\":\"\"}}",
+        surface = surface,
+        marked_sent = marked_sent,
+        extra_ctx = extra_ctx,
+        lemma = lemma,
+        pos = pos,
+        reading = reading,
+        cand_lines = if cand_lines.is_empty() { "(none)\n" } else { &cand_lines },
+    );
+
+    let payload = serde_json::json!({
+        "contents": [{ "parts": [{ "text": prompt }] }],
+        "generationConfig": {
+            "temperature": 0.1,
+            "maxOutputTokens": 260,
+            "responseMimeType": "application/json"
+        }
+    });
+
+    let root = gemini_generate_fast_dict(auth, &payload)?;
+    let text = root["candidates"][0]["content"]["parts"][0]["text"]
+        .as_str()
+        .ok_or_else(|| "Empty Gemini contextual dict response".to_string())?;
+    let clean = match (text.find('{'), text.rfind('}')) {
+        (Some(s), Some(e)) if e > s => &text[s..=e],
+        _ => text.trim(),
+    };
+    let mut parsed: ContextualDictResult = serde_json::from_str(clean)
+        .map_err(|e| format!("Failed parsing contextual dict JSON: {}", e))?;
+    parsed.headword = parsed.headword.trim().to_string();
+    parsed.reading = parsed.reading.trim().to_string();
+    parsed.phrase = parsed.phrase.trim().to_string();
+    parsed.pos = parsed.pos.trim().to_string();
+    parsed.contextual_meaning = parsed.contextual_meaning.trim().to_string();
+    parsed.nuance = parsed.nuance.trim().to_string();
+    parsed.mono_gloss = parsed.mono_gloss.trim().to_string();
+    parsed.reground_word = parsed.reground_word.trim().to_string();
+    parsed.reground_reading = parsed.reground_reading.trim().to_string();
+    if parsed.contextual_meaning.is_empty() {
+        return Err("Contextual dict returned empty meaning".into());
+    }
+    Ok(parsed)
 }
 
 /// Suggests a clean 1-2 word broad category label when a user's YT search query is messy/long.

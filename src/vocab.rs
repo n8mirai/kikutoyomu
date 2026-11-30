@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -19,6 +19,37 @@ pub struct VocabStore {
     pub priority: BTreeSet<String>,
     #[serde(default)]
     pub updated_at: String,
+    #[serde(default)]
+    pub daily_known: BTreeMap<String, usize>,
+}
+
+pub fn has_jp_char(s: &str) -> bool {
+    s.chars().any(|c| {
+        ('\u{3040}'..='\u{309F}').contains(&c)
+            || ('\u{30A0}'..='\u{30FF}').contains(&c)
+            || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+            || ('\u{3400}'..='\u{4DBF}').contains(&c)
+            || c == '々'
+    })
+}
+
+/// Unified safe word canonicalizer shared across ALL vocab mutations, imports, Anki sync,
+/// DM games, Card Studio, and startup canonicalization.
+/// Prevents JMdict from turning a Japanese word (e.g. `オッケー`) into pure full-width Latin (`ＯＫ`).
+pub fn canonicalize_word_safe(dict: Option<&LocalJmDict>, raw: &str) -> String {
+    let t = raw.trim();
+    if t.is_empty() {
+        return String::new();
+    }
+    let Some(jm) = dict else {
+        return t.to_string();
+    };
+    let c = jm.canonicalize_lemma(t, "");
+    if c.is_empty() || (!has_jp_char(&c) && has_jp_char(t)) {
+        t.to_string()
+    } else {
+        c
+    }
 }
 
 impl VocabStore {
@@ -30,12 +61,36 @@ impl VocabStore {
                 }
             }
         }
+        let bak = path.with_extension("json.bak");
+        if bak.exists() {
+            if let Ok(raw) = fs::read_to_string(&bak) {
+                if let Ok(v) = serde_json::from_str::<VocabStore>(&raw) {
+                    return v;
+                }
+            }
+        }
         Self::default()
     }
 
-    pub fn save(&mut self, path: &Path) {
+    pub fn touch_metadata(&mut self) {
         self.updated_at = timeutil::now_utc_rfc3339();
+        if self.updated_at.len() >= 10 {
+            let day_key = self.updated_at[..10].to_string();
+            self.daily_known.insert(day_key, self.known.len());
+        }
+    }
+
+    pub fn save(&mut self, path: &Path) {
+        self.touch_metadata();
         if let Ok(json) = serde_json::to_string_pretty(self) {
+            if path.is_file() {
+                if let Ok(prev) = fs::read_to_string(path) {
+                    if serde_json::from_str::<VocabStore>(&prev).is_ok() {
+                        let bak = path.with_extension("json.bak");
+                        let _ = fs::write(&bak, &prev);
+                    }
+                }
+            }
             let tmp = path.with_extension("json.tmp");
             if fs::write(&tmp, &json).is_ok() {
                 let _ = fs::rename(&tmp, path);
@@ -121,7 +176,7 @@ impl VocabStore {
         let mut new_ignored = BTreeSet::new();
 
         for w in &self.known {
-            let c = dict.canonicalize_lemma(w, "");
+            let c = canonicalize_word_safe(Some(dict), w);
             if !c.is_empty() {
                 new_known.insert(c);
             }
@@ -137,7 +192,7 @@ impl VocabStore {
         }
 
         for w in &self.learning {
-            let c = dict.canonicalize_lemma(w, "");
+            let c = canonicalize_word_safe(Some(dict), w);
             if !c.is_empty()
                 && !new_known.contains(&c)
                 && dict.find_known_kanji_alias(&c, &new_known).is_none()
@@ -146,7 +201,7 @@ impl VocabStore {
             }
         }
         for w in &self.priority {
-            let c = dict.canonicalize_lemma(w, "");
+            let c = canonicalize_word_safe(Some(dict), w);
             if !c.is_empty()
                 && !new_known.contains(&c)
                 && !new_learning.contains(&c)
@@ -156,7 +211,7 @@ impl VocabStore {
             }
         }
         for w in &self.ignored {
-            let c = dict.canonicalize_lemma(w, "");
+            let c = canonicalize_word_safe(Some(dict), w);
             if !c.is_empty()
                 && !new_known.contains(&c)
                 && !new_learning.contains(&c)
@@ -180,5 +235,48 @@ impl VocabStore {
         self.ignored = new_ignored;
         let after = self.known.len() + self.learning.len() + self.priority.len() + self.ignored.len();
         before.abs_diff(after).max(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_vocab_save_creates_bak_and_recovers_from_corruption() {
+        let dir = std::env::temp_dir().join(format!("sango_vocab_test_{}", timeutil::now_unix_millis()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("vocab.json");
+
+        let mut v = VocabStore::default();
+        v.set_status("食べる", "known");
+        v.set_status("飲む", "known");
+        v.save(&path);
+        assert!(!v.updated_at.is_empty());
+        assert_eq!(v.daily_known.values().copied().max(), Some(2));
+
+        // Second save creates .bak containing the previous valid snapshot
+        v.set_status("走る", "known");
+        v.save(&path);
+        let bak = path.with_extension("json.bak");
+        assert!(bak.is_file(), "backup file must exist after overwrite");
+
+        // Corrupt primary file and verify VocabStore::load recovers from .bak (never wipes to 0!)
+        fs::write(&path, "{ corrupted partial write").unwrap();
+        let recovered = VocabStore::load(&path);
+        assert!(recovered.known.contains("食べる"));
+        assert!(recovered.known.contains("飲む"));
+        assert!(recovered.known.len() >= 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_has_jp_and_canonicalize_safe() {
+        assert!(has_jp_char("オッケー"));
+        assert!(has_jp_char("食べる"));
+        assert!(!has_jp_char("OK"));
+        assert!(!has_jp_char("hello123"));
+        assert_eq!(canonicalize_word_safe(None, "  食べる  "), "食べる");
     }
 }

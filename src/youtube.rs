@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -288,9 +289,11 @@ pub fn extract_video_id(input: &str) -> Option<String> {
 }
 
 pub fn find_yt_dlp(app_root: &Path) -> Option<PathBuf> {
-    let local = app_root.join("tools").join("yt-dlp").join("yt-dlp.exe");
-    if local.exists() {
-        return Some(local);
+    for local_name in ["yt-dlp.exe", "yt-dlp"] {
+        let local = app_root.join("tools").join("yt-dlp").join(local_name);
+        if local.exists() {
+            return Some(local);
+        }
     }
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
@@ -300,6 +303,12 @@ pub fn find_yt_dlp(app_root: &Path) -> Option<PathBuf> {
                     return Some(p);
                 }
             }
+        }
+    }
+    for extra in ["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp"] {
+        let p = PathBuf::from(extra);
+        if p.exists() {
+            return Some(p);
         }
     }
     None
@@ -548,16 +557,92 @@ fn winhttp_request_text(
 
 #[cfg(not(windows))]
 fn winhttp_request_text(
-    _host_s: &str,
-    _method_s: &str,
-    _path_s: &str,
-    _body_opt: Option<&[u8]>,
+    host_s: &str,
+    method_s: &str,
+    path_s: &str,
+    body_opt: Option<&[u8]>,
 ) -> Result<String, String> {
-    Err("Windows WinHTTP required".into())
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let url = format!("https://{}{}", host_s, path_s);
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.args([
+        "-sSL",
+        "--max-time",
+        "15",
+        "-X",
+        method_s,
+        "-H",
+        "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "-H",
+        "Accept-Language: ja-JP,ja;q=0.9,en;q=0.5",
+        "-H",
+        "Origin: https://www.youtube.com",
+        "-H",
+        "Referer: https://www.youtube.com/",
+    ]);
+    if body_opt.is_some() {
+        cmd.args(["-H", "Content-Type: application/json", "--data-binary", "@-"]);
+        cmd.stdin(Stdio::piped());
+    }
+    cmd.arg(&url).stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed spawning curl: {}", e))?;
+    if let Some(body) = body_opt {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(body);
+        }
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("curl wait failed: {}", e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "HTTP request to {} failed: {}",
+            host_s,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
 fn winhttp_get_text(host_s: &str, path_s: &str) -> Result<String, String> {
     winhttp_request_text(host_s, "GET", path_s, None)
+}
+
+/// Fast 4-second neutral-English GET for un-translated Atom XML & oEmbed verification
+/// (never stalls ImmersionTube feeds if a YouTube RSS endpoint hangs, and never triggers `hl=ja` auto-translation!).
+fn winhttp_get_untranslated_fast(host_s: &str, path_s: &str) -> Result<String, String> {
+    #[cfg(not(windows))]
+    {
+        let url = format!("https://{}{}", host_s, path_s);
+        let out = Command::new("/usr/bin/curl")
+            .args([
+                "-sSL",
+                "--connect-timeout",
+                "3",
+                "--max-time",
+                "4",
+                "-H",
+                "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "-H",
+                "Accept-Language: en-US,en;q=0.9",
+                &url,
+            ])
+            .output()
+            .map_err(|e| format!("Failed spawning curl: {}", e))?;
+        if !out.status.success() {
+            return Err(format!("HTTP fast GET failed for {}", path_s));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    }
+    #[cfg(windows)]
+    {
+        winhttp_get_text(host_s, path_s)
+    }
 }
 
 fn innertube_post(endpoint: &str, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -616,6 +701,151 @@ pub fn is_japanese_video(title: &str, channel: &str) -> bool {
         return true;
     }
     false
+}
+
+/// Process-wide cache of verified native-Japanese status for pure-Latin YouTube channels/videos
+/// so English channels whose titles YouTube auto-translates under `hl=ja` (e.g. RealLifeLore,
+/// Veritasium, MrBeast, Kurzgesagt, Johnny Harris) are NEVER allowed into ImmersionTube,
+/// while genuine Japanese channels with English names (HikakinTV, THE FIRST TAKE, QuizKnock) pass!
+fn channel_native_jp_cache() -> &'static Mutex<HashMap<String, bool>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn verify_channel_native_jp_atom(channel_id: &str) -> Option<bool> {
+    if channel_id.is_empty() {
+        return None;
+    }
+    let path = format!("/feeds/videos.xml?channel_id={}", channel_id);
+    let xml = winhttp_get_untranslated_fast("www.youtube.com", &path).ok()?;
+    let mut titles: Vec<String> = Vec::new();
+    let mut rest = xml.as_str();
+    while let Some(pos) = rest.find("<entry>") {
+        let after = &rest[pos + 7..];
+        let Some(end) = after.find("</entry>") else { break };
+        let block = &after[..end];
+        if let Some(t) = extract_tag(block, "title") {
+            let clean = xml_unescape(t);
+            if !clean.is_empty() {
+                titles.push(clean);
+                if titles.len() >= 8 {
+                    break;
+                }
+            }
+        }
+        rest = &after[end + 8..];
+    }
+    if titles.is_empty() {
+        return None;
+    }
+    let jp_cnt = titles
+        .iter()
+        .filter(|t| has_kana(t) || is_japanese_video(t, ""))
+        .count();
+    Some(jp_cnt >= 2 || (titles.len() <= 2 && jp_cnt >= 1))
+}
+
+fn verify_video_native_jp_oembed(video_id: &str) -> Option<bool> {
+    if !is_valid_yt_id(video_id) {
+        return None;
+    }
+    let path = format!(
+        "/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D{}&format=json",
+        video_id
+    );
+    let txt = winhttp_get_untranslated_fast("www.youtube.com", &path).ok()?;
+    let j: serde_json::Value = serde_json::from_str(&txt).ok()?;
+    let orig_title = j["title"].as_str().unwrap_or("");
+    let orig_author = j["author_name"].as_str().unwrap_or("");
+    if orig_title.is_empty() && orig_author.is_empty() {
+        return None;
+    }
+    Some(is_japanese_video(orig_title, orig_author))
+}
+
+/// Verifies whether a YouTube channel is natively Japanese (0ms fast-path when channel name has JP chars;
+/// otherwise checks un-translated Atom RSS feed once and caches permanently).
+pub fn is_native_japanese_channel(channel_id: &str, channel_name: &str) -> bool {
+    if has_japanese_chars(channel_name) {
+        return true;
+    }
+    if channel_id.is_empty() {
+        return false;
+    }
+    if let Some(&cached) = channel_native_jp_cache().lock().unwrap().get(channel_id) {
+        return cached;
+    }
+    if let Some(is_jp) = verify_channel_native_jp_atom(channel_id) {
+        channel_native_jp_cache()
+            .lock()
+            .unwrap()
+            .insert(channel_id.to_string(), is_jp);
+        return is_jp;
+    }
+    false
+}
+
+/// Drops English / non-Japanese auto-translated & auto-dubbed channels (like RealLifeLore, Veritasium, MrBeast)
+/// in parallel using YouTube's un-translated Atom XML / oEmbed metadata (cached per channel_id!).
+pub fn filter_native_japanese_channels(items: &mut Vec<FeedVideo>) {
+    let mut to_check: Vec<(String, Option<String>, String)> = Vec::new(); // (cache_key, Some(cid) or None, fallback_vid)
+    let mut seen_keys: HashSet<String> = HashSet::new();
+    {
+        let cache = channel_native_jp_cache().lock().unwrap();
+        for v in items.iter() {
+            if has_japanese_chars(&v.channel) {
+                continue;
+            }
+            let key = if !v.channel_id.is_empty() {
+                v.channel_id.clone()
+            } else {
+                format!("vid:{}", v.id)
+            };
+            if !cache.contains_key(&key) && seen_keys.insert(key.clone()) {
+                let cid_opt = if !v.channel_id.is_empty() {
+                    Some(v.channel_id.clone())
+                } else {
+                    None
+                };
+                to_check.push((key, cid_opt, v.id.clone()));
+            }
+        }
+    }
+
+    if !to_check.is_empty() {
+        let mut handles = Vec::new();
+        for (key, cid_opt, vid) in to_check.into_iter().take(20) {
+            handles.push(std::thread::spawn(move || {
+                let res = if let Some(cid) = cid_opt {
+                    verify_channel_native_jp_atom(&cid)
+                        .or_else(|| verify_video_native_jp_oembed(&vid))
+                } else {
+                    verify_video_native_jp_oembed(&vid)
+                };
+                (key, res)
+            }));
+        }
+        let mut cache = channel_native_jp_cache().lock().unwrap();
+        for h in handles {
+            if let Ok((key, Some(is_jp))) = h.join() {
+                cache.insert(key, is_jp);
+            }
+        }
+    }
+
+    let cache = channel_native_jp_cache().lock().unwrap();
+    items.retain(|v| {
+        if has_japanese_chars(&v.channel) {
+            return true;
+        }
+        let key = if !v.channel_id.is_empty() {
+            v.channel_id.clone()
+        } else {
+            format!("vid:{}", v.id)
+        };
+        // Only keep a pure-Latin channel if un-translated Atom/oEmbed verified it as genuinely Japanese!
+        cache.get(&key).copied().unwrap_or(false)
+    });
 }
 
 /// Fast built-in English -> natural native Japanese YouTube search localization.
@@ -755,6 +985,9 @@ fn parse_video_renderer(vr: &serde_json::Value, category: &str, source: &str) ->
             let lbl = b["metadataBadgeRenderer"]["label"]
                 .as_str()
                 .unwrap_or("");
+            if lbl.contains("自動吹き替え") || lbl.eq_ignore_ascii_case("Auto-dubbed") {
+                return None;
+            }
             if lbl.contains("字幕") || lbl.eq_ignore_ascii_case("CC") {
                 has_cc = true;
             }
@@ -1093,16 +1326,16 @@ pub fn innertube_search_jp(
         &mut cont,
     );
 
-    // Keep strictly Japanese content (fall back to unfiltered only if everything got filtered out)
-    let jp_only: Vec<FeedVideo> = items
+    // Keep strictly native Japanese content (blocks auto-translated/auto-dubbed English channels like RealLifeLore!)
+    let mut jp_only: Vec<FeedVideo> = items
         .iter()
         .filter(|v| is_japanese_video(&v.title, &v.channel))
         .cloned()
         .collect();
-    let final_items = if !jp_only.is_empty() { jp_only } else { items };
+    filter_native_japanese_channels(&mut jp_only);
 
     Ok(SearchPage {
-        items: final_items,
+        items: jp_only,
         continuation: cont,
         localized_query: localized_query.to_string(),
     })
@@ -1178,10 +1411,11 @@ pub fn innertube_next_jp(
         &mut cont,
     );
 
-    let jp_only: Vec<FeedVideo> = items
+    let mut jp_only: Vec<FeedVideo> = items
         .into_iter()
         .filter(|v| is_japanese_video(&v.title, &v.channel))
         .collect();
+    filter_native_japanese_channels(&mut jp_only);
 
     Ok(RelatedPage {
         items: jp_only,
@@ -1322,18 +1556,26 @@ fn parse_atom_entries(
 /// Hybrid ImmersionTube Breadth & Depth Discovery Engine:
 /// Combines in parallel:
 /// 1. Curated Japanese immersion RSS channels (Wave 0)
-/// 2. Watch-history related-video graph via InnerTube `/next` ("Because you watched...")
-/// 3. User's custom saved tabs (`yt_tabs`) via InnerTube `/search` (`gl=JP`)
-/// 4. Diverse Japanese YouTube category discovery waves (Vlog, Talk, Gaming, Tech, JP, News)
-/// 5. Purple Priority / Learning vocabulary discovery seed
+/// 2. OAuth-connected Japanese Subscriptions & adjacent creator mixup (fresh uploads + related channels!)
+/// 3. OAuth Liked-Video Taste Graph & keywords (when connected — excludes the liked videos themselves!)
+/// 4. Local Watch-history related-video graph (ONLY when `fresh_mixup == false` — excluded in Fresh Mixup mode!)
+/// 5. User's custom saved tabs (`yt_tabs`) via InnerTube `/search` (`gl=JP`)
+/// 6. Diverse Japanese YouTube category discovery waves rotated by `seed_salt`
+/// 7. Purple Priority / Learning vocabulary discovery seed
 pub fn fetch_hybrid_immersion_wave(
     recent_video_ids: &[String],
     custom_tab_queries: &[String],
     priority_words: &[String],
+    sub_channel_ids: &[String],
+    oauth_liked_ids: &[String],
+    oauth_taste_keywords: &[String],
+    fresh_mixup: bool,
+    seed_salt: usize,
     cat: &str,
     wave: usize,
 ) -> Vec<FeedVideo> {
     let mut handles: Vec<std::thread::JoinHandle<Vec<FeedVideo>>> = Vec::new();
+    let eff_wave = wave.wrapping_add(seed_salt);
 
     // 1. Wave 0 on broad views includes the fast curated RSS pool
     if wave == 0 && matches!(cat, "foryou" | "all" | "vlog" | "talk" | "jp" | "news") {
@@ -1355,8 +1597,88 @@ pub fn fetch_hybrid_immersion_wave(
         }
     }
 
-    // 2. Watch-history related video graph ("Because you watched...") on For You / All
-    if matches!(cat, "foryou" | "all") && !recent_video_ids.is_empty() {
+    // 2. OAuth / Subscribed Japanese Channels -> fresh uploads + adjacent creator mixup!
+    if matches!(cat, "foryou" | "all") && !sub_channel_ids.is_empty() {
+        let start = (eff_wave * 2) % sub_channel_ids.len();
+        let take_n = if wave == 0 { 4 } else { 2 }.min(sub_channel_ids.len());
+        let mut picked = HashSet::new();
+        for offset in 0..take_n {
+            let cid = sub_channel_ids[(start + offset) % sub_channel_ids.len()].clone();
+            let do_adjacent = offset == 0 || (fresh_mixup && offset == 1);
+            if picked.insert(cid.clone()) {
+                handles.push(std::thread::spawn(move || {
+                    let path = format!("/feeds/videos.xml?channel_id={}", cid);
+                    let mut out = match winhttp_get_text("www.youtube.com", &path) {
+                        Ok(xml) => {
+                            let mut v = parse_atom_entries(&xml, &cid, "", "foryou", "");
+                            for it in &mut v {
+                                it.source = "oauth_sub".to_string();
+                            }
+                            v.into_iter().take(4).collect::<Vec<_>>()
+                        }
+                        Err(_) => Vec::new(),
+                    };
+                    // Pull fresh adjacent creators via InnerTube /next from one of this channel's latest uploads!
+                    if do_adjacent {
+                        if let Some(seed_vid) = out.first().map(|x| x.id.clone()) {
+                            if let Ok(rp) = innertube_next_jp(&seed_vid, None) {
+                                for mut rel in rp.items.into_iter().take(10) {
+                                    // Prefer genuinely different creators in Fresh Mixup mode
+                                    if rel.channel_id != cid {
+                                        rel.source = "oauth_mixup".to_string();
+                                        out.push(rel);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    out
+                }));
+            }
+        }
+    }
+
+    // 3. OAuth Liked-Video Taste Graph -> discover fresh adjacent Japanese content (liked IDs themselves are excluded later!)
+    if matches!(cat, "foryou" | "all") && !oauth_liked_ids.is_empty() {
+        let start = (eff_wave * 2) % oauth_liked_ids.len();
+        let take_n = 2.min(oauth_liked_ids.len());
+        let mut picked = HashSet::new();
+        for offset in 0..take_n {
+            let vid = oauth_liked_ids[(start + offset) % oauth_liked_ids.len()].clone();
+            if picked.insert(vid.clone()) {
+                handles.push(std::thread::spawn(move || {
+                    match innertube_next_jp(&vid, None) {
+                        Ok(mut rp) => {
+                            for it in &mut rp.items {
+                                it.source = "oauth_taste".to_string();
+                            }
+                            rp.items
+                        }
+                        Err(_) => Vec::new(),
+                    }
+                }));
+            }
+        }
+    }
+
+    // 3b. OAuth Taste Keyword Mixup -> search fresh Japanese videos around the user's YouTube interests
+    if matches!(cat, "foryou" | "all") && !oauth_taste_keywords.is_empty() {
+        let kw = oauth_taste_keywords[eff_wave % oauth_taste_keywords.len()].clone();
+        let q = if has_japanese_chars(&kw) {
+            format!("{} 日本語", kw)
+        } else {
+            format!("{} 日本語 解説 OR vlog", kw)
+        };
+        handles.push(std::thread::spawn(move || {
+            match innertube_search_jp(&q, None, "foryou", "oauth_mixup") {
+                Ok(sp) => sp.items.into_iter().take(12).collect(),
+                Err(_) => Vec::new(),
+            }
+        }));
+    }
+
+    // 4. Local watch-history related video graph ("Because you watched...") — ONLY when Fresh Mixup is OFF!
+    if !fresh_mixup && matches!(cat, "foryou" | "all") && !recent_video_ids.is_empty() {
         let start = (wave * 2) % recent_video_ids.len();
         let take_n = if wave == 0 { 3 } else { 2 }.min(recent_video_ids.len());
         let mut picked = HashSet::new();
@@ -1373,9 +1695,9 @@ pub fn fetch_hybrid_immersion_wave(
         }
     }
 
-    // 3. User's custom saved tabs blended into For You
+    // 5. User's custom saved tabs blended into For You
     if cat == "foryou" && !custom_tab_queries.is_empty() && wave <= 2 {
-        let start = (wave * 2) % custom_tab_queries.len();
+        let start = (eff_wave * 2) % custom_tab_queries.len();
         let take_n = 2.min(custom_tab_queries.len());
         let mut picked = HashSet::new();
         for offset in 0..take_n {
@@ -1398,8 +1720,8 @@ pub fn fetch_hybrid_immersion_wave(
         }
     }
 
-    // 4. Broad / Category-specific native Japanese YouTube discovery seeds
-    for (seed_q, seed_cat) in category_seed_queries(cat, wave) {
+    // 6. Broad / Category-specific native Japanese YouTube discovery seeds (rotated by seed_salt for fresh mixups!)
+    for (seed_q, seed_cat) in category_seed_queries(cat, if fresh_mixup { eff_wave } else { wave }) {
         let q_s = seed_q.to_string();
         let c_s = seed_cat.to_string();
         handles.push(std::thread::spawn(move || {
@@ -1410,9 +1732,9 @@ pub fn fetch_hybrid_immersion_wave(
         }));
     }
 
-    // 5. Purple Priority / Learning vocab discovery seed (surface videos containing Nathan's target words!)
+    // 7. Purple Priority / Learning vocab discovery seed (surface fresh videos containing target words!)
     if cat == "foryou" && !priority_words.is_empty() {
-        let w = priority_words[wave % priority_words.len()].clone();
+        let w = priority_words[eff_wave % priority_words.len()].clone();
         let q = format!("{} 解説 OR 雑談 OR 実況", w);
         handles.push(std::thread::spawn(move || {
             match innertube_search_jp(&q, None, "foryou", "priority") {
@@ -1433,6 +1755,7 @@ pub fn fetch_hybrid_immersion_wave(
             }
         }
     }
+    filter_native_japanese_channels(&mut all);
     all
 }
 
@@ -1521,6 +1844,9 @@ pub fn score_immersion_feed_smart(
         }
         // Personalization source boosts
         match it.source.as_str() {
+            "oauth_sub" => sc += 14.0,
+            "oauth_taste" => sc += 13.0,
+            "oauth_mixup" => sc += 12.0,
             "related" => sc += 12.0,
             "tab" => sc += 9.0,
             "priority" => sc += 10.0,
@@ -1557,6 +1883,49 @@ pub fn score_immersion_feed_smart(
         *c += 1;
     }
 
+    items.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| b.published.cmp(&a.published))
+    });
+}
+
+/// Fresh Mixup pass: hard-excludes all watch history / completed / already-liked videos,
+/// applies slight deterministic mixup jitter so adjacent great videos rotate freshly, and enforces strong creator diversity.
+pub fn apply_fresh_mixup_filter(
+    items: &mut Vec<FeedVideo>,
+    exclude_ids: &HashSet<String>,
+    seed_salt: usize,
+) {
+    items.retain(|it| !exclude_ids.contains(&it.id));
+    for it in items.iter_mut() {
+        let mut h: u64 = (seed_salt as u64).wrapping_mul(0x9E3779B97F4A7C15);
+        for b in it.id.bytes() {
+            h = h.wrapping_mul(1099511628211).wrapping_add(b as u64);
+        }
+        // Slight ±6.5 pt mixup jitter so fresh adjacent creators & topics rise up!
+        let unit = ((h % 1000) as f64) / 1000.0; // 0.0..1.0
+        it.score += (unit - 0.5) * 13.0;
+    }
+    items.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| b.published.cmp(&a.published))
+    });
+    // Stronger channel diversity pass for fresh mixup
+    let mut ch_counts: HashMap<String, usize> = HashMap::new();
+    for it in items.iter_mut() {
+        let key = if !it.channel_id.is_empty() {
+            it.channel_id.clone()
+        } else {
+            it.channel.clone()
+        };
+        let c = ch_counts.entry(key).or_insert(0);
+        if *c > 0 {
+            it.score -= ((*c as f64) * 9.5).min(45.0);
+        }
+        *c += 1;
+    }
     items.sort_by(|a, b| {
         b.score
             .total_cmp(&a.score)
@@ -1656,5 +2025,6 @@ pub fn search_youtube_jp_fallback(
             source: "search".to_string(),
         });
     }
+    filter_native_japanese_channels(&mut items);
     Ok(items)
 }

@@ -149,17 +149,88 @@ fn winhttp_json_req(
 
 #[cfg(not(windows))]
 fn winhttp_json_req(
-    _method: &str,
-    _base_url: &str,
-    _subpath: &str,
-    _secret: &str,
-    _body: Option<&str>,
+    method: &str,
+    base_url: &str,
+    subpath: &str,
+    secret: &str,
+    body: Option<&str>,
 ) -> Result<(u16, String), String> {
-    Err("Cloud sync requires Windows WinHTTP".into())
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let (host, port, base_path, secure) = parse_https_url(base_url)?;
+    let scheme = if secure { "https" } else { "http" };
+    let default_port = if secure { 443 } else { 80 };
+    let port_part = if port == default_port {
+        String::new()
+    } else {
+        format!(":{}", port)
+    };
+    let url = format!("{}{}{}{}{}", scheme, "://", host, port_part, format!("{}{}", base_path, subpath));
+
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.args([
+        "-sS",
+        "--max-time",
+        "15",
+        "-X",
+        method,
+        "-H",
+        "Content-Type: application/json",
+        "-H",
+        "Accept: application/json",
+        "-H",
+        "User-Agent: kiku-jp-immersion/0.1",
+        "-w",
+        "\n%{http_code}",
+    ]);
+    if !secret.trim().is_empty() {
+        cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
+    }
+    if body.is_some() {
+        cmd.args(["--data-binary", "@-"]);
+        cmd.stdin(Stdio::piped());
+    }
+    cmd.arg(&url).stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed spawning curl: {}", e))?;
+    if let Some(b) = body {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(b.as_bytes());
+        }
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("curl wait failed: {}", e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "Cloud sync request failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let (resp_body, code_s) = raw.rsplit_once('\n').unwrap_or((&raw, "0"));
+    let status: u16 = code_s.trim().parse().unwrap_or(0);
+    Ok((status, resp_body.to_string()))
 }
 
-pub fn pull_profile(base_url: &str, secret: &str) -> Result<Option<UserProfile>, String> {
-    let (status, body) = winhttp_json_req("GET", base_url, "/profile", secret, None)?;
+fn profile_subpath(account_id: &str) -> String {
+    let clean: String = account_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if clean.is_empty() || clean == "default" {
+        "/profile".to_string()
+    } else {
+        format!("/profile/{}", clean)
+    }
+}
+
+pub fn pull_profile(base_url: &str, secret: &str, account_id: &str) -> Result<Option<UserProfile>, String> {
+    let subpath = profile_subpath(account_id);
+    let (status, body) = winhttp_json_req("GET", base_url, &subpath, secret, None)?;
     if status == 404 {
         return Ok(None);
     }
@@ -174,12 +245,13 @@ pub fn pull_profile(base_url: &str, secret: &str) -> Result<Option<UserProfile>,
     Ok(Some(prof))
 }
 
-pub fn push_profile(base_url: &str, secret: &str, profile: &UserProfile) -> Result<(), String> {
+pub fn push_profile(base_url: &str, secret: &str, account_id: &str, profile: &UserProfile) -> Result<(), String> {
     let mut clean = profile.clone();
     clean.config.toggl_api_token.clear();
     clean.config.gemini_api_key.clear();
     let json = serde_json::to_string(&clean).map_err(|e| format!("Serialize error: {}", e))?;
-    let (status, body) = winhttp_json_req("PUT", base_url, "/profile", secret, Some(&json))?;
+    let subpath = profile_subpath(account_id);
+    let (status, body) = winhttp_json_req("PUT", base_url, &subpath, secret, Some(&json))?;
     if status < 200 || status >= 300 {
         return Err(format!("Cloud push HTTP {}: {}", status, body.chars().take(160).collect::<String>()));
     }
@@ -211,6 +283,15 @@ pub fn merge_profiles(local: &mut UserProfile, remote: UserProfile) {
             local.vocab.learning.remove(&w);
             local.vocab.ignored.insert(w);
         }
+    }
+    for (day, cnt) in remote.vocab.daily_known {
+        let entry = local.vocab.daily_known.entry(day).or_insert(0);
+        if cnt > *entry {
+            *entry = cnt;
+        }
+    }
+    if remote.vocab.updated_at > local.vocab.updated_at {
+        local.vocab.updated_at = remote.vocab.updated_at;
     }
 
     // 2. History: deduplicate by id, keeping longer duration & toggl_synced=true if either synced
@@ -310,4 +391,315 @@ pub fn is_gemini_cli_signed_in() -> bool {
     };
     let gdir = Path::new(&home).join(".gemini");
     gdir.join("oauth_creds.json").exists() || gdir.join("google_accounts.json").exists()
+}
+
+// ================= CLOUDFLARE R2 REMOTE MEDIA STORAGE & STREAMING =================
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct RemoteMediaFile {
+    pub key: String,
+    #[serde(default)]
+    pub size: u64,
+}
+
+fn encode_url_seg(s: &str) -> String {
+    use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+    utf8_percent_encode(s, NON_ALPHANUMERIC).to_string()
+}
+
+pub fn remote_stream_url(base_url: &str, secret: &str, series_id: &str, filename: &str) -> String {
+    let base = base_url.trim().trim_end_matches('/');
+    format!(
+        "{}/media/{}/{}?k={}",
+        base,
+        encode_url_seg(series_id),
+        encode_url_seg(filename),
+        encode_url_seg(secret.trim())
+    )
+}
+
+pub fn list_remote_media(base_url: &str, secret: &str) -> Result<Vec<RemoteMediaFile>, String> {
+    let (status, body) = winhttp_json_req("GET", base_url, "/media-list", secret, None)?;
+    if status < 200 || status >= 300 {
+        return Err(format!("R2 media-list HTTP {}", status));
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| format!("Invalid media-list JSON: {}", e))?;
+    let files: Vec<RemoteMediaFile> = parsed
+        .get("files")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    Ok(files)
+}
+
+pub fn delete_remote_media(base_url: &str, secret: &str, key: &str) -> Result<(), String> {
+    let rest = key.trim_start_matches('/');
+    let encoded_path: String = rest
+        .split('/')
+        .map(encode_url_seg)
+        .collect::<Vec<_>>()
+        .join("/");
+    let sub = format!("/{}", encoded_path);
+    let (status, _) = winhttp_json_req("DELETE", base_url, &sub, secret, None)?;
+    if status < 200 || status >= 300 {
+        return Err(format!("R2 delete HTTP {} for {}", status, key));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn upload_media_file(
+    base_url: &str,
+    secret: &str,
+    series_id: &str,
+    filename: &str,
+    local_path: &Path,
+    content_type: &str,
+) -> Result<(), String> {
+    use std::fs::File;
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+
+    let file_size = std::fs::metadata(local_path)
+        .map_err(|e| format!("Stat failed: {}", e))?
+        .len();
+    let base = base_url.trim().trim_end_matches('/');
+
+    // Small files (<= 48 MB): single PUT
+    if file_size <= 48 * 1024 * 1024 {
+        let url = format!(
+            "{}/media/{}/{}",
+            base,
+            encode_url_seg(series_id),
+            encode_url_seg(filename)
+        );
+        let mut cmd = Command::new("/usr/bin/curl");
+        cmd.args([
+            "-sS",
+            "--max-time",
+            "300",
+            "-X",
+            "PUT",
+            "-T",
+            &local_path.to_string_lossy(),
+            "-H",
+            &format!("Content-Type: {}", content_type),
+            "-w",
+            "\n%{http_code}",
+        ]);
+        if !secret.trim().is_empty() {
+            cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
+        }
+        cmd.arg(&url);
+        let out = cmd.output().map_err(|e| format!("curl upload failed: {}", e))?;
+        if !out.status.success() {
+            return Err(format!("R2 upload failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        let raw = String::from_utf8_lossy(&out.stdout);
+        let (_, code_s) = raw.rsplit_once('\n').unwrap_or(("", &raw));
+        let status: u16 = code_s.trim().parse().unwrap_or(0);
+        if status < 200 || status >= 300 {
+            return Err(format!("R2 upload HTTP {} for {}", status, filename));
+        }
+        return Ok(());
+    }
+
+    // Large files (> 48 MB): 24 MB R2 Multipart Upload (zero 100 MB Worker limit!)
+    let key = format!("media/{}/{}", series_id, filename);
+    let create_sub = format!(
+        "/r2-mpu/create?key={}&ct={}",
+        encode_url_seg(&key),
+        encode_url_seg(content_type)
+    );
+    let (cst, cbody) = winhttp_json_req("POST", base, &create_sub, secret, Some("{}"))?;
+    if cst < 200 || cst >= 300 {
+        return Err(format!("R2 MPU create HTTP {}: {}", cst, cbody));
+    }
+    let cjson: serde_json::Value = serde_json::from_str(&cbody).map_err(|e| e.to_string())?;
+    let upload_id = cjson
+        .get("uploadId")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Missing uploadId from R2 MPU".to_string())?
+        .to_string();
+
+    const PART_SIZE: usize = 24 * 1024 * 1024;
+    let mut f = File::open(local_path).map_err(|e| format!("Open failed: {}", e))?;
+    let mut buf = vec![0u8; PART_SIZE];
+    let mut parts = Vec::new();
+    let mut part_num: u32 = 1;
+
+    loop {
+        let mut filled = 0usize;
+        while filled < PART_SIZE {
+            let n = f.read(&mut buf[filled..]).map_err(|e| format!("Read failed: {}", e))?;
+            if n == 0 {
+                break;
+            }
+            filled += n;
+        }
+        if filled == 0 {
+            break;
+        }
+
+        let part_url = format!(
+            "{}/r2-mpu/part?key={}&uploadId={}&partNumber={}",
+            base,
+            encode_url_seg(&key),
+            encode_url_seg(&upload_id),
+            part_num
+        );
+        let mut cmd = Command::new("/usr/bin/curl");
+        cmd.args([
+            "-sS",
+            "--max-time",
+            "300",
+            "-X",
+            "PUT",
+            "-H",
+            "Content-Type: application/octet-stream",
+            "--data-binary",
+            "@-",
+            "-w",
+            "\n%{http_code}",
+        ]);
+        if !secret.trim().is_empty() {
+            cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
+        }
+        cmd.arg(&part_url)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let mut child = cmd.spawn().map_err(|e| format!("Spawn curl part failed: {}", e))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(&buf[..filled]).map_err(|e| format!("Write part failed: {}", e))?;
+        }
+        let out = child.wait_with_output().map_err(|e| format!("Wait part failed: {}", e))?;
+        if !out.status.success() {
+            return Err(format!("R2 part {} failed: {}", part_num, String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        let raw = String::from_utf8_lossy(&out.stdout);
+        let (pbody, pcode_s) = raw.rsplit_once('\n').unwrap_or((&raw, "0"));
+        let pstatus: u16 = pcode_s.trim().parse().unwrap_or(0);
+        if pstatus < 200 || pstatus >= 300 {
+            return Err(format!("R2 part {} HTTP {}: {}", part_num, pstatus, pbody));
+        }
+        let pjson: serde_json::Value = serde_json::from_str(pbody).map_err(|e| e.to_string())?;
+        let etag = pjson
+            .get("etag")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| format!("Missing etag on part {}", part_num))?
+            .to_string();
+        parts.push(serde_json::json!({ "partNumber": part_num, "etag": etag }));
+        part_num += 1;
+    }
+
+    let comp_sub = format!(
+        "/r2-mpu/complete?key={}&uploadId={}",
+        encode_url_seg(&key),
+        encode_url_seg(&upload_id)
+    );
+    let comp_body = serde_json::json!({ "parts": parts }).to_string();
+    let (fst, fbody) = winhttp_json_req("POST", base, &comp_sub, secret, Some(&comp_body))?;
+    if fst < 200 || fst >= 300 {
+        return Err(format!("R2 MPU complete HTTP {}: {}", fst, fbody));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn upload_media_file(
+    base_url: &str,
+    secret: &str,
+    series_id: &str,
+    filename: &str,
+    local_path: &Path,
+    content_type: &str,
+) -> Result<(), String> {
+    use std::ffi::c_void;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::Networking::WinHttp::*;
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+    struct Handle(*mut c_void);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { WinHttpCloseHandle(self.0); }
+            }
+        }
+    }
+
+    let bytes = std::fs::read(local_path).map_err(|e| format!("Read failed: {}", e))?;
+    let (host_s, port, base_path, secure) = parse_https_url(base_url)?;
+    let full_path = format!(
+        "{}/media/{}/{}",
+        base_path,
+        encode_url_seg(series_id),
+        encode_url_seg(filename)
+    );
+    let agent = to_wide("Mingo-Kiku/1.0");
+    let host = to_wide(&host_s);
+    let verb = to_wide("PUT");
+    let path = to_wide(&full_path);
+
+    let session = Handle(unsafe {
+        WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null(), null(), 0)
+    });
+    if session.0.is_null() {
+        return Err(format!("WinHttpOpen failed ({})", unsafe { GetLastError() }));
+    }
+    unsafe { WinHttpSetTimeouts(session.0, 10_000, 10_000, 120_000, 120_000); }
+    let connect = Handle(unsafe { WinHttpConnect(session.0, host.as_ptr(), port, 0) });
+    if connect.0.is_null() {
+        return Err(format!("WinHttpConnect failed ({})", unsafe { GetLastError() }));
+    }
+    let flags = if secure { WINHTTP_FLAG_SECURE } else { 0 };
+    let request = Handle(unsafe {
+        WinHttpOpenRequest(connect.0, verb.as_ptr(), path.as_ptr(), null(), null(), null(), flags)
+    });
+    if request.0.is_null() {
+        return Err(format!("WinHttpOpenRequest failed ({})", unsafe { GetLastError() }));
+    }
+    let mut hdr = format!("Content-Type: {}\r\n", content_type);
+    if !secret.trim().is_empty() {
+        hdr.push_str(&format!("Authorization: Bearer {}\r\n", secret.trim()));
+    }
+    let headers = to_wide(&hdr);
+    if unsafe {
+        WinHttpSendRequest(
+            request.0,
+            headers.as_ptr(),
+            (headers.len() - 1) as u32,
+            bytes.as_ptr() as *mut c_void,
+            bytes.len() as u32,
+            bytes.len() as u32,
+            0,
+        )
+    } == 0
+    {
+        return Err(format!("R2 upload send failed ({})", unsafe { GetLastError() }));
+    }
+    if unsafe { WinHttpReceiveResponse(request.0, null_mut()) } == 0 {
+        return Err(format!("R2 upload receive failed ({})", unsafe { GetLastError() }));
+    }
+    let mut status: u32 = 0;
+    let mut slen: u32 = std::mem::size_of::<u32>() as u32;
+    unsafe {
+        WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            null(),
+            &mut status as *mut u32 as *mut c_void,
+            &mut slen,
+            null_mut(),
+        );
+    }
+    if status < 200 || status >= 300 {
+        return Err(format!("R2 upload HTTP {}", status));
+    }
+    Ok(())
 }

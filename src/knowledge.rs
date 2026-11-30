@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use crate::dict::LocalJmDict;
+use crate::dict::{FreqStore, LocalJmDict};
 use crate::vocab::VocabStore;
 
 #[derive(Debug, Clone, Serialize)]
@@ -44,11 +44,21 @@ impl KnowledgeModel {
     }
 
     pub fn predict_prob(&self, word: &str, dict: Option<&LocalJmDict>) -> f64 {
+        self.predict_prob_with_freq(word, dict, None)
+    }
+
+    pub fn predict_prob_with_freq(
+        &self,
+        word: &str,
+        dict: Option<&LocalJmDict>,
+        freq: Option<&FreqStore>,
+    ) -> f64 {
         let trimmed = word.trim();
         if trimmed.is_empty() {
             return 0.0;
         }
         let is_common = dict.map(|d| d.is_common_word(trimmed)).unwrap_or(false);
+        let jpdb_rank = freq.and_then(|f| f.jpdb_rank(trimmed));
 
         // Kanji familiarity ratio: fraction of kanji characters in `word` already seen in known words
         let mut kanji_total = 0u32;
@@ -80,8 +90,20 @@ impl KnowledgeModel {
         // Smooth prior that scales gently with the size of the user's known corpus
         let corpus_prior = ((self.known_size as f64 + 1.0).ln() / 7.5).min(1.0) * 0.65;
 
+        // Multi-corpus JPDB v2.2 Anime/Drama frequency signal:
+        // Top 1,500 words get a strong familiarity boost; rare words (>15,000) get a penalty so rare words aren't falsely marked likely-known!
+        let freq_signal = match jpdb_rank {
+            Some(r) if r <= 1_500 => 1.35,
+            Some(r) if r <= 4_000 => 0.75,
+            Some(r) if r <= 10_000 => 0.15,
+            Some(r) if r > 20_000 => -0.85,
+            Some(_) => -0.25,
+            None => 0.0,
+        };
+
         let z = -2.15
-            + if is_common { 2.05 } else { 0.0 }
+            + if is_common { 1.75 } else { 0.0 }
+            + freq_signal
             + kanji_ratio * 1.90
             + depth_bonus
             + short_bonus
@@ -92,7 +114,16 @@ impl KnowledgeModel {
 
     /// Returns true when an untagged word has high probability (>= 0.72) of already being known.
     pub fn is_likely_known(&self, word: &str, dict: Option<&LocalJmDict>) -> bool {
-        self.predict_prob(word, dict) >= 0.72
+        self.predict_prob_with_freq(word, dict, None) >= 0.72
+    }
+
+    pub fn is_likely_known_with_freq(
+        &self,
+        word: &str,
+        dict: Option<&LocalJmDict>,
+        freq: Option<&FreqStore>,
+    ) -> bool {
+        self.predict_prob_with_freq(word, dict, freq) >= 0.72
     }
 
     /// Surfaces top untagged candidate words from a list of observed corpus words for 1-click calibration.

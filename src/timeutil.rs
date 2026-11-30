@@ -106,7 +106,23 @@ pub fn local_offset_secs() -> i64 {
 
 #[cfg(not(windows))]
 pub fn local_offset_secs() -> i64 {
-    0
+    use std::process::Command;
+    use std::sync::OnceLock;
+    static OFFSET: OnceLock<i64> = OnceLock::new();
+    *OFFSET.get_or_init(|| {
+        let Ok(out) = Command::new("date").arg("+%z").output() else {
+            return 0;
+        };
+        let s = String::from_utf8_lossy(&out.stdout);
+        let s = s.trim();
+        if s.len() == 5 {
+            let sign: i64 = if s.starts_with('-') { -1 } else { 1 };
+            if let (Ok(hh), Ok(mm)) = (s[1..3].parse::<i64>(), s[3..5].parse::<i64>()) {
+                return sign * (hh * 3600 + mm * 60);
+            }
+        }
+        0
+    })
 }
 
 pub fn local_day_index(unix_secs: i64) -> i64 {

@@ -1,14 +1,27 @@
 ﻿# Build outputs & binaries
 target/
+kiku
 kiku.exe
+*.torrent
 
-# Machine-local secrets & legacy state (NEVER commit API tokens!)
+# Machine-local secrets, user profiles & runtime caches (NEVER commit!)
 data/secrets.json
 data/state.json
 data/vocab.json
+data/vocab.json.bak
+data/dms.json
+data/feedback.json
 data/dict_cache.json
+data/dict_context_cache.json
 data/edge-profile/
 data/whisper-batch.log
+data/hls_cache/
+data/m4a_cache/
+data/remux_cache/
+data/seeder/
+profile/accounts.json
+profile/profile.json.bak
+profile/users/
 
 # Large downloadable dictionaries, Whisper models & portable Node/Gemini CLI (run setup.ps1 to fetch)
 data/jmdict-eng.json
