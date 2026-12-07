@@ -1,0 +1,2052 @@
+</style>
+</head>
+<body class="anime-browse-mode">
+<!-- SVG Optical Liquid Glass Refraction Filter (Chromium/Edge native backdrop-filter lens!) -->
+<svg width="0" height="0" style="position:fixed;pointer-events:none" aria-hidden="true">
+  <defs>
+    <filter id="kiku-liquid-glass" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012 0.018" numOctaves="2" seed="7" result="noise"/>
+      <feGaussianBlur in="noise" stdDeviation="2.2" result="softNoise"/>
+      <feDisplacementMap in="SourceGraphic" in2="softNoise" scale="11" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+</svg>
+<div id="progress"></div>
+<div id="drop-veil" hidden><span>Drop MP3s or .srt subtitles</span></div>
+
+<main>
+  <nav id="main-nav">
+    <div class="nav-zone" id="nav-zone-top">
+      <button class="acct-pill" id="b-acct" aria-selected="false" title="Your Profile, Peers &amp; Compare" style="background:#F59E0B">
+        <span id="b-acct-face">N</span>
+        <span class="acct-live-ov" id="acct-live-ov" hidden><span id="acct-live-txt"></span></span>
+        <span class="acct-unread-pip" id="acct-unread-pip" hidden></span>
+      </button>
+      <button class="app-pill nav-mob-only" id="t-friends-mob" aria-selected="false" title="Friends &amp; Compare">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span>Friends</span>
+      </button>
+      <span class="nav-div" id="nav-div-friends"></span>
+      <div class="nav-group-tray" id="nav-group-peers"></div>
+    </div>
+
+    <span class="sp" id="nav-spacer"></span>
+
+    <button type="button" class="nav-party-node" id="nav-party-node" hidden aria-label="Watch Party Controls"></button>
+
+    <div class="nav-zone" id="nav-zone-bot">
+      <div class="nav-group-tray" id="nav-group-misc">
+        <button class="app-pill" id="t-books" data-nav-id="t-books" data-nav-group="misc" aria-selected="false" title="Dictionary (Alt+3) · Drag to rearrange">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><circle cx="12.5" cy="9.5" r="2.7"/><line x1="14.6" y1="11.6" x2="16.4" y2="13.4"/></svg>
+          <span>Dict</span>
+        </button>
+        <button class="app-pill" id="t-cards" data-nav-id="t-cards" data-nav-group="misc" aria-selected="false" title="Card Creator (Alt+5) · Drag to rearrange">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="6" width="14" height="14" rx="2.5"/>
+            <path d="M7 6V4.5A1.5 1.5 0 0 1 8.5 3H19.5A1.5 1.5 0 0 1 21 4.5V15.5A1.5 1.5 0 0 1 19.5 17H17"/>
+            <line x1="10" y1="10" x2="10" y2="16"/>
+            <line x1="7" y1="13" x2="13" y2="13"/>
+          </svg>
+          <span>Cards</span>
+          <span class="dm-nav-badge cs-nav-badge" id="cs-nav-badge" hidden></span>
+        </button>
+        <button class="icon-btn" id="b-media-mode" hidden title="Video Mode (archived until Book Mode)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2.5"/><polygon points="22 8 16 12 22 16 22 8"/></svg>
+        </button>
+        <button class="icon-btn" id="t-seed" data-nav-id="t-seed" data-nav-group="misc" aria-selected="false" title="Pipeline &amp; Seeder (Liquid Glass Mission Control) · Drag to rearrange">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span class="seed-nav-badge" id="seed-nav-badge" hidden></span>
+        </button>
+        <button class="icon-btn" id="b-notifs" data-nav-id="b-notifs" data-nav-group="misc" aria-selected="false" title="Notifications · Drag to rearrange">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span class="dm-nav-badge nav-notif-badge" id="nav-notif-badge" hidden></span>
+        </button>
+        <button class="icon-btn" id="b-feedback" data-nav-id="b-feedback" data-nav-group="misc" title="Feedback Bin · Drag to rearrange">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="9" y1="10" x2="15" y2="10"/><line x1="12" y1="7" x2="12" y2="13"/></svg>
+        </button>
+        <button class="icon-btn" id="b-set" data-nav-id="b-set" data-nav-group="misc" aria-selected="false" title="Settings &amp; Watch History · Drag to rearrange">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="dot-badge" id="vdot"></span>
+        </button>
+        <button class="icon-btn" id="b-dev-lab" data-nav-id="b-dev-lab" data-nav-group="misc" aria-selected="false" hidden title="Arena Look-Dev Lab">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        </button>
+      </div>
+      <button class="brand-mango app-pill" id="brand-home" aria-selected="true" title="Sango · Watch (Anime &amp; ImmersionTube)">
+        <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="sg-mark" gradientUnits="userSpaceOnUse" x1="16" y1="8" x2="48" y2="58">
+              <stop offset="0%" stop-color="#FF9A4D"/>
+              <stop offset="38%" stop-color="#FF5B5B"/>
+              <stop offset="76%" stop-color="#F42B5E"/>
+              <stop offset="100%" stop-color="#C81854"/>
+            </linearGradient>
+          </defs>
+          <path d="M11 49.5 C21 57.5 43 57.5 53 49.5" stroke="url(#sg-mark)" stroke-width="5.2" stroke-linecap="round"/>
+          <path d="M32 54 C32 45 31.5 39 26.5 32.5 C21.5 26 20 20 23.5 11.5" stroke="url(#sg-mark)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M24 27.5 C19.5 24 16 21.5 13 19.5" stroke="url(#sg-mark)" stroke-width="4.9" stroke-linecap="round"/>
+          <path d="M27.5 33.5 C30 27 31.5 22 30.5 16" stroke="url(#sg-mark)" stroke-width="4.9" stroke-linecap="round"/>
+          <path d="M32 51 C33.5 42 36.5 36.5 41.5 31.5 C46 27 49 23.5 49.5 18.5" stroke="url(#sg-mark)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M39 33 C39 25 38.5 19.5 39.5 12" stroke="url(#sg-mark)" stroke-width="5.0" stroke-linecap="round"/>
+          <path d="M23.5 53 C23 45 20.5 39 15.5 35.5" stroke="url(#sg-mark)" stroke-width="4.9" stroke-linecap="round"/>
+          <path d="M40.5 53 C41 45.5 43.5 40 48.5 36.5" stroke="url(#sg-mark)" stroke-width="4.9" stroke-linecap="round"/>
+        </svg>
+        <span>Sango</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- APP: SETTINGS (Full-Workspace Liquid Glass Settings Studio + Watch History Card Artifacts) -->
+  <section id="v-settings" class="view-pane" hidden>
+    <div class="settings-page">
+      <div class="settings-head">
+        <div class="settings-head-l">
+          <h2>Settings</h2>
+          <div class="set-tabs" id="set-tabs">
+            <button class="set-tab on" data-set-tab="immersion">Immersion</button>
+            <button class="set-tab" data-set-tab="tracking">Tracking</button>
+            <button class="set-tab" data-set-tab="anki">Anki</button>
+            <button class="set-tab" data-set-tab="general">General</button>
+            <button class="set-tab" data-set-tab="account">Account</button>
+          </div>
+        </div>
+        <button class="btn-pill" id="s-save">Save Settings</button>
+      </div>
+
+      <div id="pop">
+        <!-- Tab 1: Immersion & Visual Engine (Full-Width 2-Column Glass Studio) -->
+        <div data-set-pane="immersion">
+          <div class="set-grid-2">
+            <div class="set-glass-card">
+              <div class="sg-sec" style="margin-top:0">Material &amp; Theme</div>
+              <div class="sg-row set-glass-hero-row">
+                <div>
+                  <div style="font-size:13.5px;font-weight:700;color:var(--text)">Liquid Glass</div>
+                  <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Translucent frosted glass across Sango · toggle off for pure solid theme</div>
+                </div>
+                <button class="sw" data-pref="liquid_glass" id="s-pref-glass"></button>
+              </div>
+              <div class="sg-row set-glass-hero-row" style="margin-top:8px">
+                <div>
+                  <div style="font-size:13.5px;font-weight:700;color:var(--text)">Rounded Edges</div>
+                  <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Restore soft rounded corners across players, rails, cards &amp; split views</div>
+                </div>
+                <button class="sw" data-pref="rounded_edges" id="s-pref-rounded"></button>
+              </div>
+              <div class="sg-sec">Theme Palette</div>
+              <div class="theme-row" id="theme-row" title="Theme" style="margin-bottom:14px">
+                <button class="swatch" data-theme="washi" title="Porcelain Light" style="background:linear-gradient(135deg,#FFFFFF 50%,#E11D48 50%)"></button>
+                <button class="swatch" data-theme="sumi" title="Midnight Ink" style="background:linear-gradient(135deg,#111118 50%,#60A5FA 50%)"></button>
+                <button class="swatch" data-theme="split-flame" title="Split Flame" style="background:linear-gradient(135deg,#B49DE0 50%,#EE4766 50%)"></button>
+                <button class="swatch" data-theme="matcha" title="Kyoto Matcha" style="background:linear-gradient(135deg,#121E19 50%,#4ADE80 50%)"></button>
+                <button class="swatch" data-theme="sakura" title="Sakura Dusk" style="background:linear-gradient(135deg,#211420 50%,#F472B6 50%)"></button>
+                <button class="swatch" data-theme="noir" title="Prague Noir" style="background:linear-gradient(135deg,#171B22 50%,#D4A373 50%)"></button>
+              </div>
+              <div class="sg-sec">Subtitle Typography</div>
+              <div class="sg-row" style="margin-top:4px">
+                <span>Font family</span>
+                <select class="sg-font-sel" id="s-font-family" data-font-family-sel="1" title="Japanese subtitle typeface">
+                  <option value="gothic">Zen Kaku Gothic</option>
+                  <option value="noto">Noto Sans JP</option>
+                  <option value="mincho">Shippori Mincho</option>
+                  <option value="maru">Zen Maru Gothic</option>
+                  <option value="kyokasho">Klee One (Textbook)</option>
+                  <option value="mplus">M PLUS 1p</option>
+                  <option value="system">System JP</option>
+                </select>
+              </div>
+              <div class="sg-row">
+                <span>Font weight</span>
+                <div class="sg-wt-pills">
+                  <button type="button" class="sg-wt-btn" data-sub-weight="400">Regular</button>
+                  <button type="button" class="sg-wt-btn on" data-sub-weight="500">Medium</button>
+                  <button type="button" class="sg-wt-btn" data-sub-weight="700">Bold</button>
+                </div>
+              </div>
+              <div class="sg-row">
+                <span>Font size <b id="s-font-val" style="color:var(--text);font-weight:700">20px</b></span>
+                <input type="range" class="size-slider" id="s-font-size" min="12" max="34" step="1" value="20" style="width:160px">
+              </div>
+              <div class="sg-row">
+                <span>Subtitle height <b id="s-sub-height-val" title="Click to reset to 0%" style="color:var(--text);font-weight:700;cursor:pointer">0%</b></span>
+                <input type="range" class="size-slider" id="s-sub-height" min="0" max="75" step="1" value="0" title="Raise video subtitles above bottom text (double-click to reset)" style="width:160px">
+              </div>
+              <div class="set-font-preview jp">二千年に現れたジョンタイターも、確かそんな事を言っていた</div>
+            </div>
+
+            <div class="set-glass-card">
+              <div class="sg-sec" style="margin-top:0">Subtitles &amp; Highlights</div>
+              <div class="sg-row"><span>T+1 Highlighting</span><button class="sw" data-pref="t1_highlight"></button></div>
+              <div class="sg-row sg-star-row">
+                <span>Highlight word stars</span>
+                <div class="sg-star-pills">
+                  <button type="button" class="sg-star-btn on" data-star-pref="hl_star_1" title="Toggle 1★ (rare) word highlights">1★</button>
+                  <button type="button" class="sg-star-btn on" data-star-pref="hl_star_2" title="Toggle 2★ word highlights">2★</button>
+                  <button type="button" class="sg-star-btn on" data-star-pref="hl_star_3" title="Toggle 3★ word highlights">3★</button>
+                  <button type="button" class="sg-star-btn on" data-star-pref="hl_star_4" title="Toggle 4★ word highlights">4★</button>
+                  <button type="button" class="sg-star-btn on is-5p" data-star-pref="hl_star_5" title="Toggle 5★+ (core / series favorite) word highlights">5★+</button>
+                </div>
+              </div>
+              <div class="sg-row"><span>Purple Guess Highlighting</span><button class="sw" data-pref="purple_guess"></button></div>
+              <div class="sg-row"><span>Cue Sounds (T1 &amp; Priority)</span><button class="sw" data-pref="cue_sounds"></button></div>
+              <div class="sg-row"><span>Auto-pause on lookup</span><button class="sw" data-pref="auto_pause_lookup"></button></div>
+              <div class="sg-row"><span>Auto-scroll waterfall</span><button class="sw" data-pref="auto_scroll"></button></div>
+              <div class="sg-row"><span>Show all lines</span><button class="sw" data-pref="reveal_all_lines"></button></div>
+              <div class="sg-row"><span>Dim past lines</span><button class="sw" data-pref="dim_past_lines"></button></div>
+              <div class="sg-row"><span>Unknown word underlines</span><button class="sw" data-pref="show_unknown_underlines"></button></div>
+              <div class="sg-row"><span>Default audio-only Listen</span><button class="sw" data-pref="default_audio_only"></button></div>
+            </div>
+          </div>
+
+          <div class="set-glass-card" style="margin-top:14px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div>
+                <div class="sg-sec" style="margin:0">Dictionaries (国語辞典 · MDX / Yomitan)</div>
+                <div id="s-dict-summary" style="font-size:11.5px;color:var(--muted);margin-top:3px">Loading installed dictionaries…</div>
+              </div>
+              <div style="display:inline-flex;align-items:center;gap:8px">
+                <input type="file" id="s-dict-file" accept=".zip,.mdx" hidden>
+                <button type="button" class="btn-pill" id="s-dict-import-btn">Import .zip / .mdx</button>
+              </div>
+            </div>
+            <div id="s-dict-list" class="sdict-list"></div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Time Tracking (Built-in OR Toggl Track) -->
+        <div data-set-pane="tracking" hidden>
+          <div class="set-grid-2">
+            <div class="set-glass-card">
+              <div class="sg-sec" style="margin-top:0">Tracking Engine</div>
+              <div class="seg-row" id="s-track-seg">
+                <button class="seg-btn on" data-track-mode="builtin">Built-in</button>
+                <button class="seg-btn" data-track-mode="toggl">Toggl Track</button>
+              </div>
+              <div class="row-inline" style="margin-bottom:12px">
+                <div class="field" style="flex:1;margin-bottom:0"><label>Daily goal (min)</label><input id="s-goal" type="number" min="5" max="720" value="60"></div>
+                <div class="field" style="flex:1;margin-bottom:0"><label>Min session (s)</label><input id="s-min" type="number" min="1" max="600" value="5"></div>
+              </div>
+              <div id="s-builtin-note" class="set-inset-box">
+                Built-in Sango tracking logs every watch &amp; listen session locally with daily streaks, goal progress, and per-session word stats.
+              </div>
+            </div>
+            <div class="set-glass-card">
+              <div class="sg-sec" style="margin-top:0">Toggl Track Integration</div>
+              <div id="s-toggl-fields" hidden>
+                <div class="field">
+                  <label>Toggl API Token <span id="s-tok-hint" style="color:var(--cool2)"></span></label>
+                  <div class="row-inline">
+                    <input id="s-token" type="password" placeholder="API Token" autocomplete="off">
+                    <button class="btn-pill" id="s-connect">Connect</button>
+                  </div>
+                  <div id="s-toggl-status" style="font-size:11.5px;margin-top:4px"></div>
+                </div>
+                <div class="field"><label>Workspace</label><select id="s-ws"><option value="">—</option></select></div>
+                <div class="field"><label>Project</label><select id="s-proj"><option value="">None</option></select></div>
+                <div class="field"><label>Tags</label><input id="s-tags" type="text" placeholder="japanese, immersion"></div>
+                <label class="chk"><input id="s-auto" type="checkbox"> Auto-log to Toggl (15m cycle &amp; close)</label>
+                <label class="chk"><input id="s-tag-anime" type="checkbox"> Tag anime name</label>
+              </div>
+              <div style="font-size:12.5px;color:var(--muted);line-height:1.55">Switch Tracking Engine to <b style="color:var(--text)">Toggl Track</b> on the left if you want automatic cloud timer sync alongside local Sango immersion tracking.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Instant AnkiConnect Integration -->
+        <div data-set-pane="anki" hidden>
+          <div class="set-grid-2">
+            <div class="set-glass-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px">
+                <span class="anki-pill" id="s-anki-status"><span class="anki-dot"></span><span>Not connected</span></span>
+                <button type="button" class="btn-sub" id="s-anki-test" style="padding:5px 12px;font-size:11.5px">Connect / Refresh</button>
+              </div>
+              <div class="field">
+                <label>AnkiConnect URL</label>
+                <input id="s-anki-url" type="text" placeholder="http://127.0.0.1:8765" autocomplete="off">
+              </div>
+              <div class="row-inline" style="margin-bottom:10px">
+                <div class="field" style="flex:1;margin-bottom:0">
+                  <label>Target Deck</label>
+                  <select id="s-anki-deck-sel">
+                    <option value="Sango::Mining">Sango::Mining</option>
+                    <option value="__custom__">+ Custom / New deck…</option>
+                  </select>
+                  <input id="s-anki-deck" type="text" placeholder="e.g. Japanese::Mining" autocomplete="off" hidden style="margin-top:6px">
+                </div>
+                <div class="field" style="flex:1;margin-bottom:0">
+                  <label>Note Type</label>
+                  <select id="s-anki-model">
+                    <option value="Sango Mining">Sango Mining (Built-in)</option>
+                  </select>
+                </div>
+              </div>
+              <div id="s-anki-map-wrap" hidden class="set-inset-box" style="margin-bottom:10px">
+                <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--faint)">Field Mapping</div>
+                <div class="anki-map-grid" id="s-anki-map-grid"></div>
+              </div>
+              <div class="field">
+                <label>Tags (comma-separated)</label>
+                <input id="s-anki-tags" type="text" placeholder="sango, immersion" autocomplete="off">
+              </div>
+              <label class="chk"><input id="s-anki-auto" type="checkbox" checked> Instant auto-push to Anki on every + click</label>
+              <label class="chk"><input id="s-anki-stay" type="checkbox"> Stay in video when mining (don't open Card Studio)</label>
+              <label class="chk"><input id="s-anki-mono-always" type="checkbox"> Always JP definitions (国語辞典 only, English hidden on click)</label>
+              <label class="chk"><input id="s-anki-trans" type="checkbox"> Include target sentence English translation (from EN subtitles / AI)</label>
+              <div style="display:flex;align-items:center;justify-content:flex-end;margin-top:4px">
+                <button type="button" class="btn-sub" id="s-anki-upd-tpl" style="padding:4px 11px;font-size:11.5px" title="Push the latest iconic Sango flush card layout to Anki Desktop">↻ Update Anki Card Template</button>
+              </div>
+              <div class="set-inset-box" style="margin-top:12px;display:flex;flex-direction:column;gap:8px">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                  <span style="font-size:11.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--text)">Anki ↔ Sango Vocab &amp; Maturity</span>
+                  <button type="button" class="btn-pill" id="s-anki-sync-now" style="height:28px;padding:0 12px;font-size:11px">↻ Sync Vocab &amp; Maturity</button>
+                </div>
+                <label class="chk" style="margin:0"><input id="s-anki-sync-vocab" type="checkbox" checked> Auto-set mined/Anki words to <b>Learning</b> → graduate to <b>Known</b> on maturity</label>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted)">
+                  <span>Maturity threshold:</span>
+                  <input id="s-anki-maturity" type="number" min="1" max="365" value="21" style="width:66px;height:30px;padding:4px 8px;border-radius:8px;font-size:12px;font-weight:700">
+                  <span>days (Anki default = 21d)</span>
+                </div>
+                <div id="s-anki-srs-summary" style="font-size:11.5px;color:var(--muted)">Connect Anki to sync card intervals &amp; maturity automatically.</div>
+                <div id="s-anki-tracked-wrap" hidden>
+                  <div style="font-size:10.5px;font-weight:700;color:var(--faint);text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px">Tracked Anki Decks</div>
+                  <div id="s-anki-tracked-decks" style="display:flex;flex-wrap:wrap;gap:5px"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="set-glass-card">
+              <details id="s-anki-guide" open style="font-size:12.5px;color:var(--muted);line-height:1.58">
+                <summary style="cursor:pointer;font-weight:700;color:var(--text);user-select:none;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px">
+                  <span>Quick Setup Tutorial (2 min)</span>
+                  <span style="font-size:10.5px;font-weight:600;color:var(--faint)">Click to toggle</span>
+                </summary>
+                <ol style="margin:12px 0 0 18px;padding:0;display:flex;flex-direction:column;gap:10px">
+                  <li>
+                    <b style="color:var(--text)">Install AnkiConnect</b> in Anki Desktop:<br>
+                    <span style="color:var(--faint)">Tools → Add-ons → Get Add-ons…</span> and paste code:
+                    <div style="display:flex;align-items:center;gap:6px;margin-top:5px">
+                      <code class="set-code">2055492159</code>
+                      <button type="button" class="btn-sub" data-copy-text="2055492159" style="height:28px;padding:0 10px;font-size:11px">Copy Code</button>
+                    </div>
+                  </li>
+                  <li>
+                    <b style="color:var(--text)">Allow Sango to reach Anki</b> <span style="color:var(--faint)">(required for shared tunnel URL)</span>:<br>
+                    <span style="color:var(--faint)">Tools → Add-ons → select AnkiConnect → Config</span>, replace with:
+                    <pre class="set-pre">{
+  "apiKey": null,
+  "apiLogPath": null,
+  "ignoreOriginList": [],
+  "webBindAddress": "127.0.0.1",
+  "webBindPort": 8765,
+  "webCorsOriginList": ["*"]
+}</pre>
+                    <button type="button" class="btn-sub" data-copy-text='{"apiKey":null,"apiLogPath":null,"ignoreOriginList":[],"webBindAddress":"127.0.0.1","webBindPort":8765,"webCorsOriginList":["*"]}' style="height:28px;padding:0 10px;font-size:11px">Copy Config JSON</button>
+                  </li>
+                  <li>
+                    <b style="color:var(--text)">Restart Anki Desktop</b> (keep Anki open in the background), then click <b style="color:var(--text)">Connect / Refresh</b>. Sango automatically builds the <b style="color:var(--text)">Sango Mining</b> note type &amp; deck.
+                  </li>
+                  <li>
+                    <b style="color:var(--text)">Start mining!</b> Hit <b style="color:var(--text)">+</b> on any subtitle line (or press <code class="set-code">C</code>) to capture sentence, audio, screenshot, reading, pitch accent &amp; definition straight into Anki.
+                  </li>
+                </ol>
+                <div style="margin-top:10px;padding-top:9px;border-top:1px solid var(--line);font-size:11.5px;color:var(--faint)">
+                  <b>Tip (Chrome / Brave / Edge):</b> Modern Chrome separates <i>"Apps on this device"</i> (loopback <code>127.0.0.1</code>) from <i>"Local network"</i>. Click the <b>sliders icon</b> left of the URL bar → allow <b>Apps on this device</b> / <b>Local network access</b> (or visit <code>chrome://settings/content/localNetworkAccess</code>), reload, and click <b>Connect / Refresh</b>.
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: General (Universal AI, Cloud Sync, Furigana, Media, Vocab) -->
+        <div data-set-pane="general" hidden>
+          <div class="set-grid-2">
+            <div class="set-glass-card">
+              <div class="sg-sec" style="margin-top:0">AI &amp; Cloud Sync</div>
+              <div class="field" style="margin-bottom:12px">
+                <label>Gemini AI <span id="s-gem-hint" style="color:var(--g2)"></span></label>
+                <input id="s-gemini" type="password" placeholder="Universal host key active (override optional)" autocomplete="off">
+              </div>
+              <div class="field" style="margin-bottom:12px">
+                <label>Jimaku.cc API Key <span id="s-jimaku-hint" style="color:var(--cool2)"></span></label>
+                <input id="s-jimaku" type="password" placeholder="Optional free key from jimaku.cc/account (boosts JP sub hit rate)" autocomplete="off">
+              </div>
+              <div class="field" style="margin-bottom:0">
+                <label>Cloud Profile Sync <span id="s-cloud-status" style="color:var(--cool2)"></span></label>
+                <div class="row-inline" style="margin-bottom:6px">
+                  <input id="s-cloud-url" type="text" placeholder="https://mingo-sync.your.workers.dev" autocomplete="off">
+                </div>
+                <div class="row-inline">
+                  <input id="s-cloud-sec" type="password" placeholder="Sync Secret" autocomplete="off">
+                  <button class="btn-sub" id="s-cloud-sync">Sync</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="set-glass-card">
+              <div class="sg-sec" style="margin-top:0">Furigana &amp; Library</div>
+              <label class="chk" style="margin-bottom:10px"><input id="s-pref-furi" type="checkbox" checked> Smart Furigana (unknown words + hover on learning)</label>
+              <label class="chk" style="margin-bottom:10px"><input id="s-pref-hide-annot" type="checkbox"> Hide grey speaker/SFX subtitles (e.g. （出久）, （足音）)</label>
+              <div class="sg-row" style="margin-bottom:14px">
+                <span>Card Sentence Furigana</span>
+                <div class="rk-scale-seg" id="s-card-furi-seg" role="group" aria-label="Card furigana mode">
+                  <button type="button" class="rk-scale-btn on" data-card-furi="smart">Smart</button>
+                  <button type="button" class="rk-scale-btn" data-card-furi="manual">Manual</button>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;margin-bottom:14px">
+                <button class="btn-sub" id="s-open-root" style="flex:1">Media Folder</button>
+                <button class="btn-sub" id="s-rescan" style="flex:1">Rescan</button>
+              </div>
+              <div style="padding-top:12px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px">
+                <span id="s-vocab-cnt" style="font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums">0 known</span>
+                <span class="sp"></span>
+                <button class="btn-sub" id="s-vocab-imp">Import</button>
+                <button class="btn-sub" id="s-vocab-exp">Export</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 5: Account Profile & Quick Jump to Profile Hub -->
+        <div data-set-pane="account" hidden>
+          <div class="set-acct-banner">
+            <div id="s-acct-card" class="set-acct-who"></div>
+            <div class="stats-row set-acct-stats" id="h-stats"></div>
+            <div class="set-acct-acts">
+              <button class="btn-pill" id="s-switch-acct">Switch / Manage Profile</button>
+              <button class="btn-sub" id="s-rerun-ob">Onboarding</button>
+            </div>
+          </div>
+          <div class="set-glass-card" style="margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+            <div>
+              <div style="font-size:13.5px;font-weight:700;color:var(--text)">Watch History, Immersion Timings &amp; Arena</div>
+              <div style="font-size:12px;color:var(--muted);margin-top:2px">Your full watch artifacts, 90-day heatmap, mined cards, word lists, and all-user leaderboards now live on your Profile hub.</div>
+            </div>
+            <button type="button" class="btn-pill" id="s-open-profile-hub" style="height:34px;padding:0 16px">Open Profile Hub →</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- APP: HOMEBASE (Cinematic Hero Carousel + Continue Watching [16:9] + Portrait Anime & Smart Shelves) -->
+  <section id="v-anime" class="view-pane">
+    <div class="anime-top-row" id="anime-top-row">
+      <div class="yt-search-shell anime-search-shell" id="anime-search-shell">
+        <div class="yt-bar">
+          <span class="yt-search-ic" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </span>
+          <input id="anime-q" type="text" placeholder="" aria-label="Search Japanese media library" autocomplete="off">
+          <button type="button" class="yt-go-icon" id="anime-q-clr" title="Clear search" aria-label="Clear search" hidden>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="fr-layout-pills watch-hub-pills" role="tablist" aria-label="Watch mode">
+        <button type="button" class="fr-layout-btn on" data-watch-hub="anime" title="Japanese Media Library (Alt+1)" aria-label="Japanese Media Library" aria-selected="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20.3 5.4L17.4 8.2C15.5 7.0 13.2 6.6 11.1 7.4C9.0 8.2 7.4 10.1 6.0 12.7L3.4 18.2L13.5 18.5C17.2 18.5 19.6 16.0 19.5 13.0C19.4 10.3 17.1 8.9 14.3 9.1C11.6 9.3 10.1 11.2 10.4 13.3C10.7 15.1 12.4 16.0 14.1 15.6C15.5 15.2 16.2 13.9 15.7 12.7C15.4 12.0 14.7 11.8 14.2 12.2"/>
+            <path d="M7.7 10.3C7.2 13.4 8.3 16.8 11.2 18.4"/>
+          </svg>
+        </button>
+        <button type="button" class="fr-layout-btn" id="anime-to-yt-btn" data-watch-hub="yt" title="ImmersionTube (Alt+2)" aria-label="ImmersionTube" aria-selected="false">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="watch-hub-body" id="anime-hub-body">
+      <div id="anime-search-sec" class="anime-shelf-sec" hidden></div>
+      <div id="anime-hero" class="hero-carousel" hidden></div>
+      <div id="anime-continue" class="cw-sec" hidden></div>
+      <div id="anime-all-sec" class="anime-shelf-sec">
+        <div class="cw-hd-row">
+          <div class="anime-shelf-hd" id="anime-all-hd" style="margin:0">Japanese Media</div>
+          <div class="cw-filters media-type-pills" id="media-type-pills" role="tablist" aria-label="Media category"></div>
+        </div>
+        <div class="shelf-carousel" id="anime-all-carousel">
+          <button type="button" class="shelf-edge left" data-shelf-dir="-1" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>
+          <div class="anime-shelf-row" id="anime-grid"></div>
+          <button type="button" class="shelf-edge right" data-shelf-dir="1" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>
+        </div>
+      </div>
+      <div id="anime-smart-shelves"></div>
+      <div id="drawer" hidden></div>
+    </div>
+  </section>
+
+  <!-- APP: UNIFIED 3-FOLD SOCIAL HOMEBASE (PROFILE & PEER COMPARE | DIRECT MESSAGES | COMPETITIVE ARENA) -->
+  <section id="v-profile" class="view-pane" hidden>
+    <div class="prof-fold-bar" id="prof-fold-bar">
+      <div class="fr-layout-pills prof-fold-pills" role="tablist" aria-label="Social homebase">
+        <button type="button" class="fr-layout-btn on" data-prof-fold="stats" title="Profile &amp; Compare" aria-label="Profile">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        </button>
+        <button type="button" class="fr-layout-btn" data-prof-fold="dms" title="Direct Messages" aria-label="Direct Messages">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          <span class="prof-dm-pip" id="prof-dm-unread-pip" hidden></span>
+        </button>
+        <button type="button" class="fr-layout-btn" data-prof-fold="arena" title="All-User Competitive Arena" aria-label="Competitive Arena">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+        </button>
+      </div>
+      <div class="prof-fold-right-acts" id="prof-fold-right-acts">
+        <button type="button" class="prof-hero-orb prof-notif-orb" id="fr-prof-notif-btn" data-prof-fold="notifs" title="Notifications" aria-label="Notifications">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span class="prof-dm-pip prof-orb-pip" id="prof-notif-unread-pip" hidden></span>
+        </button>
+        <button type="button" class="prof-hero-orb" id="fr-prof-switch-btn" title="Switch Profile" aria-label="Switch Profile">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 11h-6"/><path d="m19 8 3 3-3 3"/><path d="M16 17h6"/><path d="m19 20-3-3 3-3"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="prof-hero" class="hero-carousel prof-hero-carousel">
+      <div class="hero-slide active">
+        <div class="hero-bg" id="prof-hero-bg">
+          <img id="prof-hero-img" src="" alt="" hidden>
+        </div>
+        <div class="prof-hero-top-left" id="prof-hero-peer-bar" hidden>
+          <button type="button" class="watch-hub-toggle prof-peer-back-btn" id="prof-peer-back" title="Return to your profile">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            <span>My Profile</span>
+          </button>
+        </div>
+        <div class="hero-content prof-hero-content" id="fr-prof-hero"></div>
+      </div>
+    </div>
+
+    <!-- FOLD 2: DIRECT MESSAGES (Full-Viewport Chat Homebase with Centered [Profile | DMs | Arena] Pill!) -->
+    <div id="prof-pane-dms" class="prof-dms-shell" hidden>
+      <div id="fr-chat-pane" class="fr-pane">
+        <div class="dm-stage">
+          <div class="dm-stage-hd" id="dm-stage-hd">
+            <span style="font-size:13px;color:var(--faint)">Select a friend on the left</span>
+          </div>
+          <div class="dm-msgs" id="dm-msgs"></div>
+          <div class="dm-attach-tray" id="dm-attach-tray" hidden></div>
+          <div class="dm-composer" id="dm-composer" hidden>
+            <div class="dm-plus-wrap" id="dm-plus-wrap">
+              <button type="button" class="dm-plus-btn" id="dm-plus-btn" title="Attach card, content, word, or Word Game" aria-haspopup="true" aria-expanded="false">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <div class="dm-plus-menu" id="dm-plus-menu" hidden>
+                <button type="button" class="dm-plus-item" data-dm-pick="card" style="--dm-stagger:105ms" aria-label="Card">
+                  <span class="dm-pi-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="14" height="12" rx="2.5"/><path d="M7 19h12a2 2 0 0 0 2-2V9"/></svg></span>
+                  <span class="dm-pi-lbl">Card</span>
+                </button>
+                <button type="button" class="dm-plus-item" data-dm-pick="word" style="--dm-stagger:70ms" aria-label="Word">
+                  <span class="dm-pi-ic">字</span>
+                  <span class="dm-pi-lbl">Word</span>
+                </button>
+                <button type="button" class="dm-plus-item" data-dm-pick="content" style="--dm-stagger:35ms" aria-label="Content">
+                  <span class="dm-pi-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"/></svg></span>
+                  <span class="dm-pi-lbl">Content</span>
+                </button>
+                <button type="button" class="dm-plus-item" data-dm-pick="game" style="--dm-stagger:0ms" aria-label="Game">
+                  <span class="dm-pi-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4"/><circle cx="15.5" cy="11" r="1" fill="currentColor" stroke="none"/><circle cx="18" cy="13" r="1" fill="currentColor" stroke="none"/></svg></span>
+                  <span class="dm-pi-lbl">Game</span>
+                </button>
+              </div>
+            </div>
+            <input id="dm-input" type="text" placeholder="Message or drop a note…" autocomplete="off">
+            <button type="button" class="dm-plus-btn dm-send-orb" id="dm-send-btn" title="Send" aria-label="Send">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- FOLD 3: NOTIFICATIONS CENTER -->
+    <div id="prof-pane-notifs" class="prof-notifs-shell" hidden>
+      <div class="prof-notifs-inner">
+        <div class="prof-notifs-hd">
+          <div>
+            <h2 class="prof-notifs-title">Notifications</h2>
+            <div class="prof-notifs-sub" id="prof-notifs-sub">All caught up</div>
+          </div>
+          <div class="prof-notifs-acts">
+            <div class="prof-notifs-filters" id="prof-notifs-filters" role="tablist">
+              <button type="button" class="prof-nf-pill on" data-nf-filter="all">All</button>
+              <button type="button" class="prof-nf-pill" data-nf-filter="unread">Unread</button>
+              <button type="button" class="prof-nf-pill" data-nf-filter="social">DMs &amp; Games</button>
+              <button type="button" class="prof-nf-pill" data-nf-filter="system">Cards &amp; System</button>
+            </div>
+            <button type="button" class="prof-nf-mark-all" id="prof-notifs-mark-all">Mark all read</button>
+          </div>
+        </div>
+        <div class="prof-notifs-list" id="prof-notifs-list">
+          <div class="sub-empty-box">Loading notifications…</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- LEADERBOARD HERO: THREE.JS 3D GRANITE ACROPOLIS, PUFFY CUMULUS CLOUDS & 3D VOLUMETRIC GRAPH | INTERACTIVE NASDAQ SUPERLATIVE TICKER -->
+    <div id="arena-hero" class="hero-carousel arena-hero-carousel" hidden>
+      <canvas class="arena-webgl-canvas" id="arena-webgl-canvas" aria-label="3D Competitive Arena"></canvas>
+      <div class="arena-cinematic-grade" id="arena-cinematic-grade" aria-hidden="true"></div>
+      <svg class="arena-circus-bunting" viewBox="0 0 1440 96" preserveAspectRatio="none" aria-hidden="true">
+        <polygon points="15,13.4 73,24.5 37,61.5" fill="#EF4444" stroke="#FEF08A" stroke-width="1"/>
+        <polygon points="83,26.1 141,33.5 108,72.5" fill="#FACC15" stroke="#FFFBEB" stroke-width="1"/>
+        <polygon points="151,34.4 209,38.2 178,79.0" fill="#3B82F6" stroke="#E0F2FE" stroke-width="1"/>
+        <polygon points="221,38.6 279,38.6 250,81.0" fill="#22C55E" stroke="#DCFCE7" stroke-width="1"/>
+        <polygon points="291,38.2 349,34.4 322,79.0" fill="#EF4444" stroke="#FEF08A" stroke-width="1"/>
+        <polygon points="359,33.5 417,26.1 392,72.5" fill="#FACC15" stroke="#FFFBEB" stroke-width="1"/>
+        <polygon points="427,24.5 485,13.4 463,61.5" fill="#EC4899" stroke="#FCE7F3" stroke-width="1"/>
+        <polygon points="955,13.4 1013,24.5 977,61.5" fill="#EC4899" stroke="#FCE7F3" stroke-width="1"/>
+        <polygon points="1023,26.1 1081,33.5 1048,72.5" fill="#FACC15" stroke="#FFFBEB" stroke-width="1"/>
+        <polygon points="1091,34.4 1149,38.2 1118,79.0" fill="#EF4444" stroke="#FEF08A" stroke-width="1"/>
+        <polygon points="1161,38.6 1219,38.6 1190,81.0" fill="#22C55E" stroke="#DCFCE7" stroke-width="1"/>
+        <polygon points="1231,38.2 1289,34.4 1262,79.0" fill="#3B82F6" stroke="#E0F2FE" stroke-width="1"/>
+        <polygon points="1299,33.5 1357,26.1 1332,72.5" fill="#FACC15" stroke="#FFFBEB" stroke-width="1"/>
+        <polygon points="1367,24.5 1425,13.4 1403,61.5" fill="#EF4444" stroke="#FEF08A" stroke-width="1"/>
+        <path d="M0 10 Q250 68 500 10" fill="none" stroke="#FDE047" stroke-width="2.6" stroke-linecap="round"/>
+        <path d="M940 10 Q1190 68 1440 10" fill="none" stroke="#FDE047" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>
+      <div class="arena-3d-overlay" id="prof-pane-arena">
+        <div class="arena-3d-banner-slot" id="arena-3d-banner-slot"></div>
+        <div class="arena-3d-ranks" id="arena-3d-ranks"></div>
+        <div class="arena-3d-dates" id="arena-3d-dates"></div>
+        <div class="arena-3d-pfps" id="arena-3d-pfps"></div>
+        <div class="arena-graph-tip" id="arena-graph-tip"></div>
+      </div>
+      <div class="arena-ticker-shell" id="arena-awards-shell">
+        <div id="arena-awards" class="arena-ticker-track"></div>
+      </div>
+    </div>
+
+    <div id="home-profile-sec" class="home-prof-sec">
+      <div class="fr-prof-shell" style="padding-bottom:0">
+        <!-- FOLD 1: PERSONAL STATS (OR PEER PROFILE + HEAD-TO-HEAD COMPARE), TIMINGS, HISTORY, CARDS & WORD LISTS -->
+        <div id="prof-pane-stats" class="prof-fold-pane">
+          <div id="vp-rank-card" class="vp-rank-card"></div>
+          <div id="vp-mono-card" class="mono-card" hidden></div>
+          <div id="prof-peer-compare-wrap" class="prof-peer-compare-wrap" hidden>
+            <div class="cmp-shell" id="cmp-shell">
+              <div class="sub-empty-box">Loading comparison…</div>
+            </div>
+          </div>
+          <div class="prof-bento-grid" id="prof-bento-grid">
+            <div class="prof-bento-card" id="prof-bento-heatmap">
+              <div class="prof-bento-loading">Loading 90-day immersion heatmap…</div>
+            </div>
+            <div class="prof-bento-card" id="prof-bento-grade">
+              <div class="prof-bento-loading">Computing Weekly Immersion Score Grade…</div>
+            </div>
+          </div>
+
+          <div class="prof-deep-wrap">
+            <div class="prof-deep-bar">
+              <div class="prof-deep-tabs" id="prof-deep-tabs" role="tablist">
+                <button type="button" class="prof-deep-tab on" data-prof-deep="history">History <span class="prof-deep-cnt" id="prof-cnt-history">0</span></button>
+                <button type="button" class="prof-deep-tab" data-prof-deep="cards">Cards <span class="prof-deep-cnt" id="prof-cnt-cards">0</span></button>
+                <button type="button" class="prof-deep-tab" data-prof-deep="words">Words <span class="prof-deep-cnt" id="prof-cnt-words">0</span></button>
+              </div>
+              <span class="sp"></span>
+              <input id="prof-deep-search" type="search" placeholder="Filter history, cards, or words…" autocomplete="off" class="prof-deep-search">
+            </div>
+
+            <div id="prof-deep-history" class="prof-deep-pane">
+              <div id="h-list"></div>
+            </div>
+            <div id="prof-deep-cards" class="prof-deep-pane" hidden>
+              <div class="prof-cards-grid" id="prof-cards-grid"></div>
+            </div>
+            <div id="prof-deep-words" class="prof-deep-pane" hidden>
+              <div class="yt-pills" id="vp-pills" style="margin-bottom:6px;display:flex;align-items:center;gap:7px;flex-wrap:nowrap;overflow-x:auto">
+                <button class="yt-pill on" data-vp-tab="priority" id="vp-tab-pri">Priority</button>
+                <button class="yt-pill" data-vp-tab="learning" id="vp-tab-lrn">Learning</button>
+                <button class="yt-pill" data-vp-tab="known" id="vp-tab-kn">Known</button>
+                <span class="sp"></span>
+                <input id="vp-list-search" type="search" placeholder="Filter words…" autocomplete="off" style="width:210px;max-width:40vw;flex:none;padding:5px 11px;border-radius:999px;background:var(--bg1);border:1px solid var(--line);color:var(--text);font-size:12px" hidden>
+              </div>
+              <div id="vp-list-pane">
+                <div class="h-words-drawer" id="vp-word-list" style="padding:4px 0"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- APP: YT (Full-bleed Anime-style Hero + Floating Minimal Search Bar + Real Google PFP + YouTube Feed) -->
+  <section id="v-yt" class="view-pane" hidden>
+    <div class="yt-top-row" id="yt-top-row">
+      <div class="yt-top-left-grp">
+        <button type="button" class="yt-top-back" id="yt-ch-top-back" title="Back to ImmersionTube" aria-label="Back to ImmersionTube" hidden>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <div class="yt-search-shell" id="yt-search-shell">
+          <button type="button" class="yt-save-orb" id="yt-save-tab-ok" title="Save search as tab" aria-label="Save search as tab" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <div class="yt-bar">
+            <span class="yt-search-ic" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            </span>
+            <input id="yt-url" type="text" placeholder="" aria-label="Search Japanese YouTube" autocomplete="off">
+            <button class="yt-go-icon" id="yt-add" title="Search or open link" aria-label="Search">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="fr-layout-pills watch-hub-pills" role="tablist" aria-label="Watch mode">
+        <button type="button" class="fr-layout-btn" id="yt-to-anime-btn" data-watch-hub="anime" title="Anime Library (Alt+1)" aria-label="Anime Library" aria-selected="false">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20.3 5.4L17.4 8.2C15.5 7.0 13.2 6.6 11.1 7.4C9.0 8.2 7.4 10.1 6.0 12.7L3.4 18.2L13.5 18.5C17.2 18.5 19.6 16.0 19.5 13.0C19.4 10.3 17.1 8.9 14.3 9.1C11.6 9.3 10.1 11.2 10.4 13.3C10.7 15.1 12.4 16.0 14.1 15.6C15.5 15.2 16.2 13.9 15.7 12.7C15.4 12.0 14.7 11.8 14.2 12.2"/>
+            <path d="M7.7 10.3C7.2 13.4 8.3 16.8 11.2 18.4"/>
+          </svg>
+        </button>
+        <button type="button" class="fr-layout-btn on" data-watch-hub="yt" title="ImmersionTube (Alt+2)" aria-label="ImmersionTube" aria-selected="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
+        </button>
+      </div>
+
+      <div class="yt-auth-wrap" id="yt-auth-wrap">
+        <button type="button" class="yt-auth-btn" id="yt-auth-btn" title="YouTube Account">
+          <svg id="yt-auth-gicon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3.02h3.88c2.27-2.09 3.54-5.17 3.54-8.89z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.84l-3.88-3.02c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.11A12 12 0 0 0 12 24z"/>
+            <path fill="#FBBC05" d="M5.28 14.34a7.2 7.2 0 0 1 0-4.68V6.55H1.29a12 12 0 0 0 0 10.9l3.99-3.11z"/>
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.55l3.99 3.11c.95-2.85 3.6-4.91 6.72-4.91z"/>
+          </svg>
+          <img id="yt-auth-pfp" class="yt-auth-pfp" alt="" hidden>
+          <span id="yt-auth-init" class="yt-auth-init" hidden></span>
+          <span class="yt-auth-dot" id="yt-auth-dot" hidden></span>
+          <span id="yt-auth-lbl">Sign in</span>
+        </button>
+        <div class="yt-auth-pop" id="yt-auth-pop" hidden>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <div style="font-size:13px;font-weight:700;color:var(--text)">YouTube Account</div>
+            <span id="cr-yt-oauth-badge" style="font-size:10.5px;padding:2px 8px;border-radius:999px;background:var(--bg2);color:var(--muted)">Not signed in</span>
+          </div>
+          <div id="cr-yt-imp-st" style="font-size:11.5px;color:var(--muted);line-height:1.45">
+            Sign in with Google to automatically sync your Japanese subscriptions &amp; power fresh recommendations.
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn-sub" data-yt-quick-view="subs" style="flex:1;padding:5px 9px;font-size:11px">Subscriptions</button>
+            <button type="button" class="btn-sub" data-yt-quick-view="watchlater" style="flex:1;padding:5px 9px;font-size:11px">Watch Later</button>
+            <button type="button" class="btn-sub" data-yt-quick-view="saved" style="padding:5px 9px;font-size:11px">Saved</button>
+            <button type="button" class="btn-sub" data-yt-quick-view="learner" style="padding:5px 9px;font-size:11px">Learner</button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text);cursor:pointer">
+              <input type="checkbox" id="cr-yt-jp-only" checked> JP channels only
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text);cursor:pointer" title="Exclude watch history &amp; seen videos">
+              <input type="checkbox" id="cr-yt-fresh-mixup" checked> Fresh Mixup
+            </label>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn-pill" id="cr-yt-oauth-btn" style="flex:1;padding:7px 12px;font-size:12px">Sign in with Google</button>
+            <button type="button" class="btn-sub" id="cr-yt-sync-btn" style="padding:7px 11px;font-size:12px" hidden>Sync Now</button>
+            <button type="button" class="btn-sub" id="cr-yt-disc-btn" style="padding:7px 10px;font-size:12px" hidden>Sign out</button>
+            <button type="button" class="btn-sub" id="cr-yt-setup-toggle" style="padding:7px 9px;font-size:12px" title="Host Google OAuth App Setup">⚙</button>
+          </div>
+          <!-- 1-time host setup (only shown if server has no Google OAuth Client ID yet, or when clicking ⚙) -->
+          <div id="cr-yt-setup-box" hidden style="display:flex;flex-direction:column;gap:7px;padding:10px;border-radius:11px;background:var(--bg2);border:1px solid var(--line)">
+            <div style="font-size:11px;color:var(--muted);line-height:1.45">
+              <b>1-time host setup:</b> Create a Google OAuth Client ID with <b>YouTube Data API v3</b> enabled, add this Redirect URI, and paste below. After this, everyone signs in with 1 click!
+            </div>
+            <div style="display:flex;gap:5px;align-items:center">
+              <input id="cr-yt-redir-uri" type="text" readonly style="flex:1;padding:6px 8px;border-radius:8px;background:var(--bg1);border:1px solid var(--line);color:var(--acc2);font-size:10.5px;font-family:monospace;outline:none">
+              <button type="button" class="btn-sub" id="cr-yt-copy-redir" style="padding:5px 8px;font-size:10.5px">Copy</button>
+            </div>
+            <input id="cr-yt-cid" type="text" placeholder="Google OAuth Client ID (xxx.apps.googleusercontent.com)" autocomplete="off" style="width:100%;padding:7px 9px;border-radius:8px;background:var(--bg1);border:1px solid var(--line);color:var(--text);font-size:11.5px;outline:none">
+            <input id="cr-yt-csec" type="password" placeholder="Google OAuth Client Secret" autocomplete="off" style="width:100%;padding:7px 9px;border-radius:8px;background:var(--bg1);border:1px solid var(--line);color:var(--text);font-size:11.5px;outline:none">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+              <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" style="font-size:11px;color:var(--cool2);text-decoration:none">Open Google Cloud Console ↗</a>
+              <button type="button" class="btn-pill" id="cr-yt-setup-go" style="padding:6px 11px;font-size:11.5px">Save &amp; Sign in</button>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:flex-end">
+            <button type="button" class="btn-sub" id="cr-yt-paste-toggle" style="padding:3px 8px;font-size:10.5px;opacity:.75">Import CSV / Handles</button>
+          </div>
+          <div id="cr-yt-paste-box" hidden style="display:flex;flex-direction:column;gap:6px">
+            <button type="button" class="btn-sub" id="cr-yt-csv-btn" style="padding:5px 9px;font-size:11px;align-self:flex-start">Upload CSV / OPML</button>
+            <input type="file" id="cr-yt-csv-inp" accept=".csv,.opml,.xml,.json,.txt" hidden>
+            <textarea id="cr-yt-paste-txt" rows="2" placeholder="Paste YouTube @handles or channel URLs…" style="width:100%;padding:7px 9px;border-radius:9px;background:var(--bg2);border:1px solid var(--line);color:var(--text);font-size:11.5px;outline:none;resize:vertical"></textarea>
+            <button type="button" class="btn-pill" id="cr-yt-paste-go" style="padding:5px 10px;font-size:11px;align-self:flex-end">Import Channels</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="watch-hub-body" id="yt-hub-body">
+      <div class="yt-pills" id="yt-pills" hidden></div>
+      <div class="yt-ch-head" id="yt-ch-head" hidden></div>
+      <div class="yt-home-stage" id="yt-home-stage" hidden></div>
+      <div class="yt-grid" id="yt-grid"></div>
+      <div class="yt-sentinel" id="yt-sentinel"></div>
+    </div>
+  </section>
+
+  <!-- APP: YT WATERFALL PLAYER (Uniform full-width cinema layout matching Anime!) -->
+  <section id="v-yt-play" hidden>
+    <div class="yt-play-inner">
+      <div class="sub-head" id="yt-sub-head">
+        <div class="yt-head-left">
+          <button class="icon-btn" id="yt-back" title="Back to Home (Esc)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <div class="yt-title-wrap" id="yt-play-title-wrap">
+            <span class="sub-head-title" id="yt-play-title"></span>
+          </div>
+        </div>
+        <div class="yt-head-center">
+          <div class="yt-stage-ch-pill" id="yt-stage-ch-pill">
+            <button type="button" class="yt-stage-ch-btn" id="yt-stage-ch-btn" title="Open channel in ImmersionTube">
+              <span class="yt-stage-ch-pfp" id="yt-stage-ch-pfp">Y</span>
+              <span class="yt-stage-ch-name" id="yt-stage-ch-name">Channel</span>
+            </button>
+            <button type="button" class="yt-sub-btn" id="yt-stage-sub-btn" title="Subscribe" aria-label="Subscribe" aria-pressed="false" hidden>
+              <svg class="ic-plus" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <svg class="ic-chk" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+            </button>
+          </div>
+          <button type="button" class="yt-stage-wl-btn" id="yt-play-wl" title="Save to Watch Later">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+          </button>
+        </div>
+        <div class="sub-head-tools">
+          <button type="button" class="sub-mode-btn sub-head-mob-only" id="yt-mode-btn" title="Switch Video / Audio-Only Mode">Video</button>
+          <button class="sub-mini-btn" id="yt-next-toggle" title="Up Next related Japanese videos">Next</button>
+          <button class="sub-mini-btn" id="yt-subs-toggle" title="Toggle Japanese subtitles (S)">字</button>
+          <button class="icon-btn" id="yt-sub-gear" title="Subtitle & immersion settings" style="width:30px;height:30px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="yt-play-body">
+        <div class="yt-play-main">
+          <div class="yt-stage-wrap">
+            <div class="yt-stage" id="yt-stage-fs">
+              <canvas class="stage-ambient-canvas" id="yt-ambient-canvas" width="24" height="14" aria-hidden="true"></canvas>
+              <div class="stage-ambient-glass" aria-hidden="true"></div>
+              <div id="yt-iframe-slot"></div>
+              <div id="yt-touch-shield"></div>
+              <button type="button" class="vid-min-btn" id="yt-min-btn" title="Minimize to mini-player" aria-label="Minimize">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <div class="dt-seek-flash" id="yt-dt-flash" aria-hidden="true"></div>
+              <button type="button" class="local-center-play" id="yt-center-play" aria-label="Play / Pause">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" style="margin-left:3px"><polygon points="6,4 20,12 6,20"/></svg>
+              </button>
+              <div class="stage-sub-dock" id="yt-stage-sub"></div>
+              <div class="yt-cinema-bar" id="yt-cinema-bar">
+                <button type="button" class="yc-btn" id="yc-play" title="Play / Pause (Space)"></button>
+                <div class="yc-scrub" id="yc-scrub"><div class="yc-scrub-track"><div class="yc-scrub-fill" id="yc-fill"></div></div></div>
+                <span class="yc-time" id="yc-time">0:00 / 0:00</span>
+                <button type="button" class="yc-btn" id="yc-mute" title="Mute / Unmute">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                </button>
+                <input type="range" class="yc-vol" id="yc-vol" min="0" max="100" value="100" title="Volume">
+                <button type="button" class="yc-btn yc-cc" id="yc-cc" title="Toggle Captions (S)" aria-label="Captions">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M9.8 10.2a2.2 2.2 0 1 0 0 3.6"/><path d="M16.8 10.2a2.2 2.2 0 1 0 0 3.6"/></svg>
+                </button>
+                <button type="button" class="yc-spd" id="yc-spd" title="Playback speed">1×</button>
+                <button type="button" class="yc-btn" id="yc-gear" title="Subtitle &amp; immersion settings" aria-label="Settings">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                </button>
+                <button type="button" class="yc-btn yc-theatre" id="yc-theatre" title="Theatre mode (T)" aria-label="Theatre mode" aria-pressed="false">
+                  <svg class="ic-th-enter" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><polyline points="9.5 9.5 7 12 9.5 14.5"/><polyline points="14.5 9.5 17 12 14.5 14.5"/></svg>
+                  <svg class="ic-th-exit" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><polyline points="7 9.5 9.5 12 7 14.5"/><polyline points="17 9.5 14.5 12 17 14.5"/></svg>
+                </button>
+                <button type="button" class="yc-btn" id="yc-fs" title="Fullscreen with subtitle overlay (F)">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                </button>
+              </div>
+              <div class="fs-overlay" id="fs-overlay-yt">
+                <div class="fs-hud">
+                  <span class="fs-hud-title" id="fs-title-yt"></span>
+                  <div class="fs-hud-acts">
+                    <button type="button" class="fs-btn fs-mine-btn" data-fs-mine="1" title="Create Anki Card (C)">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    </button>
+                    <button type="button" class="fs-btn on" data-fs-subs="1" title="Toggle Captions (S)">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M9.8 10.2a2.2 2.2 0 1 0 0 3.6"/><path d="M16.8 10.2a2.2 2.2 0 1 0 0 3.6"/></svg>
+                    </button>
+                    <button type="button" class="fs-btn" data-fs-gear="1" title="Subtitle &amp; immersion settings">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                    </button>
+                    <button type="button" class="fs-btn" data-fs-exit="1" title="Exit Fullscreen (F / Esc)">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="fs-trace" id="fs-trace-yt"></div>
+                <div class="fs-sub-dock" id="fs-sub-yt"></div>
+              </div>
+            </div>
+          </div>
+          <div class="pane-splitter pane-splitter-h" id="yt-h-splitter" role="separator" aria-orientation="horizontal" title="Drag to resize previous subtitles · Drag to bottom to hide · Double-click to reset"><span class="pane-grip"></span><span class="pane-snap-tip"></span></div>
+          <div class="yt-waterfall-scroll" id="yt-scroll">
+            <div class="yt-waterfall-feed" id="yt-feed"></div>
+          </div>
+          <div class="sub-bottom-bar" id="yt-bottom-bar">
+            <div class="sub-chain-bar" id="yt-chain-bar" hidden>
+              <span class="sub-chain-meta" id="yt-chain-meta"></span>
+              <button type="button" class="sub-chain-mine-btn" id="yt-chain-mine">+ Mine Chain</button>
+              <button type="button" class="sub-chain-clear-btn" id="yt-chain-clear" title="Clear selection">×</button>
+            </div>
+            <div class="yt-trace-wrap" id="yt-trace-wrap" hidden>
+              <span class="yt-trace-line" id="yt-trace-line"></span>
+            </div>
+            <button type="button" class="sub-jump-btn" id="yt-jump-bottom" hidden title="Return to live subtitle">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+            </button>
+          </div>
+          <div class="yt-next-drawer" id="yt-next-drawer">
+            <div class="yt-next-drawer-in">
+              <div class="yt-next-strip" id="yt-next-strip"></div>
+            </div>
+          </div>
+        </div>
+        <div class="pane-splitter pane-splitter-v" id="yt-v-splitter" role="separator" aria-orientation="vertical" title="Drag to resize recommended · Drag right to hide · Double-click to reset"><span class="pane-grip"></span><span class="pane-snap-tip"></span></div>
+        <aside class="yt-side-rail" id="yt-side-rail"></aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- APP: DICTIONARY STUDIO (Modeled 1:1 after Card Creator — JMdict + 国語辞典 + Sudachi + Immersion Sentences) -->
+  <section id="v-books" class="view-pane" hidden>
+    <div class="ds-port-search">
+      <input id="ds-port-search-inp" type="text" placeholder="Search kanji, kana, romaji, or English…" autocomplete="off" spellcheck="false">
+      <button type="button" class="ds-search-clr" id="ds-port-search-clr" hidden aria-label="Clear search">×</button>
+    </div>
+    <div class="ds-shell">
+      <div class="ds-stage" id="ds-stage">
+        <div class="ds-empty" id="ds-empty">
+          <div class="ds-empty-ic">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><circle cx="12.5" cy="9.5" r="2.7"/><line x1="14.6" y1="11.6" x2="16.4" y2="13.4"/></svg>
+          </div>
+          <h2>Sango Dictionary</h2>
+          <p>Search 219k+ JMdict entries, 国語辞典 definitions, pitch accent, and real sentences from your anime library — in kanji, kana, romaji, or English.</p>
+          <div class="ds-quick-chips" id="ds-quick-chips">
+            <button type="button" class="ds-quick-chip" data-ds-jump="削除">削除</button>
+            <button type="button" class="ds-quick-chip" data-ds-jump="美少女">美少女</button>
+            <button type="button" class="ds-quick-chip" data-ds-jump="取り憑く">取り憑く</button>
+            <button type="button" class="ds-quick-chip" data-ds-jump="お祓い">お祓い</button>
+            <button type="button" class="ds-quick-chip" data-ds-jump="相応しい">相応しい</button>
+            <button type="button" class="ds-quick-chip" data-ds-jump="はず">はず</button>
+          </div>
+        </div>
+
+        <div class="ds-entry-view" id="ds-entry-view" hidden>
+          <div class="ds-topbar">
+            <div class="ds-crumbs" id="ds-crumbs"></div>
+            <div class="ds-top-acts">
+              <button type="button" class="ds-top-open-cs" id="ds-top-open-cs" hidden title="Open created card in Card Creator">Open Card →</button>
+              <button type="button" class="cs-shot-dm-btn" id="ds-top-dm" title="Send word in DMs" aria-label="Send word in DMs">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              </button>
+              <button type="button" class="cs-shot-dm-btn" id="ds-top-card" title="Create Anki Card for this word" aria-label="Create Anki Card">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="ds-hero" id="ds-hero">
+            <div class="ds-hero-main">
+              <div class="ds-word-stack">
+                <div class="ds-headword" id="ds-headword"></div>
+                <div class="ds-reading" id="ds-reading"></div>
+              </div>
+              <div class="ds-pitch-box" id="ds-pitch-box" hidden></div>
+            </div>
+            <div class="ds-meta-strip" id="ds-meta-strip"></div>
+            <div class="ds-status-bar" id="ds-status-bar">
+              <button type="button" class="ds-st-btn" data-ds-st="known">✓ Known</button>
+              <button type="button" class="ds-st-btn" data-ds-st="learning"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>Learning</button>
+              <button type="button" class="ds-st-btn" data-ds-st="priority">★ Priority</button>
+              <button type="button" class="ds-st-btn" data-ds-st="unknown">? Unknown</button>
+              <button type="button" class="ds-st-btn" data-ds-st="ignore">— Ignore</button>
+            </div>
+          </div>
+
+          <div class="ds-scroll" id="ds-scroll">
+            <div class="ds-tile" id="ds-senses-tile">
+              <div class="ds-tile-hd"><span>Meanings</span><span id="ds-sense-cnt"></span></div>
+              <div class="ds-sense-list" id="ds-sense-list"></div>
+            </div>
+
+            <div class="ds-tile" id="ds-mono-tile" hidden>
+              <div class="ds-tile-hd">
+                <span>国語辞典 · Monolingual</span>
+                <span id="ds-mono-pct"></span>
+              </div>
+              <div class="ds-sense-list" id="ds-mono-list"></div>
+            </div>
+
+            <div class="ds-tile" id="ds-ex-tile">
+              <div class="ds-tile-hd">
+                <span>Immersion Sentences · Your Library</span>
+                <span id="ds-ex-cnt"></span>
+              </div>
+              <div class="ds-ex-list" id="ds-ex-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="cs-rail ds-rail">
+        <div class="cs-rail-head">
+          <h3>Dictionary</h3>
+          <span style="flex:1"></span>
+          <button type="button" class="cs-ic-btn cs-lg-ic" id="ds-learn-refresh" title="Refresh Learn suggestions" style="font-size:13px">↻</button>
+          <span id="ds-rail-count" style="font-size:11.5px;color:rgba(255,255,255,.72);font-variant-numeric:tabular-nums">219k</span>
+        </div>
+        <div class="ds-search-box">
+          <input class="cs-inp" id="ds-search-inp" type="text" placeholder="Kanji, kana, romaji, or English…" autocomplete="off" spellcheck="false">
+          <button type="button" class="ds-search-clr" id="ds-search-clr" hidden aria-label="Clear search">×</button>
+        </div>
+        <div class="ds-romaji-hint" id="ds-romaji-hint" hidden></div>
+        <div class="cs-seg-group" id="ds-rail-tabs" style="width:100%;justify-content:stretch">
+          <button type="button" class="cs-seg-btn" data-ds-rtab="all" style="flex:1;text-align:center;padding:5px 4px;font-size:11px">Search</button>
+          <button type="button" class="cs-seg-btn on" data-ds-rtab="learning" style="flex:1;text-align:center;padding:5px 4px;font-size:11px">Learn</button>
+          <button type="button" class="cs-seg-btn" data-ds-rtab="priority" style="flex:1;text-align:center;padding:5px 4px;font-size:11px">Priority</button>
+          <button type="button" class="cs-seg-btn" data-ds-rtab="known" style="flex:1;text-align:center;padding:5px 4px;font-size:11px">Known</button>
+          <button type="button" class="cs-seg-btn" data-ds-rtab="recent" style="flex:1;text-align:center;padding:5px 4px;font-size:11px">Recent</button>
+        </div>
+        <div class="cs-rail-list" id="ds-rail-list"></div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- APP: CPU-CORE PIPELINE ENGINE & LIVE CLI WORKSTATION -->
+  <section id="v-seed" class="view-pane" hidden>
+    <div class="seed-shell">
+      <div class="seed-head">
+        <span class="seed-dot" id="seed-dot"></span>
+        <span class="cli-prompt">sango://engine</span>
+        <span class="seed-metric" id="seed-engine-lbl">Checking engine…</span>
+        <span class="sp"></span>
+        <span class="seed-metric">Cores <b id="engine-core-cnt">0</b></span>
+        <span class="seed-metric">Active <b id="seed-act-cnt">0</b></span>
+        <span class="seed-metric">↑ <b id="seed-up-spd">0 B/s</b></span>
+        <span class="seed-metric">↓ <b id="seed-dn-spd">0 B/s</b></span>
+        <span class="seed-metric" id="seed-r2-stat" hidden></span>
+        <button class="seed-btn sec sm" id="seed-start-btn" hidden>start aria2</button>
+        <button class="seed-btn sec sm" id="lg-clear-done-btn" hidden>clear done</button>
+        <button class="seed-btn sec sm" id="seed-lock-btn" title="Lock Pipeline Engine (PIN required to re-enter)" style="display:inline-flex;align-items:center;gap:5px">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span>Lock</span>
+        </button>
+        <button class="icon-btn" id="seed-refresh-btn" title="Refresh Engine" style="width:26px;height:26px">↻</button>
+      </div>
+
+      <div class="engine-workbench">
+        <!-- LEFT PANE: CPU-CORE MATRIX GUI -->
+        <div class="engine-gui-pane" id="engine-gui-pane">
+          <div class="engine-die-bar">
+            <div class="engine-filter-pills" id="engine-core-filters">
+              <button type="button" class="lg-tab on" data-core-filter="all">All <span class="lg-tab-cnt" id="ec-cnt-all">0</span></button>
+              <button type="button" class="lg-tab" data-core-filter="active">Active <span class="lg-tab-cnt act" id="lg-cnt-active">0</span></button>
+              <button type="button" class="lg-tab" data-core-filter="attention">Attention <span class="lg-tab-cnt warn" id="lg-cnt-attention">0</span></button>
+              <button type="button" class="lg-tab" data-core-filter="anime">Anime</button>
+              <button type="button" class="lg-tab" data-core-filter="live_action">Live Action</button>
+              <button type="button" class="lg-tab" data-core-filter="movie">Movies</button>
+            </div>
+            <input class="seed-input engine-core-search" id="engine-core-q" type="text" placeholder="Filter cores…" autocomplete="off">
+          </div>
+          <div class="cpu-die-grid" id="engine-core-grid">
+            <div class="seed-empty" style="grid-column:1/-1">Connecting to pipeline daemon…</div>
+          </div>
+        </div>
+
+        <!-- RIGHT PANE: LIVE CLI & CORE DIAGNOSTICS TERMINAL -->
+        <div class="engine-cli-pane" id="engine-cli-pane">
+          <div class="engine-cli-hd">
+            <div class="engine-cli-prompt-row">
+              <span class="cli-prompt" id="engine-cli-title">sango@engine:~/all$</span>
+              <span class="seed-metric" id="engine-cli-sub">live daemon stream</span>
+            </div>
+            <div class="engine-cli-tabs" id="engine-cli-tabs">
+              <button type="button" class="lg-tab on" data-cli-tab="logs">logs</button>
+              <button type="button" class="lg-tab" data-cli-tab="episodes">episodes</button>
+              <button type="button" class="lg-tab" data-cli-tab="edit">edit</button>
+              <button type="button" class="lg-tab" data-cli-tab="audit">audit</button>
+              <button type="button" class="lg-tab" data-cli-tab="health">health</button>
+            </div>
+          </div>
+          <div class="engine-cli-body" id="seed-list" data-cli-scroll="cli-main">
+            <div class="seed-empty">Connecting to pipeline daemon…</div>
+          </div>
+          <form class="engine-cli-cmdbar" id="engine-cli-form" autocomplete="off">
+            <span class="cli-prompt" style="font-size:11.5px">$</span>
+            <input class="engine-cli-inp" id="engine-cli-inp" type="text" placeholder="help | status | select <slug> | match | retry <stage> | audit | import | clear">
+            <button type="submit" class="seed-btn glass-accent xs">run</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- IMPORT / UPLOAD POPUP (Triggered by clicking the + CPU Core square) -->
+      <div class="modal-bg engine-import-modal-bg" id="engine-import-modal" hidden>
+        <div class="engine-import-modal">
+          <div class="engine-import-hd">
+            <div>
+              <span class="cli-prompt">sango://import</span>
+              <span class="seed-metric" style="margin-left:8px">Add Anime, Live Action / J-Drama, or Japanese Movies</span>
+            </div>
+            <button type="button" class="icon-btn" id="engine-import-close" title="Close" style="width:28px;height:28px">✕</button>
+          </div>
+          <div class="seed-grid">
+            <div class="seed-card">
+              <div class="seed-card-title">$ import --magnet | .torrent</div>
+              <div class="seed-row">
+                <input class="seed-input" id="seed-target-series" list="seed-anime-datalist" type="text" placeholder="target media (blank = Unified DB auto-detect)" autocomplete="off">
+                <datalist id="seed-anime-datalist"></datalist>
+              </div>
+              <div class="seed-row">
+                <input class="seed-input" id="seed-magnet-inp" type="text" placeholder="magnet:?xt=urn:btih:..." autocomplete="off">
+                <button class="seed-btn glass-accent" id="seed-magnet-btn">+ Add Magnet</button>
+              </div>
+              <div class="seed-drop" id="seed-drop" tabindex="0">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span>Drop <b>.torrent</b> files here or click to browse</span>
+              </div>
+              <input type="file" id="seed-torrent-file" accept=".torrent,application/x-bittorrent" multiple hidden>
+              <div style="font-size:10.5px;color:rgba(255,255,255,.45)">
+                4-Stage Core Pipeline: <b>01 ACQUIRE</b> (verify+Unified DB) → <b>02 SUBTITLES</b> (fetch+auto-time) → <b>03 PROCESS</b> (tokenize+prep+R2) → <b>04 READY</b>
+              </div>
+            </div>
+
+            <div class="seed-card">
+              <div class="seed-card-title">$ upload --local media / subs</div>
+              <div class="seed-drop" id="seed-bulk-btn" tabindex="0" style="flex:1;min-height:92px">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span>Upload <b>Video / Audio / SRT / ASS / ZIP</b></span>
+              </div>
+              <div class="seed-row" style="margin-top:4px">
+                <button type="button" class="seed-btn sec" id="engine-new-media-btn" style="flex:1">+ Create Empty Media Folder (Anime / Live Action / Movie)</button>
+              </div>
+              <div style="font-size:10.5px;color:rgba(255,255,255,.45)">
+                Drop season folders, movie files, or .srt/.ass packs — spawns a live CPU core immediately.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- APP: AI AGENT (Pure distraction-free Immersion Agent chat) -->
+  <section id="v-ai" class="view-pane" hidden>
+    <div class="ai-shell">
+      <div class="ai-msgs" id="ai-msgs"></div>
+      <div class="ai-composer">
+        <input id="ai-input" type="text" placeholder="Ask Sango about your Japanese immersion, vocab, or history…" autocomplete="off">
+        <button class="btn-pill" id="ai-send">Send</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- APP: CARD STUDIO (Dedicated Anki Card Creator & Live Editor) -->
+  <section id="v-cards" class="view-pane" hidden>
+    <div class="cs-shell">
+      <div class="cs-editor" id="cs-editor">
+        <button type="button" class="cs-gear-icon" id="cs-opts-btn" title="Card creation options" aria-label="Card creation options">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <div class="cs-opts-pop" id="cs-opts-pop" hidden>
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--faint)">Card Options</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span style="font-size:12px;font-weight:700;color:var(--text)">国語辞典 Mode</span>
+            <button type="button" class="mono-auto-pill" id="cs-mono-toggle" data-set-mono-mode="manual" title="Toggle Auto vs Manual monolingual definitions">
+              <span class="on" data-mono-lbl="auto">Auto</span>
+              <span data-mono-lbl="manual">Manual</span>
+            </button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span style="font-size:12px;font-weight:700;color:var(--text)">Front Style</span>
+            <div class="cs-seg-group" id="cs-mode-toggle" title="Reading card vs Audio card">
+              <button type="button" class="cs-seg-btn on" data-cs-mode="reading">Reading</button>
+              <button type="button" class="cs-seg-btn" data-cs-mode="audio">Audio</button>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span style="font-size:12px;font-weight:700;color:var(--text)">Card Scope</span>
+            <div class="cs-seg-group" id="cs-scope-toggle" title="Sentence card vs Vocab word card">
+              <button type="button" class="cs-seg-btn on" data-cs-scope="sentence">Sentence</button>
+              <button type="button" class="cs-seg-btn" data-cs-scope="vocab">Vocab</button>
+            </div>
+          </div>
+          <label class="cs-opt-chk">
+            <input type="checkbox" id="cs-auto-send-chk" checked>
+            <span><b>Auto-send to Anki</b><br><span class="cs-opt-sub">Automatically push newly mined cards straight to AnkiConnect</span></span>
+          </label>
+          <label class="cs-opt-chk">
+            <input type="checkbox" id="cs-stay-chk">
+            <span><b>Stay in video when mining</b><br><span class="cs-opt-sub">Create cards quietly without opening Card Studio</span></span>
+          </label>
+          <label class="cs-opt-chk">
+            <input type="checkbox" id="cs-mono-always-chk">
+            <span><b>Always JP definitions (国語辞典)</b><br><span class="cs-opt-sub">Always inject monolingual Japanese defs (English hidden on click in Anki)</span></span>
+          </label>
+          <label class="cs-opt-chk">
+            <input type="checkbox" id="cs-trans-chk">
+            <span><b>Sentence translation (EN)</b><br><span class="cs-opt-sub">Auto-fill target sentence translation from English subtitles (or AI fallback)</span></span>
+          </label>
+          <div class="cs-opts-img-row" id="cs-opts-img-row">
+            <button type="button" class="cs-mini-pill" id="cs-up-img">Replace Image</button>
+            <button type="button" class="cs-mini-pill danger" id="cs-clr-img" hidden>Clear</button>
+          </div>
+        </div>
+        <div class="cs-anki-offline" id="cs-anki-offline" hidden>
+          <span>Anki Desktop isn't connected — cards are saved locally in Sango.</span>
+          <button type="button" class="btn-sub" id="cs-anki-setup-btn" style="padding:3px 9px;font-size:11px;color:#FDE68A;border-color:rgba(245,158,11,.45)">Anki Settings</button>
+        </div>
+
+        <div id="cs-empty-state" class="sub-empty-box" hidden style="padding:42px 20px;margin:auto 20px">
+          <span>Queue is clear! Click <b>+</b> on any subtitle (or press <b>C</b>) to mine a card, or click <b>+</b> in Your Cards.</span>
+        </div>
+
+        <div id="cs-form" class="cs-form" hidden>
+          <!-- FULL-BLEED AI-EXTENDED CARD ARTIFACT LAYER (single unified layer — zero double-image seam, zero buttons!) -->
+          <div class="cs-art-bg" id="cs-art-bg" hidden>
+            <img id="cs-art-bg-img" class="cs-art-full" alt="" onerror="this.style.display='none'">
+            <img id="cs-art-top-img" class="cs-art-top" alt="" hidden onerror="this.style.display='none'">
+          </div>
+          <!-- 1. UNOBSTRUCTED PORTRAIT WINDOW + ARTIFACT TOP BAR (Source top-left, Audio & Deliver top-right!) -->
+          <div class="cs-shot" id="cs-shot-box">
+            <img id="cs-shot-img" alt="" hidden>
+            <div class="cs-shot-empty" id="cs-shot-empty">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              <span>Upload or paste screenshot (⌘V)</span>
+            </div>
+            <div class="cs-top-bar">
+              <div class="cs-top-bar-l">
+                <button type="button" class="cs-shot-back-btn" id="cs-back-btn" hidden title="Return to Episode" aria-label="Return">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                </button>
+              </div>
+              <div class="cs-top-bar-r"></div>
+            </div>
+            <input type="file" id="cs-img-inp" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+          </div>
+
+          <!-- UNIFIED CARD BODY (Fills Screen Cleanly Without Scrolling) -->
+          <div class="cs-body">
+            <!-- 2. TARGET WORD WITH NON-INTRUDING PITCH OVERLAY + SERIES LOGO RIGHT BESIDE IT -->
+            <div class="cs-word-hero-row">
+              <div class="cs-word-display" id="cs-word-display" title="Click to edit target word, reading &amp; pitch">Target word…</div>
+              <div class="cs-anime-logo-wrap" id="cs-anime-logo-wrap" title="Click to edit source"></div>
+            </div>
+            <div class="cs-word-meta-row" id="cs-word-meta-row" hidden>
+              <input class="cs-word-inp jp" id="cs-word" type="text" placeholder="Target word…" autocomplete="off">
+              <input class="cs-inline-inp jp" id="cs-reading" type="text" placeholder="Reading (kana)" autocomplete="off" style="flex:1;min-width:100px">
+              <input class="cs-inline-inp" id="cs-pitch" type="text" placeholder="Pitch (0,1…)" autocomplete="off" style="width:86px">
+              <input class="cs-inline-inp" id="cs-source" type="text" placeholder="Source · Episode" autocomplete="off" style="flex:1;min-width:120px">
+              <button type="button" class="btn-sub" id="cs-word-lookup" title="Auto-fill from JMdict" style="padding:4px 9px;font-size:11px">JMdict</button>
+              <button type="button" class="btn-sub" id="cs-word-done" style="padding:4px 9px;font-size:11px">Done</button>
+            </div>
+
+            <!-- 3. TARGET SENTENCE BOX WITH CONTAINED LIQUID GLASS PLAY CIRCLE + STROKE ANIMATION -->
+            <div class="cs-sent-wrap">
+              <div class="cs-sent-main">
+                <div class="cs-sent-ruby" id="cs-sent-ruby" title="Click a word to mark known · Double-click to edit"></div>
+                <textarea class="cs-ta jp" id="cs-sentence" rows="2" placeholder="Full Japanese sentence…" hidden></textarea>
+              </div>
+              <button type="button" class="cs-sent-play-btn" id="cs-aud-play" title="Play sentence audio" aria-label="Play sentence audio">
+                <svg class="cs-play-ring" viewBox="0 0 44 44" aria-hidden="true">
+                  <circle class="cs-ring-track" cx="22" cy="22" r="19.5"/>
+                  <circle class="cs-ring-prog" cx="22" cy="22" r="19.5"/>
+                </svg>
+                <span class="cs-play-ic"></span>
+              </button>
+            </div>
+
+            <!-- 3B. OPTIONAL TARGET SENTENCE TRANSLATION (Auto-filled from EN subs or 1-click fetch!) -->
+            <div class="cs-trans-wrap" id="cs-trans-wrap">
+              <input class="cs-trans-inp" id="cs-translation" type="text" placeholder="Target sentence translation (optional)…" autocomplete="off">
+              <button type="button" class="cs-trans-btn" id="cs-trans-fetch" title="Auto-fill from English subtitles (or AI fallback)">EN</button>
+            </div>
+
+            <!-- 4. DEFINITION (Single Row w/ 日本語 <-> EN Toggle + Single + Add Icon) -->
+            <div class="cs-defs-wrap">
+              <div class="cs-defs-list" id="cs-defs-list"></div>
+            </div>
+
+            <!-- 5. NOTES (Expands to fill available space) -->
+            <textarea class="cs-notes-inp" id="cs-notes" rows="2" placeholder="Add a note or mnemonic…"></textarea>
+          </div>
+
+          <!-- CLEAN PINNED FOOTER (Pure Liquid Glass Create CTA — toggles live neatly in top-right Gear!) -->
+          <div class="cs-foot">
+            <button type="button" class="btn-pill cs-foot-cta" id="cs-anki-push-btn">Create</button>
+          </div>
+        </div>
+      </div>
+
+      <aside class="cs-rail">
+        <div class="cs-rail-head">
+          <h3>Your Cards</h3>
+          <span id="cs-count" style="font-size:11.5px;font-weight:700;color:rgba(255,255,255,.72);font-variant-numeric:tabular-nums">0</span>
+          <span style="flex:1"></span>
+          <button type="button" class="cs-ic-btn cs-lg-ic" id="cs-new-btn" title="Add a blank card to queue" style="font-size:15px;font-weight:700">+</button>
+          <button type="button" class="cs-ic-btn cs-lg-ic" id="cs-anki-srs-sync" title="Sync Anki intervals &amp; maturity with Sango vocab" aria-label="Anki Sync">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          </button>
+        </div>
+        <div class="cs-seg-group" id="cs-rail-tabs" style="width:100%;justify-content:stretch">
+          <button type="button" class="cs-seg-btn on" data-cs-rtab="queued" style="flex:1;text-align:center">Queue (<span id="cs-q-cnt">0</span>)</button>
+          <button type="button" class="cs-seg-btn" data-cs-rtab="created" style="flex:1;text-align:center">Created (<span id="cs-c-cnt">0</span>)</button>
+        </div>
+        <input class="cs-inp" id="cs-search" type="search" placeholder="Filter cards…" autocomplete="off" style="padding:7px 10px;font-size:12.5px">
+        <div class="cs-rail-list" id="cs-rail-list"></div>
+        <button type="button" class="btn-sub" id="cs-anki-sync-all" hidden style="width:100%;padding:9px 14px;font-size:12.5px;font-weight:700;white-space:nowrap;flex:none;margin-top:4px;border-radius:12px">Create All</button>
+      </aside>
+    </div>
+  </section>
+
+  <!-- Full-Screen Card Creation Status Overlay (covers screen cleanly until card is ready!) -->
+  <div class="cs-creating-veil" id="cs-creating-veil" hidden>
+    <div class="cs-creating-card">
+      <div>
+        <div class="cs-creating-word" id="cs-creating-word">Creating Card…</div>
+        <div class="cs-creating-sub" id="cs-mining-txt">Preparing card…</div>
+      </div>
+      <div class="cs-creating-steps" id="cs-mining-steps">
+        <div class="cs-mstep" data-mstep="1"><span class="ms-ic">1</span><span>Dictionary, Pitch &amp; 国語 Readiness</span></div>
+        <div class="cs-mstep" data-mstep="2"><span class="ms-ic">2</span><span>Video Screenshot</span></div>
+        <div class="cs-mstep" data-mstep="3"><span class="ms-ic">3</span><span>Sentence Audio Clip</span></div>
+        <div class="cs-mstep" data-mstep="4"><span class="ms-ic">4</span><span>Anki Sync</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Legacy #v-compare placeholder (Compare now lives inside Peer Profiles; DMs & Arena share #v-profile Homebase!) -->
+  <section id="v-compare" class="view-pane" hidden></section>
+
+  <!-- Floating Quick Share-to-Friend Popover (used by Card Studio, Dict Popup, YT & Anime Players) -->
+  <div class="dm-share-pop" id="dm-share-pop" hidden></div>
+  <div class="dm-share-pop" id="nav-peer-orbit-pop" hidden></div>
+
+  <!-- Dedicated Full-Screen GamePigeon Arena Overlay -->
+  <div id="gp-arena" hidden></div>
+
+  <!-- TAB 2: PLAYLISTS -->
+  <section id="v-playlists" class="view-pane" hidden>
+    <div class="pl-top" id="pl-top"></div>
+    <div class="inline-add" id="pl-create-bar" hidden>
+      <input id="pl-new-name" placeholder="Playlist name" autocomplete="off">
+      <button class="btn-pill" id="pl-create-ok">Add</button>
+      <button class="icon-btn" id="pl-create-cancel">×</button>
+    </div>
+    <div id="pl-detail"></div>
+  </section>
+
+  <!-- TAB 3: HISTORY (Now lives inside Settings -> Profile) -->
+  <section id="v-history" class="view-pane" hidden></section>
+
+  <!-- TAB 4: FULL-PAGE TOP-DOWN JAPANESE SUBTITLES -->
+  <section id="v-subs" hidden>
+    <div class="sub-inner">
+      <div class="sub-head" id="local-sub-head">
+        <button class="icon-btn" id="sub-back" title="Back (Esc / S)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <span class="sub-head-title" id="sub-head-title"></span>
+        <span class="sp"></span>
+        <div class="sub-head-tools">
+          <button type="button" class="sub-mode-btn sub-head-mob-only" id="sub-mode-btn" title="Switch Video / Audio-Only Driving Mode">Video</button>
+          <button type="button" class="icon-btn sub-head-mob-only" id="sub-eps-btn" title="Episodes" aria-label="Episodes" style="width:30px;height:30px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="10.5" width="13.5" height="9" rx="1.8"/><path d="M6 7.5h11.5a1.8 1.8 0 0 1 1.8 1.8V16"/><path d="M9.5 4.5H20a1.8 1.8 0 0 1 1.8 1.8V13"/></svg>
+          </button>
+          <button class="icon-btn" id="sub-gear" title="Subtitle & immersion settings" style="width:30px;height:30px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="sub-body">
+        <div class="sub-main-col">
+          <div class="local-vid-wrap" id="local-vid-wrap" hidden>
+            <canvas class="stage-ambient-canvas" id="local-ambient-canvas" width="24" height="14" aria-hidden="true"></canvas>
+            <div class="stage-ambient-glass" aria-hidden="true"></div>
+            <div class="yt-touch-shield" id="local-touch-shield"></div>
+            <button type="button" class="vid-min-btn" id="local-min-btn" title="Minimize to mini-player" aria-label="Minimize">
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div class="dt-seek-flash" id="local-dt-flash" aria-hidden="true"></div>
+            <button type="button" class="local-center-play" id="local-center-play" aria-label="Play video">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" style="margin-left:3px"><polygon points="6,4 20,12 6,20"/></svg>
+            </button>
+            <div class="stage-sub-dock" id="local-stage-sub"></div>
+            <div class="yt-cinema-bar" id="local-cinema-bar">
+              <button type="button" class="yc-btn" id="lc-play" title="Play / Pause (Space)">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
+              </button>
+              <div class="yc-scrub" id="lc-scrub"><div class="yc-scrub-track"><div class="yc-scrub-fill" id="lc-fill"></div></div></div>
+              <span class="yc-time" id="lc-time">0:00 / 0:00</span>
+              <button type="button" class="yc-btn" id="lc-mute" title="Mute / Unmute">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+              </button>
+              <input type="range" class="yc-vol" id="lc-vol" min="0" max="100" value="100" title="Volume">
+              <button type="button" class="yc-btn" id="lc-next-ep" title="Next Episode" aria-label="Next Episode">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+              </button>
+              <button type="button" class="yc-btn" id="lc-eps" title="Episodes (E)" aria-label="Episodes">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="10.5" width="13.5" height="9" rx="1.8"/><path d="M6 7.5h11.5a1.8 1.8 0 0 1 1.8 1.8V16"/><path d="M9.5 4.5H20a1.8 1.8 0 0 1 1.8 1.8V13"/></svg>
+              </button>
+              <button type="button" class="yc-btn yc-cc on" id="lc-cc" title="Toggle Captions (S)" aria-label="Captions">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M9.8 10.2a2.2 2.2 0 1 0 0 3.6"/><path d="M16.8 10.2a2.2 2.2 0 1 0 0 3.6"/></svg>
+              </button>
+              <button type="button" class="yc-spd" id="lc-spd" title="Playback Speed">1×</button>
+              <button type="button" class="yc-btn" id="lc-gear" title="Subtitle &amp; immersion settings" aria-label="Settings">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+              <button type="button" class="yc-btn yc-theatre" id="lc-theatre" title="Theatre mode (T)" aria-label="Theatre mode" aria-pressed="false">
+                <svg class="ic-th-enter" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><polyline points="9.5 9.5 7 12 9.5 14.5"/><polyline points="14.5 9.5 17 12 14.5 14.5"/></svg>
+                <svg class="ic-th-exit" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><polyline points="7 9.5 9.5 12 7 14.5"/><polyline points="17 9.5 14.5 12 17 14.5"/></svg>
+              </button>
+              <button type="button" class="yc-btn" id="lc-fs" title="Fullscreen with Sango Subtitles (F)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              </button>
+            </div>
+            <button type="button" class="skip-pill" id="local-skip-btn" hidden>Skip Intro →</button>
+            <div class="fs-overlay" id="fs-overlay-local">
+              <div class="fs-hud">
+                <span class="fs-hud-title" id="fs-title-local"></span>
+                <div class="fs-hud-acts">
+                  <button type="button" class="fs-btn fs-mine-btn" data-fs-mine="1" title="Create Anki Card (C)">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  </button>
+                  <button type="button" class="fs-btn" data-fs-next="1" title="Next Episode">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+                  </button>
+                  <button type="button" class="fs-btn" data-fs-eps="1" title="Episodes (E)">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="10.5" width="13.5" height="9" rx="1.8"/><path d="M6 7.5h11.5a1.8 1.8 0 0 1 1.8 1.8V16"/><path d="M9.5 4.5H20a1.8 1.8 0 0 1 1.8 1.8V13"/></svg>
+                  </button>
+                  <button type="button" class="fs-btn on" data-fs-subs="1" title="Toggle Captions (S)">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M9.8 10.2a2.2 2.2 0 1 0 0 3.6"/><path d="M16.8 10.2a2.2 2.2 0 1 0 0 3.6"/></svg>
+                  </button>
+                  <button type="button" class="fs-btn" data-fs-gear="1" title="Subtitle &amp; immersion settings">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                  </button>
+                  <button type="button" class="fs-btn" data-fs-exit="1" title="Exit Fullscreen (F / Esc)">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="fs-trace" id="fs-trace-local"></div>
+              <div class="fs-sub-dock" id="fs-sub-local"></div>
+            </div>
+          </div>
+          <div class="pane-splitter pane-splitter-h" id="local-h-splitter" role="separator" aria-orientation="horizontal" title="Drag to resize previous subtitles · Drag to bottom to hide · Double-click to reset"><span class="pane-grip"></span><span class="pane-snap-tip"></span></div>
+          <div class="sub-scroll" id="sub-scroll">
+            <div class="sub-feed" id="sub-feed"></div>
+          </div>
+          <div class="sub-bottom-bar" id="local-bottom-bar">
+            <div class="sub-chain-bar" id="local-chain-bar" hidden>
+              <span class="sub-chain-meta" id="local-chain-meta"></span>
+              <button type="button" class="sub-chain-mine-btn" id="local-chain-mine">+ Mine Chain</button>
+              <button type="button" class="sub-chain-clear-btn" id="local-chain-clear" title="Clear selection">×</button>
+            </div>
+            <div class="yt-trace-wrap" id="local-trace-wrap" hidden>
+              <span class="yt-trace-line" id="local-trace-line"></span>
+            </div>
+            <button type="button" class="sub-jump-btn" id="sub-jump-bottom" hidden title="Return to live subtitle">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="pane-splitter pane-splitter-v" id="local-v-splitter" role="separator" aria-orientation="vertical" title="Drag to resize episodes · Drag right to hide · Double-click to reset"><span class="pane-grip"></span><span class="pane-snap-tip"></span></div>
+        <aside class="yt-side-rail" id="anime-side-rail"></aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: MEDIA WORD FREQUENCY MAP -->
+  <section id="v-wordmap" hidden>
+    <div class="wm-inner">
+      <div class="wm-head">
+        <button class="icon-btn" id="wm-back" title="Back (Esc)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <span class="wm-title" id="wm-title"></span>
+        <span class="wm-cov" id="wm-cov"></span>
+        <span class="sp"></span>
+        <button class="sub-mini-btn" id="wm-scope-ep">Episode</button>
+        <button class="sub-mini-btn on" id="wm-scope-all">Series</button>
+        <span style="width:1px;height:14px;background:var(--line2)"></span>
+        <button class="sub-mini-btn on" data-wm-f="all">All</button>
+        <button class="sub-mini-btn" data-wm-f="unknown">Unknown</button>
+        <button class="sub-mini-btn" data-wm-f="learning">Learning</button>
+        <button class="sub-mini-btn" data-wm-f="known">Known</button>
+      </div>
+      <div class="wm-grid" id="wm-grid"></div>
+    </div>
+  </section>
+</main>
+
+<!-- Netflix-Style Sango Liquid Glass Episodes Popover (mounted inside video stage / fullscreen!) -->
+<div id="sub-ep-pop" hidden></div>
+
+<!-- Unified Floating Subtitle Settings Gear Popover (contained inside playback box in video & fullscreen, bottom sheet on mobile!) -->
+<div id="sub-gear-pop" hidden>
+  <div class="mob-sheet-hd">
+    <span>Player &amp; Subtitle Settings</span>
+    <button type="button" class="icon-btn" data-close-gear="1" aria-label="Close" style="width:32px;height:32px;font-size:18px">×</button>
+  </div>
+  <div class="sg-sec sg-sec-head"><span>Typography &amp; Timing</span><span class="sg-mode-pill" id="sg-mode-pill" title="Subtitle settings are cached separately for Anime and ImmersionTube">Anime</span></div>
+  <div class="sg-row">
+    <span>Font</span>
+    <select class="sg-font-sel" id="sg-font-family" data-font-family-sel="1" title="Japanese subtitle typeface">
+      <option value="gothic">Zen Kaku Gothic</option>
+      <option value="noto">Noto Sans JP</option>
+      <option value="mincho">Shippori Mincho</option>
+      <option value="maru">Zen Maru Gothic</option>
+      <option value="kyokasho">Klee One (Textbook)</option>
+      <option value="mplus">M PLUS 1p</option>
+      <option value="system">System JP</option>
+    </select>
+  </div>
+  <div class="sg-row">
+    <span>Weight</span>
+    <div class="sg-wt-pills">
+      <button type="button" class="sg-wt-btn" data-sub-weight="400">Reg</button>
+      <button type="button" class="sg-wt-btn on" data-sub-weight="500">Med</button>
+      <button type="button" class="sg-wt-btn" data-sub-weight="700">Bold</button>
+    </div>
+  </div>
+  <div class="sg-row">
+    <span>Font size <b id="sg-size-val" style="color:var(--muted);font-weight:500">20px</b></span>
+    <input type="range" class="size-slider" id="sg-size" min="12" max="34" step="1" value="20" style="width:116px">
+  </div>
+  <div class="sg-row">
+    <span>Subtitle height <b id="sg-sub-height-val" title="Click to reset to 0%" style="color:var(--muted);font-weight:500;cursor:pointer">0%</b></span>
+    <input type="range" class="size-slider" id="sg-sub-height" min="0" max="75" step="1" value="0" title="Raise video subtitles above bottom text (double-click to reset)" style="width:116px">
+  </div>
+  <div class="sg-row">
+    <span title="Tip: Hold Ctrl + ← or Ctrl + → to snap the previous or next subtitle to the playhead">Subtitle sync</span>
+    <span class="sg-off-grp">
+      <button class="sub-mini-btn" id="sg-off-m">−0.5s</button>
+      <span id="sg-off-val" style="font-size:11.5px;min-width:34px;text-align:center;color:var(--muted);font-variant-numeric:tabular-nums">0.0s</span>
+      <button class="sub-mini-btn" id="sg-off-p">+0.5s</button>
+    </span>
+  </div>
+  <div class="sg-sec">Video Subtitle Backdrop</div>
+  <div class="sg-backdrop-preview" aria-hidden="true">
+    <span class="sg-backdrop-preview-txt" id="sg-backdrop-preview-txt">日本語<ruby>字幕<rt>じまく</rt></ruby>？</span>
+  </div>
+  <div class="sg-row"><span>Satin glow</span><button type="button" class="sw on" data-pref="sub_satin_on"></button></div>
+  <div class="sg-row" id="sg-satin-depth-row">
+    <span>Satin depth <b id="sg-satin-depth-val" style="color:var(--muted);font-weight:500">82%</b></span>
+    <input type="range" class="size-slider" id="sg-satin-depth" min="0" max="100" step="2" value="82" style="width:116px">
+  </div>
+  <div class="sg-row" id="sg-satin-spread-row">
+    <span>Satin spread <b id="sg-satin-spread-val" style="color:var(--muted);font-weight:500">24%</b></span>
+    <input type="range" class="size-slider" id="sg-satin-spread" min="0" max="100" step="2" value="24" style="width:116px">
+  </div>
+  <div class="sg-row"><span>Text outline</span><button type="button" class="sw" data-pref="sub_stroke_on"></button></div>
+  <div class="sg-row" id="sg-stroke-size-row">
+    <span>Outline size <b id="sg-stroke-size-val" style="color:var(--muted);font-weight:500">1.2px</b></span>
+    <input type="range" class="size-slider" id="sg-stroke-size" min="0.4" max="4.0" step="0.2" value="1.2" style="width:116px">
+  </div>
+  <div class="sg-sec">Reading & Immersion</div>
+  <div class="sg-row">
+    <span class="sg-row-lbl"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.2L14.35 9.65L21.8 12L14.35 14.35L12 21.8L9.65 14.35L2.2 12L9.65 9.65Z"/></svg>Trace bar</span>
+    <button type="button" class="sw on" id="sg-trace-sw" data-action="toggle-trace" title="Toggle Ephemeral Trace (T)"></button>
+  </div>
+  <div class="sg-row"><span>Smart Furigana</span><button class="sw" data-pref="show_furigana"></button></div>
+  <div class="sg-row"><span>Hide speaker/SFX tags</span><button type="button" class="sw" data-pref="hide_annotations" title="Automatically hide grey speaker labels and SFX annotations like （出久）"></button></div>
+  <div class="sg-row"><span>Auto-pause on lookup</span><button class="sw" data-pref="auto_pause_lookup"></button></div>
+  <div class="sg-row"><span>Auto-scroll</span><button class="sw" data-pref="auto_scroll"></button></div>
+  <div class="sg-row"><span>Show all lines</span><button class="sw" data-pref="reveal_all_lines"></button></div>
+  <div class="sg-row"><span>Dim past lines</span><button class="sw" data-pref="dim_past_lines"></button></div>
+  <div class="sg-sec">Word Highlighting</div>
+  <div class="sg-row"><span>T+1 Highlighting</span><button class="sw" data-pref="t1_highlight"></button></div>
+  <div class="sg-row sg-star-row">
+    <span>Highlight stars</span>
+    <div class="sg-star-pills">
+      <button type="button" class="sg-star-btn on" data-star-pref="hl_star_1" title="Toggle 1★ (rare) word highlights">1★</button>
+      <button type="button" class="sg-star-btn on" data-star-pref="hl_star_2" title="Toggle 2★ word highlights">2★</button>
+      <button type="button" class="sg-star-btn on" data-star-pref="hl_star_3" title="Toggle 3★ word highlights">3★</button>
+      <button type="button" class="sg-star-btn on" data-star-pref="hl_star_4" title="Toggle 4★ word highlights">4★</button>
+      <button type="button" class="sg-star-btn on is-5p" data-star-pref="hl_star_5" title="Toggle 5★+ (core / series favorite) word highlights">5★+</button>
+    </div>
+  </div>
+  <div class="sg-row"><span>Purple Guess</span><button class="sw" data-pref="purple_guess"></button></div>
+  <div class="sg-row"><span>Unknown underlines</span><button class="sw" data-pref="show_unknown_underlines"></button></div>
+  <div class="sg-row"><span>Cue sounds</span><button class="sw" data-pref="cue_sounds"></button></div>
+</div>
+
+<!-- Crunchyroll-Style Fullscreen Profile Sign-In Gate + Netflix Mid-Screen PIN + Anime/Live-Action Profile Studio -->
+<div class="cr-gate" id="acct-modal" hidden>
+  <div class="cr-bg-layer on" id="cr-bg-a"></div>
+  <div class="cr-bg-layer" id="cr-bg-b"></div>
+  <div class="cr-bg-vignette"></div>
+
+  <div class="cr-topbar">
+    <div class="cr-brand">
+      <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="crSg" gradientUnits="userSpaceOnUse" x1="16" y1="8" x2="48" y2="58">
+            <stop offset="0%" stop-color="#FF9A4D"/>
+            <stop offset="38%" stop-color="#FF5B5B"/>
+            <stop offset="76%" stop-color="#F42B5E"/>
+            <stop offset="100%" stop-color="#C81854"/>
+          </linearGradient>
+        </defs>
+        <path d="M11 49.5 C21 57.5 43 57.5 53 49.5" stroke="url(#crSg)" stroke-width="5.2" stroke-linecap="round"/>
+        <path d="M32 54 C32 45 31.5 39 26.5 32.5 C21.5 26 20 20 23.5 11.5" stroke="url(#crSg)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M24 27.5 C19.5 24 16 21.5 13 19.5" stroke="url(#crSg)" stroke-width="4.9" stroke-linecap="round"/>
+        <path d="M27.5 33.5 C30 27 31.5 22 30.5 16" stroke="url(#crSg)" stroke-width="4.9" stroke-linecap="round"/>
+        <path d="M32 51 C33.5 42 36.5 36.5 41.5 31.5 C46 27 49 23.5 49.5 18.5" stroke="url(#crSg)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M39 33 C39 25 38.5 19.5 39.5 12" stroke="url(#crSg)" stroke-width="5.0" stroke-linecap="round"/>
+        <path d="M23.5 53 C23 45 20.5 39 15.5 35.5" stroke="url(#crSg)" stroke-width="4.9" stroke-linecap="round"/>
+        <path d="M40.5 53 C41 45.5 43.5 40 48.5 36.5" stroke="url(#crSg)" stroke-width="4.9" stroke-linecap="round"/>
+      </svg>
+      <span>Sango</span>
+    </div>
+    <button type="button" class="cr-close-btn" id="acct-close" title="Return to app">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  </div>
+
+  <!-- STAGE 1: Crunchyroll Profile Picker -->
+  <div class="cr-stage" id="cr-stage-pick">
+    <h2 class="cr-heading" id="cr-heading">Who's going on an adventure?</h2>
+    <div class="cr-grid" id="acct-list"></div>
+    <button type="button" class="cr-manage-btn" id="cr-manage-btn">MANAGE PROFILES</button>
+    <button type="button" class="cr-logout-btn" id="cr-logout-btn">Log Out</button>
+  </div>
+
+  <!-- STAGE 2: Netflix Mid-Screen PIN Pop-Up -->
+  <div class="cr-stage" id="cr-stage-pin" hidden>
+    <div class="nf-pin-card">
+      <div class="nf-pin-av" id="nf-pin-av"></div>
+      <div class="nf-pin-eyebrow" id="nf-pin-eyebrow">Profile Lock is currently on.</div>
+      <h3 class="nf-pin-title" id="nf-pin-title">Enter your PIN to access this profile.</h3>
+      <div class="nf-pin-boxes" id="nf-pin-boxes">
+        <input class="nf-pin-digit" type="password" inputmode="numeric" maxlength="1" autocomplete="off" data-pin-idx="0">
+        <input class="nf-pin-digit" type="password" inputmode="numeric" maxlength="1" autocomplete="off" data-pin-idx="1">
+        <input class="nf-pin-digit" type="password" inputmode="numeric" maxlength="1" autocomplete="off" data-pin-idx="2">
+        <input class="nf-pin-digit" type="password" inputmode="numeric" maxlength="1" autocomplete="off" data-pin-idx="3">
+      </div>
+      <div class="nf-pin-custom" id="nf-pin-custom" hidden>
+        <input id="acct-pin-in" type="password" placeholder="Enter PIN" autocomplete="off">
+        <button type="button" class="cr-ed-btn pri" id="acct-pin-go">Unlock</button>
+      </div>
+      <div class="nf-pin-err" id="nf-pin-err"></div>
+      <button type="button" class="nf-pin-alt-link" id="nf-pin-alt-toggle">Use custom-length PIN</button>
+      <button type="button" class="nf-pin-cancel" id="nf-pin-cancel">Cancel</button>
+    </div>
+  </div>
+
+  <!-- STAGE 3: Profile Studio (Add New / Edit Profile + Anime & Japanese Live-Action PFP & Backdrop Picker) -->
+  <div class="cr-stage" id="cr-stage-edit" hidden>
+    <div class="cr-editor">
+      <div class="cr-ed-hero" id="cr-ed-hero">
+        <div class="cr-ed-av-wrap">
+          <div class="cr-ed-av" id="cr-ed-av" title="Click to upload &amp; crop custom avatar"></div>
+          <button type="button" class="cr-ed-av-cam" id="cr-up-av" title="Upload &amp; crop custom PFP">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          </button>
+          <button type="button" class="cr-ed-av-x" id="cr-clear-av" title="Reset PFP" hidden>×</button>
+        </div>
+        <div class="cr-ed-hero-meta">
+          <div class="cr-ed-hero-title" id="cr-ed-hero-title">New Profile</div>
+          <div class="cr-ed-hero-sub" id="cr-ed-hero-sub">Choose an anime or Japanese live-action character &amp; scene backdrop</div>
+        </div>
+        <div class="cr-ed-bg-actions">
+          <button type="button" class="cr-ed-hero-pill" id="cr-up-bg" title="Upload &amp; crop custom backdrop">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            <span>Upload BG</span>
+          </button>
+          <button type="button" class="cr-ed-hero-pill icon-only danger" id="cr-clear-bg" title="Reset BG" hidden>×</button>
+        </div>
+        <input type="file" id="cr-file-inp" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+      </div>
+      <div class="cr-ed-body">
+        <div class="cr-ed-form">
+          <div>
+            <div class="cr-ed-lbl">Display Name</div>
+            <input class="cr-ed-inp" id="reg-name" type="text" placeholder="e.g. Schoenin" autocomplete="off">
+          </div>
+          <div id="cr-ed-user-wrap">
+            <div class="cr-ed-lbl">Username</div>
+            <input class="cr-ed-inp" id="reg-user" type="text" placeholder="username" autocomplete="off">
+          </div>
+          <div id="cr-ed-curpin-wrap" hidden>
+            <div class="cr-ed-lbl">Current PIN (to change PIN)</div>
+            <input class="cr-ed-inp" id="ed-cur-pin" type="password" placeholder="Current PIN" autocomplete="off">
+          </div>
+          <div>
+            <div class="cr-ed-lbl" id="cr-ed-pin-lbl">Profile PIN (4 digits, optional)</div>
+            <input class="cr-ed-inp" id="reg-pin" type="password" inputmode="numeric" placeholder="Leave blank for 1-click sign-in" autocomplete="off">
+          </div>
+          <label id="cr-ed-clearpin-wrap" hidden style="display:flex;align-items:center;gap:7px;font-size:12px;color:rgba(255,255,255,.72);cursor:pointer">
+            <input type="checkbox" id="ed-clear-pin"> Remove Profile PIN
+          </label>
+          <div>
+            <div class="cr-ed-lbl">Accent Ring</div>
+            <div class="acct-colors" id="reg-colors">
+              <button type="button" class="acct-col on" data-col="#F59E0B" style="background:#F59E0B" title="Mango"></button>
+              <button type="button" class="acct-col" data-col="#F43F5E" style="background:#F43F5E" title="Coral"></button>
+              <button type="button" class="acct-col" data-col="#6366F1" style="background:#6366F1" title="Indigo"></button>
+              <button type="button" class="acct-col" data-col="#10B981" style="background:#10B981" title="Matcha"></button>
+              <button type="button" class="acct-col" data-col="#EC4899" style="background:#EC4899" title="Sakura"></button>
+              <button type="button" class="acct-col" data-col="#0EA5E9" style="background:#0EA5E9" title="Sky"></button>
+            </div>
+          </div>
+          <div style="font-size:11px;color:rgba(255,255,255,.52);line-height:1.45;margin-top:4px">
+            Click your avatar or <b>Upload BG</b> on the banner above to upload &amp; crop custom images.
+          </div>
+        </div>
+        <div class="cr-ed-picker">
+          <div class="cr-pk-bar">
+            <div class="cr-pk-tabs" id="cr-pk-tabs">
+              <button type="button" class="cr-pk-tab on" data-pk-tab="avatars">Avatars</button>
+              <button type="button" class="cr-pk-tab" data-pk-tab="backgrounds">Backgrounds</button>
+            </div>
+            <div class="cr-pk-cats" id="cr-pk-cats">
+              <button type="button" class="cr-pk-cat on" data-pk-cat="all">All</button>
+              <button type="button" class="cr-pk-cat" data-pk-cat="anime">Anime</button>
+              <button type="button" class="cr-pk-cat" data-pk-cat="live_action">Live Action</button>
+            </div>
+            <input class="cr-pk-search" id="cr-pk-search" type="search" placeholder="Search any anime or J-drama…" autocomplete="off">
+          </div>
+          <div class="cr-pk-scroll" id="cr-pk-scroll"></div>
+        </div>
+      </div>
+      <div class="cr-ed-foot">
+        <button type="button" class="cr-ed-btn danger" id="cr-ed-del" hidden>Delete Profile</button>
+        <span style="flex:1"></span>
+        <button type="button" class="cr-ed-btn sec" id="cr-ed-cancel">Cancel</button>
+        <button type="button" class="cr-ed-btn pri" id="reg-go">Save Profile</button>
+      </div>
+    </div>
+  </div>
+  <!-- Interactive Custom PFP / Background Cropper Modal -->
+  <div id="cr-crop-modal" hidden>
+    <div class="cr-crop-card">
+      <div class="cr-crop-hd">
+        <div>
+          <div class="cr-crop-title" id="cr-crop-title">Crop Profile Picture</div>
+          <div class="cr-crop-sub" id="cr-crop-sub">Drag to reposition · Scroll or slide to zoom</div>
+        </div>
+        <button type="button" class="icon-btn" id="cr-crop-x" style="width:28px;height:28px">×</button>
+      </div>
+      <div class="cr-crop-body">
+        <div class="cr-crop-stage mode-av" id="cr-crop-stage">
+          <img id="cr-crop-img" alt="">
+          <div class="cr-crop-grid"></div>
+        </div>
+        <div class="cr-crop-ctrl">
+          <span style="font-size:11px;color:rgba(255,255,255,.65);min-width:34px">Zoom</span>
+          <input type="range" id="cr-crop-zoom" min="1" max="3.5" step="0.01" value="1">
+          <span id="cr-crop-zval" style="font-size:11px;color:rgba(255,255,255,.78);font-variant-numeric:tabular-nums;min-width:34px;text-align:right">1.0×</span>
+          <button type="button" class="cr-ed-btn sec" id="cr-crop-reset" style="padding:4px 9px;font-size:11px">Reset</button>
+        </div>
+      </div>
+      <div class="cr-crop-ft">
+        <button type="button" class="cr-ed-btn sec" id="cr-crop-gif-raw" style="padding:6px 11px;font-size:11.5px" hidden>Upload Animated GIF Uncropped</button>
+        <div style="display:flex;gap:8px;margin-left:auto">
+          <button type="button" class="cr-ed-btn sec" id="cr-crop-cancel">Cancel</button>
+          <button type="button" class="cr-ed-btn pri" id="cr-crop-apply">Crop &amp; Upload</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Feedback Bin Modal -->
+<div class="modal-bg" id="fb-modal" hidden>
+  <div class="modal ob-modal">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+      <h3 style="margin:0" id="fb-title">Feedback Bin</h3>
+      <button class="modal-x" id="fb-close" title="Close">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <p style="margin:0 0 12px;font-size:12.5px;color:var(--muted)">Spot a bug, mobile glitch, or feature idea? Drop it right here so Nathan sees it.</p>
+    <div class="fb-cats" id="fb-cats">
+      <button type="button" class="fb-cat on" data-fb-cat="bug">Bug</button>
+      <button type="button" class="fb-cat" data-fb-cat="idea">Idea</button>
+      <button type="button" class="fb-cat" data-fb-cat="note">Note</button>
+    </div>
+    <textarea id="fb-text" placeholder="What happened or what would make Sango better?"></textarea>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+      <span id="fb-ctx-hint" style="font-size:11px;color:var(--faint)"></span>
+      <button type="button" class="btn-pill" id="fb-send">Drop in Bin</button>
+    </div>
+    <div class="fb-list" id="fb-list"></div>
+  </div>
+</div>
+
+<!-- 4-Step Liquid Glass Onboarding Wizard -->
+<div class="modal-bg" id="onboard-modal" hidden>
+  <div class="modal ob-modal">
+    <div class="ob-dots" id="ob-dots">
+      <span class="ob-dot on"></span><span class="ob-dot"></span><span class="ob-dot"></span><span class="ob-dot"></span>
+    </div>
+    <div id="ob-body"></div>
+    <div class="ob-foot">
+      <button class="btn-sub" id="ob-back" hidden>Back</button>
+      <span class="sp"></span>
+      <button class="btn-sub" id="ob-skip">Skip</button>
+      <button class="btn-pill" id="ob-next">Continue</button>
+    </div>
+  </div>
+</div>
+
+<!-- Draggable Floating Video Mini-Player (Video Mode only; Audio Mode uses #dock pill) -->
+<div id="mini-pip" hidden>
+  <div class="pip-video-box">
+    <div id="mini-pip-media"></div>
+    <div class="pip-chrome">
+      <div class="pip-top">
+        <span class="pip-title" id="pip-title"></span>
+        <button type="button" class="pip-btn pip-size-btn" id="pip-size-btn" title="Drag or click to resize (bottom-left to top-right)" aria-label="Resize mini-player">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="14 4 20 4 20 10"/><line x1="20" y1="4" x2="12" y2="12"/><rect x="4" y="13" width="7" height="7" rx="1.5"/></svg>
+        </button>
+        <button type="button" class="pip-btn" id="pip-expand" title="Return to player" aria-label="Return to player">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><line x1="21" y1="3" x2="14" y2="10"/><polyline points="9 21 3 21 3 15"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
+        <button type="button" class="pip-btn" id="pip-close" title="Close mini-player" aria-label="Close mini-player">×</button>
+      </div>
+      <div class="pip-center-ctrls">
+        <button type="button" class="pip-sub-step-btn" id="pip-prev-sub" title="Previous subtitle (A)" aria-label="Previous subtitle">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20" fill="currentColor" stroke="none"/><line x1="5" y1="5" x2="5" y2="19"/></svg>
+        </button>
+        <button type="button" class="pip-center-play" id="pip-play" title="Play / Pause" aria-label="Play / Pause"></button>
+        <button type="button" class="pip-sub-step-btn" id="pip-next-sub" title="Next subtitle (D)" aria-label="Next subtitle">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+  <div id="pip-sub-tab" class="pip-sub-tab" hidden>
+    <div class="pip-sub-row">
+      <div id="pip-sub-line" class="pip-sub-line"></div>
+      <button type="button" class="pip-mine-btn" id="pip-mine" title="Create Anki Card (C)" aria-label="Create Anki Card">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+    </div>
+    <div id="pip-dict-body" class="pip-dict-body" hidden></div>
+  </div>
+</div>
+
+<div id="idle-veil" aria-hidden="true"><div class="idle-stage" id="idle-stage"></div></div>
+
+<!-- Ephemeral Unrolling Synopsis Scroll (centered directly above play dock in Kanji mode) -->
+<div id="syn-anchor" hidden>
+  <div id="syn-scroll" data-stage="0">
+    <!-- Stage 2: Series Synopsis (unrolls cleanly above Episode) -->
+    <div class="syn-roll syn-roll-ser">
+      <div class="syn-roll-in">
+        <div class="syn-sec-ser">
+          <div class="syn-sec-head">
+            <span class="syn-kicker">Series</span>
+            <span class="syn-sec-title" id="syn-ser-title"></span>
+            <span class="sp"></span>
+            <button class="sub-mini-btn" id="syn-gen-ai" style="font-size:11px;padding:2px 7px" title="Generate AI narrative traces with Gemini">✦ AI</button>
+            <button class="syn-roll-down" data-syn-collapse="1" title="Roll down (Esc)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+          </div>
+          <div class="syn-copy" id="syn-ser-text"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stage 1: Episode Synopsis (unrolls out of play bar on first click) -->
+    <div class="syn-roll syn-roll-ep">
+      <div class="syn-roll-in">
+        <div class="syn-sec" id="syn-ep-sec" title="Click to unroll Series synopsis">
+          <div class="syn-sec-head">
+            <span class="syn-kicker">Episode</span>
+            <span class="syn-sec-title" id="syn-ep-title"></span>
+            <span class="sp"></span>
+            <button class="syn-roll-down" data-syn-collapse="1" title="Roll down (Esc)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+          </div>
+          <div class="syn-copy" id="syn-ep-text"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stage 0: Ephemeral 1-line shimmering trace resting directly above play bar -->
+    <div class="syn-lip" id="syn-lip" title="Click to unroll Episode · Click again for Series">
+      <span class="syn-glyph">✦</span>
+      <span class="syn-line" id="syn-line"></span>
+      <span class="syn-dots" aria-hidden="true"><span class="syn-dot d1"></span><span class="syn-dot d2"></span></span>
+      <svg class="syn-chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+    </div>
+  </div>
+</div>
+
+<!-- Live Fullscreen Subtitle Style Popover (reparented into fullscreen stage when open!) -->
+<div class="fs-style-pop" id="fs-style-pop" hidden>
+  <div style="font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:rgba(255,255,255,.55);margin-bottom:10px">Fullscreen Subtitle Style</div>
+  <div class="fs-style-row"><span>Size <b id="fs-sz-val">28px</b></span><input type="range" id="fs-sz" min="18" max="52" value="28"></div>
+  <div class="fs-style-row"><span>Backdrop <b id="fs-bg-val">72%</b></span><input type="range" id="fs-bg" min="0" max="92" value="72"></div>
+  <div class="fs-style-row"><span>Stroke <b id="fs-st-val">1.2px</b></span><input type="range" id="fs-st" min="0" max="3.5" step="0.1" value="1.2"></div>
+  <div class="fs-style-row"><span>Height <b id="fs-bt-val">74px</b></span><input type="range" id="fs-bt" min="28" max="180" value="74"></div>
+  <div class="fs-style-row">
+    <span>Color</span>
+    <div class="fs-swatches" id="fs-colors">
+      <button type="button" class="fs-sw on" data-fs-col="#FFFFFF" style="background:#FFFFFF" title="White"></button>
+      <button type="button" class="fs-sw" data-fs-col="#FEF08A" style="background:#FEF08A" title="Gold"></button>
+      <button type="button" class="fs-sw" data-fs-col="#FDE68A" style="background:#FDE68A" title="Cream"></button>
+      <button type="button" class="fs-sw" data-fs-col="#A7F3D0" style="background:#A7F3D0" title="Mint"></button>
+      <button type="button" class="fs-sw" data-fs-col="#E0F2FE" style="background:#E0F2FE" title="Ice"></button>
+    </div>
+  </div>
+</div>
+
+<!-- Mobile Dim Backdrop for Bottom Sheets (Word Lookup, Player Settings, Episodes) -->
+<div id="mobile-sheet-backdrop"></div>
+<!-- Floating Yomitan-style Shift+Hover Popout Dictionary (Bottom Sheet on Mobile!) -->
+<div id="dict-pop"></div>
+<!-- Nested Monolingual Hover Sub-Lookup Popup -->
+<div id="dict-sub-pop" role="dialog" aria-label="Nested word lookup"></div>
+<!-- Arena Look-Dev Lab Panel (Nathan profile only, toggled from left nav icon) -->
+<div id="arena-dev-panel" class="arena-dev-panel" hidden role="dialog" aria-label="Arena Look-Dev Lab"></div>
+<svg id="clip-fountain-veil" aria-hidden="true">
+  <defs>
+    <linearGradient id="clip-fountain-grad" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.44)"/>
+      <stop offset="48%" stop-color="rgba(186,204,255,0.16)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.0)"/>
+    </linearGradient>
+    <filter id="clip-fountain-blur" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+  </defs>
+  <path id="clip-fountain-fill" fill="url(#clip-fountain-grad)" filter="url(#clip-fountain-blur)"/>
+  <path id="clip-fountain-edge" fill="none" stroke="rgba(255,255,255,0.34)" stroke-width="1.2" filter="url(#clip-fountain-blur)"/>
+</svg>
+<div id="clip-pop" role="dialog" aria-label="Scene Preview">
+  <div class="clip-dream-stage" id="clip-dream-stage">
+    <div class="clip-dream-aura" aria-hidden="true"></div>
+    <div class="clip-dream-frame" id="clip-dream-frame" title="Click to pause or resume">
+      <video id="clip-pop-vid" playsinline preload="auto" disablepictureinpicture disableremoteplayback controlslist="nodownload nofullscreen noremoteplayback"></video>
+      <div class="clip-pop-loading" id="clip-pop-loading" hidden>Loading…</div>
+      <div class="clip-dream-logo-wrap">
+        <img class="clip-dream-logo" id="clip-pop-logo" alt="" hidden>
+        <span class="clip-dream-logo-fb" id="clip-pop-logo-fb" hidden></span>
+      </div>
+    </div>
+    <button type="button" class="sango-orb clip-side-orb left" id="clip-pop-expand" aria-label="Open full episode">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+      <span class="clip-orb-lbl">Open Episode</span>
+    </button>
+    <button type="button" class="sango-orb clip-side-orb right" id="clip-pop-close" aria-label="Close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      <span class="clip-orb-lbl">Close</span>
+    </button>
+  </div>
+</div>
+<div id="ep-syn-pop" hidden></div>
+<input type="file" id="vocab-file-input" accept=".txt,.csv,.json" hidden>
+
+<!-- Slim Floating Player Dock -->
+<div id="dock" hidden>
+  <div class="dock-scrub" id="d-scrub"><div class="dock-scrub-fill" id="d-fill"></div></div>
+  <div class="dock-row">
+    <img class="dock-thumb" id="d-thumb" alt="">
+    <div class="dock-meta">
+      <div class="dock-title" id="d-title"></div>
+      <div class="dock-time" id="d-time"></div>
+    </div>
+    <div class="dock-ctrls">
+      <button class="icon-btn" id="d-prev" title="Previous (P)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+      </button>
+      <button class="icon-btn pri" id="d-play" title="Play / Pause (Space)"></button>
+      <button class="icon-btn" id="d-next" title="Next (N)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+      </button>
+      <button class="icon-btn" id="d-sub-btn" title="Japanese subtitles & dictionary (S)">
+        <span style="font-size:14px;font-weight:600;line-height:1">字</span>
+      </button>
+      <button class="spd-btn" id="d-speed" title="Speed">1×</button>
+    </div>
+  </div>
+</div>
+
+<!-- Full Known Word List Explorer Modal (Explore ANY user's ENTIRE live known word list!) -->
+<div class="modal-bg" id="known-explorer-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="ke-title">
+    <div class="ke-head">
+      <div class="ke-title-wrap">
+        <div>
+          <div class="ke-title" id="ke-title">Known Word List</div>
+          <div class="ke-sub" id="ke-sub">Loading live vocabulary…</div>
+        </div>
+      </div>
+      <button type="button" class="icon-btn" id="ke-close" title="Close (Esc)" aria-label="Close">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="ke-accts-row" id="ke-accts-row"></div>
+    <div class="ke-controls">
+      <input type="search" class="ke-search" id="ke-search" placeholder="Search word, reading, or meaning…">
+      <div class="ke-filters" id="ke-filters"></div>
+      <select class="ke-sort" id="ke-sort" aria-label="Sort known words">
+        <option value="common">Most Common</option>
+        <option value="rare">Rarest First</option>
+        <option value="alpha">A–Z / Kana</option>
+      </select>
+    </div>
+    <div class="ke-list-scroll" id="ke-list-scroll">
+      <div class="ke-grid" id="ke-grid"></div>
+      <div id="ke-pager" style="display:flex;align-items:center;justify-content:center;gap:8px;padding:14px 0 4px;flex-wrap:wrap"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Bulk Upload Modal -->
+<div class="modal-bg" id="bulk-modal" hidden>
+  <div class="modal">
+    <h3>Bulk Upload</h3>
+    <div class="field"><label>Destination</label><select id="bu-target"></select></div>
+    <div class="drop-zone" id="bu-drop">
+      <div style="font-size:13.5px;font-weight:500">Drop MP3s, folders, or .srt/.ass subtitles</div>
+      <div style="margin-top:12px;display:flex;justify-content:center;gap:8px">
+        <button class="btn-pill" type="button" id="bu-pick-files">Files</button>
+        <button class="btn-sub" type="button" id="bu-pick-folder">Folder</button>
+      </div>
+    </div>
+    <div class="bulk-preview" id="bu-preview" hidden></div>
+    <div class="bulk-prog-wrap" id="bu-prog-wrap" hidden><div class="bulk-prog-bar" id="bu-prog-bar"></div></div>
+    <div id="bu-status" style="font-size:12px;color:var(--muted);margin-top:8px" hidden></div>
+    <div class="modal-acts">
+      <button class="btn-sub" id="bu-cancel">Close</button>
+      <button class="btn-pill" id="bu-start" hidden>Upload</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add Japanese Media Modal -->
+<div class="modal-bg" id="add-modal" hidden>
+  <div class="modal">
+    <h3>Add Japanese Media</h3>
+    <div class="field"><label>Title</label><input id="am-title" placeholder="Title (e.g. Alice in Borderland, Godzilla Minus One)"></div>
+    <div class="field"><label>Japanese</label><input id="am-jp" placeholder="日本語 (optional)"></div>
+    <div class="field"><label>Category</label>
+      <select id="am-type" class="seed-select" style="width:100%;height:36px">
+        <option value="anime">Anime Series</option>
+        <option value="live_action">Live Action / J-Drama</option>
+        <option value="movie">Japanese Movie</option>
+        <option value="anime_movie">Anime Movie</option>
+      </select>
+    </div>
+    <div class="modal-acts">
+      <button class="btn-sub" id="am-cancel">Cancel</button>
+      <button class="btn-pill" id="am-ok">Add</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" role="status"><span id="toast-msg"></span></div>
+<input type="file" id="bu-files-input" multiple accept="video/*,.mkv,.mp4,.m4v,.webm,.mov,.avi,.ts,.m2ts,.flv,.wmv,audio/*,.mp3,.m4a,.aac,.opus,.ogg,.flac,.wav,image/*,.srt,.vtt,.ass,.ssa,.ttml,.zip,.7z,.rar" hidden>
+<input type="file" id="bu-folder-input" webkitdirectory directory multiple hidden>
+<video id="audio" class="hidden-media" preload="auto" playsinline webkit-playsinline></video>
+
+<script>

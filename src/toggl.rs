@@ -327,6 +327,7 @@ pub fn get_projects(token: &str, workspace_id: i64) -> Result<Vec<TogglProject>,
     serde_json::from_str(&body).map_err(|e| format!("Failed parsing projects: {}", e))
 }
 
+#[allow(dead_code)]
 pub fn start_running_entry(
     token: &str,
     workspace_id: i64,
@@ -358,6 +359,7 @@ pub fn start_running_entry(
     Ok(created.id)
 }
 
+#[allow(dead_code)]
 pub fn stop_running_entry(
     token: &str,
     workspace_id: i64,
@@ -372,6 +374,7 @@ pub fn stop_running_entry(
     check_status(st, &body)
 }
 
+#[allow(dead_code)]
 pub fn delete_entry(
     token: &str,
     workspace_id: i64,

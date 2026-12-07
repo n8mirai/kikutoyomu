@@ -171,8 +171,9 @@ fn winhttp_json_req(
     let mut cmd = Command::new("/usr/bin/curl");
     cmd.args([
         "-sS",
+        "--http1.1",
         "--max-time",
-        "15",
+        "20",
         "-X",
         method,
         "-H",
@@ -261,27 +262,39 @@ pub fn push_profile(base_url: &str, secret: &str, account_id: &str, profile: &Us
 /// Lossless union-merge of remote cloud profile into local profile so multiple Kiku instances
 /// never clobber each other's known words, listening history, or episode progress!
 pub fn merge_profiles(local: &mut UserProfile, remote: UserProfile) {
-    // 1. Vocab: union known, learning, ignored (known wins over learning)
+    // 1. Vocab: union known, learning, ignored, unignored (known wins over learning)
     for w in remote.vocab.known {
         local.vocab.learning.remove(&w);
         local.vocab.ignored.remove(&w);
         local.vocab.priority.remove(&w);
+        local.vocab.unignored.remove(&w);
         local.vocab.known.insert(w);
     }
     for w in remote.vocab.priority {
         if !local.vocab.known.contains(&w) && !local.vocab.ignored.contains(&w) {
+            local.vocab.unignored.remove(&w);
             local.vocab.priority.insert(w);
         }
     }
     for w in remote.vocab.learning {
         if !local.vocab.known.contains(&w) && !local.vocab.ignored.contains(&w) {
+            local.vocab.unignored.remove(&w);
             local.vocab.learning.insert(w);
         }
     }
     for w in remote.vocab.ignored {
-        if !local.vocab.known.contains(&w) {
+        if !local.vocab.known.contains(&w) && !local.vocab.unignored.contains(&w) {
             local.vocab.learning.remove(&w);
             local.vocab.ignored.insert(w);
+        }
+    }
+    for w in remote.vocab.unignored {
+        if !local.vocab.known.contains(&w)
+            && !local.vocab.learning.contains(&w)
+            && !local.vocab.priority.contains(&w)
+            && !local.vocab.ignored.contains(&w)
+        {
+            local.vocab.unignored.insert(w);
         }
     }
     for (day, cnt) in remote.vocab.daily_known {
@@ -294,12 +307,19 @@ pub fn merge_profiles(local: &mut UserProfile, remote: UserProfile) {
         local.vocab.updated_at = remote.vocab.updated_at;
     }
 
-    // 2. History: deduplicate by id, keeping longer duration & toggl_synced=true if either synced
+    // 2. History: union deletion tombstones first so deleted sessions NEVER resurrect from cloud sync,
+    //    then deduplicate remaining entries by id, keeping longer duration & toggl_synced=true if either synced
+    local.deleted_history_ids.extend(remote.deleted_history_ids);
     let mut hist_map: BTreeMap<String, HistoryEntry> = BTreeMap::new();
     for h in local.history.drain(..) {
-        hist_map.insert(h.id.clone(), h);
+        if !local.deleted_history_ids.contains(&h.id) {
+            hist_map.insert(h.id.clone(), h);
+        }
     }
     for rh in remote.history {
+        if local.deleted_history_ids.contains(&rh.id) {
+            continue;
+        }
         if let Some(lh) = hist_map.get_mut(&rh.id) {
             if rh.duration_secs > lh.duration_secs {
                 lh.duration_secs = rh.duration_secs;
@@ -432,6 +452,7 @@ pub fn list_remote_media(base_url: &str, secret: &str) -> Result<Vec<RemoteMedia
     Ok(files)
 }
 
+#[allow(dead_code)]
 pub fn delete_remote_media(base_url: &str, secret: &str, key: &str) -> Result<(), String> {
     let rest = key.trim_start_matches('/');
     let encoded_path: String = rest
@@ -445,6 +466,114 @@ pub fn delete_remote_media(base_url: &str, secret: &str, key: &str) -> Result<()
         return Err(format!("R2 delete HTTP {} for {}", status, key));
     }
     Ok(())
+}
+
+pub fn head_remote_media(base_url: &str, secret: &str, key: &str) -> Result<Option<u64>, String> {
+    #[cfg(not(windows))]
+    {
+        let rest = key.trim_start_matches('/');
+        let encoded_path: String = rest
+            .split('/')
+            .map(encode_url_seg)
+            .collect::<Vec<_>>()
+            .join("/");
+        let base = base_url.trim().trim_end_matches('/');
+        let url = format!("{}/{}", base, encoded_path);
+        let mut cmd = std::process::Command::new("/usr/bin/curl");
+        cmd.args(["-sS", "--http1.1", "-g", "-I", "--max-time", "15"]);
+        if !secret.trim().is_empty() {
+            cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
+        }
+        cmd.arg(&url);
+        let out = cmd.output().map_err(|e| format!("curl HEAD failed: {}", e))?;
+        if !out.status.success() {
+            return Err(format!(
+                "R2 HEAD failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        let hdrs = String::from_utf8_lossy(&out.stdout);
+        let first_line = hdrs.lines().next().unwrap_or("");
+        if first_line.contains(" 404") {
+            return Ok(None);
+        }
+        if !first_line.contains(" 200") && !first_line.contains(" 206") {
+            return Err(format!("R2 HEAD unexpected status: {}", first_line.trim()));
+        }
+        for line in hdrs.lines() {
+            if let Some((k, v)) = line.split_once(':') {
+                if k.trim().eq_ignore_ascii_case("content-length") {
+                    if let Ok(sz) = v.trim().parse::<u64>() {
+                        return Ok(Some(sz));
+                    }
+                }
+            }
+        }
+        Ok(Some(0))
+    }
+    #[cfg(windows)]
+    {
+        let list = list_remote_media(base_url, secret)?;
+        let clean = key.trim_start_matches('/');
+        Ok(list.into_iter().find(|f| f.key == clean).map(|f| f.size))
+    }
+}
+
+/// Fetches the first 16 bytes of a remote R2 media object via HTTP Range (`0-15`) and checks
+/// whether it contains non-zero header bytes (catches sparse/all-zero unwritten torrent uploads!).
+/// Returns `Ok(true)` if valid non-zero header, `Ok(false)` if empty or all-zero sparse file.
+pub fn check_remote_media_header(
+    base_url: &str,
+    secret: &str,
+    key: &str,
+) -> Result<bool, String> {
+    let clean = key.trim_start_matches('/');
+    let encoded_path = clean
+        .split('/')
+        .map(encode_url_seg)
+        .collect::<Vec<_>>()
+        .join("/");
+    let base = base_url.trim().trim_end_matches('/');
+    let url = format!("{}/{}", base, encoded_path);
+    #[cfg(not(windows))]
+    {
+        let mut cmd = std::process::Command::new("/usr/bin/curl");
+        cmd.args([
+            "-sS",
+            "--http1.1",
+            "-g",
+            "--max-time",
+            "12",
+            "-r",
+            "0-15",
+            "-f",
+        ]);
+        if !secret.trim().is_empty() {
+            cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
+        }
+        cmd.arg(&url);
+        let out = cmd
+            .output()
+            .map_err(|e| format!("curl range check failed: {}", e))?;
+        if !out.status.success() {
+            return Err(format!(
+                "R2 header check failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        let bytes = &out.stdout;
+        if bytes.len() < 16 {
+            return Ok(false);
+        }
+        // All-zero first 16 bytes = sparse/unwritten aria2 preallocation file!
+        let all_zero = bytes.iter().take(16).all(|&b| b == 0);
+        Ok(!all_zero)
+    }
+    #[cfg(windows)]
+    {
+        let _ = url;
+        Ok(true)
+    }
 }
 
 #[cfg(not(windows))]
@@ -466,6 +595,9 @@ pub fn upload_media_file(
     let base = base_url.trim().trim_end_matches('/');
 
     // Small files (<= 48 MB): single PUT
+    // CRITICAL: `--http1.1` avoids macOS LibreSSL 3.3.6 HTTP/2 `curl: (55)/(56) sslv3 alert bad record mac`!
+    // `-g` / `--globoff` prevents `curl: (3) bad range in URL` on `[SP01]`/`[Group]` filenames!
+    // Automatic 3-attempt retry with backoff handles transient edge/TLS hiccups cleanly.
     if file_size <= 48 * 1024 * 1024 {
         let url = format!(
             "{}/media/{}/{}",
@@ -473,35 +605,61 @@ pub fn upload_media_file(
             encode_url_seg(series_id),
             encode_url_seg(filename)
         );
-        let mut cmd = Command::new("/usr/bin/curl");
-        cmd.args([
-            "-sS",
-            "--max-time",
-            "300",
-            "-X",
-            "PUT",
-            "-T",
-            &local_path.to_string_lossy(),
-            "-H",
-            &format!("Content-Type: {}", content_type),
-            "-w",
-            "\n%{http_code}",
-        ]);
-        if !secret.trim().is_empty() {
-            cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
+        let mut last_err = String::new();
+        for attempt in 1..=3u32 {
+            let mut cmd = Command::new("/usr/bin/curl");
+            cmd.args([
+                "-sS",
+                "--http1.1",
+                "-g",
+                "--max-time",
+                "300",
+                "-X",
+                "PUT",
+                "-T",
+                &local_path.to_string_lossy(),
+                "-H",
+                &format!("Content-Type: {}", content_type),
+                "-H",
+                "Expect:",
+                "-w",
+                "\n%{http_code}",
+            ]);
+            if !secret.trim().is_empty() {
+                cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
+            }
+            cmd.arg(&url);
+            match cmd.output() {
+                Ok(out) if out.status.success() => {
+                    let raw = String::from_utf8_lossy(&out.stdout);
+                    let (body_txt, code_s) = raw.rsplit_once('\n').unwrap_or(("", &raw));
+                    let status: u16 = code_s.trim().parse().unwrap_or(0);
+                    if (200..300).contains(&status) {
+                        return Ok(());
+                    }
+                    let bsnip: String = body_txt.trim().chars().take(160).collect();
+                    last_err = if bsnip.is_empty() {
+                        format!("R2 upload HTTP {} for {}", status, filename)
+                    } else {
+                        format!("R2 upload HTTP {} for {}: {}", status, filename, bsnip)
+                    };
+                }
+                Ok(out) => {
+                    last_err = format!(
+                        "R2 upload failed (attempt {}/3): {}",
+                        attempt,
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    );
+                }
+                Err(e) => {
+                    last_err = format!("curl upload failed (attempt {}/3): {}", attempt, e);
+                }
+            }
+            if attempt < 3 {
+                std::thread::sleep(std::time::Duration::from_secs(attempt as u64 * 2));
+            }
         }
-        cmd.arg(&url);
-        let out = cmd.output().map_err(|e| format!("curl upload failed: {}", e))?;
-        if !out.status.success() {
-            return Err(format!("R2 upload failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
-        }
-        let raw = String::from_utf8_lossy(&out.stdout);
-        let (_, code_s) = raw.rsplit_once('\n').unwrap_or(("", &raw));
-        let status: u16 = code_s.trim().parse().unwrap_or(0);
-        if status < 200 || status >= 300 {
-            return Err(format!("R2 upload HTTP {} for {}", status, filename));
-        }
-        return Ok(());
+        return Err(last_err);
     }
 
     // Large files (> 48 MB): 24 MB R2 Multipart Upload (zero 100 MB Worker limit!)
@@ -548,48 +706,89 @@ pub fn upload_media_file(
             encode_url_seg(&upload_id),
             part_num
         );
-        let mut cmd = Command::new("/usr/bin/curl");
-        cmd.args([
-            "-sS",
-            "--max-time",
-            "300",
-            "-X",
-            "PUT",
-            "-H",
-            "Content-Type: application/octet-stream",
-            "--data-binary",
-            "@-",
-            "-w",
-            "\n%{http_code}",
-        ]);
-        if !secret.trim().is_empty() {
-            cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
-        }
-        cmd.arg(&part_url)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let mut part_etag: Option<String> = None;
+        let mut last_part_err = String::new();
+        for attempt in 1..=5u32 {
+            if attempt > 1 {
+                let backoff_secs = (1u64 << (attempt - 1).min(4)).min(12);
+                std::thread::sleep(std::time::Duration::from_secs(backoff_secs));
+            }
+            let mut cmd = Command::new("/usr/bin/curl");
+            cmd.args([
+                "-sS",
+                "--http1.1",
+                "-g",
+                "--max-time",
+                "300",
+                "-X",
+                "PUT",
+                "-H",
+                "Content-Type: application/octet-stream",
+                "-H",
+                "Expect:",
+                "--data-binary",
+                "@-",
+                "-w",
+                "\n%{http_code}",
+            ]);
+            if !secret.trim().is_empty() {
+                cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
+            }
+            cmd.arg(&part_url)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
 
-        let mut child = cmd.spawn().map_err(|e| format!("Spawn curl part failed: {}", e))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(&buf[..filled]).map_err(|e| format!("Write part failed: {}", e))?;
+            match cmd.spawn() {
+                Ok(mut child) => {
+                    let write_res = if let Some(mut stdin) = child.stdin.take() {
+                        stdin.write_all(&buf[..filled])
+                    } else {
+                        Ok(())
+                    };
+                    if let Err(e) = write_res {
+                        last_part_err = format!("Write part {} failed (attempt {}/5): {}", part_num, attempt, e);
+                    } else {
+                        match child.wait_with_output() {
+                            Ok(out) if out.status.success() => {
+                                let raw = String::from_utf8_lossy(&out.stdout);
+                                let (pbody, pcode_s) = raw.rsplit_once('\n').unwrap_or((&raw, "0"));
+                                let pstatus: u16 = pcode_s.trim().parse().unwrap_or(0);
+                                if (200..300).contains(&pstatus) {
+                                    if let Ok(pjson) = serde_json::from_str::<serde_json::Value>(pbody) {
+                                        if let Some(etag) = pjson.get("etag").and_then(|v| v.as_str()) {
+                                            part_etag = Some(etag.to_string());
+                                            break;
+                                        }
+                                    }
+                                    last_part_err = format!("Missing etag on part {} response: {}", part_num, pbody.trim());
+                                } else {
+                                    last_part_err = format!("R2 part {} HTTP {}: {}", part_num, pstatus, pbody.trim());
+                                }
+                            }
+                            Ok(out) => {
+                                last_part_err = format!(
+                                    "R2 part {} failed (attempt {}/5): {}",
+                                    part_num,
+                                    attempt,
+                                    String::from_utf8_lossy(&out.stderr).trim()
+                                );
+                            }
+                            Err(e) => {
+                                last_part_err = format!("Wait part {} failed: {}", part_num, e);
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    last_part_err = format!("Spawn curl part {} failed: {}", part_num, e);
+                }
+            }
+            if attempt < 3 {
+                std::thread::sleep(std::time::Duration::from_secs(attempt as u64 * 2));
+            }
         }
-        let out = child.wait_with_output().map_err(|e| format!("Wait part failed: {}", e))?;
-        if !out.status.success() {
-            return Err(format!("R2 part {} failed: {}", part_num, String::from_utf8_lossy(&out.stderr).trim()));
-        }
-        let raw = String::from_utf8_lossy(&out.stdout);
-        let (pbody, pcode_s) = raw.rsplit_once('\n').unwrap_or((&raw, "0"));
-        let pstatus: u16 = pcode_s.trim().parse().unwrap_or(0);
-        if pstatus < 200 || pstatus >= 300 {
-            return Err(format!("R2 part {} HTTP {}: {}", part_num, pstatus, pbody));
-        }
-        let pjson: serde_json::Value = serde_json::from_str(pbody).map_err(|e| e.to_string())?;
-        let etag = pjson
-            .get("etag")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| format!("Missing etag on part {}", part_num))?
-            .to_string();
+        let etag = part_etag.ok_or_else(|| last_part_err)?;
         parts.push(serde_json::json!({ "partNumber": part_num, "etag": etag }));
         part_num += 1;
     }

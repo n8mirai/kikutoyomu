@@ -1,14 +1,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent;
+mod auth;
 mod cloud_sync;
+mod deinflect;
 mod dict;
+mod ext_dict;
 mod kitsunekko;
 mod knowledge;
 mod library;
+mod media_db;
+mod media_parser;
 mod models;
 mod morph;
 mod oauth;
+mod pipeline;
 mod seeder;
 mod server;
 mod skip;
@@ -16,7 +22,9 @@ mod subs;
 mod synopsis;
 mod timeutil;
 mod toggl;
+mod ui_loader;
 mod vocab;
+mod yomitan_rules;
 mod youtube;
 
 use std::env;

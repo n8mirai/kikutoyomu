@@ -10,7 +10,7 @@ pub const GOOGLE_SCOPES: &str =
     "openid email https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/generative-language.retriever";
 
 pub const YOUTUBE_READONLY_SCOPES: &str =
-    "openid email https://www.googleapis.com/auth/youtube.readonly";
+    "openid email profile https://www.googleapis.com/auth/youtube.readonly";
 
 #[derive(Debug, Clone)]
 pub struct PendingOAuth {
@@ -20,6 +20,7 @@ pub struct PendingOAuth {
     pub account_id: String,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub enum AiAuth {
     GeminiCli(PathBuf),
@@ -391,6 +392,52 @@ pub fn refresh_google_token(secrets: &mut GoogleOAuthSecrets) -> Result<(), Stri
     Ok(())
 }
 
+pub fn fetch_youtube_my_pfp(access_token: &str) -> Option<String> {
+    if access_token.trim().is_empty() {
+        return None;
+    }
+    // 1. Try actual YouTube channel avatar first (already covered by youtube.readonly!)
+    if let Ok((st, body)) = https_get_bearer(
+        "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true",
+        access_token,
+    ) {
+        if (200..300).contains(&st) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
+                let thumbs = &v["items"][0]["snippet"]["thumbnails"];
+                for k in ["medium", "high", "default"] {
+                    if let Some(u) = thumbs[k]["url"].as_str() {
+                        if !u.trim().is_empty() {
+                            return Some(u.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 2. Fallback to Google OIDC userinfo picture
+    if let Ok((st, body)) = https_get_bearer("https://openidconnect.googleapis.com/v1/userinfo", access_token) {
+        if (200..300).contains(&st) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
+                if let Some(u) = v["picture"].as_str() {
+                    if !u.trim().is_empty() {
+                        return Some(u.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_picture_from_id_token(id_token: &str) -> Option<String> {
+    let payload_b64 = id_token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload_b64)
+        .ok()?;
+    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    val.get("picture")?.as_str().map(|s| s.to_string())
+}
+
 pub fn exchange_youtube_code(
     client_id: &str,
     client_secret: &str,
@@ -423,11 +470,15 @@ pub fn exchange_youtube_code(
         .as_deref()
         .and_then(extract_email_from_id_token)
         .unwrap_or_default();
+    let pfp_url = fetch_youtube_my_pfp(&parsed.access_token)
+        .or_else(|| parsed.id_token.as_deref().and_then(extract_picture_from_id_token))
+        .unwrap_or_default();
     Ok(YouTubeOAuthTokens {
         access_token: parsed.access_token,
         refresh_token: parsed.refresh_token.unwrap_or_default(),
         expires_at_unix: now_unix_secs() + parsed.expires_in.max(60),
         email,
+        pfp_url,
         synced_at: String::new(),
     })
 }

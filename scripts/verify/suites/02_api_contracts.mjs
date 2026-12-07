@@ -1,0 +1,265 @@
+/**
+ * Tier 2: Backend API Contracts, Linguistic Truth & Data Integrity
+ * 100% read-only / non-destructive against live user profiles!
+ */
+import { httpRaw } from '../lib/http.mjs';
+
+const UNIVERSAL_IGNORED_PARTICLES = new Set([
+  'は', 'が', 'を', 'に', 'の', 'で', 'と', 'も', 'へ', 'から', 'まで',
+  'です', 'ます', 'だ', 'た', 'て', 'れる', 'られる', 'せる', 'させる',
+  'よ', 'ね', 'か', 'わ', 'ぞ', 'ぜ',
+]);
+
+export async function runApiContractsSuite(ctx) {
+  const { baseUrl, tunnelUrl, reporter } = ctx;
+  reporter.beginTier('api', 'Backend API Contracts, Linguistic Truth & Isolation');
+
+  // 1. Local & Tunnel reachability
+  const stRes = await httpRaw(`${baseUrl}/api/state`);
+  const st = stRes.json;
+  reporter.check(
+    'GET /api/state HTTP 200 + gzip + valid schema',
+    stRes.status === 200 && stRes.enc === 'gzip' && Array.isArray(st?.library) && Array.isArray(st?.accounts),
+    `HTTP ${stRes.status}, ${stRes.enc}, ${(stRes.wireBytes / 1024).toFixed(1)} KB, library=${st?.library?.length ?? 0}`,
+  );
+
+  if (tunnelUrl) {
+    try {
+      const tr = await httpRaw(`${tunnelUrl}/api/accounts`, { timeoutMs: 10000 });
+      reporter.check(
+        'Cloudflare public tunnel HTTP 200',
+        tr.status === 200 && Array.isArray(tr.json?.accounts),
+        `${tunnelUrl} -> HTTP ${tr.status} (${tr.ms.toFixed(0)}ms)`,
+      );
+    } catch (e) {
+      reporter.check('Cloudflare public tunnel HTTP 200', false, e.message);
+    }
+  } else {
+    reporter.skip('Cloudflare public tunnel HTTP 200', '--tunnel=off');
+  }
+
+  // 2. Static asset gzip pre-compression
+  for (const [label, p] of [
+    ['HTML / gzip', '/'],
+    ['Vendor Three.js gzip', '/vendor/three.module.min.js'],
+    ['3D Oni Mask bin gzip', '/assets/oni_mask.bin'],
+  ]) {
+    const r = await httpRaw(`${baseUrl}${p}`);
+    reporter.check(
+      label,
+      r.status === 200 && r.enc === 'gzip' && r.wireBytes > 1000,
+      `HTTP ${r.status}, ${r.enc}, ${(r.wireBytes / 1024).toFixed(1)} KB wire / ${(r.rawBytes / 1024).toFixed(1)} KB raw`,
+    );
+  }
+
+  // 3. Japanese Tokenizer & Deinflection Truth
+  const tok1 = await httpRaw(`${baseUrl}/api/tokenize`, {
+    method: 'POST',
+    body: { text: 'みましょうさっき書いたピースサインとは' },
+  });
+  const miTok = (tok1.json?.tokens || []).find(t => t.surface === 'みましょう');
+  reporter.check(
+    'Tokenizer: pure-kana みましょう -> primary headword 見る',
+    tok1.status === 200 && miTok?.lemma === '見る',
+    `lemma=${miTok?.lemma ?? 'missing'}`,
+  );
+
+  const tok2 = await httpRaw(`${baseUrl}/api/tokenize`, {
+    method: 'POST',
+    body: { text: '確かにそうかもしれない' },
+  });
+  const surfs2 = (tok2.json?.tokens || []).map(t => t.surface);
+  const kamoTok = (tok2.json?.tokens || []).find(t => t.surface === 'かもしれない');
+  reporter.check(
+    'Tokenizer: 確かにそうかもしれない -> そう + かもしれない (ignored)',
+    tok2.status === 200 && !surfs2.includes('そうか') && surfs2.includes('そう') && kamoTok?.ignore === true,
+    `tokens=${surfs2.join(' | ')}`,
+  );
+
+  // 4. Dictionary & Monolingual 100%-Understood Truth Invariant
+  const monoProbes = ['食べる', 'さっぱり', '経験', '詮索', '気掛かり'];
+  let monoTotalGroups = 0;
+  let monoViolations = [];
+  for (const w of monoProbes) {
+    const dr = await httpRaw(`${baseUrl}/api/dict?q=${encodeURIComponent(w)}`);
+    const entries = dr.json?.entries || [];
+    for (const e of entries) {
+      for (const mg of (e.mono_groups || [])) {
+        monoTotalGroups++;
+        // Primary displayed sense (def_tokens[0]) is what comp_pct scores (extra senses stay collapsed under Show More)
+        const primaryLine = Array.isArray(mg.def_tokens) ? mg.def_tokens[0] : null;
+        if (mg.comp_pct >= 100 && Array.isArray(primaryLine)) {
+          for (const tk of primaryLine) {
+            if (tk.annotation || tk.ignore) continue;
+            const stVal = tk.status || '';
+            if (stVal && stVal !== 'known' && stVal !== 'ignored') {
+              monoViolations.push(`${w}[${mg.name || '?'}]: "${tk.surface || tk.lemma}" is ${stVal} yet comp_pct=${mg.comp_pct}`);
+            }
+          }
+        }
+      }
+    }
+  }
+  reporter.check(
+    'Monolingual truth: NEVER claims 100% understood when a definition token is unknown',
+    monoTotalGroups > 0 && monoViolations.length === 0,
+    monoViolations.length ? monoViolations.slice(0, 2).join(' ; ') : `verified ${monoTotalGroups} monolingual groups across ${monoProbes.length} words`,
+  );
+
+  // Dictionary search (JP + EN), detail, examples (hit + miss)
+  const sJp = await httpRaw(`${baseUrl}/api/dict/search?q=${encodeURIComponent('食')}`);
+  const sEn = await httpRaw(`${baseUrl}/api/dict/search?q=mountain`);
+  const det = await httpRaw(`${baseUrl}/api/dict/detail?word=${encodeURIComponent('経験')}`);
+  const exHit = await httpRaw(`${baseUrl}/api/dict/examples?word=${encodeURIComponent('食べる')}`);
+  const exMiss = await httpRaw(`${baseUrl}/api/dict/examples?word=${encodeURIComponent('詮索')}`);
+  reporter.check(
+    'Dictionary search (JP + EN), detail & examples endpoints',
+    sJp.status === 200 && (sJp.json?.results?.length > 0 || sJp.json?.entries?.length > 0) &&
+    sEn.status === 200 && (sEn.json?.results?.length > 0 || sEn.json?.entries?.length > 0) &&
+    det.status === 200 && exHit.status === 200 && exMiss.status === 200,
+    `JP=${(sJp.json?.results || sJp.json?.entries || []).length} EN=${(sEn.json?.results || sEn.json?.entries || []).length} exHit=${(exHit.json?.examples || []).length}`,
+  );
+
+  // 5. Single-Source-of-Truth Known-Word Space & Flex Hygiene (ZERO universal ignored particles!)
+  const accounts = st?.accounts || [];
+  const peer = accounts.find(a => a.id !== 'default' && (a.username === 'schoenin' || a.id.includes('schoenin'))) || accounts.find(a => a.id !== 'default');
+  if (peer) {
+    const cmpRes = await httpRaw(`${baseUrl}/api/compare?with=${encodeURIComponent(peer.id)}`);
+    const ov = cmpRes.json?.overlap || {};
+    const buckets = [
+      ['only_me', ov.only_me || []],
+      ['only_them', ov.only_them || []],
+      ['shared_known', ov.shared_known || []],
+    ];
+    const badWords = [];
+    for (const [bName, arr] of buckets) {
+      for (const item of arr) {
+        const w = typeof item === 'string' ? item : (item.word || item.lemma || '');
+        if (UNIVERSAL_IGNORED_PARTICLES.has(w)) badWords.push(`${bName}:${w}`);
+      }
+    }
+    reporter.check(
+      'Known-Word SSoT & Flex: zero universal ignored grammar particles (は/の/が/です...)',
+      cmpRes.status === 200 && badWords.length === 0,
+      badWords.length
+        ? `leaked: ${badWords.slice(0, 6).join(', ')}`
+        : `peer=${peer.display_name || peer.username}, only_me=${ov.only_me_count ?? 0}, only_them=${ov.only_them_count ?? 0}, shared=${ov.shared_known_count ?? 0}`,
+    );
+
+    // Multi-account security boundary: non-owner MUST be denied host AnkiConnect proxy
+    const ankiDeny = await httpRaw(`${baseUrl}/api/anki/proxy?acct=${encodeURIComponent(peer.id)}`, {
+      method: 'POST',
+      body: { url: 'http://127.0.0.1:8765', payload: { action: 'version', version: 6 } },
+    });
+    reporter.check(
+      'Security boundary: non-owner blocked from host /api/anki/proxy (HTTP 403)',
+      ankiDeny.status === 403,
+      `acct=${peer.id} -> HTTP ${ankiDeny.status}`,
+    );
+  }
+
+  // 6. Arena Monday–Sunday Week Window, Continuity & Earliest-History Clamp
+  const arena0 = await httpRaw(`${baseUrl}/api/arena`);
+  const wk0 = arena0.json?.week;
+  const startDow = wk0?.start ? new Date(`${wk0.start}T00:00:00Z`).getUTCDay() : -1;
+  const endDow = wk0?.end ? new Date(`${wk0.end}T00:00:00Z`).getUTCDay() : -1;
+  reporter.check(
+    'Arena week contract: Monday–Sunday window + 8-point connected series (Sun carry-in + 7d)',
+    arena0.status === 200 &&
+    startDow === 1 &&
+    endDow === 0 &&
+    wk0?.total_days === 7 &&
+    wk0?.can_next === false &&
+    Array.isArray(arena0.json?.series_dates) &&
+    arena0.json.series_dates.length === 8,
+    `label="${wk0?.label}", start=${wk0?.start} (Mon=${startDow === 1}), end=${wk0?.end} (Sun=${endDow === 0}), min_offset=${wk0?.min_offset}`,
+  );
+
+  const minOff = typeof wk0?.min_offset === 'number' ? wk0.min_offset : 0;
+  const arenaMin = await httpRaw(`${baseUrl}/api/arena?week_offset=${minOff}`);
+  const arenaPastClamp = await httpRaw(`${baseUrl}/api/arena?week_offset=${minOff - 5}`);
+  reporter.check(
+    'Arena week clamp: stops cleanly at earliest history (can_prev=false & clamps past min_offset)',
+    arenaMin.status === 200 &&
+    arenaMin.json?.week?.can_prev === false &&
+    arenaPastClamp.status === 200 &&
+    arenaPastClamp.json?.week?.offset === minOff &&
+    arenaPastClamp.json?.week?.can_prev === false,
+    `min_offset=${minOff} -> label="${arenaMin.json?.week?.label}", clamped(${minOff - 5})->offset=${arenaPastClamp.json?.week?.offset}`,
+  );
+
+  // Verify week-to-week continuity if at least 1 previous week exists
+  if (minOff <= -1) {
+    const arenaPrev = await httpRaw(`${baseUrl}/api/arena?week_offset=-1`);
+    const u0 = (arena0.json?.users || []).find(u => u.id === 'default');
+    const uPrev = (arenaPrev.json?.users || []).find(u => u.id === 'default');
+    const prevSun = uPrev?.series?.grade?.[uPrev.series.grade.length - 1];
+    const curCarryIn = u0?.series?.grade?.[0];
+    reporter.check(
+      'Arena comet continuity: prev week Sunday matches current week carry-in anchor',
+      prevSun !== undefined && curCarryIn !== undefined && Math.abs(prevSun - curCarryIn) < 0.01,
+      `prevSun=${prevSun} vs curCarryIn=${curCarryIn}`,
+    );
+  }
+
+  // 7. Media Library, Subtitles, Comprehension & Corpus
+  const sampleShow = (st?.library || []).find(x => (x.episodes || []).length > 0);
+  if (sampleShow) {
+    const ep = sampleShow.episodes[0];
+    const [compRes, subRes, corpRes] = await Promise.all([
+      httpRaw(`${baseUrl}/api/anime/comprehension`),
+      httpRaw(`${baseUrl}/api/subtitles/${encodeURIComponent(sampleShow.id)}/${encodeURIComponent(ep.id)}`),
+      httpRaw(`${baseUrl}/api/corpus/${encodeURIComponent(sampleShow.id)}`),
+    ]);
+    reporter.check(
+      `Media pipeline (${sampleShow.id}/${ep.id}): comprehension + subtitles + corpus`,
+      compRes.status === 200 && subRes.status === 200 && corpRes.status === 200 &&
+      Array.isArray(subRes.json?.cues) && subRes.json.cues.length > 0 &&
+      Array.isArray(corpRes.json?.words) && corpRes.json.words.length > 0,
+      `cues=${subRes.json?.cues?.length ?? 0} (${subRes.enc}), corpus_words=${corpRes.json?.words?.length ?? 0} (${corpRes.enc})`,
+    );
+  }
+
+  // 8. ImmersionTube Curation Pool Contract
+  const ytRes = await httpRaw(`${baseUrl}/api/yt/home`);
+  const yt = ytRes.json || {};
+  const seenVid = new Set();
+  const ytDups = [];
+  for (const h of (yt.hero_picks || [])) {
+    if (seenVid.has(h.id)) ytDups.push(`hero:${h.id}`);
+    seenVid.add(h.id);
+  }
+  for (const sh of (yt.shelves || [])) {
+    for (const it of (sh.items || [])) {
+      if (seenVid.has(it.id)) ytDups.push(`${sh.id}:${it.id}`);
+      seenVid.add(it.id);
+    }
+  }
+  const creators = yt.creators || [];
+  const subbedInFeat = creators.filter(c => c.subscribed);
+  const featGenres = new Set(creators.slice(0, 12).map(c => c.category));
+  reporter.check(
+    'ImmersionTube: zero cross-shelf duplicate videos & orthogonal Featured Creators',
+    ytRes.status === 200 && seenVid.size >= 10 && ytDups.length === 0 && subbedInFeat.length === 0 && featGenres.size >= 4,
+    `unique=${seenVid.size}, dups=${ytDups.length}, creators=${creators.length} (${featGenres.size} genres, subbed=${subbedInFeat.length})`,
+  );
+
+  // 9. Pipeline / Seeder, DMs unchanged fast-path, Cards & Notifications
+  const [pipeRes, dmsRes, cardsRes, notifRes] = await Promise.all([
+    httpRaw(`${baseUrl}/api/pipeline/jobs`),
+    httpRaw(`${baseUrl}/api/dms`),
+    httpRaw(`${baseUrl}/api/cards`),
+    httpRaw(`${baseUrl}/api/notifications`),
+  ]);
+  const dmVer = dmsRes.json?.ver ?? 0;
+  const dmFast = await httpRaw(`${baseUrl}/api/dms?if_ver=${dmVer}`);
+  reporter.check(
+    'Engine jobs, DMs (?if_ver unchanged fast path), Cards & Notifications',
+    pipeRes.status === 200 && Array.isArray(pipeRes.json?.jobs) && Array.isArray(pipeRes.json?.ignored_warnings) &&
+    dmsRes.status === 200 && dmFast.status === 200 && dmFast.json?.unchanged === true &&
+    cardsRes.status === 200 && notifRes.status === 200,
+    `jobs=${pipeRes.json?.jobs?.length ?? 0}, dm_ver=${dmVer} (unchanged=${dmFast.json?.unchanged}), cards=${(cardsRes.json?.cards || []).length}`,
+  );
+
+  reporter.endTier();
+}

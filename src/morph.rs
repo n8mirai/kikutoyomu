@@ -1,11 +1,13 @@
 use std::collections::HashSet;
-use std::fs::File;
-use std::io::BufReader;
 use std::path::Path;
+use std::sync::Arc;
 
-use ruzstd::StreamingDecoder;
 use serde::{Deserialize, Serialize};
-use vibrato::{Dictionary, Tokenizer};
+use sudachi::prelude::MorphemeList;
+use sudachi::analysis::stateless_tokenizer::StatelessTokenizer;
+use sudachi::analysis::{Mode, Tokenize};
+use sudachi::config::ConfigBuilder;
+use sudachi::dic::dictionary::JapaneseDictionary;
 
 use crate::dict::{LocalJmDict, LocalNameDict};
 
@@ -15,11 +17,11 @@ pub struct MorphToken {
     pub surface: String,
     /// Canonical dictionary base form (基本形), e.g. 離れ -> 離れる, しまっ -> しまう
     pub lemma: String,
-    /// Major IPADIC POS (名詞, 動詞, 形容詞, 副詞, 助詞, 助動詞, 記号, ...)
+    /// Normalized Japanese POS (名詞, 動詞, 形容詞, 副詞, 助詞, 助動詞, 記号, ...)
     pub pos: String,
-    /// IPADIC sub-POS (一般, 固有名詞, 自立, 非自立, 接尾, 代名詞, 数, サ変接続, ...)
+    /// Normalized sub-POS (一般, 固有名詞, 自立, 非自立, 接尾, 代名詞, 数, サ変接続, ...)
     pub sub_pos: String,
-    /// Contextual reading in hiragana from MeCab/IPADIC Viterbi decoding
+    /// Contextual reading in hiragana from Sudachi Full (UniDic + NEologd)
     pub reading: String,
     /// True for punctuation, particles, auxiliaries, dependent verbs (しまう/いる/ある), counters, etc.
     pub ignore: bool,
@@ -31,7 +33,8 @@ pub struct MorphToken {
 }
 
 pub struct MorphAnalyzer {
-    tokenizer: Tokenizer,
+    dict: Arc<JapaneseDictionary>,
+    tokenizer: StatelessTokenizer<Arc<JapaneseDictionary>>,
 }
 
 fn katakana_to_hiragana(s: &str) -> String {
@@ -294,14 +297,14 @@ fn is_basic_grammar_lemma(lemma: &str, pos: &str) -> bool {
             | "こうして" | "そうして" | "そうしたら" | "それに" | "それも" | "それから" | "これから"
             | "あなた" | "こいつ" | "そいつ" | "あいつ" | "どいつ" | "どちら" | "どっち"
             | "こっち" | "そっち" | "あっち" | "誰か" | "テメー" | "てめえ" | "てめぇ"
-            | "僕" | "私" | "俺" | "彼" | "彼女" | "みんな" | "吹っ" | "父様"
+            | "僕" | "私" | "俺" | "彼" | "彼女" | "みんな" | "吹っ"
     ) {
         return true;
     }
     if pos == "動詞" {
         return matches!(
             lemma,
-            "する" | "なる" | "いる" | "ある" | "おる" | "しまう" | "くる" | "いく" | "できる"
+            "する" | "なる" | "いる" | "居る" | "ある" | "おる" | "しまう" | "くる" | "いく" | "できる"
                 | "くれる" | "もらう" | "もらえる" | "やる" | "いう" | "いらっしゃる"
                 | "てる" | "でる" | "ちゃう" | "じゃう" | "ちまう" | "じまう" | "とく" | "どく"
         );
@@ -312,7 +315,7 @@ fn is_basic_grammar_lemma(lemma: &str, pos: &str) -> bool {
     if pos == "名詞" {
         return matches!(
             lemma,
-            "こと" | "もの" | "ところ" | "ため" | "よう" | "の" | "ん" | "わけ" | "はず" | "うち"
+            "こと" | "もの" | "ところ" | "ため" | "よう" | "の" | "ん" | "うち"
                 | "さん" | "くん" | "ちゃん" | "あり"
         );
     }
@@ -410,14 +413,446 @@ fn is_wordmap_stopword(lemma: &str) -> bool {
     )
 }
 
+/// Minimal Sudachi configuration tailored for Japanese subtitle & immersion analysis.
+/// Omits `IgnoreYomiganaPlugin` so inline parenthetical furigana/stage cues stay verbatim for
+/// `mark_parenthetical_annotations`, while enabling `JoinKatakanaOovPlugin` for modern anime terms!
+const SUDACHI_CFG_JSON: &str = r#"{
+    "characterDefinitionFile": "char.def",
+    "inputTextPlugin": [
+        { "class": "com.worksap.nlp.sudachi.DefaultInputTextPlugin" },
+        {
+            "class": "com.worksap.nlp.sudachi.ProlongedSoundMarkPlugin",
+            "prolongedSoundMarks": ["ー", "-", "⁓", "〜", "〰"],
+            "replacementSymbol": "ー"
+        }
+    ],
+    "oovProviderPlugin": [
+        {
+            "class": "com.worksap.nlp.sudachi.MeCabOovPlugin",
+            "charDef": "char.def",
+            "unkDef": "unk.def"
+        },
+        {
+            "class": "com.worksap.nlp.sudachi.SimpleOovPlugin",
+            "oovPOS": ["補助記号", "一般", "*", "*", "*", "*"],
+            "leftId": 5968,
+            "rightId": 5968,
+            "cost": 3857
+        }
+    ],
+    "pathRewritePlugin": [
+        {
+            "class": "com.worksap.nlp.sudachi.JoinNumericPlugin",
+            "enableNormalize": true
+        },
+        {
+            "class": "com.worksap.nlp.sudachi.JoinKatakanaOovPlugin",
+            "oovPOS": ["名詞", "普通名詞", "一般", "*", "*", "*"],
+            "minLength": 3
+        }
+    ]
+}"#;
+
+/// Maps Sudachi / UniDic 6-level POS tags into Sango's normalized `(pos, sub_pos)` contract,
+/// handling UniDic's `非自立可能` context-sensitively and protecting normal JMdict words from
+/// NEologd Wikipedia-title `固有名詞,一般` false positives.
+fn map_sudachi_pos(
+    pos_parts: &[String],
+    surface: &str,
+    lemma: &str,
+    prev: Option<&MorphToken>,
+    dict: Option<&LocalJmDict>,
+    series_names: Option<&HashSet<String>>,
+) -> (String, String) {
+    let p0 = pos_parts.first().map(|s| s.as_str()).unwrap_or("");
+    let p1 = pos_parts.get(1).map(|s| s.as_str()).unwrap_or("*");
+    let p2 = pos_parts.get(2).map(|s| s.as_str()).unwrap_or("*");
+
+    let prev_is_te_or_verb_stem = prev.map_or(false, |pr| {
+        (pr.pos == "助詞" && matches!(pr.surface.as_str(), "て" | "で" | "ちゃ" | "じゃ"))
+            || (pr.pos == "動詞" && !pr.ignore)
+            || (pr.pos == "助動詞" && matches!(pr.surface.as_str(), "て" | "で"))
+    });
+
+    match p0 {
+        "補助記号" | "空白" | "記号" => ("記号".to_string(), p1.to_string()),
+        "助詞" => ("助詞".to_string(), p1.to_string()),
+        "助動詞" => ("助動詞".to_string(), p1.to_string()),
+        "動詞" => {
+            if p1 == "非自立可能" {
+                // In UniDic, verbs like 見る/置く/始める/続ける/いる/ある are ALL tagged `非自立可能`
+                // even when used as standalone main verbs! Only treat as `非自立` when following
+                // て/で or a verb stem (or if caught by `is_basic_grammar_lemma`).
+                let aux_only_in_context = prev_is_te_or_verb_stem
+                    && matches!(
+                        lemma,
+                        "みる" | "見る" | "おく" | "置く" | "いく" | "行く" | "くる" | "来る"
+                            | "いる" | "居る" | "ある" | "有る" | "しまう" | "仕舞う"
+                            | "くれる" | "呉れる" | "あげる" | "上げる" | "もらう" | "貰う"
+                            | "やる" | "遣る" | "おる" | "すぎる" | "過ぎる"
+                            | "なる" | "成る" | "できる" | "出来る" | "みせる" | "見せる"
+                            | "だす" | "出す" | "かける" | "掛ける" | "きる" | "切る"
+                    );
+                if aux_only_in_context {
+                    ("動詞".to_string(), "非自立".to_string())
+                } else {
+                    ("動詞".to_string(), "自立".to_string())
+                }
+            } else {
+                ("動詞".to_string(), "自立".to_string())
+            }
+        }
+        "形容詞" => {
+            if p1 == "非自立可能" {
+                let is_aux_adj = matches!(lemma, "ない" | "無い" | "よい" | "良い" | "いい")
+                    || (prev_is_te_or_verb_stem
+                        && matches!(lemma, "ほしい" | "欲しい" | "にくい" | "難い" | "やすい" | "易い"));
+                if is_aux_adj {
+                    ("形容詞".to_string(), "非自立".to_string())
+                } else {
+                    ("形容詞".to_string(), "自立".to_string())
+                }
+            } else {
+                ("形容詞".to_string(), "自立".to_string())
+            }
+        }
+        "形状詞" => {
+            if p1 == "助動詞語幹" {
+                ("名詞".to_string(), "非自立".to_string())
+            } else {
+                ("名詞".to_string(), "形容動詞語幹".to_string())
+            }
+        }
+        "代名詞" => ("名詞".to_string(), "代名詞".to_string()),
+        "名詞" => match p1 {
+            "数詞" => ("名詞".to_string(), "数".to_string()),
+            "固有名詞" => {
+                // SudachiDict-full includes NEologd Wikipedia/media titles as `名詞,固有名詞,一般`.
+                // Protect normal JMdict words unless they are explicitly 人名/地名 or in series_names!
+                let is_series_name = series_names.map_or(false, |sn| sn.contains(surface));
+                if p2 == "一般"
+                    && !is_series_name
+                    && dict.map_or(false, |d| d.has_exact_word(surface))
+                {
+                    ("名詞".to_string(), "一般".to_string())
+                } else {
+                    ("名詞".to_string(), "固有名詞".to_string())
+                }
+            }
+            "助動詞語幹" => ("名詞".to_string(), "非自立".to_string()),
+            "普通名詞" => match p2 {
+                "サ変可能" | "サ変形状詞可能" => ("名詞".to_string(), "サ変接続".to_string()),
+                "形状詞可能" => ("名詞".to_string(), "形容動詞語幹".to_string()),
+                "副詞可能" => ("名詞".to_string(), "副詞可能".to_string()),
+                "助数詞可能" => {
+                    let after_num = prev.map_or(false, |pr| {
+                        (pr.pos == "名詞" && pr.sub_pos == "数") || is_numeric_str(&pr.surface)
+                    });
+                    if after_num {
+                        ("名詞".to_string(), "接尾".to_string())
+                    } else {
+                        ("名詞".to_string(), "一般".to_string())
+                    }
+                }
+                _ => ("名詞".to_string(), "一般".to_string()),
+            },
+            _ => ("名詞".to_string(), "一般".to_string()),
+        },
+        "接頭辞" => ("接頭詞".to_string(), p1.to_string()),
+        "接尾辞" => match p1 {
+            "動詞的" => ("動詞".to_string(), "接尾".to_string()),
+            "形容詞的" => ("形容詞".to_string(), "接尾".to_string()),
+            _ => ("名詞".to_string(), "接尾".to_string()),
+        },
+        "感動詞" => {
+            if p1 == "フィラー" {
+                ("フィラー".to_string(), "一般".to_string())
+            } else {
+                ("感動詞".to_string(), p1.to_string())
+            }
+        }
+        "副詞" => ("副詞".to_string(), p1.to_string()),
+        "連体詞" => ("連体詞".to_string(), p1.to_string()),
+        "接続詞" => ("接続詞".to_string(), p1.to_string()),
+        _ => (p0.to_string(), p1.to_string()),
+    }
+}
+
+/// Decides whether a Sudachi Mode C (or Mode B) compound should be broken down into finer
+/// Mode B / Mode A (UniDic SUW) morphemes when it isn't a genuine dictionary entry or proper name.
+fn should_split_sudachi_compound(
+    surface: &str,
+    dic_form: &str,
+    norm_form: &str,
+    pos_parts: &[String],
+    dict: Option<&LocalJmDict>,
+    names: Option<&LocalNameDict>,
+    series_names: Option<&HashSet<String>>,
+) -> bool {
+    let char_len = surface.chars().count();
+    if char_len < 4 {
+        return false;
+    }
+    let p0 = pos_parts.first().map(|s| s.as_str()).unwrap_or("");
+    let p1 = pos_parts.get(1).map(|s| s.as_str()).unwrap_or("");
+    let p2 = pos_parts.get(2).map(|s| s.as_str()).unwrap_or("");
+
+    // Only split compound nouns/verbs/adjectives/na-adjectives — leave grammar/symbols/pure-katakana alone
+    if !matches!(p0, "名詞" | "動詞" | "形容詞" | "形状詞") {
+        return false;
+    }
+    if is_numeric_str(surface) || !has_japanese_char(surface) {
+        return false;
+    }
+    // Keep pure katakana loanwords intact unless explicitly split later
+    if surface
+        .chars()
+        .all(|c| ('\u{30A0}'..='\u{30FF}').contains(&c) || matches!(c, 'ー' | '・'))
+    {
+        return false;
+    }
+    // Keep genuine person/place proper names and anime character cast intact (e.g. 牧瀬紅莉栖, 秋葉原)
+    if (p1 == "固有名詞" && matches!(p2, "人名" | "地名"))
+        || series_names.map_or(false, |sn| sn.contains(surface))
+        || names.map_or(false, |nm| nm.has_proper_name(surface))
+    {
+        return false;
+    }
+    // Keep Mode C intact if JMdict knows this exact compound word (e.g. 美少女, 取り憑く, 電子レンジ, お祓い)
+    if let Some(d) = dict {
+        if d.has_exact_word_flex(surface)
+            || (!dic_form.is_empty() && d.has_exact_word_flex(dic_form))
+            || (!norm_form.is_empty() && d.has_exact_word_flex(norm_form))
+        {
+            return false;
+        }
+    }
+    // Must contain kanji (or be a NEologd proper-noun compound) to split down to UniDic SUW
+    let has_kanji = surface
+        .chars()
+        .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c) || c == '々');
+    has_kanji || p1 == "固有名詞"
+}
+
+fn push_sudachi_morpheme(
+    out: &mut Vec<MorphToken>,
+    surface: String,
+    dic_form: &str,
+    norm_form: &str,
+    read_form: &str,
+    pos_parts: &[String],
+    dict: Option<&LocalJmDict>,
+    series_names: Option<&HashSet<String>>,
+) {
+    if surface.is_empty() {
+        return;
+    }
+    let mut lemma = if dic_form.is_empty() || dic_form == "*" {
+        surface.clone()
+    } else {
+        dic_form.to_string()
+    };
+    // If dictionary_form is a colloquial spelling not in JMdict (e.g. すげー, でかい variants)
+    // and Sudachi's UniDic normalized_form IS a real JMdict entry, adopt normalized_form —
+    // while keeping kana-usual words (`ありがとう`, `はず`, `わけ`, `すごい`) in their natural form!
+    if let Some(d) = dict {
+        if !norm_form.is_empty()
+            && norm_form != lemma
+            && !d.has_exact_word(&lemma)
+            && d.has_exact_word(norm_form)
+        {
+            lemma = norm_form.to_string();
+        }
+    }
+    let reading = if read_form.is_empty() || read_form == "*" {
+        katakana_to_hiragana(&surface)
+    } else {
+        katakana_to_hiragana(read_form)
+    };
+    let (pos, sub_pos) = map_sudachi_pos(pos_parts, &surface, &lemma, out.last(), dict, series_names);
+    let (ignore, content) = classify_token(&surface, &lemma, &pos, &sub_pos);
+    out.push(MorphToken {
+        surface,
+        lemma,
+        pos,
+        sub_pos,
+        reading,
+        ignore,
+        content,
+        annotation: false,
+    });
+}
+
+/// Pure-hiragana disambiguation layer:
+/// When a short standalone pure-hiragana token (e.g. `ほれ` in `バイトの時間だろう ほれ`) is at a
+/// clause boundary and got parsed as an inflected bare verb stem (`惚れる`), prefer the common
+/// JMdict interjection/expression (`ほれ` = "look!; here!") instead of a bogus verb stem!
+fn apply_pure_hiragana_sanity_guard(tokens: &mut [MorphToken], dict: Option<&LocalJmDict>) {
+    let Some(d) = dict else { return };
+    for i in 0..tokens.len() {
+        if tokens[i].ignore || tokens[i].pos != "動詞" {
+            continue;
+        }
+        let surf = tokens[i].surface.as_str();
+        let ch_len = surf.chars().count();
+        if !(2..=3).contains(&ch_len) || !is_pure_hiragana(surf) || surf == tokens[i].lemma {
+            continue;
+        }
+        let prev_boundary = i == 0
+            || is_punct_or_symbol_str(&tokens[i - 1].surface)
+            || matches!(tokens[i - 1].pos.as_str(), "記号" | "助動詞" | "感動詞" | "フィラー")
+            || (tokens[i - 1].pos == "助詞"
+                && matches!(
+                    tokens[i - 1].surface.as_str(),
+                    "よ" | "ね" | "な" | "か" | "ぞ" | "ぜ" | "わ" | "さ"
+                ));
+        let next_boundary = i + 1 >= tokens.len()
+            || is_punct_or_symbol_str(&tokens[i + 1].surface)
+            || matches!(tokens[i + 1].pos.as_str(), "記号" | "感動詞");
+        if (prev_boundary || next_boundary) && d.has_kana_interjection_or_expr(surf) {
+            tokens[i].lemma = tokens[i].surface.clone();
+            tokens[i].pos = "感動詞".into();
+            tokens[i].sub_pos = "一般".into();
+            tokens[i].ignore = true;
+            tokens[i].content = false;
+        }
+    }
+}
+
+fn godan_imperative_to_dict(stem: &str) -> Option<String> {
+    let mut chars: Vec<char> = stem.chars().collect();
+    if chars.len() < 2 {
+        return None;
+    }
+    let u = match *chars.last()? {
+        'え' => 'う',
+        'け' => 'く',
+        'げ' => 'ぐ',
+        'せ' => 'す',
+        'て' => 'つ',
+        'ね' => 'ぬ',
+        'べ' => 'ぶ',
+        'め' => 'む',
+        'れ' => 'る',
+        _ => return None,
+    };
+    *chars.last_mut()? = u;
+    Some(chars.into_iter().collect())
+}
+
+/// General Japanese morphosyntactic disambiguation between surface-identical
+/// Godan Imperative (`命令形`: `読め`, `話せ`, `書け`) and Ichidan Potential bound stem (`読め-`, `話せ-`):
+/// 1. A bare Ichidan stem (`lemma == surface + "る"`) is a bound stem and CANNOT precede spoken
+///    quotative / clause-final particles (`って`, `と`, `なんて`, `とか`, `よ`, `ぞ`, `ぜ`, `な`, `ね`, `！`, `？`, `。`).
+///    When `godan_imperative_to_dict(surface)` is a real JMdict Godan verb, resolve to that Godan verb!
+/// 2. When Sudachi merges `V-e + よ` as an intransitive potential Ichidan imperative (`読めよ[読める]`,
+///    `話せよ[話せる]`), split cleanly into `[Godan Imperative] + [よ(終助詞)]` while leaving genuine
+///    transitive Ichidan imperatives (`開けよ[開ける]`, `止めよ[止める]`) untouched!
+fn repair_godan_imperative_vs_ichidan_stem(
+    tokens: Vec<MorphToken>,
+    dict: Option<&LocalJmDict>,
+) -> Vec<MorphToken> {
+    let Some(d) = dict else { return tokens };
+    let mut out: Vec<MorphToken> = Vec::with_capacity(tokens.len() + 2);
+    let n = tokens.len();
+
+    for i in 0..n {
+        let mut tok = tokens[i].clone();
+        if tok.pos == "動詞" && tok.sub_pos == "自立" && !tok.ignore {
+            // Normalize UniDic's classical `-ずる` (`サ変`) lemmatization of modern `-じる` Ichidan verbs
+            // (`感じた` -> `感じる`, `信じた` -> `信じる`, `演じた` -> `演じる`, `応じた` -> `応じる`, etc.)
+            // whenever the surface is a modern `-じ*` form (does NOT literally contain `ず`/`ぜ`) and
+            // `stem + "じる"` is a valid verb in JMdict!
+            if let Some(stem) = tok.lemma.strip_suffix("ずる") {
+                if !tok.surface.contains('ず') && !tok.surface.contains('ぜ') {
+                    let jiru = format!("{}じる", stem);
+                    if d.has_verb(&jiru) {
+                        tok.lemma = jiru;
+                    }
+                }
+            }
+
+            // Case 2: Non-volitional intransitive Ichidan potential imperative `V-e + よ` (e.g. `読めよ[読める]`)
+            if let Some(stem) = tok.surface.strip_suffix('よ') {
+                if tok.lemma == format!("{}る", stem) {
+                    if let Some(godan) = godan_imperative_to_dict(stem) {
+                        if d.has_godan_verb(&godan) && d.is_ichidan_intransitive_only(&tok.lemma) {
+                            let stem_read = tok
+                                .reading
+                                .strip_suffix('よ')
+                                .unwrap_or(&tok.reading)
+                                .to_string();
+                            out.push(MorphToken {
+                                surface: stem.to_string(),
+                                lemma: godan,
+                                pos: "動詞".into(),
+                                sub_pos: "自立".into(),
+                                reading: stem_read,
+                                ignore: false,
+                                content: true,
+                                annotation: false,
+                            });
+                            out.push(MorphToken {
+                                surface: "よ".into(),
+                                lemma: "よ".into(),
+                                pos: "助詞".into(),
+                                sub_pos: "終助詞".into(),
+                                reading: "よ".into(),
+                                ignore: true,
+                                content: false,
+                                annotation: false,
+                            });
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            // Case 1: Bare Ichidan stem (`lemma == surface + "る"`) directly before quotative/clause-final boundary
+            if tok.lemma == format!("{}る", tok.surface) {
+                let next_is_clause_or_quotative = if i + 1 >= n {
+                    true
+                } else {
+                    let nxt = &tokens[i + 1];
+                    is_punct_or_symbol_str(&nxt.surface)
+                        || nxt.pos == "記号"
+                        || (nxt.pos == "助詞"
+                            && matches!(
+                                nxt.surface.as_str(),
+                                "って" | "と" | "なんて" | "とか" | "よ" | "ぞ" | "ぜ" | "な" | "ね" | "わ" | "さ" | "か"
+                            ))
+                };
+                if next_is_clause_or_quotative {
+                    if let Some(godan) = godan_imperative_to_dict(&tok.surface) {
+                        if d.has_godan_verb(&godan) {
+                            tok.lemma = godan;
+                        }
+                    }
+                }
+            }
+        }
+        out.push(tok);
+    }
+    out
+}
+
 impl MorphAnalyzer {
-    pub fn load_from_zst(path: &Path) -> Result<Self, String> {
-        let file = File::open(path).map_err(|e| format!("Cannot open IPADIC: {}", e))?;
-        let buf = BufReader::with_capacity(1 << 20, file);
-        let decoder = StreamingDecoder::new(buf).map_err(|e| format!("zstd init error: {}", e))?;
-        let dict = Dictionary::read(decoder).map_err(|e| format!("Vibrato dict read error: {}", e))?;
-        let tokenizer = Tokenizer::new(dict);
-        Ok(Self { tokenizer })
+    /// Loads SudachiDict (`system_full.dic`, zero-copy mmap) with embedded UniDic character/OOV
+    /// resources. Combines Sudachi Mode C compounds with UniDic Mode B/A SUW precision.
+    pub fn load_from_sudachi(path: &Path) -> Result<Self, String> {
+        let mut builder = ConfigBuilder::from_bytes(SUDACHI_CFG_JSON.as_bytes())
+            .map_err(|e| format!("Sudachi config parse error: {}", e))?
+            .system_dict(path);
+        if let Some(parent) = path.parent() {
+            builder = builder.push_resolver_root(parent);
+        }
+        let cfg = builder.push_embedded().build();
+        let dict = Arc::new(
+            JapaneseDictionary::from_cfg(&cfg)
+                .map_err(|e| format!("Sudachi dictionary load error ({}): {}", path.display(), e))?,
+        );
+        let tokenizer = StatelessTokenizer::new(Arc::clone(&dict));
+        Ok(Self { dict, tokenizer })
     }
 
     pub fn tokenize_line(&self, text: &str, dict: Option<&LocalJmDict>) -> Vec<MorphToken> {
@@ -434,119 +869,486 @@ impl MorphAnalyzer {
         if text.is_empty() {
             return Vec::new();
         }
-        let mut worker = self.tokenizer.new_worker();
-        worker.reset_sentence(text);
-        worker.tokenize();
+        let mlist = match self.tokenizer.tokenize(text, Mode::C, false) {
+            Ok(m) => m,
+            Err(_) => return Vec::new(),
+        };
 
-        let n = worker.num_tokens();
-        let mut raw_tokens: Vec<MorphToken> = Vec::with_capacity(n);
+        // Hybrid Mode C -> Mode B -> Mode A (UniDic SUW) extraction:
+        // Keeps genuine JMdict compounds & proper names whole (美少女, 取り憑く, お祓い, 牧瀬紅莉栖)
+        // while breaking unrecognized NEologd/compound blobs into clean UniDic sub-words!
+        let mut raw_tokens: Vec<MorphToken> = Vec::with_capacity(mlist.len() + 4);
+        for i in 0..mlist.len() {
+            let m = mlist.get(i);
+            let surf = m.surface().to_string();
+            let dic_form = m.dictionary_form().to_string();
+            let norm_form = m.normalized_form().to_string();
+            let read_form = m.reading_form().to_string();
+            let pos_vec: Vec<String> = m.part_of_speech().to_vec();
 
-        for i in 0..n {
-            let tok = worker.token(i);
-            let surface = tok.surface().to_string();
-            let feat = tok.feature();
-            // IPADIC 9-field CSV:
-            // 0:POS, 1:sub1, 2:sub2, 3:sub3, 4:conj_type, 5:conj_form, 6:lemma(原形), 7:reading(読み), 8:pron
-            let parts: Vec<&str> = feat.split(',').collect();
-            let pos = parts.first().copied().unwrap_or("").to_string();
-            let sub_pos = parts.get(1).copied().unwrap_or("").to_string();
-            let raw_lemma = parts.get(6).copied().unwrap_or("*");
-            let lemma = if raw_lemma.is_empty() || raw_lemma == "*" {
-                surface.clone()
-            } else {
-                raw_lemma.to_string()
-            };
-            let raw_read = parts.get(7).copied().unwrap_or("*");
-            let reading = if raw_read.is_empty() || raw_read == "*" {
-                katakana_to_hiragana(&surface)
-            } else {
-                katakana_to_hiragana(raw_read)
-            };
-
-            let (ignore, content) = classify_token(&surface, &lemma, &pos, &sub_pos);
-
-            raw_tokens.push(MorphToken {
-                surface,
-                lemma,
-                pos,
-                sub_pos,
-                reading,
-                ignore,
-                content,
-                annotation: false,
-            });
-        }
-
-        // Recover OOV small-vowel swallow blobs emitted by 1998 IPADIC (e.g. `わかんねぇところではござい`
-        // -> IPADIC outputs `ね` + `ぇところではござい` as ONE giant OOV noun!). Peel the leading small vowel
-        // (`ぁぃぅぇぉ`) and re-tokenize the clean tail with Vibrato so downstream passes see real tokens!
-        let mut recovered_raw: Vec<MorphToken> = Vec::with_capacity(raw_tokens.len() + 4);
-        for tok in raw_tokens {
-            let mut chs = tok.surface.chars();
-            let first_small = chs.next().filter(|c| matches!(c, 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ'));
-            let tail: String = chs.collect();
-            if let Some(sm) = first_small {
-                if tail.chars().count() >= 2 && tok.pos == "名詞" && tok.surface == tok.lemma {
-                    let sm_s = sm.to_string();
-                    recovered_raw.push(MorphToken {
-                        surface: sm_s.clone(),
-                        lemma: sm_s.clone(),
-                        pos: "記号".into(),
-                        sub_pos: "*".into(),
-                        reading: sm_s,
-                        ignore: true,
-                        content: false,
-                        annotation: false,
-                    });
-                    worker.reset_sentence(&tail);
-                    worker.tokenize();
-                    for j in 0..worker.num_tokens() {
-                        let sub_tok = worker.token(j);
-                        let s = sub_tok.surface().to_string();
-                        let feat = sub_tok.feature();
-                        let parts: Vec<&str> = feat.split(',').collect();
-                        let pos = parts.first().copied().unwrap_or("").to_string();
-                        let sub_pos = parts.get(1).copied().unwrap_or("").to_string();
-                        let raw_lemma = parts.get(6).copied().unwrap_or("*");
-                        let lemma = if raw_lemma.is_empty() || raw_lemma == "*" { s.clone() } else { raw_lemma.to_string() };
-                        let raw_read = parts.get(7).copied().unwrap_or("*");
-                        let reading = if raw_read.is_empty() || raw_read == "*" { katakana_to_hiragana(&s) } else { katakana_to_hiragana(raw_read) };
-                        let (ignore, content) = classify_token(&s, &lemma, &pos, &sub_pos);
-                        recovered_raw.push(MorphToken {
-                            surface: s,
-                            lemma,
-                            pos,
-                            sub_pos,
-                            reading,
-                            ignore,
-                            content,
-                            annotation: false,
-                        });
+            if should_split_sudachi_compound(
+                &surf,
+                &dic_form,
+                &norm_form,
+                &pos_vec,
+                dict,
+                names,
+                series_names,
+            ) {
+                let mut b_list = MorphemeList::empty(Arc::clone(&self.dict));
+                if m.split_into(Mode::B, &mut b_list).is_ok() {
+                    if b_list.len() > 1 {
+                        for bi in 0..b_list.len() {
+                            let bm = b_list.get(bi);
+                            let bs = bm.surface().to_string();
+                            let bd = bm.dictionary_form().to_string();
+                            let bn = bm.normalized_form().to_string();
+                            let br = bm.reading_form().to_string();
+                            let bp: Vec<String> = bm.part_of_speech().to_vec();
+                            if should_split_sudachi_compound(
+                                &bs,
+                                &bd,
+                                &bn,
+                                &bp,
+                                dict,
+                                names,
+                                series_names,
+                            ) {
+                                let mut a_list = MorphemeList::empty(Arc::clone(&self.dict));
+                                if bm.split_into(Mode::A, &mut a_list).is_ok() {
+                                    if a_list.len() > 1 {
+                                        for ai in 0..a_list.len() {
+                                            let am = a_list.get(ai);
+                                            push_sudachi_morpheme(
+                                                &mut raw_tokens,
+                                                am.surface().to_string(),
+                                                am.dictionary_form(),
+                                                am.normalized_form(),
+                                                am.reading_form(),
+                                                am.part_of_speech(),
+                                                dict,
+                                                series_names,
+                                            );
+                                        }
+                                        continue;
+                                    }
+                                }
+                            }
+                            push_sudachi_morpheme(
+                                &mut raw_tokens,
+                                bs,
+                                &bd,
+                                &bn,
+                                &br,
+                                &bp,
+                                dict,
+                                series_names,
+                            );
+                        }
+                        continue;
                     }
-                    continue;
+                }
+                let mut a_list = MorphemeList::empty(Arc::clone(&self.dict));
+                if m.split_into(Mode::A, &mut a_list).is_ok() {
+                    if a_list.len() > 1 {
+                        for ai in 0..a_list.len() {
+                            let am = a_list.get(ai);
+                            push_sudachi_morpheme(
+                                &mut raw_tokens,
+                                am.surface().to_string(),
+                                am.dictionary_form(),
+                                am.normalized_form(),
+                                am.reading_form(),
+                                am.part_of_speech(),
+                                dict,
+                                series_names,
+                            );
+                        }
+                        continue;
+                    }
                 }
             }
-            recovered_raw.push(tok);
+
+            push_sudachi_morpheme(
+                &mut raw_tokens,
+                surf,
+                &dic_form,
+                &norm_form,
+                &read_form,
+                &pos_vec,
+                dict,
+                series_names,
+            );
         }
 
-        // Post-passes for natural spoken Japanese morphology & canonical dictionary lemmas:
-        // 0. Split giant OOV pure-hiragana blobs (e.g. むっさいおっさんが -> むっさい + おっさん + が)
-        // 1. Repair 1998-newspaper IPADIC mis-parses on spoken colloquial Japanese & demonstratives
-        // 2. Merge AniList character cast & JMnedict proper names (岡+倫 -> 岡倫, ま+ゆり -> まゆり, 紅+莉栖 -> 紅莉栖)
-        // 3. Merge split hiragana compound verbs & JMdict-validated compound nouns/verbs
-        // 4. Attach bound verb/adjective conjugations & spoken contractions (帰っ+ちゃう -> 帰っちゃう, 待ってた)
-        // 5. Canonicalize lemmas against JMdict & final safety pass (ignore leftover single-kana/English/fillers)
-        let t_split = split_oov_hiragana_blobs(recovered_raw, dict);
-        let t0 = repair_colloquial_japanese(t_split, dict);
-        let t_names = merge_proper_names(t0, dict, names, series_names);
-        let t_expr = merge_lexical_expressions(t_names, dict);
-        let t_kana = repair_shattered_kana_words(t_expr, dict);
-        let t1 = merge_broken_hiragana_verbs(t_kana);
-        let t2 = merge_compound_nouns(t1, dict);
-        let t3 = merge_compound_verbs(t2, dict);
-        let t4_raw = merge_verb_adj_conjugations(t3);
-        let t4_ee = repair_post_conjugation_adj_ee(t4_raw, dict);
-        let mut t4 = merge_kamo_expressions(t4_ee);
+        // Clean SudachiDict Full + Yomitan Unified Pipeline (ZERO legacy IPADIC post-passes!):
+        // 1. Strictly reading-verified Prefix + Noun join (`お+祓い -> お祓い`, `不+自然 -> 不自然`)
+        //    and standalone unmerged `今` (`接頭詞`, `こん`) -> temporal noun `今` (`いま`)
+        let t_pref: Vec<MorphToken> = {
+            let mut out = Vec::with_capacity(raw_tokens.len());
+            let mut i = 0;
+            while i < raw_tokens.len() {
+                let mut cur = raw_tokens[i].clone();
+                // 1a. Strictly JMdict-verified lexicalized honorific & kinship nouns:
+                //     - 3-token: `お+じい+さん -> おじいさん`, `お+ばあ+さん -> おばあさん`, `お+兄+さん -> お兄さん`, `お+姫+様 -> お姫様`
+                //     - 2-token: `おじ+さん -> おじさん`, `おば+さん -> おばさん`, `奥+さん -> 奥さん`, `神+様 -> 神様`, `赤+ちゃん -> 赤ちゃん`
+                //     NEVER merges person names (`田中さん` / `デクくん`) since `固有名詞` is excluded and not a common JMdict entry!
+                let is_honorific_sfx = |t: &MorphToken| -> bool {
+                    (t.pos == "名詞" && t.sub_pos == "接尾" || t.pos == "接尾詞")
+                        && matches!(t.surface.as_str(), "さん" | "ちゃん" | "さま" | "様" | "くん" | "君")
+                };
+                if cur.pos == "接頭詞"
+                    && matches!(cur.surface.as_str(), "お" | "ご" | "御")
+                    && i + 2 < raw_tokens.len()
+                    && raw_tokens[i + 1].pos == "名詞"
+                    && !matches!(raw_tokens[i + 1].sub_pos.as_str(), "数" | "非自立" | "代名詞" | "特殊" | "固有名詞")
+                    && is_honorific_sfx(&raw_tokens[i + 2])
+                {
+                    let mid = &raw_tokens[i + 1];
+                    let sfx = &raw_tokens[i + 2];
+                    let merged = format!("{}{}{}", cur.surface, mid.surface, sfx.surface);
+                    let cand_read = format!("{}{}{}", cur.reading, mid.reading, sfx.reading);
+                    let dict_ok = dict.and_then(|d| {
+                        d.match_compound_with_reading(&merged, &cand_read, true)
+                            .or_else(|| if d.is_common_word(&merged) { Some(cand_read.clone()) } else { None })
+                    });
+                    if let Some(canon_read) = dict_ok {
+                        cur.surface = merged.clone();
+                        cur.lemma = merged;
+                        cur.reading = canon_read;
+                        cur.pos = "名詞".to_string();
+                        cur.sub_pos = "一般".to_string();
+                        cur.ignore = false;
+                        cur.content = !is_wordmap_stopword(&cur.lemma);
+                        out.push(cur);
+                        i += 3;
+                        continue;
+                    }
+                }
+                if cur.pos == "名詞"
+                    && !matches!(cur.sub_pos.as_str(), "数" | "非自立" | "代名詞" | "特殊" | "固有名詞" | "接尾")
+                    && i + 1 < raw_tokens.len()
+                    && is_honorific_sfx(&raw_tokens[i + 1])
+                {
+                    let sfx = &raw_tokens[i + 1];
+                    let merged = format!("{}{}", cur.surface, sfx.surface);
+                    let cand_read = format!("{}{}", cur.reading, sfx.reading);
+                    let dict_ok = dict.and_then(|d| {
+                        d.match_compound_with_reading(&merged, &cand_read, true)
+                            .or_else(|| if d.is_common_word(&merged) { Some(cand_read.clone()) } else { None })
+                    });
+                    if let Some(canon_read) = dict_ok {
+                        cur.surface = merged.clone();
+                        cur.lemma = merged;
+                        cur.reading = canon_read;
+                        cur.pos = "名詞".to_string();
+                        cur.sub_pos = "一般".to_string();
+                        cur.ignore = false;
+                        cur.content = !is_wordmap_stopword(&cur.lemma);
+                        out.push(cur);
+                        i += 2;
+                        continue;
+                    }
+                }
+                if cur.pos == "接頭詞" && i + 1 < raw_tokens.len() {
+                    let next = &raw_tokens[i + 1];
+                    if next.pos == "名詞"
+                        && !matches!(next.sub_pos.as_str(), "数" | "非自立" | "代名詞" | "特殊" | "固有名詞")
+                        && has_kanji_or_kata(&next.surface)
+                    {
+                        let merged = format!("{}{}", cur.surface, next.surface);
+                        let cand_read = format!("{}{}", cur.reading, next.reading);
+                        if let Some(canon_read) = dict.and_then(|d| d.match_compound_with_reading(&merged, &cand_read, true)) {
+                            cur.surface = merged.clone();
+                            cur.lemma = merged;
+                            cur.reading = canon_read;
+                            cur.pos = "名詞".to_string();
+                            cur.sub_pos = "一般".to_string();
+                            cur.ignore = false;
+                            cur.content = !is_wordmap_stopword(&cur.lemma);
+                            out.push(cur);
+                            i += 2;
+                            continue;
+                        }
+                    }
+                }
+                if cur.pos == "接頭詞" && cur.surface == "今" {
+                    cur.lemma = "今".to_string();
+                    cur.pos = "名詞".to_string();
+                    cur.sub_pos = "副詞可能".to_string();
+                    cur.reading = "いま".to_string();
+                    cur.ignore = false;
+                    cur.content = !is_wordmap_stopword("今");
+                }
+                // Pure-grammar repair: a 1-kana case particle (`に`) cannot precede an interjection (`おう`)
+                // when the combined span is a common JMdict verb (`におう` -> `匂う`).
+                if cur.pos == "助詞"
+                    && cur.surface.chars().count() == 1
+                    && is_pure_hiragana(&cur.surface)
+                    && i + 1 < raw_tokens.len()
+                    && matches!(raw_tokens[i + 1].pos.as_str(), "感動詞" | "フィラー")
+                    && is_pure_hiragana(&raw_tokens[i + 1].surface)
+                {
+                    let span = format!("{}{}", cur.surface, raw_tokens[i + 1].surface);
+                    if let Some(d) = dict {
+                        if let Some((y_lemma, _)) = crate::deinflect::resolve_token_with_yomitan(&span, &span, "動詞", "", d) {
+                            if d.is_common_word(&y_lemma) {
+                                out.push(MorphToken {
+                                    surface: span.clone(),
+                                    lemma: y_lemma,
+                                    pos: "動詞".into(),
+                                    sub_pos: "自立".into(),
+                                    reading: span,
+                                    ignore: false,
+                                    content: true,
+                                    annotation: false,
+                                });
+                                i += 2;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                // JMdict-verified lexical function phrases that Sudachi splits into particles:
+                // e.g. `何+と+か -> 何とか`, `何+だ+か -> 何だか`, `どこ+か -> どこか`, `誰+か -> 誰か`,
+                // `それ+とも -> それとも`, `か+も+しれ+ない -> かもしれない`.
+                // Strictly requires grammar/function tokens only (NEVER merges across content nouns/verbs like `何と言う` or `本とか`)!
+                if let Some(d) = dict {
+                    let head_is_func = matches!(cur.pos.as_str(), "代名詞" | "副詞" | "接続詞" | "助詞" | "接頭詞" | "連体詞")
+                        || (cur.pos == "名詞" && matches!(cur.sub_pos.as_str(), "代名詞" | "非自立" | "副詞可能"));
+                    if head_is_func && !cur.annotation && !is_punct_or_symbol_str(&cur.surface) {
+                        let max_k = 4.min(raw_tokens.len() - i);
+                        let mut merged_phrase: Option<(usize, MorphToken)> = None;
+                        for k in (2..=max_k).rev() {
+                            let slice = &raw_tokens[i..i + k];
+                            let all_func = slice[1..].iter().all(|t| {
+                                !t.annotation
+                                    && !is_punct_or_symbol_str(&t.surface)
+                                    && (matches!(t.pos.as_str(), "助詞" | "助動詞" | "副詞" | "接続詞" | "代名詞")
+                                        || (matches!(t.pos.as_str(), "動詞" | "形容詞") && t.sub_pos == "非自立")
+                                        || (t.pos == "名詞" && matches!(t.sub_pos.as_str(), "非自立" | "接尾")))
+                            });
+                            if !all_func {
+                                continue;
+                            }
+                            let span: String = slice.iter().map(|t| t.surface.as_str()).collect();
+                            // NEVER steal a trailing `か` belonging to `かも` / `かもしれない`!
+                            // Fixes `確かにそうかもしれない` (`そうか` + `も` + `しれない` -> `そう` + `かもしれない`)
+                            // and `そうかも` / `誰かもしれない` without breaking standalone `そうか` or `誰かも来た`!
+                            let ends_in_ka = slice.last().map_or(false, |t| t.surface == "か");
+                            let next_is_mo = raw_tokens.get(i + k).map_or(false, |t| t.surface == "も");
+                            let next_after_mo_is_shire = next_is_mo
+                                && raw_tokens.get(i + k + 1).map_or(false, |t| {
+                                    let s = t.surface.as_str();
+                                    s.starts_with("しれ")
+                                        || s.starts_with("知れ")
+                                        || s.starts_with("しん")
+                                        || s.starts_with("しら")
+                                        || s.starts_with("知ら")
+                                });
+                            if ends_in_ka
+                                && (next_after_mo_is_shire
+                                    || (next_is_mo
+                                        && matches!(span.as_str(), "そうか" | "どうか" | "こうか" | "ああか")))
+                            {
+                                continue;
+                            }
+                            if let Some((lemma, reading, pos)) = d.match_lexical_function_phrase(&span) {
+                                let ign = matches!(pos, "接続詞" | "代名詞");
+                                merged_phrase = Some((
+                                    k,
+                                    MorphToken {
+                                        surface: span,
+                                        lemma,
+                                        pos: pos.to_string(),
+                                        sub_pos: "一般".into(),
+                                        reading,
+                                        ignore: ign,
+                                        content: false,
+                                        annotation: false,
+                                    },
+                                ));
+                                break;
+                            }
+                        }
+                        if let Some((k, mtok)) = merged_phrase {
+                            out.push(mtok);
+                            i += k;
+                            continue;
+                        }
+                    }
+                }
+                // Fixed lexical `〜に` conjunctions/adverbs (`ちなみ+に -> ちなみに`, `とっく+に -> とっくに`,
+                // `めった+に -> めったに`) — strictly rejects standalone nouns like `学校+に`!
+                if i + 1 < raw_tokens.len()
+                    && raw_tokens[i + 1].surface == "に"
+                    && raw_tokens[i + 1].pos == "助詞"
+                    && cur.sub_pos != "数"
+                    && cur.pos != "助詞"
+                {
+                    if let Some(d) = dict {
+                        let head_safe = (is_pure_kana(&cur.surface) && cur.surface.chars().count() >= 2)
+                            || cur.pos != "名詞"
+                            || !d.has_standalone_noun(&cur.surface);
+                        if head_safe {
+                            let span = format!("{}に", cur.surface);
+                            if let Some((lemma, pos)) = d.match_fixed_ni_adverb(&span) {
+                                let read = format!("{}に", cur.reading);
+                                out.push(MorphToken {
+                                    surface: span,
+                                    lemma,
+                                    pos,
+                                    sub_pos: "一般".into(),
+                                    reading: read,
+                                    ignore: false,
+                                    content: true,
+                                    annotation: false,
+                                });
+                                i += 2;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                // 2-kanji compound repair when Sudachi splits a single-kanji noun + single-kanji suffix
+                // (e.g. `常 + 考 -> 常考 (じょうこう)`, `魔 + 族 -> 魔族`, `剣 + 士 -> 剣士`)
+                // and the exact 2-kanji pair exists as a real entry in JMdict!
+                if i + 1 < raw_tokens.len()
+                    && cur.pos == "名詞"
+                    && !matches!(cur.sub_pos.as_str(), "数" | "固有名詞")
+                    && !cur.annotation
+                    && cur.surface.chars().count() == 1
+                    && has_kanji_only(&cur.surface)
+                {
+                    let next = &raw_tokens[i + 1];
+                    if !next.annotation
+                        && matches!(next.sub_pos.as_str(), "接尾" | "非自立")
+                        && next.surface.chars().count() == 1
+                        && has_kanji_only(&next.surface)
+                    {
+                        if let Some(d) = dict {
+                            let span = format!("{}{}", cur.surface, next.surface);
+                            if d.has_exact_word(&span) {
+                                let read = d
+                                    .quick_gloss(&span)
+                                    .map(|(r, _)| r)
+                                    .filter(|r| !r.is_empty())
+                                    .unwrap_or_else(|| format!("{}{}", cur.reading, next.reading));
+                                out.push(MorphToken {
+                                    surface: span.clone(),
+                                    lemma: span,
+                                    pos: "名詞".into(),
+                                    sub_pos: "一般".into(),
+                                    reading: read,
+                                    ignore: false,
+                                    content: true,
+                                    annotation: false,
+                                });
+                                i += 2;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                // Pure-hiragana JMdict compound repair when Sudachi over-splits a hiragana-written noun
+                // (e.g. `いぶく [動詞, rare] + ろ [名詞, 1-char]` -> `いぶくろ [胃袋]`)!
+                if i + 1 < raw_tokens.len()
+                    && !cur.annotation
+                    && !raw_tokens[i + 1].annotation
+                    && is_pure_hiragana(&cur.surface)
+                    && is_pure_hiragana(&raw_tokens[i + 1].surface)
+                    && !matches!(
+                        cur.pos.as_str(),
+                        "助詞" | "助動詞" | "接続詞" | "感動詞" | "記号" | "補助記号"
+                    )
+                    && !matches!(
+                        raw_tokens[i + 1].pos.as_str(),
+                        "助詞" | "助動詞" | "接続詞" | "感動詞" | "記号" | "補助記号"
+                    )
+                {
+                    let next = &raw_tokens[i + 1];
+                    let span = format!("{}{}", cur.surface, next.surface);
+                    let span_len = span.chars().count();
+                    if (3..=6).contains(&span_len) {
+                        if let Some(d) = dict {
+                            let frag_split = (next.surface.chars().count() == 1
+                                && !d.is_common_word(&cur.lemma))
+                                || (cur.surface.chars().count() == 1
+                                    && !d.is_common_word(&next.lemma))
+                                || ((cur.surface.chars().count() == 1
+                                    || next.surface.chars().count() == 1)
+                                    && d.is_common_word(&span));
+                            if frag_split && d.has_standalone_noun(&span) {
+                                let canon_lemma = d
+                                    .lookup(&span, &span, &span, "名詞", None)
+                                    .into_iter()
+                                    .find(|e| e.reading == span)
+                                    .map(|e| e.word)
+                                    .unwrap_or_else(|| span.clone());
+                                out.push(MorphToken {
+                                    surface: span.clone(),
+                                    lemma: canon_lemma,
+                                    pos: "名詞".into(),
+                                    sub_pos: "一般".into(),
+                                    reading: span,
+                                    ignore: false,
+                                    content: true,
+                                    annotation: false,
+                                });
+                                i += 2;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                // Lexicalized `Noun + i-Adj` compounds (`もったい+ない -> もったいない`, `申し訳+ない -> 申し訳ない`,
+                // `気持ち+悪い -> 気持ち悪い`) strictly verified as common JMdict `adj-i` with reading compatibility!
+                if i + 1 < raw_tokens.len()
+                    && cur.pos == "名詞"
+                    && !cur.ignore
+                    && raw_tokens[i + 1].pos == "形容詞"
+                {
+                    if let Some(d) = dict {
+                        let next = &raw_tokens[i + 1];
+                        let merged_lemma = format!("{}{}", cur.surface, next.lemma);
+                        let merged_surf = format!("{}{}", cur.surface, next.surface);
+                        let cand_read = format!("{}{}", cur.reading, next.reading);
+                        if d.has_adj_i(&merged_lemma) && d.is_common_word(&merged_lemma) {
+                            let lemma_read = if next.surface == next.lemma {
+                                cand_read.clone()
+                            } else {
+                                format!("{}{}", cur.reading, d.quick_gloss(&next.lemma).map(|(r, _)| r).unwrap_or_else(|| next.reading.clone()))
+                            };
+                            if d.match_compound_with_reading(&merged_lemma, &lemma_read, true).is_some() {
+                                out.push(MorphToken {
+                                    surface: merged_surf,
+                                    lemma: merged_lemma,
+                                    pos: "形容詞".into(),
+                                    sub_pos: "自立".into(),
+                                    reading: cand_read,
+                                    ignore: false,
+                                    content: true,
+                                    annotation: false,
+                                });
+                                i += 2;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                out.push(cur);
+                i += 1;
+            }
+            out
+        };
+        // 2. Merge AniList series cast & JMnedict proper names so character names stay clickable & ignored
+        let t_names = merge_proper_names(t_pref, dict, names, series_names);
+        // 3. Attach bound verb/adjective conjugations & spoken contractions (帰っ+ちゃう -> 帰っちゃう, 待ってた, 食べさせられなかった)
+        let t_conj = merge_verb_adj_conjugations(t_names, dict);
+        // 4. Anime clipped emphatic i-adjectives ending in `っ`/`ッ` (すごっ！, まずっ！, 寒っ！)
+        let t_tsu = repair_clipped_emphatic_adj_tsu(t_conj, dict);
+        // 5. Unify `かもしれない` / standalone grammar `かも` so it never mis-tags as 鴨 ("duck")
+        let mut t4 = merge_kamo_expressions(t_tsu);
         // Mark suffixal `-すぎる` (e.g. バイヤー+すぎる, すご+すぎる) immediately following a Noun/Adj/Verb as auxiliary suffix!
         for idx in 1..t4.len() {
             let is_sugiru = t4[idx].pos == "動詞"
@@ -561,8 +1363,24 @@ impl MorphAnalyzer {
                 }
             }
         }
+        // Pure-hiragana sanity layer (e.g. standalone `ほれ` -> interjection, NOT `惚れる`!)
+        apply_pure_hiragana_sanity_guard(&mut t4, dict);
+        // General Japanese morphosyntax: bare Ichidan bound stem (`読め-` of `読める`) cannot precede
+        // quotative/clause-final particles (`って`, `と`, `よ`, `ぞ`, `ぜ`, `！`) — it is the
+        // surface-identical Godan imperative (`読む` 命令形)! Also normalizes classical `-ずる` -> `-じる`.
+        let mut t4 = repair_godan_imperative_vs_ichidan_stem(t4, dict);
+        // Preserve fixed greeting `はじめまして` as `初めまして` (感動詞), not conjugated verb `始める`!
+        for tok in &mut t4 {
+            if tok.surface == "はじめまして" {
+                tok.lemma = "初めまして".into();
+                tok.pos = "感動詞".into();
+                tok.sub_pos = "一般".into();
+                tok.ignore = true;
+                tok.content = false;
+            }
+        }
         if let Some(d) = dict {
-            // Preserve lexicalized nominalized masu-stem nouns when IPADIC tags them as 動詞,連用形
+            // Preserve lexicalized nominalized masu-stem nouns when tagged as 動詞,連用形
             // in unambiguously nominal syntax (e.g. 光栄の至りです -> 至り[名詞], 怒りを感じる -> 怒り[名詞],
             // 物語の始まり -> 始まり[名詞], 答えだ -> 答え[名詞]), while keeping continuative verbs
             // (結論に至り、...) and purpose constructions (買いに行く) untouched!
@@ -589,7 +1407,58 @@ impl MorphAnalyzer {
                     }
                 }
             }
-            for tok in &mut t4 {
+            // UNIFIED YOMITAN LEMMA RESOLVER:
+            // Every inflected verb/adjective token is resolved through the EXACT SAME upstream Yomitan
+            // deinflector (`yomitan_rules.rs` + `deinflect.rs`) that powers `/api/dict` so Parser & Dictionary
+            // ALWAYS agree (e.g. `うるせぇ -> うるさい`, `読め(って) -> 読む`, `感じた -> 感じる`, `わかんねえ -> 分かる`)!
+            let surfaces_after: Vec<String> = (0..t4.len())
+                .map(|idx| t4.get(idx + 1).map(|n| n.surface.clone()).unwrap_or_default())
+                .collect();
+            for (idx, tok) in t4.iter_mut().enumerate() {
+                let missing_pos_lemma = (tok.pos == "動詞" && !d.has_verb(&tok.lemma))
+                    || (tok.pos == "形容詞" && !d.has_adj_i(&tok.lemma));
+                if (!tok.ignore || tok.surface.contains("ほっと"))
+                    && matches!(tok.pos.as_str(), "動詞" | "形容詞")
+                    && (tok.surface != tok.lemma || missing_pos_lemma)
+                {
+                    if let Some((y_lemma, pos_ov)) = crate::deinflect::resolve_token_with_yomitan(
+                        &tok.surface,
+                        &tok.reading,
+                        &tok.pos,
+                        &surfaces_after[idx],
+                        d,
+                    ) {
+                        // Adopt Yomitan's canonical lemma when Sudachi's lemma is missing from JMdict for its POS,
+                        // is a hiragana form of Yomitan's kanji lemma (e.g. `わかる` -> `分かる`),
+                        // is a pure-kana surface where Sudachi guessed a rare homophone kanji (`みましょう` -> `看る` instead of `見る`),
+                        // is a direct common `adj-i` override (`つまんなかった` -> `つまんない` over `詰まる`),
+                        // or is a mis-lemmatized colloquial/imperative/zuru form (`ほる` -> `放っとく`, `感ずる` -> `感じる`)!
+                        let surface_has_kanji = tok
+                            .surface
+                            .chars()
+                            .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c) || c == '々');
+                        let adopt = missing_pos_lemma
+                            || pos_ov.is_some()
+                            || d.are_same_entry_variants(&tok.lemma, &y_lemma)
+                            || (!surface_has_kanji && tok.lemma != y_lemma)
+                            || tok.surface.contains("ほっと")
+                            || tok.surface.ends_with('ぇ')
+                            || tok.surface.ends_with('え');
+                        if adopt {
+                            tok.lemma = y_lemma;
+                            if let Some(new_pos) = pos_ov {
+                                tok.pos = new_pos.into();
+                            }
+                            if is_basic_grammar_lemma(&tok.lemma, &tok.pos) {
+                                tok.ignore = true;
+                                tok.content = false;
+                            } else {
+                                tok.ignore = false;
+                                tok.content = !is_wordmap_stopword(&tok.lemma);
+                            }
+                        }
+                    }
+                }
                 if !tok.ignore {
                     let canon = d.canonicalize_lemma(&tok.lemma, &tok.pos);
                     if !canon.is_empty() && canon != tok.lemma {
@@ -738,199 +1607,6 @@ fn classify_token(surface: &str, lemma: &str, pos: &str, sub_pos: &str) -> (bool
 
     let content = is_content_pos && !is_wordmap_stopword(lemma) && lemma.chars().count() >= 1 && !is_single_kana(lemma);
     (false, content)
-}
-
-fn is_clause_or_copula_follow(tok: Option<&MorphToken>) -> bool {
-    let Some(t) = tok else { return true };
-    matches!(t.pos.as_str(), "助動詞" | "記号" | "接続詞")
-        || (t.pos == "助詞"
-            && matches!(
-                t.surface.as_str(),
-                "よ" | "ね" | "な" | "か" | "わ" | "ぞ" | "ぜ" | "さ" | "の" | "って" | "けど"
-                    | "けれど" | "けれども" | "けども" | "から" | "ので" | "のに" | "し" | "もん" | "じゃん"
-            ))
-        || matches!(t.surface.as_str(), "だ" | "です" | "だろ" | "だろう" | "でしょ" | "でしょう" | "な" | "じゃ")
-}
-
-/// Splits giant OOV pure-hiragana blobs emitted by IPADIC when an unknown colloquial/slang word
-/// runs into following hiragana words & particles (e.g. `むっさいおっさんが` -> `むっさい` + `おっさん` + `が`).
-fn split_oov_hiragana_blobs(tokens: Vec<MorphToken>, dict: Option<&LocalJmDict>) -> Vec<MorphToken> {
-    let Some(d) = dict else { return tokens };
-    let mut out: Vec<MorphToken> = Vec::with_capacity(tokens.len() + 4);
-    for tok in tokens {
-        let chars: Vec<char> = tok.surface.chars().collect();
-        // 0. Casual spoken i-adjective with elongated/dropped final `い` before `～`/`ー`
-        //    (e.g. もったいな～ -> もったいない, つまらな～ -> つまらない, あぶな～ -> あぶない)
-        if chars.len() >= 3
-            && is_pure_hiragana(&tok.surface)
-            && !d.has_exact_word(&tok.surface)
-            && !is_laugh_or_filler(&tok.surface)
-        {
-            let with_i = format!("{}い", tok.surface);
-            if d.has_adj_i(&with_i) {
-                let canon = d.canonicalize_lemma(&with_i, "形容詞");
-                out.push(MorphToken {
-                    surface: tok.surface.clone(),
-                    lemma: if canon.is_empty() { with_i } else { canon },
-                    pos: "形容詞".into(),
-                    sub_pos: "自立".into(),
-                    reading: tok.reading.clone(),
-                    ignore: false,
-                    content: true,
-                    annotation: false,
-                });
-                continue;
-            }
-        }
-        if chars.len() >= 5
-            && is_pure_hiragana(&tok.surface)
-            && !d.has_exact_word(&tok.surface)
-            && !is_laugh_or_filler(&tok.surface)
-        {
-            let mut end = chars.len();
-            let mut trailing_particles: Vec<MorphToken> = Vec::new();
-            // 1. Peel off trailing Japanese particles (が, を, は, に, で, と, も, の, へ, か, ね, よ, って, から)
-            loop {
-                let rem: String = chars[..end].iter().collect();
-                if end >= 4 && (rem.ends_with("って") || rem.ends_with("から") || rem.ends_with("まで")) {
-                    let p: String = chars[end - 2..end].iter().collect();
-                    trailing_particles.push(MorphToken {
-                        surface: p.clone(),
-                        lemma: p.clone(),
-                        pos: "助詞".into(),
-                        sub_pos: "格助詞".into(),
-                        reading: p,
-                        ignore: true,
-                        content: false,
-                        annotation: false,
-                    });
-                    end -= 2;
-                    continue;
-                }
-                if end >= 3 {
-                    let last = chars[end - 1];
-                    if matches!(last, 'が' | 'を' | 'は' | 'に' | 'で' | 'と' | 'も' | 'の' | 'へ' | 'か' | 'ね' | 'よ') {
-                        let p = last.to_string();
-                        trailing_particles.push(MorphToken {
-                            surface: p.clone(),
-                            lemma: p.clone(),
-                            pos: "助詞".into(),
-                            sub_pos: "格助詞".into(),
-                            reading: p,
-                            ignore: true,
-                            content: false,
-                            annotation: false,
-                        });
-                        end -= 1;
-                        continue;
-                    }
-                }
-                break;
-            }
-            trailing_particles.reverse();
-
-            // 2. Look for a strong JMdict suffix word inside chars[..end] (e.g. むっさい + おっさん)
-            let mut split_at: Option<usize> = None;
-            let body: String = chars[..end].iter().collect();
-            if !d.has_exact_word(&body) && end >= 4 {
-                // Find longest JMdict suffix of length >= 2 leaving a prefix of length >= 2
-                for s in 2..=(end - 2) {
-                    let suf: String = chars[s..end].iter().collect();
-                    if suf.chars().count() >= 2 && d.has_exact_word(&suf) {
-                        split_at = Some(s);
-                        break;
-                    }
-                }
-            }
-
-            if let Some(s) = split_at {
-                let left: String = chars[..s].iter().collect();
-                let right: String = chars[s..end].iter().collect();
-                out.push(MorphToken {
-                    surface: left.clone(),
-                    lemma: left.clone(),
-                    pos: "形容詞".into(),
-                    sub_pos: "自立".into(),
-                    reading: left,
-                    ignore: false,
-                    content: true,
-                    annotation: false,
-                });
-                out.push(MorphToken {
-                    surface: right.clone(),
-                    lemma: right.clone(),
-                    pos: "名詞".into(),
-                    sub_pos: "一般".into(),
-                    reading: right,
-                    ignore: false,
-                    content: true,
-                    annotation: false,
-                });
-                out.extend(trailing_particles);
-                continue;
-            } else if !trailing_particles.is_empty() {
-                let mut left_tok = tok.clone();
-                left_tok.surface = body.clone();
-                left_tok.lemma = body.clone();
-                left_tok.reading = body;
-                out.push(left_tok);
-                out.extend(trailing_particles);
-                continue;
-            }
-        }
-        // 3. Split OOV compound katakana blobs ONLY when ALL 2-3 parts exist in JMdict
-        //    (e.g. アプリコットピューレ -> アプリコット + ピューレ, ビックリドッキリアイテム -> ビックリ + ドッキリ + アイテム)
-        if chars.len() >= 6
-            && tok.pos == "名詞"
-            && tok.surface.chars().all(|c| ('\u{30A0}'..='\u{30FF}').contains(&c) || c == 'ー')
-            && !d.has_exact_word_flex(&tok.surface)
-        {
-            let mut parts: Option<Vec<String>> = None;
-            // Try clean 2-way split first
-            for s in 3..=(chars.len() - 2) {
-                let left: String = chars[..s].iter().collect();
-                let right: String = chars[s..].iter().collect();
-                if d.has_exact_word_flex(&left) && d.has_exact_word_flex(&right) {
-                    parts = Some(vec![left, right]);
-                    break;
-                }
-            }
-            // Try clean 3-way split for 9+ char compounds (e.g. ビックリ + ドッキリ + アイテム)
-            if parts.is_none() && chars.len() >= 9 {
-                'outer3: for s1 in 3..=(chars.len() - 6) {
-                    let p1: String = chars[..s1].iter().collect();
-                    if !d.has_exact_word_flex(&p1) {
-                        continue;
-                    }
-                    for s2 in (s1 + 3)..=(chars.len() - 3) {
-                        let p2: String = chars[s1..s2].iter().collect();
-                        let p3: String = chars[s2..].iter().collect();
-                        if d.has_exact_word_flex(&p2) && d.has_exact_word_flex(&p3) {
-                            parts = Some(vec![p1, p2, p3]);
-                            break 'outer3;
-                        }
-                    }
-                }
-            }
-            if let Some(segs) = parts {
-                for seg in segs {
-                    out.push(MorphToken {
-                        surface: seg.clone(),
-                        lemma: seg.clone(),
-                        pos: "名詞".into(),
-                        sub_pos: "一般".into(),
-                        reading: katakana_to_hiragana(&seg),
-                        ignore: false,
-                        content: true,
-                        annotation: false,
-                    });
-                }
-                continue;
-            }
-        }
-        out.push(tok);
-    }
-    out
 }
 
 /// Merges fragmented AniList character names & JMnedict proper names (e.g. 岡+倫 -> 岡倫,
@@ -1095,1103 +1771,6 @@ fn merge_proper_names(
     out
 }
 
-/// Repairs systemic spoken-Japanese mis-parses caused by IPADIC's formal-newspaper training data
-/// (い-dropped progressives + explanatory ん, swallowed particles like はね, general ai/oi -> ee i-adj contractions,
-/// spoken obligation 〜なきゃ / 〜なんねえ, casual copula でしょ / んだ, katakana+い adjectives).
-fn repair_colloquial_japanese(tokens: Vec<MorphToken>, dict: Option<&LocalJmDict>) -> Vec<MorphToken> {
-    // Pre-pass: repair IPADIC filler theft `ね` + `えと[フィラー]` (+ `ころ`/`き`/`か`)
-    // e.g. `わかんねえところ` -> IPADIC shatters into `わか + ん + ね + えと[フィラー] + ころ`!
-    // Reconstructs `ねえ[助動詞:ない]` + `ところ`/`とき`/`とか`/`と` so downstream negation rules fire cleanly!
-    let tokens: Vec<MorphToken> = {
-        let mut pre: Vec<MorphToken> = Vec::with_capacity(tokens.len());
-        let mut k = 0;
-        while k < tokens.len() {
-            if k + 1 < tokens.len()
-                && tokens[k].surface == "ね"
-                && tokens[k + 1].surface == "えと"
-                && (tokens[k + 1].pos == "フィラー"
-                    || pre.last().map_or(false, |p| matches!(p.pos.as_str(), "動詞" | "助動詞" | "形容詞") || p.surface.ends_with('ん')))
-            {
-                pre.push(MorphToken {
-                    surface: "ねえ".into(),
-                    lemma: "ない".into(),
-                    pos: "助動詞".into(),
-                    sub_pos: "*".into(),
-                    reading: "ねえ".into(),
-                    ignore: true,
-                    content: false,
-                    annotation: false,
-                });
-                if let Some(n2) = tokens.get(k + 2) {
-                    if n2.surface == "ころ" {
-                        pre.push(MorphToken {
-                            surface: "ところ".into(),
-                            lemma: "ところ".into(),
-                            pos: "名詞".into(),
-                            sub_pos: "非自立".into(),
-                            reading: "ところ".into(),
-                            ignore: true,
-                            content: false,
-                            annotation: false,
-                        });
-                        k += 3;
-                        continue;
-                    } else if n2.surface == "き" && n2.pos == "名詞" {
-                        pre.push(MorphToken {
-                            surface: "とき".into(),
-                            lemma: "とき".into(),
-                            pos: "名詞".into(),
-                            sub_pos: "非自立".into(),
-                            reading: "とき".into(),
-                            ignore: true,
-                            content: false,
-                            annotation: false,
-                        });
-                        k += 3;
-                        continue;
-                    } else if n2.surface == "か" && n2.pos == "助詞" {
-                        pre.push(MorphToken {
-                            surface: "とか".into(),
-                            lemma: "とか".into(),
-                            pos: "助詞".into(),
-                            sub_pos: "並立助詞".into(),
-                            reading: "とか".into(),
-                            ignore: true,
-                            content: false,
-                            annotation: false,
-                        });
-                        k += 3;
-                        continue;
-                    }
-                }
-                pre.push(MorphToken {
-                    surface: "と".into(),
-                    lemma: "と".into(),
-                    pos: "助詞".into(),
-                    sub_pos: "接続助詞".into(),
-                    reading: "と".into(),
-                    ignore: true,
-                    content: false,
-                    annotation: false,
-                });
-                k += 2;
-                continue;
-            }
-            pre.push(tokens[k].clone());
-            k += 1;
-        }
-        pre
-    };
-
-    let mut out: Vec<MorphToken> = Vec::with_capacity(tokens.len() + 4);
-    let mut i = 0;
-    while i < tokens.len() {
-        let cur = &tokens[i];
-        let prev = out.last();
-        let next = tokens.get(i + 1);
-
-        // 0a. Demonstrative phrases: こう/そう/ああ/どう + いう(言う) -> こういう/そういう/ああいう/どういう (auto-ignored)
-        if let Some(n) = next {
-            if matches!(cur.surface.as_str(), "こう" | "そう" | "ああ" | "どう")
-                && matches!(n.surface.as_str(), "いう" | "ゆう")
-            {
-                let merged = format!("{}{}", cur.surface, n.surface);
-                out.push(MorphToken {
-                    surface: merged.clone(),
-                    lemma: merged.clone(),
-                    pos: "連体詞".into(),
-                    sub_pos: "*".into(),
-                    reading: merged,
-                    ignore: true,
-                    content: false,
-                    annotation: false,
-                });
-                i += 2;
-                continue;
-            }
-            // 0b. たま + に -> たまに (occasionally / once in a while)
-            if cur.surface == "たま" && n.surface == "に" && n.pos == "助詞" {
-                out.push(MorphToken {
-                    surface: "たまに".into(),
-                    lemma: "たまに".into(),
-                    pos: "副詞".into(),
-                    sub_pos: "一般".into(),
-                    reading: "たまに".into(),
-                    ignore: false,
-                    content: false,
-                    annotation: false,
-                });
-                i += 2;
-                continue;
-            }
-        }
-
-        // 0c. Split IPADIC-bundled 意外と / 本当は into clean root noun + particle so parser & dict always track 意外 / 本当!
-        if cur.pos == "副詞" && cur.surface == "意外と" {
-            out.push(MorphToken {
-                surface: "意外".into(),
-                lemma: "意外".into(),
-                pos: "名詞".into(),
-                sub_pos: "形容動詞語幹".into(),
-                reading: "いがい".into(),
-                ignore: false,
-                content: true,
-                annotation: false,
-            });
-            out.push(MorphToken {
-                surface: "と".into(),
-                lemma: "と".into(),
-                pos: "助詞".into(),
-                sub_pos: "格助詞".into(),
-                reading: "と".into(),
-                ignore: true,
-                content: false,
-                annotation: false,
-            });
-            i += 1;
-            continue;
-        }
-        if cur.pos == "副詞" && cur.surface == "本当は" {
-            out.push(MorphToken {
-                surface: "本当".into(),
-                lemma: "本当".into(),
-                pos: "名詞".into(),
-                sub_pos: "形容動詞語幹".into(),
-                reading: "ほんとう".into(),
-                ignore: false,
-                content: true,
-                annotation: false,
-            });
-            out.push(MorphToken {
-                surface: "は".into(),
-                lemma: "は".into(),
-                pos: "助詞".into(),
-                sub_pos: "係助詞".into(),
-                reading: "は".into(),
-                ignore: true,
-                content: false,
-                annotation: false,
-            });
-            i += 1;
-            continue;
-        }
-
-        // 0d. Spoken `あん + だ/です/けど/だよ/だね/だろ` after particle (リビングにあんだけど = あるんだ, NOT 餡!)
-        if cur.surface == "あん"
-            && cur.pos == "名詞"
-            && prev.map_or(false, |p| p.pos == "助詞")
-            && next.map_or(false, |n| matches!(n.surface.as_str(), "だ" | "です" | "だろ" | "だろう" | "でしょ" | "でしょう" | "じゃ"))
-        {
-            out.push(MorphToken {
-                surface: "あん".into(),
-                lemma: "ある".into(),
-                pos: "動詞".into(),
-                sub_pos: "自立".into(),
-                reading: "あん".into(),
-                ignore: true,
-                content: false,
-                annotation: false,
-            });
-            i += 1;
-            continue;
-        }
-
-        // 1. Spoken い-dropped progressive/past + explanatory ん (handles BOTH mid-line predicates AND YouTube cue-boundary splits!):
-        //    待っ + て + たん + だ -> 待っ + て + た(助動詞) + ん(名詞,非自立) + だ
-        //    し + てん + だろうね -> し + て(接続助詞) + ん(名詞,非自立) + だろうね
-        //    [BOS] てん + のかこれ -> て(接続助詞) + ん(名詞,非自立) + のかこれ
-        //    [BOS] たん + だ -> た(助動詞) + ん(名詞,非自立) + だ
-        let after_te_de = prev.map_or(false, |p| {
-            (p.pos == "助詞" && p.sub_pos == "接続助詞" && matches!(p.surface.as_str(), "て" | "で"))
-                || (p.pos == "動詞" && (p.surface.ends_with('て') || p.surface.ends_with('で')))
-        });
-        let after_any_pred = prev.map_or(false, |p| {
-            matches!(p.pos.as_str(), "動詞" | "形容詞" | "助動詞")
-        });
-        let at_cue_boundary = prev.map_or(true, |p| is_punct_or_symbol_str(&p.surface) || p.pos == "記号");
-        let followed_by_expl_or_copula = is_clause_or_copula_follow(next)
-            || next.map_or(false, |n| {
-                matches!(
-                    n.surface.as_str(),
-                    "の" | "のか" | "すね" | "すよ" | "すか" | "すわ" | "すけど" | "っす" | "っすね" | "っすよ" | "っすけど" | "わけ"
-                )
-            });
-        let is_colloq_n_tail = cur.pos == "名詞"
-            && matches!(cur.surface.as_str(), "たん" | "るん" | "てん" | "でん")
-            && followed_by_expl_or_copula
-            && (after_te_de
-                || (after_any_pred && matches!(cur.surface.as_str(), "たん" | "てん" | "でん"))
-                || (at_cue_boundary && next.is_some()));
-        if is_colloq_n_tail {
-            if cur.surface == "たん" {
-                out.push(MorphToken {
-                    surface: "た".into(),
-                    lemma: "た".into(),
-                    pos: "助動詞".into(),
-                    sub_pos: "*".into(),
-                    reading: "た".into(),
-                    ignore: true,
-                    content: false,
-                    annotation: false,
-                });
-            } else if matches!(cur.surface.as_str(), "てん" | "でん") {
-                let td = if cur.surface == "てん" { "て" } else { "で" };
-                out.push(MorphToken {
-                    surface: td.into(),
-                    lemma: td.into(),
-                    pos: "助詞".into(),
-                    sub_pos: "接続助詞".into(),
-                    reading: td.into(),
-                    ignore: true,
-                    content: false,
-                    annotation: false,
-                });
-            } else {
-                out.push(MorphToken {
-                    surface: "る".into(),
-                    lemma: "てる".into(),
-                    pos: "動詞".into(),
-                    sub_pos: "非自立".into(),
-                    reading: "る".into(),
-                    ignore: true,
-                    content: false,
-                    annotation: false,
-                });
-            }
-            out.push(MorphToken {
-                surface: "ん".into(),
-                lemma: "ん".into(),
-                pos: "名詞".into(),
-                sub_pos: "非自立".into(),
-                reading: "ん".into(),
-                ignore: true,
-                content: false,
-                annotation: false,
-            });
-            i += 1;
-            continue;
-        }
-
-        // 1b. Archaic IPADIC false verb `論っ[論る=あげつらう] + て` after a noun (e.g. 逆論っていっぱいあるんだ -> 逆論 + って!)
-        if cur.surface == "論っ"
-            && cur.lemma == "論る"
-            && next.map_or(false, |n| n.surface == "て")
-            && prev.map_or(false, |p| p.pos == "名詞" && has_kanji_only(&p.surface))
-        {
-            if let Some(p) = out.last_mut() {
-                p.surface.push('論');
-                p.lemma.push('論');
-                p.reading.push_str("ろん");
-            }
-            out.push(MorphToken {
-                surface: "って".into(),
-                lemma: "って".into(),
-                pos: "助詞".into(),
-                sub_pos: "格助詞".into(),
-                reading: "って".into(),
-                ignore: true,
-                content: false,
-                annotation: false,
-            });
-            i += 2;
-            continue;
-        }
-
-        // 2. Topic + final particle swallowed into verb はねる (e.g. 今日の服 + はね + 、 / これ + はね + 次回)
-        let after_nominal = prev.map_or(false, |p| matches!(p.pos.as_str(), "名詞" | "助詞"));
-        let next_is_verb_infl = next.map_or(false, |n| {
-            (n.pos == "助動詞" && !matches!(n.lemma.as_str(), "だ" | "です"))
-                || (n.pos == "助詞" && n.sub_pos == "接続助詞" && matches!(n.surface.as_str(), "て" | "ば" | "たら"))
-                || (n.pos == "動詞" && matches!(n.sub_pos.as_str(), "接尾" | "非自立"))
-        });
-        if after_nominal
-            && cur.surface == "はね"
-            && cur.pos == "動詞"
-            && cur.lemma == "はねる"
-            && !next_is_verb_infl
-        {
-            out.push(MorphToken {
-                surface: "は".into(),
-                lemma: "は".into(),
-                pos: "助詞".into(),
-                sub_pos: "係助詞".into(),
-                reading: "は".into(),
-                ignore: true,
-                content: false,
-                annotation: false,
-            });
-            out.push(MorphToken {
-                surface: "ね".into(),
-                lemma: "ね".into(),
-                pos: "助詞".into(),
-                sub_pos: "終助詞".into(),
-                reading: "ね".into(),
-                ignore: true,
-                content: false,
-                annotation: false,
-            });
-            i += 1;
-            continue;
-        }
-
-        // 3. Colloquial かもしんない (かも + しん[名詞] + ない)
-        if cur.surface == "しん"
-            && cur.pos == "名詞"
-            && prev.map_or(false, |p| p.surface == "かも")
-            && next.map_or(false, |n| n.lemma == "ない")
-        {
-            out.push(MorphToken {
-                surface: "しん".into(),
-                lemma: "しれる".into(),
-                pos: "動詞".into(),
-                sub_pos: "非自立".into(),
-                reading: "しん".into(),
-                ignore: true,
-                content: false,
-                annotation: false,
-            });
-            i += 1;
-            continue;
-        }
-
-        // 4. Casual contracted copula です -> すね / すよ / すか / すけど (after ん/っ/noun/adj -> mis-parsed as 脛!)
-        if cur.pos == "名詞"
-            && matches!(cur.surface.as_str(), "すね" | "すよ" | "すか" | "すわ" | "すけど")
-            && prev.map_or(false, |p| matches!(p.surface.as_str(), "ん" | "っ" | "の") || p.pos == "形容詞")
-            && (is_clause_or_copula_follow(next) || cur.surface == "すけど")
-        {
-            let mut tk = cur.clone();
-            tk.pos = "助動詞".into();
-            tk.lemma = "です".into();
-            tk.ignore = true;
-            tk.content = false;
-            out.push(tk);
-            i += 1;
-            continue;
-        }
-
-        // 5. Western/colloquial negative past 〜んかった (読まん + かった[動詞/かる] -> 助動詞)
-        if cur.surface == "かった"
-            && cur.pos == "動詞"
-            && cur.lemma == "かる"
-            && prev.map_or(false, |p| p.surface == "ん" || p.surface.ends_with('ん'))
-        {
-            out.push(MorphToken {
-                surface: "かった".into(),
-                lemma: "ない".into(),
-                pos: "助動詞".into(),
-                sub_pos: "*".into(),
-                reading: "かった".into(),
-                ignore: true,
-                content: false,
-                annotation: false,
-            });
-            i += 1;
-            continue;
-        }
-
-        // 6. General spoken ai/oi -> ee i-adjective contractions (verified against JMdict adj-i!):
-        //    Handles BOTH hiragana & katakana: うるせ+ぇ -> うるせぇ [うるさい], うるせ+ぇな -> うるせぇ + な,
-        //    ヤベ+え -> ヤベえ [やばい], すげ+え -> すげえ [すごい], いて+ぇ -> いてぇ [いたい], つれ+え -> つれえ [つらい], etc.!
-        if let Some(n) = next {
-            let n_s = n.surface.as_str();
-            let (ee_part, trail_particle): (&str, Option<&str>) = match n_s {
-                "え" | "ぇ" | "ー" => (n_s, None),
-                "えな" => ("え", Some("な")),
-                "ぇな" => ("ぇ", Some("な")),
-                "えよ" => ("え", Some("よ")),
-                "ぇよ" => ("ぇ", Some("よ")),
-                "えぞ" => ("え", Some("ぞ")),
-                "ぇぞ" => ("ぇ", Some("ぞ")),
-                _ => ("", None),
-            };
-            if !ee_part.is_empty() && cur.surface.chars().count() >= 2 {
-                let adj_canon: Option<String> = match cur.surface.as_str() {
-                    "すげ" | "スゲ" => Some("すごい".into()),
-                    "やべ" | "ヤベ" => Some("やばい".into()),
-                    "うめ" | "ウメ" if cur.pos != "名詞" => Some("うまい".into()),
-                    "でけ" | "デケ" => Some("でかい".into()),
-                    "つえ" | "ツエ" => Some("つよい".into()),
-                    "うぜ" | "ウゼ" => Some("うざい".into()),
-                    _ => dict.and_then(|d| {
-                        // Guard against matching a real independent noun + particle unless e-row stem matches adj-i
-                        if cur.pos == "助詞" || cur.pos == "記号" || cur.pos == "助動詞" {
-                            return None;
-                        }
-                        d.match_adj_ee_contraction(&cur.surface)
-                    }),
-                };
-                if let Some(canon) = adj_canon {
-                    out.push(MorphToken {
-                        surface: format!("{}{}", cur.surface, ee_part),
-                        lemma: canon,
-                        pos: "形容詞".into(),
-                        sub_pos: "自立".into(),
-                        reading: format!("{}{}", cur.reading, ee_part),
-                        ignore: false,
-                        content: true,
-                        annotation: false,
-                    });
-                    if let Some(tp) = trail_particle {
-                        out.push(MorphToken {
-                            surface: tp.into(),
-                            lemma: tp.into(),
-                            pos: "助詞".into(),
-                            sub_pos: "終助詞".into(),
-                            reading: tp.into(),
-                            ignore: true,
-                            content: false,
-                            annotation: false,
-                        });
-                    }
-                    i += 2;
-                    continue;
-                }
-            }
-            // 6b. Katakana + い / いい colloquial adjectives (エロ+い -> エロい, カッコ+いい -> カッコいい [格好いい])
-            if cur.surface == "エロ" && n.surface == "い" {
-                out.push(MorphToken {
-                    surface: "エロい".into(),
-                    lemma: "エロい".into(),
-                    pos: "形容詞".into(),
-                    sub_pos: "自立".into(),
-                    reading: "えろい".into(),
-                    ignore: false,
-                    content: true,
-                    annotation: false,
-                });
-                i += 2;
-                continue;
-            }
-            if cur.surface == "カッコ" && matches!(n.surface.as_str(), "いい" | "よい" | "よく" | "よかっ" | "悪く" | "悪い") {
-                let is_good = n.surface.starts_with('い') || n.surface.starts_with('よ');
-                out.push(MorphToken {
-                    surface: format!("{}{}", cur.surface, n.surface),
-                    lemma: if is_good { "格好いい".into() } else { "格好悪い".into() },
-                    pos: "形容詞".into(),
-                    sub_pos: "自立".into(),
-                    reading: format!("かっこ{}", n.reading),
-                    ignore: false,
-                    content: true,
-                    annotation: false,
-                });
-                i += 2;
-                continue;
-            }
-            // 6c. Spoken obligation shatter: `き` + `ゃなんねえ` / `ゃだめ` / `ゃいけ` after verb negative stem `〜な`
-            //     (e.g. 出な + き + ゃなんねえ -> 出な + きゃ[助動詞] + なんねえ[なる,ign])
-            if cur.surface == "き"
-                && n.surface.starts_with('ゃ')
-                && prev.map_or(false, |p| p.surface.ends_with('な') && matches!(p.pos.as_str(), "動詞" | "助動詞" | "形容詞"))
-            {
-                out.push(MorphToken {
-                    surface: "きゃ".into(),
-                    lemma: "なきゃ".into(),
-                    pos: "助動詞".into(),
-                    sub_pos: "*".into(),
-                    reading: "きゃ".into(),
-                    ignore: true,
-                    content: false,
-                    annotation: false,
-                });
-                let rest = n.surface.trim_start_matches('ゃ');
-                if !rest.is_empty() {
-                    let is_naru_neg = matches!(rest, "なんねえ" | "なんねぇ" | "なんねー" | "なんない" | "ならねえ" | "ならねぇ" | "ならない");
-                    out.push(MorphToken {
-                        surface: rest.into(),
-                        lemma: if is_naru_neg { "なる".into() } else { rest.into() },
-                        pos: if is_naru_neg { "動詞".into() } else { n.pos.clone() },
-                        sub_pos: if is_naru_neg { "非自立".into() } else { n.sub_pos.clone() },
-                        reading: rest.into(),
-                        ignore: is_naru_neg,
-                        content: !is_naru_neg,
-                        annotation: false,
-                    });
-                }
-                i += 2;
-                continue;
-            }
-        }
-
-        // 6d. Mis-tagged casual copula `でしょ` / `んだ` as 名詞 -> auto-ignore as 助動詞!
-        if cur.pos == "名詞" && matches!(cur.surface.as_str(), "でしょ" | "んだ" | "んです" | "んだよ" | "んだね" | "んだろ") {
-            let mut tk = cur.clone();
-            tk.pos = "助動詞".into();
-            tk.lemma = if cur.surface == "でしょ" { "でしょう".into() } else { "のだ".into() };
-            tk.ignore = true;
-            tk.content = false;
-            out.push(tk);
-            i += 1;
-            continue;
-        }
-
-        // 7. Spoken contractions of basic grammar words: とこ (ところ after predicate) & あんま (あんまり, not 按摩)
-        if cur.surface == "とこ"
-            && cur.pos == "名詞"
-            && prev.map_or(false, |p| matches!(p.pos.as_str(), "動詞" | "助動詞" | "形容詞" | "連体詞"))
-        {
-            let mut tk = cur.clone();
-            tk.lemma = "ところ".into();
-            tk.sub_pos = "非自立".into();
-            tk.ignore = true;
-            tk.content = false;
-            out.push(tk);
-            i += 1;
-            continue;
-        }
-        if cur.surface == "あんま" && cur.pos == "名詞" {
-            let mut tk = cur.clone();
-            tk.lemma = "あんまり".into();
-            tk.pos = "副詞".into();
-            tk.sub_pos = "一般".into();
-            tk.content = false;
-            out.push(tk);
-            i += 1;
-            continue;
-        }
-
-        // 8. Mis-parsed polite verb tail `まして` (IPADIC sometimes tags `まして` as 接続詞/副詞 "still more"
-        //    right after a verb stem like あり+まして, 思い+まして, 行き+まして! Only clause-initial `まして` is a conjunction.)
-        if cur.surface == "まして"
-            && matches!(cur.pos.as_str(), "接続詞" | "副詞")
-            && prev.map_or(false, |p| p.pos == "動詞")
-        {
-            out.push(MorphToken {
-                surface: "まし".into(),
-                lemma: "ます".into(),
-                pos: "助動詞".into(),
-                sub_pos: "*".into(),
-                reading: "まし".into(),
-                ignore: true,
-                content: false,
-                annotation: false,
-            });
-            out.push(MorphToken {
-                surface: "て".into(),
-                lemma: "て".into(),
-                pos: "助詞".into(),
-                sub_pos: "接続助詞".into(),
-                reading: "て".into(),
-                ignore: true,
-                content: false,
-                annotation: false,
-            });
-            i += 1;
-            continue;
-        }
-
-        // 9. Formal noun `わけ` after a predicate mis-tagged by IPADIC as verb `わける` before colloquial `ねえ/ない`
-        //    (e.g. ほっとける+わけ+ねえ+だろ -> IPADIC reads `わけ+ねえ` as negative of 分ける instead of 訳+ない!)
-        if cur.surface == "わけ"
-            && cur.pos == "動詞"
-            && cur.lemma == "わける"
-            && prev.map_or(false, |p| matches!(p.pos.as_str(), "動詞" | "形容詞" | "助動詞"))
-            && next.map_or(false, |n| {
-                matches!(
-                    n.surface.as_str(),
-                    "ない" | "ねえ" | "ねー" | "ねぇ" | "なかっ" | "なく" | "じゃ" | "で" | "が" | "は" | "も" | "だ" | "です" | "だろ" | "でしょ"
-                ) || n.lemma == "ない"
-            })
-        {
-            out.push(MorphToken {
-                surface: "わけ".into(),
-                lemma: "わけ".into(),
-                pos: "名詞".into(),
-                sub_pos: "非自立".into(),
-                reading: "わけ".into(),
-                ignore: true,
-                content: false,
-                annotation: false,
-            });
-            i += 1;
-            continue;
-        }
-
-        // 10. Colloquial `-ら` -> `-ん` Godan-ru verb negation contractions before ない/ねえ/ねぇ/ねー
-        //     Handles BOTH single-token `わかん` + `ねえ` AND IPADIC-split `わか[わく] + ん[助動詞]` + `ねえ`!
-        //     (e.g. わかん+ねえ -> わかんねえ[分かる], やん+ねえ -> やんねえ[やる], なん+ねえ -> なんねえ[なる],
-        //      つまん+ねえ -> つまんねえ[つまんない], 足ん+ない -> 足んない[足りる], 知ん+ねえ -> 知んねえ[知る]!)
-        let split_stem_n = next.map_or(false, |n| n.surface == "ん")
-            && !cur.surface.ends_with('ん')
-            && matches!(cur.pos.as_str(), "動詞" | "名詞" | "形容詞")
-            && !is_punct_or_symbol_str(&cur.surface);
-        if cur.surface.ends_with('ん') && cur.surface.chars().count() >= 2 || split_stem_n {
-            let (base_n_surf, base_n_read, neg_idx) = if split_stem_n {
-                (format!("{}ん", cur.surface), format!("{}ん", cur.reading), i + 2)
-            } else {
-                (cur.surface.clone(), cur.reading.clone(), i + 1)
-            };
-            let neg_tok = tokens.get(neg_idx);
-            let neg_consume: Option<(usize, String, String)> = match neg_tok {
-                Some(n)
-                    if matches!(
-                        n.surface.as_str(),
-                        "ねえ" | "ねぇ" | "ねー" | "ない" | "なかっ" | "なく" | "なかった" | "なくて"
-                    ) || (n.lemma == "ない" && matches!(n.pos.as_str(), "助動詞" | "形容詞")) =>
-                {
-                    Some((neg_idx - i + 1, n.surface.clone(), n.reading.clone()))
-                }
-                Some(n) if n.surface == "ね" => match tokens.get(neg_idx + 1) {
-                    Some(n2) if matches!(n2.surface.as_str(), "え" | "ぇ" | "ー") => {
-                        let s = format!("{}{}", n.surface, n2.surface);
-                        Some((neg_idx - i + 2, s.clone(), s))
-                    }
-                    _ => None,
-                },
-                _ => None,
-            };
-            if let Some((step, neg_surf, neg_read)) = neg_consume {
-                let mapped: Option<(&str, &str, bool)> = match base_n_surf.as_str() {
-                    "わかん" | "分かん" | "判ん" => Some(("分かる", "動詞", false)),
-                    "やん" => Some(("やる", "動詞", true)),
-                    "なん" if prev.map_or(false, |p| matches!(p.surface.as_str(), "に" | "く" | "きゃ" | "なくちゃ" | "なきゃ") || p.pos == "副詞" || p.pos == "形容詞") => {
-                        Some(("なる", "動詞", true))
-                    }
-                    "くん" if prev.map_or(false, |p| p.surface.ends_with('て') || p.surface.ends_with('で')) => {
-                        Some(("くれる", "動詞", true))
-                    }
-                    "つまん" => Some(("つまんない", "形容詞", false)),
-                    "足ん" => Some(("足りる", "動詞", false)),
-                    "知ん" => Some(("知る", "動詞", false)),
-                    "おわん" | "終わん" => Some(("終わる", "動詞", false)),
-                    "入ん" => Some(("入る", "動詞", false)),
-                    "乗ん" => Some(("乗る", "動詞", false)),
-                    "取ん" => Some(("取る", "動詞", false)),
-                    "切ん" => Some(("切る", "動詞", false)),
-                    "帰ん" => Some(("帰る", "動詞", false)),
-                    "売ん" => Some(("売る", "動詞", false)),
-                    "作ん" => Some(("作る", "動詞", false)),
-                    "振ん" => Some(("振る", "動詞", false)),
-                    _ => None,
-                };
-                let resolved: Option<(String, String, bool)> = if let Some((lem, pos, ign)) = mapped {
-                    Some((lem.to_string(), pos.to_string(), ign))
-                } else if let Some(d) = dict {
-                    // General JMdict-validated Godan-ru `-ん` contraction (only if stem itself isn't a standalone common noun!)
-                    let stem = base_n_surf.trim_end_matches('ん');
-                    let cand_ru = format!("{}る", stem);
-                    let cur_is_common_noun = d.is_common_word(&base_n_surf) && d.has_standalone_noun(&base_n_surf);
-                    if !cur_is_common_noun && stem.chars().count() >= 1 && d.has_verb(&cand_ru) {
-                        let ok = if has_kanji_or_kata(&cand_ru) {
-                            true
-                        } else {
-                            d.is_strong_kana_word(&cand_ru, "動詞", false)
-                        };
-                        if ok {
-                            let canon = d.canonicalize_lemma(&cand_ru, "動詞");
-                            let lem = if canon.is_empty() { cand_ru } else { canon };
-                            let ign = is_basic_grammar_lemma(&lem, "動詞");
-                            Some((lem, "動詞".to_string(), ign))
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                if let Some((lem, pos, ign)) = resolved {
-                    let is_content = !ign && !is_wordmap_stopword(&lem);
-                    out.push(MorphToken {
-                        surface: format!("{}{}", base_n_surf, neg_surf),
-                        lemma: lem,
-                        pos,
-                        sub_pos: if ign { "非自立".into() } else { "自立".into() },
-                        reading: format!("{}{}", base_n_read, neg_read),
-                        ignore: ign,
-                        content: is_content,
-                        annotation: false,
-                    });
-                    i += step;
-                    continue;
-                }
-            }
-        }
-
-        // 11. Cue-boundary split polite auxiliary `ござい` (e.g. `ところではござい` | `ますよね。`)
-        //     Never leave `ござい` as 名詞 so it doesn't look up `五罪` ("five deadly punishments")!
-        if matches!(cur.surface.as_str(), "ござい" | "御座い")
-            && (prev.map_or(false, |p| {
-                matches!(p.surface.as_str(), "で" | "は" | "じゃ" | "て" | "お" | "ご" | "も")
-                    || p.pos == "助詞"
-                    || p.pos == "形容詞"
-            }) || next.map_or(true, |n| {
-                n.surface.starts_with("ます") || n.surface.starts_with("まし") || n.surface.starts_with("ませ")
-            }))
-        {
-            out.push(MorphToken {
-                surface: cur.surface.clone(),
-                lemma: "ござる".into(),
-                pos: "動詞".into(),
-                sub_pos: "非自立".into(),
-                reading: "ござい".into(),
-                ignore: true,
-                content: false,
-                annotation: false,
-            });
-            i += 1;
-            continue;
-        }
-
-        out.push(cur.clone());
-        i += 1;
-    }
-    out
-}
-
-/// Merges IPADIC-split fixed lexical expressions & lexicalized i-adjectives (kanji+kana or kana)
-/// verified directly against JMdict (`exp`/`int`/`adj-i`), e.g.:
-///   `初め + まして` -> `初めまして`, `申し訳 + ない` -> `申し訳ない`, `仕方 + ない` -> `仕方ない`,
-///   `おやすみ + なさい` -> `おやすみなさい`, `ごめん + なさい` -> `ごめんなさい`.
-fn merge_lexical_expressions(tokens: Vec<MorphToken>, dict: Option<&LocalJmDict>) -> Vec<MorphToken> {
-    let Some(d) = dict else { return tokens };
-    let mut out: Vec<MorphToken> = Vec::with_capacity(tokens.len());
-    let mut i = 0;
-    while i < tokens.len() {
-        // Protect bound predicate inflections attached to a preceding verb/adjective (e.g. 死な+せ+ない)
-        if out.last().map_or(false, |p| {
-            matches!(p.pos.as_str(), "動詞" | "形容詞" | "助動詞")
-        }) && (tokens[i].pos == "助動詞"
-            || (tokens[i].pos == "動詞" && matches!(tokens[i].sub_pos.as_str(), "接尾" | "非自立")))
-        {
-            out.push(tokens[i].clone());
-            i += 1;
-            continue;
-        }
-        let mut hit: Option<(usize, MorphToken)> = None;
-        let max_k = 4.min(tokens.len() - i);
-        for k in (2..=max_k).rev() {
-            let slice = &tokens[i..i + k];
-            if slice.iter().any(|t| is_punct_or_symbol_str(&t.surface) || !has_japanese_char(&t.surface)) {
-                continue;
-            }
-            // Don't start a lexical expression with a standalone case particle (except honorific お/ご)
-            if slice[0].pos == "助詞" {
-                continue;
-            }
-            let span: String = slice.iter().map(|t| t.surface.as_str()).collect();
-            let clen = span.chars().count();
-            if !(3..=10).contains(&clen) {
-                continue;
-            }
-            // Require a structural cue that IPADIC split a fixed expression:
-            //   - ends with `まして` / `なさい` / `ない` / `ございます` / `さま` / `様` / `ください`, OR
-            //   - contains a greeting/expression marker
-            let last_s = slice[k - 1].surface.as_str();
-            let looks_fixed_tail = matches!(
-                last_s,
-                "まして" | "なさい" | "ない" | "なかっ" | "なく" | "ございます" | "ございました" | "さま" | "様" | "ください" | "下さい" | "らっしゃい"
-            );
-            if !looks_fixed_tail {
-                continue;
-            }
-            // Don't merge normal verb + ない (e.g. 食べない, 行かない) — only non-verb + ない (仕方ない, 申し訳ない, もったいない, だらしない)
-            if last_s == "ない" && slice[0].pos == "動詞" && slice[0].sub_pos == "自立" {
-                continue;
-            }
-            if let Some((lemma, pos)) = d.match_lexical_expression(&span) {
-                let read: String = slice.iter().map(|t| t.reading.as_str()).collect();
-                let is_adj = pos == "形容詞";
-                hit = Some((
-                    k,
-                    MorphToken {
-                        surface: span,
-                        lemma,
-                        pos,
-                        sub_pos: if is_adj { "自立".into() } else { "*".into() },
-                        reading: read,
-                        ignore: false,
-                        content: is_adj,
-                        annotation: false,
-                    },
-                ));
-                break;
-            }
-        }
-        if let Some((k, tok)) = hit {
-            out.push(tok);
-            i += k;
-        } else {
-            out.push(tokens[i].clone());
-            i += 1;
-        }
-    }
-    out
-}
-
-/// Systemic JMdict-guided repair for pure-hiragana words shattered by IPADIC's kanji-biased lexicon:
-///   1) Multi-fragment kana stems/words (e.g. `かしこ + まり + ました` -> `かしこまり[動詞:かしこまる] + ました`,
-///      `うら + やま + しい` -> `うらやましい`, `もったい + ない` -> `もったいない`, `おどろ + い + た` -> `おどろいた`)
-///   2) Leading 1-kana particle theft (e.g. `何か + に + おう` -> `何か + におう[動詞:匂う]`,
-///      `いい + に + おい` -> `いい + におい[名詞:匂い]`, `に + ぎやか` -> `にぎやか`, `は + ずかしい` -> `はずかしい`)
-/// Strictly guards against false merges on valid `noun + particle + common kana word` pairs like `彼にあう` or `学校にいく`.
-fn repair_shattered_kana_words(tokens: Vec<MorphToken>, dict: Option<&LocalJmDict>) -> Vec<MorphToken> {
-    let Some(d) = dict else { return tokens };
-
-    let is_bound_pred_tail = |t: &MorphToken| -> bool {
-        (t.pos == "助動詞" && !matches!(t.lemma.as_str(), "だ" | "です" | "らしい" | "みたい"))
-            || (t.pos == "動詞" && t.sub_pos == "接尾")
-            || (t.pos == "動詞"
-                && t.sub_pos == "非自立"
-                && matches!(t.lemma.as_str(), "てる" | "でる" | "ちゃう" | "じゃう" | "ちまう" | "じまう" | "とく" | "どく"))
-            || (t.pos == "助詞"
-                && t.sub_pos == "接続助詞"
-                && matches!(t.surface.as_str(), "て" | "で" | "ば" | "たら" | "だら" | "たり" | "だり" | "ちゃ" | "じゃ"))
-    };
-    let is_verb_aux_tok = |t: Option<&MorphToken>| -> bool {
-        let Some(n) = t else { return false };
-        (n.pos == "助動詞" && !matches!(n.lemma.as_str(), "だ" | "です" | "らしい" | "みたい"))
-            || (n.pos == "動詞" && matches!(n.sub_pos.as_str(), "接尾" | "非自立"))
-            || (n.pos == "助詞"
-                && n.sub_pos == "接続助詞"
-                && matches!(n.surface.as_str(), "て" | "で" | "ば" | "たら" | "だら" | "たり" | "だり" | "ながら" | "ちゃ" | "じゃ"))
-            || matches!(n.surface.as_str(), "ねえ" | "ねー" | "ねぇ" | "ん")
-    };
-    let is_pred_left = |p: &MorphToken| -> bool {
-        matches!(p.pos.as_str(), "動詞" | "形容詞") || is_bound_pred_tail(p)
-    };
-
-    let mut out: Vec<MorphToken> = Vec::with_capacity(tokens.len());
-    let mut i = 0;
-    while i < tokens.len() {
-        // Bound Inflection Shield: NEVER steal a causative/passive/negative/te-form suffix (e.g. `せ`+`ない` in 死なせない,
-        // `れ`+`ない` in 殺されない, `たく`+`ない` in 行きたくない) away from its preceding predicate!
-        if out.last().map_or(false, is_pred_left) && is_bound_pred_tail(&tokens[i]) {
-            out.push(tokens[i].clone());
-            i += 1;
-            continue;
-        }
-
-        let mut merged_hit: Option<(usize, MorphToken)> = None;
-        let max_k = 4.min(tokens.len() - i);
-
-        'window: for k in (2..=max_k).rev() {
-            let slice = &tokens[i..i + k];
-            // Every piece in the window must be pure hiragana (no kanji, katakana, punct, spaces)
-            if !slice.iter().all(|t| !t.surface.is_empty() && is_pure_hiragana(&t.surface)) {
-                continue;
-            }
-            // Never swallow a trailing particle or polite auxiliary (let merge_verb_adj_conjugations attach ます/た/て cleanly!)
-            let last = &slice[k - 1];
-            if last.pos == "助詞" || matches!(last.lemma.as_str(), "ます" | "です" | "だ" | "た") {
-                continue;
-            }
-            // Never swallow an internal polite/tense aux unless it's strictly a single shattered stem
-            if slice.iter().any(|t| t.pos == "助動詞" && matches!(t.lemma.as_str(), "ます" | "です" | "だ")) {
-                continue;
-            }
-
-            let span: String = slice.iter().map(|t| t.surface.as_str()).collect();
-            let char_len = span.chars().count();
-            if !(3..=10).contains(&char_len) {
-                continue;
-            }
-            let next_is_aux = is_verb_aux_tok(tokens.get(i + k));
-            let first = &slice[0];
-
-            // --- Case A: Leading 1-kana particle theft (e.g. に+おう -> におう, に+おい -> におい, に+ぎやか -> にぎやか) ---
-            if first.pos == "助詞" {
-                if first.surface.chars().count() != 1
-                    || !matches!(first.surface.as_str(), "に" | "の" | "と" | "で" | "は" | "が" | "も" | "か" | "へ")
-                {
-                    continue;
-                }
-                let Some((lemma, pos, is_strong, _base_len)) = d.match_kana_span(&span, next_is_aux) else {
-                    continue;
-                };
-                if !is_strong {
-                    continue;
-                }
-                let prev = out.last();
-                // Left context blocks a standalone case particle (BOS, punct, predicate, adverb, copula, or non-か particle)
-                let prev_blocks_particle = match prev {
-                    None => true,
-                    Some(p) => {
-                        is_punct_or_symbol_str(&p.surface)
-                            || matches!(p.pos.as_str(), "記号" | "動詞" | "形容詞" | "副詞" | "連体詞" | "助動詞" | "接続詞" | "感動詞")
-                            || (p.pos == "助詞" && p.surface != "か")
-                    }
-                };
-                // Tail weakness check: evaluate tail[0].lemma (NOT conjugated surface like `なっ` -> `なる`!),
-                // and NEVER steal `に` off a basic/common verb/adj like なる/いる/ある/する/いく/くる (e.g. 石になっちゃった != 担う!).
-                let tail = &slice[1..];
-                let tail0_is_strong_pred = tail.len() == 1
-                    && (is_basic_grammar_lemma(&tail[0].lemma, &tail[0].pos)
-                        || d.is_strong_kana_word(&tail[0].lemma, &tail[0].pos, first.surface == "に")
-                        || d.is_strong_kana_word(&tail[0].surface, &tail[0].pos, first.surface == "に"));
-                let tail_is_weak = tail.len() >= 2 || !tail0_is_strong_pred;
-
-                // Even if prev blocks particle, never steal `に` onto a conjugated basic verb like `なる` (`なっ`/`なり`)!
-                if tail.len() == 1 && is_basic_grammar_lemma(&tail[0].lemma, &tail[0].pos) && matches!(tail[0].pos.as_str(), "動詞" | "形容詞") {
-                    continue;
-                }
-
-                if prev_blocks_particle || tail_is_weak {
-                    let is_content = matches!(pos.as_str(), "名詞" | "動詞" | "形容詞") && !is_wordmap_stopword(&lemma);
-                    let ignore = is_basic_grammar_lemma(&lemma, &pos);
-                    merged_hit = Some((
-                        k,
-                        MorphToken {
-                            surface: span.clone(),
-                            lemma,
-                            pos,
-                            sub_pos: if ignore { "非自立".into() } else { "自立".into() },
-                            reading: span,
-                            ignore,
-                            content: !ignore && is_content,
-                            annotation: false,
-                        },
-                    ));
-                    break 'window;
-                }
-                continue;
-            }
-
-            // All-Grammar Window Shield: never merge a window composed purely of auxiliaries / bound suffixes / particles!
-            let all_grammar_pieces = slice.iter().all(|t| {
-                matches!(t.pos.as_str(), "助詞" | "助動詞")
-                    || (t.pos == "動詞" && matches!(t.sub_pos.as_str(), "接尾" | "非自立"))
-            });
-            if all_grammar_pieces {
-                continue;
-            }
-
-            // Valid Conjugated Predicate Shield (First-Principles):
-            // NEVER hijack a real independent verb + bound verbal inflections/auxiliaries/explanatory ん
-            // into a homophone noun or unrelated word!
-            // Prevents: い+ない -> 以内, し+て+ん -> 支店, し+ない -> 市内, き+ない -> 機内, き+て+ん -> 起点!
-            let is_valid_conjugated_verb = slice[0].pos == "動詞"
-                && slice[0].sub_pos == "自立"
-                && slice[1..].iter().all(|t| {
-                    is_bound_pred_tail(t)
-                        || t.lemma == "ない"
-                        || (t.pos == "名詞" && t.sub_pos == "非自立" && matches!(t.surface.as_str(), "ん" | "の"))
-                });
-            if is_valid_conjugated_verb {
-                continue;
-            }
-            // Also NEVER merge any window ending in explanatory `ん` (`名詞,非自立`) after `て`/`で`/`た`/`る` into a kanji noun!
-            if last.pos == "名詞"
-                && last.sub_pos == "非自立"
-                && last.surface == "ん"
-                && slice.iter().any(|t| matches!(t.surface.as_str(), "て" | "で" | "た" | "る"))
-            {
-                continue;
-            }
-
-            // --- Case B: Shattered multi-fragment kana content stem/word (e.g. かしこ+まり, ほっと+ける, うら+やま+しい, もったい+ない) ---
-            let Some((lemma, pos, is_strong, base_kana_len)) = d.match_kana_span(&span, next_is_aux) else {
-                continue;
-            };
-            // Signal B1 (grammatically impossible): noun/non-predicate immediately before a verbal auxiliary (e.g. かしこ+まり+ました!)
-            let broken_before_aux = next_is_aux && pos == "動詞" && !matches!(last.pos.as_str(), "動詞" | "形容詞");
-            // Signal B2: window contains a suspicious 1-char non-particle kana fragment or non-strong kana piece forming a common/uk word
-            let has_weak_piece = slice.iter().any(|t| {
-                (t.surface.chars().count() == 1 && t.pos != "助詞")
-                    || (t.pos == "名詞" && !d.is_strong_kana_word(&t.surface, "名詞", false))
-                    || (t.pos == "形容詞" && !d.is_strong_kana_word(&t.surface, "形容詞", false))
-                    || (t.pos == "動詞" && t.sub_pos == "自立" && !d.is_strong_kana_word(&t.surface, "動詞", false))
-            });
-            // Signal B3: 4+ char single JMdict verb or i-adjective shattered across a short kana stem/adverb/geminate
-            //   (e.g. ほっと+ける -> ほっとける [放っとく], ほっと+け+ない -> ほっとけない, ぶっ+とばす -> ぶっとばす, すっ+ぽかす)
-            let shattered_long_pred = matches!(pos.as_str(), "動詞" | "形容詞")
-                && base_kana_len >= 4
-                && (has_weak_piece || first.pos == "副詞" || first.surface.contains('っ'));
-            // Signal B4: 5+ char common/uk JMdict adverb/noun expression split cleanly (e.g. いつも+どおり, いまだ+かつて, もしか+したら, きょう+だい)
-            let shattered_long_expr = is_strong
-                && ((base_kana_len >= 5 && matches!(pos.as_str(), "副詞" | "名詞"))
-                    || (span == "きょうだい" && pos == "名詞"));
-            // Guard: NEVER hijack a real independent verb + negative auxiliary `ない`
-            // (e.g. `い+ない` [居ない] must NEVER become `以内`, `し+ない` must NEVER become `市内`, `き+ない` must NEVER become `機内`!)
-            let is_valid_verb_plus_nai = k == 2
-                && slice[0].pos == "動詞"
-                && slice[0].sub_pos == "自立"
-                && slice[1].lemma == "ない"
-                && (slice[1].pos == "助動詞"
-                    || d.is_strong_kana_word(&slice[0].lemma, "動詞", false)
-                    || d.is_strong_kana_word(&slice[0].surface, "動詞", false));
-            if is_valid_verb_plus_nai {
-                continue;
-            }
-
-            if broken_before_aux || (is_strong && has_weak_piece) || shattered_long_pred || shattered_long_expr {
-                let is_content = matches!(pos.as_str(), "名詞" | "動詞" | "形容詞") && !is_wordmap_stopword(&lemma);
-                let ignore = is_basic_grammar_lemma(&lemma, &pos);
-                let sub_pos = if pos == "名詞" { "一般" } else if ignore { "非自立" } else { "自立" };
-                merged_hit = Some((
-                    k,
-                    MorphToken {
-                        surface: span.clone(),
-                        lemma,
-                        pos,
-                        sub_pos: sub_pos.into(),
-                        reading: span,
-                        ignore,
-                        content: !ignore && is_content,
-                        annotation: false,
-                    },
-                ));
-                break 'window;
-            }
-        }
-
-        if let Some((k, tok)) = merged_hit {
-            out.push(tok);
-            i += k;
-        } else {
-            out.push(tokens[i].clone());
-            i += 1;
-        }
-    }
-    out
-}
-
-/// Handles edge cases where colloquial/Whisper hiragana verbs get split across a 2-kana stem + verb (e.g. こび + つか(せる) -> こびつか / こびつく).
-fn merge_broken_hiragana_verbs(tokens: Vec<MorphToken>) -> Vec<MorphToken> {
-    let mut out: Vec<MorphToken> = Vec::with_capacity(tokens.len());
-    let mut i = 0;
-    while i < tokens.len() {
-        // Case: pure-hiragana verb stem (e.g. こび / こびり) immediately followed by 動詞(自立) like つく/つくす/かける/出す in hiragana
-        // ONLY merge if both are pure hiragana and the first is a short 2-3 char non-ignored hiragana verb/adv stem followed by つく/だす/こむ/きる/あう/かける
-        if i + 1 < tokens.len() {
-            let a = &tokens[i];
-            let b = &tokens[i + 1];
-            let a_hira = !a.surface.is_empty() && a.surface.chars().all(|c| ('\u{3040}'..='\u{309F}').contains(&c));
-            let b_hira = !b.surface.is_empty() && b.surface.chars().all(|c| ('\u{3040}'..='\u{309F}').contains(&c));
-            if a_hira
-                && b_hira
-                && !a.ignore
-                && b.pos == "動詞"
-                && b.sub_pos == "自立"
-                && matches!(b.lemma.as_str(), "つく" | "付く" | "だす" | "出す" | "こむ" | "込む" | "きる" | "切る")
-                && a.surface.chars().count() <= 3
-                && matches!(a.pos.as_str(), "動詞" | "副詞" | "名詞")
-            {
-                let merged_surface = format!("{}{}", a.surface, b.surface);
-                let merged_lemma = format!("{}{}", a.surface, b.lemma);
-                let merged_read = format!("{}{}", a.reading, b.reading);
-                out.push(MorphToken {
-                    surface: merged_surface,
-                    lemma: merged_lemma,
-                    pos: "動詞".to_string(),
-                    sub_pos: "自立".to_string(),
-                    reading: merged_read,
-                    ignore: false,
-                    content: true,
-                    annotation: false,
-                });
-                i += 2;
-                continue;
-            }
-        }
-        out.push(tokens[i].clone());
-        i += 1;
-    }
-    out
-}
-
-
 fn has_kanji_or_kata(s: &str) -> bool {
     s.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c) || ('\u{30A0}'..='\u{30FF}').contains(&c) || c == '々')
 }
@@ -2201,319 +1780,6 @@ fn has_kanji_only(s: &str) -> bool {
         && s.chars()
             .all(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c) || c == '々')
 }
-
-/// Merges ONLY JMdict-validated compounds (NEVER invents non-JMdict words like バキ君, 波多野様, 復活液, 大時計!):
-///   - Prefix + Noun when in JMdict (不自然, 無意識, お話, お金, ご飯, お父様)
-///   - Numeric + Noun when in JMdict (万人, 一瞬, 一生, 半分)
-///   - Compound Nouns & Kanji Suffixes when in JMdict (看護婦, 診察室, 暴力的, 世界線, 制限時間)
-///   - Nominalized i-Adj + さ (大きさ, 強さ, 高さ) & Verb masu-stem + 方 (呼び方, 作り方) when in JMdict
-///   - Lexicalized Noun + Adj/Adv pairs when in JMdict (気持ち悪い, 人聞き悪い, 普段どおり, 日ざし, 小間使い)
-fn merge_compound_nouns(tokens: Vec<MorphToken>, dict: Option<&LocalJmDict>) -> Vec<MorphToken> {
-    let mut out: Vec<MorphToken> = Vec::with_capacity(tokens.len());
-    let mut i = 0;
-    while i < tokens.len() {
-        let mut cur = tokens[i].clone();
-
-        // Case A: Prefix (接頭詞,名詞接続) + Noun — STRICTLY JMdict-validated so we never invent 大時計 / 小サイズ / 若子供!
-        if cur.pos == "接頭詞" && i + 1 < tokens.len() {
-            let next = &tokens[i + 1];
-            if next.pos == "名詞"
-                && !matches!(next.sub_pos.as_str(), "数" | "非自立" | "代名詞" | "特殊" | "固有名詞")
-                && has_kanji_or_kata(&next.surface)
-            {
-                let merged = format!("{}{}", cur.surface, next.surface);
-                let in_dict = dict.map(|d| d.has_exact_word(&merged)).unwrap_or(false);
-                if in_dict {
-                    cur.surface = merged.clone();
-                    cur.lemma = merged;
-                    cur.reading = format!("{}{}", cur.reading, next.reading);
-                    cur.pos = "名詞".to_string();
-                    cur.sub_pos = "一般".to_string();
-                    cur.ignore = false;
-                    cur.content = !is_wordmap_stopword(&cur.lemma);
-                    i += 1;
-                }
-            }
-        }
-
-        // Case B: Single-kanji numeric noun (名詞,数 like 万, 一, 二, 半, 百, 千) + Noun when JMdict validates the compound (万人, 一瞬, 一生, 半分)
-        if cur.pos == "名詞"
-            && cur.sub_pos == "数"
-            && has_kanji_only(&cur.surface)
-            && cur.surface.chars().count() == 1
-            && i + 1 < tokens.len()
-        {
-            let next = &tokens[i + 1];
-            if next.pos == "名詞" && has_kanji_or_kata(&next.surface) {
-                let merged = format!("{}{}", cur.surface, next.surface);
-                if dict.map(|d| d.has_exact_word(&merged)).unwrap_or(false) {
-                    cur.surface = merged.clone();
-                    cur.lemma = merged;
-                    cur.reading = format!("{}{}", cur.reading, next.reading);
-                    cur.sub_pos = "一般".to_string();
-                    cur.ignore = false;
-                    cur.content = !is_wordmap_stopword(&cur.lemma);
-                    i += 1;
-                }
-            }
-        }
-
-        // Case C: Chain STRICTLY JMdict-validated compound nouns (at least one side has kanji/katakana,
-        //         e.g. 看護婦, そば飯, 油そば, 塩こしょう, 蓋つき, ハウスみかん — never invents バキ君 / 復活液!)
-        if cur.pos == "名詞"
-            && !matches!(cur.sub_pos.as_str(), "数" | "非自立" | "代名詞" | "特殊" | "固有名詞")
-        {
-            while i + 1 < tokens.len() {
-                let next = &tokens[i + 1];
-                if next.pos != "名詞" || matches!(next.sub_pos.as_str(), "数" | "非自立" | "代名詞" | "特殊" | "固有名詞") {
-                    break;
-                }
-                if !has_kanji_or_kata(&cur.surface) && !has_kanji_or_kata(&next.surface) {
-                    break;
-                }
-                // Never glue standalone honorific suffixes (様/君/殿/さん/くん/ちゃん) unless the combined word is a true JMdict entry (e.g. お父様)!
-                let merged = format!("{}{}", cur.surface, next.surface);
-                let in_dict = dict.map(|d| d.has_exact_word(&merged)).unwrap_or(false);
-                if in_dict {
-                    cur.surface = merged.clone();
-                    cur.lemma = merged;
-                    cur.reading = format!("{}{}", cur.reading, next.reading);
-                    cur.sub_pos = "一般".to_string();
-                    cur.ignore = false;
-                    cur.content = !is_wordmap_stopword(&cur.lemma);
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
-        }
-
-        // Case D: i-Adjective stem + `さ` nominalization (大き+さ -> 大きさ, 強+さ -> 強さ, 高+さ -> 高さ)
-        if cur.pos == "形容詞" && cur.sub_pos == "自立" && i + 1 < tokens.len() {
-            let next = &tokens[i + 1];
-            if next.surface == "さ" && next.pos == "名詞" && next.sub_pos == "接尾" {
-                let merged = format!("{}さ", cur.surface);
-                if dict.map(|d| d.has_exact_word(&merged)).unwrap_or(false) {
-                    cur.surface = merged.clone();
-                    cur.lemma = merged;
-                    cur.reading = format!("{}さ", cur.reading);
-                    cur.pos = "名詞".to_string();
-                    cur.sub_pos = "一般".to_string();
-                    cur.ignore = false;
-                    cur.content = true;
-                    i += 1;
-                }
-            }
-        }
-
-        // Case E: Verb masu-stem + Noun compound in JMdict (呼び+方 -> 呼び方, 飲み+会 -> 飲み会, 混ぜ+そば -> 混ぜそば)
-        if cur.pos == "動詞" && cur.sub_pos == "自立" && cur.surface != cur.lemma && i + 1 < tokens.len() {
-            let next = &tokens[i + 1];
-            if next.pos == "名詞"
-                && !matches!(next.sub_pos.as_str(), "数" | "非自立" | "代名詞" | "特殊" | "固有名詞")
-                && (has_kanji_or_kata(&cur.surface) || has_kanji_or_kata(&next.surface))
-            {
-                let merged = format!("{}{}", cur.surface, next.surface);
-                if dict.map(|d| d.has_exact_word(&merged)).unwrap_or(false) {
-                    let next_r = if next.surface == "方" { "かた" } else { next.reading.as_str() };
-                    cur.surface = merged.clone();
-                    cur.lemma = merged;
-                    cur.reading = format!("{}{}", cur.reading, next_r);
-                    cur.pos = "名詞".to_string();
-                    cur.sub_pos = "一般".to_string();
-                    cur.ignore = false;
-                    cur.content = true;
-                    i += 1;
-                }
-            }
-        }
-
-        // Case F: Lexicalized Noun/Verb-stem + i-Adj compounds in JMdict
-        //         (気持ち+悪い -> 気持ち悪い, 分かり+やすい -> 分かりやすい, 分かり+づらい -> 分かりづらい, 取り+にくい -> 取りにくい)
-        if ((cur.pos == "名詞" && !cur.ignore) || (cur.pos == "動詞" && cur.sub_pos == "自立" && cur.surface != cur.lemma))
-            && i + 1 < tokens.len()
-        {
-            let next = &tokens[i + 1];
-            if next.pos == "形容詞"
-                && (next.sub_pos == "自立"
-                    || (cur.pos == "動詞"
-                        && matches!(next.lemma.as_str(), "やすい" | "易い" | "にくい" | "難い" | "づらい" | "つらい" | "がたい")))
-            {
-                let merged_lemma = format!("{}{}", cur.surface, next.lemma);
-                if dict.map(|d| d.has_adj_i(&merged_lemma)).unwrap_or(false) {
-                    cur.surface = format!("{}{}", cur.surface, next.surface);
-                    cur.lemma = merged_lemma;
-                    cur.reading = format!("{}{}", cur.reading, next.reading);
-                    cur.pos = "形容詞".to_string();
-                    cur.sub_pos = "自立".to_string();
-                    cur.ignore = false;
-                    cur.content = true;
-                    i += 1;
-                }
-            }
-        }
-
-        // Case G: Onomatopoeia/Adverb ending in っ/ッ + particle と (or `として`!) when JMdict has exact adv entry
-        //         (チラッ+と -> チラッと, パリッ+として -> パリッと + し + て)
-        if cur.pos == "副詞"
-            && (cur.surface.ends_with('っ') || cur.surface.ends_with('ッ'))
-            && i + 1 < tokens.len()
-        {
-            let next = &tokens[i + 1];
-            if next.surface == "と" && next.pos == "助詞" {
-                let merged = format!("{}と", cur.surface);
-                if dict.map(|d| d.has_exact_word_flex(&merged)).unwrap_or(false) {
-                    cur.surface = merged.clone();
-                    cur.lemma = merged;
-                    cur.reading = format!("{}と", cur.reading);
-                    cur.ignore = false;
-                    cur.content = false;
-                    i += 1;
-                }
-            } else if next.surface == "として" && next.pos == "助詞" {
-                let merged = format!("{}と", cur.surface);
-                if dict.map(|d| d.has_exact_word_flex(&merged)).unwrap_or(false) {
-                    cur.surface = merged.clone();
-                    cur.lemma = merged;
-                    cur.reading = format!("{}と", cur.reading);
-                    cur.ignore = false;
-                    cur.content = false;
-                    out.push(cur);
-                    out.push(MorphToken {
-                        surface: "して".into(),
-                        lemma: "する".into(),
-                        pos: "動詞".into(),
-                        sub_pos: "自立".into(),
-                        reading: "して".into(),
-                        ignore: true,
-                        content: false,
-                        annotation: false,
-                    });
-                    i += 2;
-                    continue;
-                }
-            }
-        }
-
-        out.push(cur);
-        i += 1;
-    }
-    out
-}
-
-/// Merges JMdict-validated compound verbs & nouns split by IPADIC:
-///   1) Verb masu-stem + Verb (立ち+上げる -> 立ち上げる, 振り+下ろす -> 振り下ろす, 取り+出す -> 取り出す)
-///   2) Kanji/Kana Noun + Verb (紐+づける -> 紐づける, 察+する -> 察する, たび+重なる -> たび重なる, 小間+使い -> 小間使い, 日+ざし -> 日ざし)
-fn merge_compound_verbs(tokens: Vec<MorphToken>, dict: Option<&LocalJmDict>) -> Vec<MorphToken> {
-    let Some(d) = dict else { return tokens };
-    let mut out: Vec<MorphToken> = Vec::with_capacity(tokens.len());
-    let mut i = 0;
-    while i < tokens.len() {
-        if i + 1 < tokens.len() {
-            let a = &tokens[i];
-            let b = &tokens[i + 1];
-
-            // 1) Verb (連用形/masu-stem, NOT te-form) + Kanji Verb (including IPADIC 接尾/非自立 like 立ち+上げる, 取り+出す, 振り+下ろす!)
-            //    Strictly JMdict-validated via `d.has_verb(&merged_lemma)`.
-            if a.pos == "動詞"
-                && a.sub_pos == "自立"
-                && !a.surface.ends_with('て')
-                && !a.surface.ends_with('で')
-                && !a.surface.ends_with('っ')
-                && !a.surface.ends_with('ん')
-                && b.pos == "動詞"
-                && matches!(b.sub_pos.as_str(), "自立" | "非自立" | "接尾")
-                && has_kanji_or_kata(&a.surface)
-                && has_kanji_or_kata(&b.surface)
-            {
-                let merged_lemma = format!("{}{}", a.surface, b.lemma);
-                if d.has_verb(&merged_lemma) {
-                    out.push(MorphToken {
-                        surface: format!("{}{}", a.surface, b.surface),
-                        lemma: merged_lemma,
-                        pos: "動詞".to_string(),
-                        sub_pos: "自立".to_string(),
-                        reading: format!("{}{}", a.reading, b.reading),
-                        ignore: false,
-                        content: true,
-                        annotation: false,
-                    });
-                    i += 2;
-                    continue;
-                }
-            }
-
-            // 2) Single-kanji suru-stem + する (察+する -> 察する, 達+する -> 達する, 接+する -> 接する, 発+する -> 発する)
-            if a.pos == "名詞"
-                && has_kanji_only(&a.surface)
-                && a.surface.chars().count() == 1
-                && b.pos == "動詞"
-                && b.lemma == "する"
-            {
-                let merged_lemma = format!("{}する", a.surface);
-                if d.has_verb(&merged_lemma) {
-                    out.push(MorphToken {
-                        surface: format!("{}{}", a.surface, b.surface),
-                        lemma: merged_lemma,
-                        pos: "動詞".to_string(),
-                        sub_pos: "自立".to_string(),
-                        reading: format!("{}{}", a.reading, b.reading),
-                        ignore: false,
-                        content: true,
-                        annotation: false,
-                    });
-                    i += 2;
-                    continue;
-                }
-            }
-
-            // 3) Noun + Verb compound in JMdict (紐+づける, 傷+つける, たび+重なる, 小間+使い, 日+ざし, 願+わくば)
-            if a.pos == "名詞"
-                && !matches!(a.sub_pos.as_str(), "数" | "非自立" | "代名詞" | "特殊" | "固有名詞")
-                && b.pos == "動詞"
-                && b.sub_pos == "自立"
-            {
-                let merged_lemma = format!("{}{}", a.surface, b.lemma);
-                let merged_surf = format!("{}{}", a.surface, b.surface);
-                if d.has_verb(&merged_lemma) {
-                    out.push(MorphToken {
-                        surface: merged_surf,
-                        lemma: merged_lemma,
-                        pos: "動詞".to_string(),
-                        sub_pos: "自立".to_string(),
-                        reading: format!("{}{}", a.reading, b.reading),
-                        ignore: false,
-                        content: true,
-                        annotation: false,
-                    });
-                    i += 2;
-                    continue;
-                } else if has_kanji_or_kata(&a.surface)
-                    && d.has_exact_word(&merged_surf)
-                    && (b.surface != b.lemma || (a.surface.chars().count() == 1 && has_kanji_only(&a.surface)))
-                {
-                    // Nominalized/adverbial split like 小間+使い -> 小間使い, 日+ざし -> 日ざし, 願+わくば -> 願わくば
-                    out.push(MorphToken {
-                        surface: merged_surf.clone(),
-                        lemma: merged_surf,
-                        pos: "名詞".to_string(),
-                        sub_pos: "一般".to_string(),
-                        reading: format!("{}{}", a.reading, b.reading),
-                        ignore: false,
-                        content: true,
-                        annotation: false,
-                    });
-                    i += 2;
-                    continue;
-                }
-            }
-        }
-        out.push(tokens[i].clone());
-        i += 1;
-    }
-    out
-}
-
 
 /// General Japanese predicate conjugation merger (活用語 + 活用語尾):
 /// Attaches every bound inflectional morpheme of a verb or i-adjective (including basic verbs like
@@ -2525,11 +1791,81 @@ fn merge_compound_verbs(tokens: Vec<MorphToken>, dict: Option<&LocalJmDict>) -> 
 ///   - `助動詞` (tense/negation/politeness/volitional: た/だ[lemma=た]/ない/ます/たい/ぬ/ず/う/よう/まい)
 ///   - Conjugational `助詞,接続助詞` (te-form て/で, conditionals ば/たら, たり, ちゃ/じゃ)
 /// True independent clause conjunctions (ながら, から, ので, けど, のに) stay cleanly separate.
-fn merge_verb_adj_conjugations(tokens: Vec<MorphToken>) -> Vec<MorphToken> {
+fn merge_verb_adj_conjugations(tokens: Vec<MorphToken>, dict: Option<&LocalJmDict>) -> Vec<MorphToken> {
     let mut out: Vec<MorphToken> = Vec::with_capacity(tokens.len());
     let mut i = 0;
     while i < tokens.len() {
         let mut cur = tokens[i].clone();
+
+        // Yomitan-validated colloquial contractions split by Sudachi:
+        //   1) Colloquial `-え`/`-ぇ` i-adjective (`うるせ + ぇ -> うるせぇ`, `ヤベ + え -> ヤベえ`)
+        //   2) Geminate adverb + verb (`ほっと + ける -> ほっとける [放っとく]`)
+        if let Some(d) = dict {
+            if i + 1 < tokens.len() {
+                let next = &tokens[i + 1];
+                let (ee_part, ee_trail): (&str, Option<&str>) = match next.surface.as_str() {
+                    "ぇ" | "え" | "ー" => (next.surface.as_str(), None),
+                    "ぇな" => ("ぇ", Some("な")),
+                    "えな" => ("え", Some("な")),
+                    "ぇよ" => ("ぇ", Some("よ")),
+                    "えよ" => ("え", Some("よ")),
+                    "ぇぞ" => ("ぇ", Some("ぞ")),
+                    "えぞ" => ("え", Some("ぞ")),
+                    _ => ("", None),
+                };
+                if !ee_part.is_empty()
+                    && cur.surface.chars().count() >= 2
+                    && !matches!(cur.pos.as_str(), "助詞" | "記号" | "助動詞")
+                {
+                    let combined = format!("{}{}", cur.surface, ee_part);
+                    let comb_read = format!("{}{}", cur.reading, ee_part);
+                    if let Some((y_adj, _)) = crate::deinflect::resolve_token_with_yomitan(&combined, &comb_read, "形容詞", "", d) {
+                        out.push(MorphToken {
+                            surface: combined,
+                            lemma: y_adj,
+                            reading: comb_read,
+                            pos: "形容詞".into(),
+                            sub_pos: "自立".into(),
+                            ignore: false,
+                            content: true,
+                            annotation: false,
+                        });
+                        if let Some(tp) = ee_trail {
+                            out.push(MorphToken {
+                                surface: tp.into(),
+                                lemma: tp.into(),
+                                pos: "助詞".into(),
+                                sub_pos: "終助詞".into(),
+                                reading: tp.into(),
+                                ignore: true,
+                                content: false,
+                                annotation: false,
+                            });
+                        }
+                        i += 2;
+                        continue;
+                    }
+                } else if cur.pos == "副詞"
+                    && (cur.surface.ends_with("っと") || cur.surface.ends_with('っ'))
+                    && next.pos == "動詞"
+                    && next.sub_pos == "自立"
+                {
+                    let combined = format!("{}{}", cur.surface, next.surface);
+                    let comb_read = format!("{}{}", cur.reading, next.reading);
+                    if let Some((y_verb, _)) = crate::deinflect::resolve_token_with_yomitan(&combined, &comb_read, "動詞", "", d) {
+                        cur.surface = combined;
+                        cur.lemma = y_verb;
+                        cur.reading = comb_read;
+                        cur.pos = "動詞".into();
+                        cur.sub_pos = "自立".into();
+                        cur.ignore = false;
+                        cur.content = true;
+                        i += 1;
+                    }
+                }
+            }
+        }
+
         let is_predicate = matches!(cur.pos.as_str(), "動詞" | "形容詞")
             && matches!(cur.sub_pos.as_str(), "自立" | "非自立");
         if is_predicate {
@@ -2581,7 +1917,7 @@ fn merge_verb_adj_conjugations(tokens: Vec<MorphToken>) -> Vec<MorphToken> {
                         && next.pos == "形容詞"
                         && next.lemma == "ない")
                     || (next.pos == "助詞"
-                        && matches!(next.sub_pos.as_str(), "接続助詞" | "並立助詞")
+                        && matches!(next.sub_pos.as_str(), "接続助詞" | "並立助詞" | "副助詞")
                         && matches!(
                             next.surface.as_str(),
                             "て" | "で" | "ば" | "たら" | "だら" | "たり" | "だり" | "ちゃ" | "じゃ"
@@ -2601,55 +1937,149 @@ fn merge_verb_adj_conjugations(tokens: Vec<MorphToken>) -> Vec<MorphToken> {
     out
 }
 
-/// Catches spoken `ai/oi -> ee` i-adjective contractions whose stem IPADIC originally split as a causative verb
-/// (e.g. `うる + せ + ぇ` -> merged by conjugation pass into `うるせ[売る] + ぇ` -> repaired here to `うるせぇ[うるさい]`).
-fn repair_post_conjugation_adj_ee(tokens: Vec<MorphToken>, dict: Option<&LocalJmDict>) -> Vec<MorphToken> {
+/// Repairs colloquial clipped emphatic i-adjectives ending in small tsu `っ` / `ッ`
+/// (e.g. `まずっ！` -> `まずい`/`不味い` instead of obscure Godan verb `不味る`;
+/// `すごっ！` -> `凄い`, `やばっ！` -> `やばい`, `うまっ！` -> `旨い`, `寒っ！` -> `寒い`, `痛っ！` -> `痛い`).
+/// Runs AFTER `merge_verb_adj_conjugations` so real Godan 促音便 verbs (`走った`, `作って`) are already merged!
+fn repair_clipped_emphatic_adj_tsu(tokens: Vec<MorphToken>, dict: Option<&LocalJmDict>) -> Vec<MorphToken> {
     let Some(d) = dict else { return tokens };
     let mut out: Vec<MorphToken> = Vec::with_capacity(tokens.len());
     let mut i = 0;
+
+    let is_stutter_cutoff_next = |toks: &[MorphToken], next_idx: usize| -> bool {
+        toks.get(next_idx).map_or(false, |n| {
+            let s = n.surface.trim();
+            s.starts_with('…') || s.starts_with("..") || s == "ー" || s == "—" || s == "―"
+        })
+    };
+    let is_core_cutoff_verb = |lemma: &str| -> bool {
+        matches!(
+            lemma,
+            "分かる" | "わかる" | "思う" | "おもう" | "言う" | "いう" | "行く" | "いく"
+                | "来る" | "くる" | "ある" | "いる" | "なる" | "やる" | "待つ" | "まつ"
+                | "持つ" | "もつ" | "立つ" | "たつ" | "知る" | "しる" | "取る" | "とる"
+                | "入る" | "はいる" | "帰る" | "かえる" | "走る" | "はしる" | "終わる" | "おわる"
+                | "買う" | "かう" | "使う" | "つかう" | "聞く" | "きく" | "書く" | "かく"
+                | "作る" | "つくる" | "勝つ" | "かつ" | "打つ" | "うつ" | "切る" | "きる"
+                | "乗る" | "のる" | "寄る" | "よる" | "売る" | "うる" | "降る" | "ふる"
+        )
+    };
+    let stem_is_valid_adj = |stem: &str| -> Option<(String, String)> {
+        let ch_cnt = stem.chars().count();
+        let has_kanji = stem.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c) || c == '々');
+        if ch_cnt == 0 || (!has_kanji && ch_cnt < 2) {
+            return None;
+        }
+        if is_punct_or_symbol_str(stem) || is_numeric_str(stem) {
+            return None;
+        }
+        let cand_i = format!("{}い", katakana_to_hiragana(stem));
+        let cand_raw = format!("{}い", stem);
+        let chosen = if d.has_adj_i(&cand_raw) && d.is_common_word(&cand_raw) {
+            let canon = d.canonicalize_lemma(&cand_raw, "形容詞");
+            Some(if canon.is_empty() { cand_raw } else { canon })
+        } else if cand_i != cand_raw && d.has_adj_i(&cand_i) && d.is_common_word(&cand_i) {
+            let canon = d.canonicalize_lemma(&cand_i, "形容詞");
+            Some(if canon.is_empty() { cand_i } else { canon })
+        } else {
+            None
+        }?;
+        // Compute natural kun'yomi clipped reading (e.g. 寒っ -> さむっ, 痛っ -> いたっ, NOT かんっ/つうっ!)
+        let read_base = d
+            .quick_gloss(&chosen)
+            .map(|(r, _)| r)
+            .filter(|r| !r.is_empty())
+            .and_then(|r| r.strip_suffix('い').map(|s| s.to_string()))
+            .unwrap_or_else(|| katakana_to_hiragana(stem));
+        Some((chosen, read_base))
+    };
+
     while i < tokens.len() {
-        if i + 1 < tokens.len() {
+        // Case A: Single token already ending in `っ` or `ッ` (e.g. Sudachi parsed `まずっ` as `不味る` [動詞])
+        if let Some(stem) = tokens[i]
+            .surface
+            .strip_suffix('っ')
+            .or_else(|| tokens[i].surface.strip_suffix('ッ'))
+        {
+            if !is_laugh_or_filler(&tokens[i].surface) {
+                if let Some((adj_lemma, read_base)) = stem_is_valid_adj(stem) {
+                    let is_verb = tokens[i].pos == "動詞";
+                    let existing_common_verb = is_verb && d.is_common_word(&tokens[i].lemma);
+                    let keep_as_verb = existing_common_verb
+                        && (is_core_cutoff_verb(&tokens[i].lemma) || is_stutter_cutoff_next(&tokens, i + 1));
+                    if !keep_as_verb {
+                        let tsu = if tokens[i].surface.ends_with('ッ') { 'ッ' } else { 'っ' };
+                        let mut fixed = tokens[i].clone();
+                        fixed.lemma = adj_lemma;
+                        fixed.pos = "形容詞".into();
+                        fixed.sub_pos = "自立".into();
+                        fixed.reading = format!("{}{}", read_base, tsu);
+                        fixed.ignore = false;
+                        fixed.content = true;
+                        out.push(fixed);
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        // Case B: Split two-token `stem` + `っ`/`ッ` (e.g. `まず` + `っ`, `すご` + `っ`, `寒` + `っ`, `痛` + `っ`)
+        if i + 1 < tokens.len() && matches!(tokens[i + 1].surface.as_str(), "っ" | "ッ") {
             let cur = &tokens[i];
-            let next = &tokens[i + 1];
-            let (ee_part, trail): (&str, Option<&str>) = match next.surface.as_str() {
-                "ぇ" | "え" | "ー" => (next.surface.as_str(), None),
-                "ぇな" => ("ぇ", Some("な")),
-                "えな" => ("え", Some("な")),
-                "ぇよ" => ("ぇ", Some("よ")),
-                "えよ" => ("え", Some("よ")),
-                "ぇぞ" => ("ぇ", Some("ぞ")),
-                "えぞ" => ("え", Some("ぞ")),
-                _ => ("", None),
-            };
-            if !ee_part.is_empty()
-                && cur.surface.chars().count() >= 2
-                && !matches!(cur.pos.as_str(), "助詞" | "記号" | "助動詞")
-            {
-                if let Some(canon) = d.match_adj_ee_contraction(&cur.surface) {
-                    out.push(MorphToken {
-                        surface: format!("{}{}", cur.surface, ee_part),
-                        lemma: canon,
-                        pos: "形容詞".into(),
-                        sub_pos: "自立".into(),
-                        reading: format!("{}{}", cur.reading, ee_part),
-                        ignore: false,
-                        content: true,
-                        annotation: false,
-                    });
-                    if let Some(tp) = trail {
+            if !matches!(cur.pos.as_str(), "助詞" | "記号" | "助動詞" | "接続詞" | "感動詞") {
+                if let Some((adj_lemma, read_base)) = stem_is_valid_adj(&cur.surface) {
+                    let is_common_verb = cur.pos == "動詞" && d.is_common_word(&cur.lemma);
+                    let keep_as_verb = is_common_verb
+                        && (is_core_cutoff_verb(&cur.lemma) || is_stutter_cutoff_next(&tokens, i + 2));
+                    if !keep_as_verb {
+                        let surf = format!("{}{}", cur.surface, tokens[i + 1].surface);
+                        let read = format!("{}{}", read_base, tokens[i + 1].surface);
                         out.push(MorphToken {
-                            surface: tp.into(),
-                            lemma: tp.into(),
-                            pos: "助詞".into(),
-                            sub_pos: "終助詞".into(),
-                            reading: tp.into(),
-                            ignore: true,
-                            content: false,
+                            surface: surf,
+                            lemma: adj_lemma,
+                            pos: "形容詞".into(),
+                            sub_pos: "自立".into(),
+                            reading: read,
+                            ignore: false,
+                            content: true,
                             annotation: false,
                         });
+                        i += 2;
+                        continue;
                     }
-                    i += 2;
-                    continue;
+                }
+            }
+        }
+        // Case C: Shattered pure-kana clipped adj at clause boundary (e.g. `や` + `ばっ` -> `やばっ` [ヤバい/やばい])
+        if i + 1 < tokens.len()
+            && is_pure_kana(&tokens[i].surface)
+            && is_pure_kana(&tokens[i + 1].surface)
+            && tokens[i].surface.chars().count() == 1
+            && tokens[i + 1].surface.chars().count() == 2
+            && (tokens[i + 1].surface.ends_with('っ') || tokens[i + 1].surface.ends_with('ッ'))
+        {
+            let prev_is_boundary = out.is_empty()
+                || out.last().map_or(true, |p| {
+                    p.pos == "記号" || is_punct_or_symbol_str(&p.surface) || p.surface.trim().is_empty()
+                });
+            if prev_is_boundary {
+                let combined = format!("{}{}", tokens[i].surface, tokens[i + 1].surface);
+                if let Some(stem) = combined.strip_suffix('っ').or_else(|| combined.strip_suffix('ッ')) {
+                    if let Some((adj_lemma, read_base)) = stem_is_valid_adj(stem) {
+                        let tsu = if combined.ends_with('ッ') { 'ッ' } else { 'っ' };
+                        out.push(MorphToken {
+                            surface: combined,
+                            lemma: adj_lemma,
+                            pos: "形容詞".into(),
+                            sub_pos: "自立".into(),
+                            reading: format!("{}{}", read_base, tsu),
+                            ignore: false,
+                            content: true,
+                            annotation: false,
+                        });
+                        i += 2;
+                        continue;
+                    }
                 }
             }
         }
@@ -2774,6 +2204,30 @@ fn merge_kamo_expressions(tokens: Vec<MorphToken>) -> Vec<MorphToken> {
             }
         }
 
+        // Case 4: Split standalone grammar `か` + `も` after predicate/demonstrative (e.g. `そうかも`, `そうかもね`, `いいかも`)
+        if i + 1 < tokens.len() && tokens[i].surface == "か" && tokens[i + 1].surface == "も" {
+            let prev = out.last();
+            let next = tokens.get(i + 2);
+            let after_pred_or_clause = prev.map_or(false, |p| {
+                matches!(p.pos.as_str(), "動詞" | "形容詞" | "助動詞" | "副詞")
+                    || matches!(p.surface.as_str(), "の" | "ん" | "そう" | "こう" | "ああ" | "どう" | "な" | "だ" | "った")
+            });
+            if after_pred_or_clause && is_kamo_follow(next) {
+                out.push(MorphToken {
+                    surface: "かも".into(),
+                    lemma: "かも".into(),
+                    pos: "助詞".into(),
+                    sub_pos: "副助詞".into(),
+                    reading: "かも".into(),
+                    ignore: true,
+                    content: false,
+                    annotation: false,
+                });
+                i += 2;
+                continue;
+            }
+        }
+
         out.push(tokens[i].clone());
         i += 1;
     }
@@ -2788,12 +2242,12 @@ mod tests {
     #[test]
     fn test_systemic_kana_and_lexical_parser_fixes() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let ipadic = root.join("data/ipadic.dic.zst");
+        let sudachi_dic = root.join("data/sudachi/system_full.dic");
         let jmdict_path = root.join("data/jmdict-eng.json");
-        if !ipadic.exists() || !jmdict_path.exists() {
+        if !sudachi_dic.exists() || !jmdict_path.exists() {
             return;
         }
-        let morph = MorphAnalyzer::load_from_zst(&ipadic).expect("load ipadic");
+        let morph = MorphAnalyzer::load_from_sudachi(&sudachi_dic).expect("load sudachi");
         let dict = LocalJmDict::load_from_file(&jmdict_path).expect("load jmdict");
 
         let cases = [
@@ -2955,7 +2409,7 @@ mod tests {
         use std::collections::HashMap;
         use std::fs;
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let morph = MorphAnalyzer::load_from_zst(&root.join("data/ipadic.dic.zst")).expect("ipadic");
+        let morph = MorphAnalyzer::load_from_sudachi(&root.join("data/sudachi/system_full.dic")).expect("sudachi");
         let dict = LocalJmDict::load_from_file(&root.join("data/jmdict-eng.json")).expect("jmdict");
         let names = LocalNameDict::load_from_file(&root.join("data/jmnedict-all.json")).ok();
         let media = root.join("media");
@@ -3124,7 +2578,7 @@ mod tests {
         use std::collections::HashMap;
         use std::fs;
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let morph = MorphAnalyzer::load_from_zst(&root.join("data/ipadic.dic.zst")).expect("ipadic");
+        let morph = MorphAnalyzer::load_from_sudachi(&root.join("data/sudachi/system_full.dic")).expect("sudachi");
         let dict = LocalJmDict::load_from_file(&root.join("data/jmdict-eng.json")).expect("jmdict");
         let names = LocalNameDict::load_from_file(&root.join("data/jmnedict-all.json")).ok();
         let yt_dir = root.join("data/yt_subs");
@@ -3289,12 +2743,12 @@ mod tests {
     #[test]
     fn test_nominalized_masu_stem_nouns_not_collapsed_to_verbs() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let ipadic = root.join("data/ipadic.dic.zst");
+        let sudachi_dic = root.join("data/sudachi/system_full.dic");
         let jmdict_path = root.join("data/jmdict-eng.json");
-        if !ipadic.exists() || !jmdict_path.exists() {
+        if !sudachi_dic.exists() || !jmdict_path.exists() {
             return;
         }
-        let morph = MorphAnalyzer::load_from_zst(&ipadic).expect("load ipadic");
+        let morph = MorphAnalyzer::load_from_sudachi(&sudachi_dic).expect("load sudachi");
         let dict = LocalJmDict::load_from_file(&jmdict_path).expect("load jmdict");
 
         // 1. 光栄の至りです -> 至り (Noun: utmost/height of), NOT 至る (to arrive at)!
@@ -3339,12 +2793,12 @@ mod tests {
     fn test_contextual_dictionary_and_colloquial_contractions() {
         use crate::dict::{FreqStore, LookupContext};
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let ipadic = root.join("data/ipadic.dic.zst");
+        let sudachi_dic = root.join("data/sudachi/system_full.dic");
         let jmdict_path = root.join("data/jmdict-eng.json");
-        if !ipadic.exists() || !jmdict_path.exists() {
+        if !sudachi_dic.exists() || !jmdict_path.exists() {
             return;
         }
-        let morph = MorphAnalyzer::load_from_zst(&ipadic).expect("load ipadic");
+        let morph = MorphAnalyzer::load_from_sudachi(&sudachi_dic).expect("load sudachi");
         let dict = LocalJmDict::load_from_file(&jmdict_path).expect("load jmdict");
         let freq = FreqStore::load_from_dir(&root.join("data/freq"));
 
@@ -3981,5 +3435,713 @@ mod tests {
             "エルデンリング 武器検証",
         );
         assert_eq!(mono_karyoku[0], "火器の威力。", "Mono ranking for 火力 failed: {:?}", mono_karyoku);
+    }
+
+    #[test]
+    fn test_sudachi_full_and_hiragana_monolingual_fixes() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let sudachi_dic = root.join("data/sudachi/system_full.dic");
+        let jmdict_path = root.join("data/jmdict-eng.json");
+        let mono_path = root.join("data/monolingual-ja.tsv");
+        if !sudachi_dic.exists() || !jmdict_path.exists() {
+            return;
+        }
+        let morph = MorphAnalyzer::load_from_sudachi(&sudachi_dic).expect("load sudachi");
+        let dict = LocalJmDict::load_from_file(&jmdict_path).expect("load jmdict");
+
+        // 1. `ほれ` in `バイトの時間だろう ほれ` must NOT become `惚れる` ("to fall in love")!
+        let t_hore = morph.tokenize_line("バイトの時間だろう ほれ", Some(&dict));
+        assert!(
+            !t_hore.iter().any(|t| t.lemma == "惚れる"),
+            "ほれ must NOT be parsed as 惚れる: {:?}",
+            t_hore
+        );
+
+        // 2. `はず` and `わけ` must NOT be auto-ignored!
+        let t_hazu = morph.tokenize_line("そんなはずはない。わけが分からない。", Some(&dict));
+        assert!(
+            t_hazu.iter().any(|t| (t.lemma == "はず" || t.lemma == "筈") && !t.ignore),
+            "はず must NOT be auto-ignored: {:?}",
+            t_hazu
+        );
+        assert!(
+            t_hazu.iter().any(|t| (t.lemma == "わけ" || t.lemma == "訳") && !t.ignore),
+            "わけ must NOT be auto-ignored: {:?}",
+            t_hazu
+        );
+
+        // 3. Sudachi Mode C compounds: 取り憑いた, お祓い, 美少女, 牧瀬紅莉栖!
+        let t_okabe = morph.tokenize_line("わぁ 我が右腕に取り憑いた悪霊が！速くお祓いを！", Some(&dict));
+        assert!(
+            t_okabe.iter().any(|t| t.lemma == "取り憑く" && !t.ignore),
+            "Expected 取り憑く: {:?}",
+            t_okabe
+        );
+        assert!(
+            t_okabe.iter().any(|t| t.lemma == "お祓い" && !t.ignore),
+            "Expected お祓い: {:?}",
+            t_okabe
+        );
+        let t_bishoujo = morph.tokenize_line("否 女より女らしい美少女", Some(&dict));
+        assert!(
+            t_bishoujo.iter().any(|t| t.lemma == "美少女" && !t.ignore),
+            "Expected 美少女: {:?}",
+            t_bishoujo
+        );
+        let series_cast: HashSet<String> = ["牧瀬紅莉栖", "牧瀬", "紅莉栖", "ダル", "まゆり"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let t_kurisu = morph.tokenize_line_full(
+            "まゆりもダルも牧瀬紅莉栖も",
+            Some(&dict),
+            None,
+            Some(&series_cast),
+        );
+        assert!(
+            t_kurisu.iter().any(|t| t.surface == "牧瀬紅莉栖" && t.ignore),
+            "Expected 牧瀬紅莉栖 as proper noun (ignored): {:?}",
+            t_kurisu
+        );
+
+        // 4. Hybrid Mode C -> Mode A split: `妖刀五月雨` (not in JMdict) splits into `妖刀` + `五月雨`
+        //    while `使い手` (in JMdict) stays whole!
+        let t_samidare = morph.tokenize_line("妖刀五月雨は相応しい使い手と感知した時に", Some(&dict));
+        assert!(
+            t_samidare.iter().any(|t| t.lemma == "使い手"),
+            "Expected 使い手 intact: {:?}",
+            t_samidare
+        );
+
+        // 4b. Compound particle `訳にはいかん` must NEVER merge `は + いかん` into `はいかん` (`配管`)!
+        let t_wake = morph.tokenize_line("ただし仲間を売る訳にはいかん", Some(&dict));
+        assert!(
+            !t_wake.iter().any(|t| t.surface == "はいかん" || t.lemma == "配管"),
+            "訳にはいかん must NOT become はいかん/配管: {:?}",
+            t_wake
+        );
+
+        // 4c. Colloquial clipped emphatic i-adjectives ending in `っ` (`まずっ！`, `すごっ！`, `寒っ！`, `痛っ！`)
+        //     must map to the i-adjective (`不味い`/`まずい`, `凄い`, `寒い`, `痛い`), NEVER obscure verbs like `不味る`!
+        let t_mazu = morph.tokenize_line("ない まずっ！", Some(&dict));
+        assert!(
+            t_mazu.iter().any(|t| t.surface == "まずっ" && matches!(t.lemma.as_str(), "まずい" | "不味い") && t.pos == "形容詞"),
+            "まずっ！ must parse as i-adjective まずい/不味い, NOT 不味る: {:?}",
+            t_mazu
+        );
+        let t_sugo = morph.tokenize_line("すごっ！ 寒っ！ 痛っ！ やばっ！", Some(&dict));
+        assert!(
+            t_sugo.iter().any(|t| t.surface == "すごっ" && t.pos == "形容詞")
+                && t_sugo.iter().any(|t| t.surface == "寒っ" && t.lemma == "寒い" && t.pos == "形容詞")
+                && t_sugo.iter().any(|t| t.surface == "痛っ" && t.lemma == "痛い" && t.pos == "形容詞")
+                && t_sugo.iter().any(|t| t.surface == "やばっ" && t.pos == "形容詞"),
+            "Expected clipped emphatic i-adjectives to parse cleanly: {:?}",
+            t_sugo
+        );
+
+        // 4d. Fixed lexical `〜に` conjunctions/adverbs (`ちなみに`, `とっくに`, `めったに`) stay whole,
+        //     while ordinary `noun + に` (`学校に行く`) stays split!
+        let t_chinami = morph.tokenize_line("ちなみに僕は学校に行く", Some(&dict));
+        assert!(
+            t_chinami.iter().any(|t| t.surface == "ちなみに" && matches!(t.lemma.as_str(), "ちなみに" | "因みに")),
+            "ちなみに must merge into a single token: {:?}",
+            t_chinami
+        );
+        assert!(
+            t_chinami.iter().any(|t| t.surface == "学校" && t.lemma == "学校"),
+            "学校に行く must keep 学校 separate from に: {:?}",
+            t_chinami
+        );
+
+        // 5. Monolingual homophone safety: `その` ("that; the") must NOT show `(園、苑)` garden definition!
+        if mono_path.exists() {
+            let mono = crate::dict::LocalMonoDict::load_from_tsv(&mono_path).expect("load mono");
+            let defs = mono.lookup("その", "その").expect("lookup その");
+            assert!(
+                !defs[0].contains("園") && !defs[0].contains("苑"),
+                "その mono def #1 must NOT be (園、苑), got: {:?}",
+                defs
+            );
+            assert!(
+                defs[0].contains("指す"),
+                "その mono def #1 should define demonstrative 'that', got: {:?}",
+                defs
+            );
+        }
+
+        // 6. General Japanese morphosyntax: Godan imperative (`命令形`) vs bound Ichidan potential stem!
+        let t_kuuki = morph.tokenize_line("はっ 空気を読めって言った あんたが？", Some(&dict));
+        assert!(
+            t_kuuki.iter().any(|t| t.surface == "読め" && t.lemma == "読む"),
+            "空気を読めって言った must parse 読め as 読む (imperative), not 読める: {:?}",
+            t_kuuki
+        );
+        let t_hanase = morph.tokenize_line("ちゃんと話せって言った", Some(&dict));
+        assert!(
+            t_hanase.iter().any(|t| t.surface == "話せ" && t.lemma == "話す"),
+            "話せって言った must parse 話せ as 話す (imperative), not 話せる: {:?}",
+            t_hanase
+        );
+        let t_yomeyo = morph.tokenize_line("空気を読めよ", Some(&dict));
+        assert!(
+            t_yomeyo.iter().any(|t| t.surface == "読め" && t.lemma == "読む")
+                && t_yomeyo.iter().any(|t| t.surface == "よ" && t.ignore),
+            "空気を読めよ must split into 読め[読む] + よ[終助詞]: {:?}",
+            t_yomeyo
+        );
+        // Real potential Ichidan stems before auxiliaries & genuine transitive Ichidan imperatives MUST stay untouched!
+        let t_pot = morph.tokenize_line("漢字が読めないし本が読めて嬉しい", Some(&dict));
+        assert!(
+            t_pot.iter().any(|t| t.surface == "読めない" && t.lemma == "読める")
+                && t_pot.iter().any(|t| t.surface == "読めて" && t.lemma == "読める"),
+            "Real potential verbs 読めない/読めて must remain 読める: {:?}",
+            t_pot
+        );
+
+        // 7. Particle-theft shield across multi-token conjugated predicates (`に + なっている` != `担う`, `も + してない` != `燃やす`!)
+        let t_ninatte = morph.tokenize_line("何であんたとこんな事になっているのよ", Some(&dict));
+        assert!(
+            !t_ninatte.iter().any(|t| t.lemma == "担う")
+                && t_ninatte.iter().any(|t| t.surface == "に" && t.pos == "助詞")
+                && t_ninatte.iter().any(|t| matches!(t.lemma.as_str(), "なる" | "成る")),
+            "事になっている must NOT steal に into 担う: {:?}",
+            t_ninatte
+        );
+        let t_ninatteru = morph.tokenize_line("こんな事になってる", Some(&dict));
+        assert!(
+            !t_ninatteru.iter().any(|t| t.lemma == "担う")
+                && t_ninatteru.iter().any(|t| t.surface == "に" && t.pos == "助詞"),
+            "事になってる must NOT steal に into 担う: {:?}",
+            t_ninatteru
+        );
+        let t_moshitenai = morph.tokenize_line("違うよ 彼女は何もしてない", Some(&dict));
+        assert!(
+            !t_moshitenai.iter().any(|t| matches!(t.lemma.as_str(), "燃やす" | "燃す"))
+                && t_moshitenai.iter().any(|t| t.surface == "も" && t.pos == "助詞")
+                && t_moshitenai.iter().any(|t| matches!(t.lemma.as_str(), "する" | "為る")),
+            "何もしてない must NOT steal も into 燃やす/燃す: {:?}",
+            t_moshitenai
+        );
+
+        // 8. UniDic classical `-ずる` -> modern `-じる` normalization (`感じた` -> `感じる`, `信じた` -> `信じる`, while literal `感ずる` stays `感ずる`!)
+        let t_kanji = morph.tokenize_line("感じたとか その後ほっとして涙が", Some(&dict));
+        assert!(
+            t_kanji.iter().any(|t| t.surface == "感じた" && t.lemma == "感じる"),
+            "感じた must normalize from UniDic 感ずる to modern 感じる: {:?}",
+            t_kanji
+        );
+        let t_shinji = morph.tokenize_line("信じたし演じたし応じた", Some(&dict));
+        assert!(
+            t_shinji.iter().any(|t| t.surface == "信じた" && t.lemma == "信じる")
+                && t_shinji.iter().any(|t| t.surface == "演じた" && t.lemma == "演じる")
+                && t_shinji.iter().any(|t| t.surface == "応じた" && t.lemma == "応じる"),
+            "Modern -じた verbs must normalize to -じる: {:?}",
+            t_shinji
+        );
+        let t_lit_zuru = morph.tokenize_line("感ずる", Some(&dict));
+        assert!(
+            t_lit_zuru.iter().any(|t| t.surface == "感ずる" && t.lemma == "感ずる"),
+            "Literal classical 感ずる in text must remain 感ずる: {:?}",
+            t_lit_zuru
+        );
+
+        // 9. Universal reading-compatibility & suru-conjugation protection:
+        //    - `説明した` / `説明して` must NEVER steal `し` into obscure `説き明かし[ときあかし]` leaving naked `た`/`て`!
+        //    - Standalone unmerged `今` before a non-compound noun (`今本人が...`) must be `今[いま, 名詞]`, NOT `接頭詞[こん]`!
+        let t_setsu = morph.tokenize_line("今本人が全部説明した訳だが", Some(&dict));
+        assert!(
+            t_setsu.iter().any(|t| t.surface == "今" && t.pos == "名詞" && t.reading == "いま" && !t.ignore)
+                && t_setsu.iter().any(|t| t.surface == "説明" && t.lemma == "説明" && t.reading == "せつめい")
+                && t_setsu.iter().any(|t| t.surface == "した" && t.lemma == "する")
+                && !t_setsu.iter().any(|t| t.lemma == "説き明かし" || t.surface == "説明し"),
+            "今本人が全部説明した訳だが must parse 今[いま] + 説明 + した cleanly: {:?}",
+            t_setsu
+        );
+        let t_setsu_te = morph.tokenize_line("ちゃんと説明して", Some(&dict));
+        assert!(
+            t_setsu_te.iter().any(|t| t.surface == "説明" && t.lemma == "説明")
+                && t_setsu_te.iter().any(|t| t.surface == "して" && t.lemma == "する")
+                && !t_setsu_te.iter().any(|t| t.lemma == "説き明かし"),
+            "ちゃんと説明して must NOT hijack into 説き明かし: {:?}",
+            t_setsu_te
+        );
+        // Real 今-compounds (`今年`, `今回`, `今頃`) must remain intact!
+        let t_ima_cmp = morph.tokenize_line("今年と今回と今頃", Some(&dict));
+        assert!(
+            t_ima_cmp.iter().any(|t| t.surface == "今年")
+                && t_ima_cmp.iter().any(|t| t.surface == "今回")
+                && t_ima_cmp.iter().any(|t| t.surface == "今頃"),
+            "Genuine 今-compounds must stay whole: {:?}",
+            t_ima_cmp
+        );
+        // Reading-mismatched noun compounds (`1年半` != `年半[としなか]`, `5年ごと` != `年ごと[としごと]`) must NOT merge!
+        let t_nenhan = morph.tokenize_line("ロクシーが来て1年半が経った", Some(&dict));
+        assert!(
+            !t_nenhan.iter().any(|t| t.surface == "年半"),
+            "1年半 must NOT merge into reading-mismatched 年半[としなか]: {:?}",
+            t_nenhan
+        );
+        let t_nengoto = morph.tokenize_line("しかし生まれてから5年ごとに", Some(&dict));
+        assert!(
+            !t_nengoto.iter().any(|t| t.surface == "年ごと"),
+            "5年ごと must NOT merge into reading-mismatched 年ごと[としごと]: {:?}",
+            t_nengoto
+        );
+
+        // 10. Monolingual dictionary (`国語辞典`) must NEVER leak English Kaikki inflection stubs!
+        if let Some(mono) = crate::dict::LocalMonoDict::load_from_tsv(&root.join("data/monolingual-ja.tsv")).ok() {
+            if let Some(defs) = mono.lookup("説き明かし", "ときあかし") {
+                assert!(
+                    !defs.iter().any(|d| d.contains("godan") || d.contains("continuative")),
+                    "説き明かし mono defs must not contain English Kaikki stub: {:?}",
+                    defs
+                );
+            }
+            if let Some(defs) = mono.lookup("こおり", "こおり") {
+                assert!(
+                    !defs.iter().any(|d| d.contains("godan") || d.contains("continuative")),
+                    "こおり mono defs must filter out English Kaikki stubs: {:?}",
+                    defs
+                );
+            }
+            let setsu_defs = mono.lookup("説明", "せつめい").expect("説明 mono defs");
+            assert!(
+                !setsu_defs.is_empty() && !setsu_defs[0].contains("transliteration") && !setsu_defs[0].contains("godan"),
+                "説明 mono defs should be clean Japanese: {:?}",
+                setsu_defs
+            );
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn audit_postpass_regressions() {
+        use std::collections::HashMap;
+        use std::fs;
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let morph = MorphAnalyzer::load_from_sudachi(&root.join("data/sudachi/system_full.dic")).expect("sudachi");
+        let dict = LocalJmDict::load_from_file(&root.join("data/jmdict-eng.json")).expect("jmdict");
+        let names = LocalNameDict::load_from_file(&root.join("data/jmnedict-all.json")).ok();
+
+        for probe in &[
+            "今本人が全部説明した訳だが",
+            "ちゃんと説明して",
+            "今行くよ",
+            "今すぐ来て",
+            "今頃何してるんだろう",
+        ] {
+            let toks = morph.tokenize_line_full(probe, Some(&dict), names.as_ref(), None);
+            println!("PROBE: {}", probe);
+            for t in &toks {
+                println!("  {:?} -> lemma={:?} pos={}/{} read={:?} ign={}", t.surface, t.lemma, t.pos, t.sub_pos, t.reading, t.ignore);
+            }
+        }
+
+        let media = root.join("media");
+        let mut reading_mismatch: HashMap<String, (usize, String)> = HashMap::new();
+        let mut dangling_aux: HashMap<String, (usize, String)> = HashMap::new();
+        let mut unmerged_prefix: HashMap<String, (usize, String)> = HashMap::new();
+        let mut total_lines = 0usize;
+
+        let mut series_dirs: Vec<PathBuf> = fs::read_dir(&media)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| p.is_dir())
+            .collect();
+        series_dirs.sort();
+
+        for sdir in series_dirs {
+            let mut srts: Vec<PathBuf> = fs::read_dir(&sdir)
+                .unwrap()
+                .filter_map(|e| e.ok().map(|x| x.path()))
+                .filter(|p| {
+                    p.extension()
+                        .and_then(|x| x.to_str())
+                        .map(|x| matches!(x.to_ascii_lowercase().as_str(), "srt" | "ass" | "vtt"))
+                        .unwrap_or(false)
+                })
+                .collect();
+            srts.sort();
+            for srt in srts.into_iter().take(2) {
+                let Ok(raw) = fs::read_to_string(&srt) else { continue };
+                for line in raw
+                    .lines()
+                    .map(|l| l.trim())
+                    .filter(|l| {
+                        !l.is_empty()
+                            && !l.chars().all(|c| c.is_ascii_digit())
+                            && !l.contains("-->")
+                            && !l.starts_with("WEBVTT")
+                            && !l.starts_with("Dialogue:")
+                            && has_japanese_char(l)
+                    })
+                    .take(200)
+                {
+                    total_lines += 1;
+                    let toks = morph.tokenize_line_full(line, Some(&dict), names.as_ref(), None);
+                    for (idx, t) in toks.iter().enumerate() {
+                        // 1. Check dangling past/te/neg auxiliary right after a Noun (smoking gun of verb theft!)
+                        if t.pos == "助動詞"
+                            && matches!(t.surface.as_str(), "た" | "て" | "ない" | "ます" | "まし" | "なかった")
+                            && idx > 0
+                            && toks[idx - 1].pos == "名詞"
+                            && !toks[idx - 1].ignore
+                        {
+                            let key = format!("{}[{}|read={}] + {}", toks[idx - 1].surface, toks[idx - 1].lemma, toks[idx - 1].reading, t.surface);
+                            let e = dangling_aux.entry(key).or_insert((0, line.to_string()));
+                            e.0 += 1;
+                        }
+                        // 2. Check unmerged 接頭詞
+                        if t.pos == "接頭詞" {
+                            let nxt = toks.get(idx + 1).map(|x| x.surface.as_str()).unwrap_or("");
+                            let key = format!("{}[read={}] + {}", t.surface, t.reading, nxt);
+                            let e = unmerged_prefix.entry(key).or_insert((0, line.to_string()));
+                            e.0 += 1;
+                        }
+                        // 3. Check uninflected kanji token whose reading disagrees completely with JMdict entry for its lemma
+                        if !t.ignore
+                            && !t.annotation
+                            && t.pos == "名詞"
+                            && t.sub_pos != "固有名詞"
+                            && t.surface == t.lemma
+                            && has_kanji_or_kata(&t.surface)
+                            && !t.reading.is_empty()
+                        {
+                            if let Some((dict_r, _)) = dict.quick_gloss(&t.lemma) {
+                                let tr = katakana_to_hiragana(&t.reading);
+                                let dr = katakana_to_hiragana(&dict_r);
+                                // Quick prefix check for obvious total mismatch (like せつめいし vs ときあかし)
+                                let first_match = tr.chars().next() == dr.chars().next();
+                                if !first_match && tr != dr {
+                                    let hits = dict.lookup_with_reading(&t.surface, line, &t.lemma, &t.pos, &t.reading, None);
+                                    let any_match = hits.iter().any(|h| katakana_to_hiragana(&h.reading) == tr);
+                                    if !any_match {
+                                        let key = format!("{}[lemma={} read={} vs dict={}]", t.surface, t.lemma, tr, dr);
+                                        let e = reading_mismatch.entry(key).or_insert((0, line.to_string()));
+                                        e.0 += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        println!("\n=== AUDITED {} REAL ANIME LINES ===", total_lines);
+        let mut d_vec: Vec<_> = dangling_aux.into_iter().collect();
+        d_vec.sort_by(|a, b| b.1.0.cmp(&a.1.0));
+        println!("\n--- DANGLING AUX AFTER NOUN (top 30) ---");
+        for (k, (cnt, ex)) in d_vec.into_iter().take(30) {
+            println!("  {:4}x  {}   | {}", cnt, k, ex);
+        }
+
+        let mut p_vec: Vec<_> = unmerged_prefix.into_iter().collect();
+        p_vec.sort_by(|a, b| b.1.0.cmp(&a.1.0));
+        println!("\n--- UNMERGED PREFIXES (top 25) ---");
+        for (k, (cnt, ex)) in p_vec.into_iter().take(25) {
+            println!("  {:4}x  {}   | {}", cnt, k, ex);
+        }
+
+        let mut r_vec: Vec<_> = reading_mismatch.into_iter().collect();
+        r_vec.sort_by(|a, b| b.1.0.cmp(&a.1.0));
+        println!("\n--- READING MISMATCHES (top 35) ---");
+        for (k, (cnt, ex)) in r_vec.into_iter().take(35) {
+            println!("  {:4}x  {}   | {}", cnt, k, ex);
+        }
+    }
+
+    /// Quantitative engineering benchmark gate across real anime subtitles in `media/`.
+    /// Measures exact Parser <-> Yomitan #1 agreement, hit rate, reading agreement,
+    /// dangling-auxiliary count, and monolingual dictionary coverage.
+    #[test]
+    #[ignore]
+    fn bench_accuracy() {
+        use std::collections::HashMap;
+        use std::fs;
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let morph = MorphAnalyzer::load_from_sudachi(&root.join("data/sudachi/system_full.dic")).expect("sudachi");
+        let dict = LocalJmDict::load_from_file(&root.join("data/jmdict-eng.json")).expect("jmdict");
+        let names = LocalNameDict::load_from_file(&root.join("data/jmnedict-all.json")).ok();
+        let freq = crate::dict::FreqStore::load_from_dir(&root.join("data/freq"));
+        let fallback_mono = crate::dict::LocalMonoDict::load_from_tsv(&root.join("data/monolingual-ja.tsv")).ok();
+        let multi_mono = crate::ext_dict::MultiMonoDict::load_or_bootstrap(&root.join("data"), fallback_mono);
+
+        let media = root.join("media");
+        let mut total_lines = 0usize;
+        let mut total_content = 0usize;
+        let mut yomitan_hits = 0usize;
+        let mut agree_same_entry = 0usize;
+        let mut agree_strict_exact = 0usize;
+        let mut reading_ok = 0usize;
+        let mut mono_hits = 0usize;
+        let mut curated_mono_hits = 0usize;
+        let mut dangling_aux = 0usize;
+
+        let mut disagreements: HashMap<String, (usize, String)> = HashMap::new();
+        let mut misses: HashMap<String, (usize, String)> = HashMap::new();
+
+        let mut series_dirs: Vec<PathBuf> = fs::read_dir(&media)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| p.is_dir())
+            .collect();
+        series_dirs.sort();
+
+        for sdir in series_dirs {
+            let sid = sdir.file_name().unwrap().to_string_lossy().to_string();
+            let cast_list = crate::kitsunekko::load_series_characters(&media, &sid);
+            let cast_set: HashSet<String> = cast_list
+                .iter()
+                .flat_map(|c| {
+                    let mut v = Vec::new();
+                    if !c.native.is_empty() {
+                        v.push(c.native.clone());
+                        for p in c.native.split(|ch: char| ch.is_whitespace() || ch == '・') {
+                            if p.chars().count() >= 2 { v.push(p.to_string()); }
+                        }
+                    }
+                    for a in &c.aliases { if !a.is_empty() { v.push(a.clone()); } }
+                    v
+                })
+                .collect();
+
+            let mut srts: Vec<PathBuf> = fs::read_dir(&sdir)
+                .unwrap()
+                .filter_map(|e| e.ok().map(|x| x.path()))
+                .filter(|p| {
+                    p.extension()
+                        .and_then(|x| x.to_str())
+                        .map(|x| matches!(x.to_ascii_lowercase().as_str(), "srt" | "ass" | "vtt"))
+                        .unwrap_or(false)
+                })
+                .collect();
+            srts.sort();
+
+            for srt in srts.into_iter().take(2) {
+                let Ok(raw) = fs::read_to_string(&srt) else { continue };
+                for line in raw
+                    .lines()
+                    .map(|l| l.trim())
+                    .filter(|l| {
+                        !l.is_empty()
+                            && !l.chars().all(|c| c.is_ascii_digit())
+                            && !l.contains("-->")
+                            && !l.starts_with("WEBVTT")
+                            && !l.starts_with("Dialogue:")
+                            && has_japanese_char(l)
+                    })
+                    .take(200)
+                {
+                    total_lines += 1;
+                    let toks = morph.tokenize_line_full(line, Some(&dict), names.as_ref(), Some(&cast_set));
+                    for (idx, t) in toks.iter().enumerate() {
+                        if t.pos == "助動詞"
+                            && matches!(t.surface.as_str(), "た" | "て" | "ない" | "ます" | "まし" | "なかった")
+                            && idx > 0
+                            && toks[idx - 1].pos == "名詞"
+                            && !toks[idx - 1].ignore
+                        {
+                            dangling_aux += 1;
+                        }
+                        if t.ignore || t.annotation || !t.content {
+                            continue;
+                        }
+                        total_content += 1;
+                        let before: String = toks[..idx].iter().map(|x| x.surface.as_str()).collect();
+                        let after: String = toks[idx + 1..].iter().map(|x| x.surface.as_str()).collect();
+                        let hits = crate::deinflect::yomitan_lookup(
+                            &before,
+                            &t.surface,
+                            &after,
+                            &t.reading,
+                            &t.pos,
+                            &dict,
+                            Some(&freq),
+                        );
+                        if hits.is_empty() {
+                            let e = misses.entry(format!("{}[{}|{}]", t.surface, t.lemma, t.pos)).or_insert((0, line.to_string()));
+                            e.0 += 1;
+                            continue;
+                        }
+                        yomitan_hits += 1;
+                        let top = &hits[0];
+                        let strict_eq = top.word == t.lemma || top.reading == t.lemma;
+                        let same_ent = strict_eq || dict.are_same_entry_variants(&t.lemma, &top.word);
+                        if strict_eq {
+                            agree_strict_exact += 1;
+                        }
+                        if same_ent {
+                            agree_same_entry += 1;
+                        } else {
+                            let key = format!("surf={} pos={} | parser={} vs yomitan={}({})", t.surface, t.pos, t.lemma, top.word, top.reading);
+                            let e = disagreements.entry(key).or_insert((0, line.to_string()));
+                            e.0 += 1;
+                        }
+                        let tr = katakana_to_hiragana(&t.reading);
+                        let dr = katakana_to_hiragana(&top.reading);
+                        if tr.is_empty()
+                            || dr.is_empty()
+                            || crate::dict::readings_phonologically_compatible(&tr, &dr)
+                            || crate::dict::reading_prefix_compatible(&dr, &tr)
+                            || crate::dict::reading_prefix_compatible(&tr, &dr)
+                            || tr.chars().next() == dr.chars().next()
+                        {
+                            reading_ok += 1;
+                        }
+                        let mut alt_forms: Vec<String> = Vec::new();
+                        if t.lemma != top.word && dict.are_same_entry_variants(&t.lemma, &top.word) {
+                            alt_forms.push(t.lemma.clone());
+                        }
+                        for of in &top.other_forms {
+                            if !of.word.is_empty() && of.word != top.word && !alt_forms.contains(&of.word) {
+                                alt_forms.push(of.word.clone());
+                            }
+                        }
+                        let m_groups = multi_mono.lookup_groups_for_entry(&top.word, &top.reading, &alt_forms);
+                        if !m_groups.is_empty() {
+                            mono_hits += 1;
+                            if m_groups.iter().any(|g| g.id != "wiktionary") {
+                                curated_mono_hits += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let pct = |num: usize, den: usize| -> f64 {
+            if den == 0 { 0.0 } else { (num as f64) * 100.0 / (den as f64) }
+        };
+        println!("\n================ SANGO ACCURACY BENCHMARK ================");
+        println!("Lines audited:              {}", total_lines);
+        println!("Content tokens evaluated:   {}", total_content);
+        println!("Yomitan direct hit rate:    {:.2}% ({}/{})", pct(yomitan_hits, total_content), yomitan_hits, total_content);
+        println!("Parser<->Yomitan same-entry:{:.2}% ({}/{})", pct(agree_same_entry, yomitan_hits), agree_same_entry, yomitan_hits);
+        println!("Parser<->Yomitan strict #1: {:.2}% ({}/{})", pct(agree_strict_exact, yomitan_hits), agree_strict_exact, yomitan_hits);
+        println!("Reading compatibility:      {:.2}% ({}/{})", pct(reading_ok, yomitan_hits), reading_ok, yomitan_hits);
+        println!("Curated kokugo coverage:    {:.2}% ({}/{})", pct(curated_mono_hits, yomitan_hits), curated_mono_hits, yomitan_hits);
+        println!("Total monolingual coverage: {:.2}% ({}/{})", pct(mono_hits, yomitan_hits), mono_hits, yomitan_hits);
+        println!("Dangling aux after noun:    {}", dangling_aux);
+        println!("==========================================================");
+
+        let mut d_vec: Vec<_> = disagreements.into_iter().collect();
+        d_vec.sort_by(|a, b| b.1.0.cmp(&a.1.0));
+        println!("\n--- TOP 25 PARSER <-> YOMITAN DISAGREEMENTS ---");
+        for (k, (cnt, ex)) in d_vec.into_iter().take(25) {
+            println!("  {:4}x  {}   | {}", cnt, k, ex);
+        }
+
+        let mut m_vec: Vec<_> = misses.into_iter().collect();
+        m_vec.sort_by(|a, b| b.1.0.cmp(&a.1.0));
+        println!("\n--- TOP 20 YOMITAN MISSES (CONTENT TOKENS) ---");
+        for (k, (cnt, ex)) in m_vec.into_iter().take(20) {
+            println!("  {:4}x  {}   | {}", cnt, k, ex);
+        }
+    }
+
+    #[test]
+    fn test_lexical_function_phrase_merging() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let morph = MorphAnalyzer::load_from_sudachi(&root.join("data/sudachi/system_full.dic")).expect("sudachi");
+        let dict = LocalJmDict::load_from_file(&root.join("data/jmdict-eng.json")).expect("jmdict");
+
+        // Positive cases: lexicalized function phrases should stay whole
+        let t1 = morph.tokenize_line_full("岡倫のノスタルジア何とかだって", Some(&dict), None, None);
+        let surfs1: Vec<&str> = t1.iter().map(|t| t.surface.as_str()).collect();
+        assert!(surfs1.contains(&"何とか"), "Expected 何とか as 1 token, got {:?}", surfs1);
+        let nantoka = t1.iter().find(|t| t.surface == "何とか").unwrap();
+        assert_eq!(nantoka.reading, "なんとか");
+
+        let t2 = morph.tokenize_line_full("どこか行きたい", Some(&dict), None, None);
+        let surfs2: Vec<&str> = t2.iter().map(|t| t.surface.as_str()).collect();
+        assert!(surfs2.contains(&"どこか"), "Expected どこか as 1 token, got {:?}", surfs2);
+
+        let t3 = morph.tokenize_line_full("誰かが呼んでいる", Some(&dict), None, None);
+        let surfs3: Vec<&str> = t3.iter().map(|t| t.surface.as_str()).collect();
+        assert!(surfs3.contains(&"誰か"), "Expected 誰か as 1 token, got {:?}", surfs3);
+
+        // Negative guards: NEVER merge across content nouns or verbs!
+        let t4 = morph.tokenize_line_full("本とか漫画とか", Some(&dict), None, None);
+        let surfs4: Vec<&str> = t4.iter().map(|t| t.surface.as_str()).collect();
+        assert!(surfs4.contains(&"本"), "本 must stay separate from とか: {:?}", surfs4);
+
+        let t5 = morph.tokenize_line_full("何と言うことだ", Some(&dict), None, None);
+        let surfs5: Vec<&str> = t5.iter().map(|t| t.surface.as_str()).collect();
+        assert!(surfs5.contains(&"言う"), "言う must stay separate: {:?}", surfs5);
+
+        // Popup lookup on unmerged `何` followed by `とかだって` must STILL put 何とか #1!
+        let hits = crate::deinflect::yomitan_lookup("ノスタルジア", "何", "とかだって", "なに", "代名詞", &dict, None);
+        assert!(!hits.is_empty());
+        assert_eq!(hits[0].reading, "なんとか", "Expected 何とか #1, got {:?}", hits.iter().map(|h| (&h.word, &h.reading)).collect::<Vec<_>>());
+
+        // 2-kanji noun + suffix merge backed by JMdict (`常 + 考 -> 常考`)
+        let t6 = morph.tokenize_line_full("いくら何でも単純すぎだろう常考", Some(&dict), None, None);
+        let surfs6: Vec<&str> = t6.iter().map(|t| t.surface.as_str()).collect();
+        assert!(surfs6.contains(&"常考"), "Expected 常考 as 1 token, got {:?}", surfs6);
+        let joukou = t6.iter().find(|t| t.surface == "常考").unwrap();
+        assert_eq!(joukou.reading, "じょうこう");
+    }
+
+    #[test]
+    fn test_pure_kana_verb_adopts_primary_headword_not_rare_homophone() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let morph = MorphAnalyzer::load_from_sudachi(&root.join("data/sudachi/system_full.dic")).expect("sudachi");
+        let dict = LocalJmDict::load_from_file(&root.join("data/jmdict-eng.json")).expect("jmdict");
+
+        // Pure-kana `みましょう` at clause start must resolve to #1 common headword `見る` (never rare `看る`)!
+        let toks = morph.tokenize_line_full("みましょうさっき書いたピースサインとは", Some(&dict), None, None);
+        let mi = toks.iter().find(|t| t.surface == "みましょう").expect("みましょう token");
+        assert_eq!(
+            mi.lemma, "見る",
+            "Pure-kana みましょう must align with #1 dictionary headword 見る, got {}",
+            mi.lemma
+        );
+
+        // Explicit kanji `看ましょう` must preserve the written kanji `看る`!
+        let toks_kanji = morph.tokenize_line_full("患者を看ましょう", Some(&dict), None, None);
+        let miru_kanji = toks_kanji.iter().find(|t| t.surface.contains("看")).expect("看 token");
+        assert_eq!(
+            miru_kanji.lemma, "看る",
+            "Explicit kanji 看ましょう must keep lemma 看る, got {}",
+            miru_kanji.lemma
+        );
+    }
+
+    #[test]
+    fn test_kamoshirenai_not_hijacked_by_souka() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let morph = MorphAnalyzer::load_from_sudachi(&root.join("data/sudachi/system_full.dic")).expect("sudachi");
+        let dict = LocalJmDict::load_from_file(&root.join("data/jmdict-eng.json")).expect("jmdict");
+
+        // 1. `確かにそうかもしれない` must NOT merge `そう+か -> そうか` and strand `も + しれない`!
+        let t1 = morph.tokenize_line_full("確かにそうかもしれない", Some(&dict), None, None);
+        let surfs1: Vec<&str> = t1.iter().map(|t| t.surface.as_str()).collect();
+        assert!(!surfs1.contains(&"そうか"), "Must NOT steal か into そうか: {:?}", surfs1);
+        assert!(surfs1.contains(&"そう"), "Expected そう token: {:?}", surfs1);
+        let kamo1 = t1.iter().find(|t| t.surface == "かもしれない").expect("かもしれない token");
+        assert_eq!(kamo1.lemma, "かもしれない");
+        assert!(kamo1.ignore, "かもしれない must be auto-ignored grammar");
+
+        // 2. Polite `そうかもしれません`
+        let t2 = morph.tokenize_line_full("そうかもしれません", Some(&dict), None, None);
+        let kamo2 = t2.iter().find(|t| t.surface == "かもしれません").expect("かもしれません token");
+        assert_eq!(kamo2.lemma, "かもしれない");
+        assert!(kamo2.ignore);
+
+        // 3. Elliptical `そうかも` / `そうかもね`
+        let t3 = morph.tokenize_line_full("そうかもね", Some(&dict), None, None);
+        let surfs3: Vec<&str> = t3.iter().map(|t| t.surface.as_str()).collect();
+        assert!(!surfs3.contains(&"そうか"), "そうかもね must not steal か: {:?}", surfs3);
+        assert!(surfs3.contains(&"かも"), "Expected かも token: {:?}", surfs3);
+
+        // 4. Standalone `そうか` and `誰かも来た` must keep working!
+        let t4 = morph.tokenize_line_full("そうか、わかった", Some(&dict), None, None);
+        let surfs4: Vec<&str> = t4.iter().map(|t| t.surface.as_str()).collect();
+        assert!(surfs4.contains(&"そうか"), "Standalone そうか preserved: {:?}", surfs4);
+
+        let t5 = morph.tokenize_line_full("誰かも来た", Some(&dict), None, None);
+        let surfs5: Vec<&str> = t5.iter().map(|t| t.surface.as_str()).collect();
+        assert!(surfs5.contains(&"誰か"), "誰かも来た keeps 誰か: {:?}", surfs5);
     }
 }

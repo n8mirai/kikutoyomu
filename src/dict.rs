@@ -27,6 +27,38 @@ pub struct WordFreq {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonoDefToken {
+    pub surface: String,
+    pub lemma: String,
+    #[serde(default)]
+    pub reading: String,
+    #[serde(default)]
+    pub pos: String,
+    #[serde(default)]
+    pub ignore: bool,
+    #[serde(default)]
+    pub annotation: bool,
+    #[serde(default)]
+    pub likely: bool,
+    #[serde(default)]
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonoDictGroup {
+    pub id: String,
+    pub name: String,
+    pub full_name: String,
+    pub defs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub def_tokens: Vec<Vec<MonoDefToken>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comp_pct: Option<u8>,
+    #[serde(default)]
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DictEntry {
     pub word: String,
     pub reading: String,
@@ -41,6 +73,10 @@ pub struct DictEntry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mono_defs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mono_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mono_groups: Vec<MonoDictGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mono_comp_pct: Option<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mono_unknowns: Vec<String>,
@@ -50,6 +86,10 @@ pub struct DictEntry {
     pub matched_phrase: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inflection: Vec<String>,
+    #[serde(default)]
+    pub is_expression: bool,
 }
 
 /// Full surrounding sentence context passed to contextual dictionary lookups.
@@ -68,6 +108,7 @@ pub struct LookupContext<'a> {
 }
 
 /// Rich result from the <1ms local contextual dictionary engine.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Default)]
 pub struct LocalLookupOutcome {
     pub entries: Vec<DictEntry>,
@@ -102,6 +143,10 @@ pub struct LocalJmDict {
     words: Vec<CompactWord>,
     kanji_index: HashMap<String, Vec<u32>>,
     kana_index: HashMap<String, Vec<u32>>,
+    /// Sorted `(kanji_or_hira_form, word_id)` for O(log N) prefix search.
+    jp_prefix_index: Vec<(String, u32)>,
+    /// Inverted index of lowercase ASCII gloss words -> deduplicated word IDs for O(1) English search.
+    en_word_index: HashMap<String, Vec<u32>>,
 }
 
 #[derive(Deserialize)]
@@ -181,6 +226,82 @@ fn katakana_to_hiragana_str(s: &str) -> String {
             }
         })
         .collect()
+}
+
+fn devoice_hira_char(c: char) -> char {
+    match c {
+        'が' => 'か', 'ぎ' => 'き', 'ぐ' => 'く', 'げ' => 'け', 'ご' => 'こ',
+        'ざ' => 'さ', 'じ' => 'し', 'ず' => 'す', 'ぜ' => 'せ', 'ぞ' => 'そ',
+        'だ' => 'た', 'ぢ' => 'ち', 'づ' => 'つ', 'で' => 'て', 'ど' => 'と',
+        'ば' | 'ぱ' => 'は', 'び' | 'ぴ' => 'ひ', 'ぶ' | 'ぷ' => 'ふ',
+        'べ' | 'ぺ' => 'へ', 'ぼ' | 'ぽ' => 'ほ',
+        _ => c,
+    }
+}
+
+/// Checks whether a morpheme-concatenated reading `cand_raw` is phonologically compatible
+/// with a JMdict kana reading `dict_raw` (allowing exact match, rendaku consonant voicing,
+/// and compound sokuon `っ` assimilation like `いちしゅん` <-> `いっしゅん`), while rejecting
+/// unrelated ateji/homograph collisions (`せつめいし` vs `ときあかし`, `ねんはん` vs `としなか`).
+pub fn readings_phonologically_compatible(cand_raw: &str, dict_raw: &str) -> bool {
+    let cand = katakana_to_hiragana_str(cand_raw.trim());
+    let dict = katakana_to_hiragana_str(dict_raw.trim());
+    if cand.is_empty() || dict.is_empty() {
+        return true;
+    }
+    if cand == dict {
+        return true;
+    }
+    let cc: Vec<char> = cand.chars().map(devoice_hira_char).collect();
+    let dc: Vec<char> = dict.chars().map(devoice_hira_char).collect();
+    if cc == dc {
+        return true;
+    }
+    if cc.len() == dc.len() {
+        let mut sokuon_ok = true;
+        for (&a, &b) in cc.iter().zip(dc.iter()) {
+            if a == b {
+                continue;
+            }
+            let is_sokuon_pair = (a == 'っ' && matches!(b, 'ち' | 'つ' | 'く' | 'き'))
+                || (b == 'っ' && matches!(a, 'ち' | 'つ' | 'く' | 'き'));
+            if !is_sokuon_pair {
+                sokuon_ok = false;
+                break;
+            }
+        }
+        if sokuon_ok {
+            return true;
+        }
+    }
+    false
+}
+
+/// Prefix variant of `readings_phonologically_compatible` for conjugated compound verbs
+/// (e.g. checking that `a.reading` (`たち`) matches the prefix of `立ち上げる`'s reading `たちあげる`).
+#[allow(dead_code)]
+pub fn reading_prefix_compatible(prefix_raw: &str, dict_raw: &str) -> bool {
+    let pref = katakana_to_hiragana_str(prefix_raw.trim());
+    let dict = katakana_to_hiragana_str(dict_raw.trim());
+    if pref.is_empty() || dict.is_empty() {
+        return true;
+    }
+    let pc: Vec<char> = pref.chars().map(devoice_hira_char).collect();
+    let dc: Vec<char> = dict.chars().map(devoice_hira_char).collect();
+    if dc.len() < pc.len() {
+        return false;
+    }
+    for (&a, &b) in pc.iter().zip(dc.iter()) {
+        if a == b {
+            continue;
+        }
+        let is_sokuon_pair = (a == 'っ' && matches!(b, 'ち' | 'つ' | 'く' | 'き'))
+            || (b == 'っ' && matches!(a, 'ち' | 'つ' | 'く' | 'き'));
+        if !is_sokuon_pair {
+            return false;
+        }
+    }
+    true
 }
 
 fn has_katakana(s: &str) -> bool {
@@ -303,6 +424,8 @@ impl LocalJmDict {
             words: Vec::with_capacity(215_000),
             kanji_index: HashMap::with_capacity(220_000),
             kana_index: HashMap::with_capacity(240_000),
+            jp_prefix_index: Vec::with_capacity(420_000),
+            en_word_index: HashMap::with_capacity(110_000),
         };
 
         let mut in_words = false;
@@ -367,6 +490,34 @@ impl LocalJmDict {
                 });
             }
             if !senses.is_empty() {
+                for (k, _, _) in &kanji {
+                    dict.jp_prefix_index.push((k.clone(), id));
+                }
+                for (r, _, _) in &kana {
+                    let rh = if has_katakana(r) {
+                        katakana_to_hiragana_str(r)
+                    } else {
+                        r.clone()
+                    };
+                    dict.jp_prefix_index.push((rh, id));
+                }
+                // Index unique lowercase ASCII gloss words for sub-millisecond English search
+                let mut seen_en: Vec<String> = Vec::new();
+                for s in &senses {
+                    for d in &s.defs {
+                        for tok in d.split(|c: char| !c.is_ascii_alphanumeric()) {
+                            if tok.len() >= 2 {
+                                let tl = tok.to_ascii_lowercase();
+                                if !seen_en.contains(&tl) {
+                                    seen_en.push(tl);
+                                }
+                            }
+                        }
+                    }
+                }
+                for tl in seen_en {
+                    dict.en_word_index.entry(tl).or_default().push(id);
+                }
                 dict.words.push(CompactWord {
                     kanji,
                     kana,
@@ -374,6 +525,8 @@ impl LocalJmDict {
                 });
             }
         }
+        dict.jp_prefix_index.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        dict.jp_prefix_index.dedup();
         Ok(dict)
     }
 
@@ -408,6 +561,94 @@ impl LocalJmDict {
 
     pub fn has_exact_word(&self, term: &str) -> bool {
         self.kanji_index.contains_key(term) || self.kana_index.contains_key(term)
+    }
+
+    /// Validates that `term` is a genuine, non-archaic JMdict entry whose kana reading is
+    /// phonologically compatible with `cand_reading` (exact, rendaku, or sokuon assimilation),
+    /// rejecting obscure rare/secondary-kanji ateji homograph collisions (such as merging
+    /// `説明[せつめい] + し` into `説き明かし[ときあかし]` or `年[ねん] + 半[はん]` into `年半[としなか]`).
+    /// Returns the matching canonical JMdict kana reading on success.
+    pub fn match_compound_with_reading(
+        &self,
+        term: &str,
+        cand_reading: &str,
+        reject_rare_alt: bool,
+    ) -> Option<String> {
+        let ids = self.get_ids(term);
+        if ids.is_empty() {
+            return None;
+        }
+        let term_has_kanji = has_kanji(term);
+        let mut best: Option<(i32, String)> = None;
+        for id in ids {
+            let Some(w) = self.words.get(id as usize) else { continue };
+            if w.senses.iter().all(|s| s.arch_or_obs) {
+                continue;
+            }
+            let entry_common = w.kanji.iter().any(|(_, c, _)| *c) || w.kana.iter().any(|(_, c, _)| *c);
+            if reject_rare_alt && term_has_kanji {
+                if let Some((kidx, (_, k_common, k_rare))) =
+                    w.kanji.iter().enumerate().find(|(_, (k, _, _))| k == term)
+                {
+                    if *k_rare {
+                        continue;
+                    }
+                    // Reject non-primary uncommon kanji variants of obscure non-common entries
+                    // (e.g. `説明し` as alt kanji of uncommon `説き明かし`)
+                    if kidx > 0 && !*k_common && !entry_common {
+                        continue;
+                    }
+                }
+            }
+            for (r, r_common, r_rare) in &w.kana {
+                if *r_rare && reject_rare_alt {
+                    continue;
+                }
+                if readings_phonologically_compatible(cand_reading, r) {
+                    let sc = (if entry_common { 40 } else { 0 })
+                        + (if *r_common { 20 } else { 0 })
+                        + (if katakana_to_hiragana_str(cand_reading) == katakana_to_hiragana_str(r) {
+                            15
+                        } else {
+                            0
+                        });
+                    if best.as_ref().map_or(true, |(bs, _)| sc > *bs) {
+                        best = Some((sc, r.clone()));
+                    }
+                }
+            }
+        }
+        best.map(|(_, r)| r)
+    }
+
+    /// Validates that `term` is a genuine non-archaic JMdict verb whose kana reading starts
+    /// compatibly with `prefix_reading` (e.g. `立ち[たち] + 上げる` -> `立ち上げる[たちあげる]`),
+    /// preventing reading-mismatched verb compound merges.
+    #[allow(dead_code)]
+    pub fn has_verb_with_reading_prefix(&self, term: &str, prefix_reading: &str) -> bool {
+        let term_has_kanji = has_kanji(term);
+        for id in self.get_ids(term) {
+            let Some(w) = self.words.get(id as usize) else { continue };
+            if !w.senses.iter().any(|s| !s.arch_or_obs && is_verb_pos(&s.pos)) {
+                continue;
+            }
+            if term_has_kanji {
+                if let Some((_, (_, _, k_rare))) =
+                    w.kanji.iter().enumerate().find(|(_, (k, _, _))| k == term)
+                {
+                    if *k_rare {
+                        continue;
+                    }
+                }
+            }
+            if w.kana
+                .iter()
+                .any(|(r, _, r_rare)| !*r_rare && reading_prefix_compatible(prefix_reading, r))
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// Instant O(1) HashMap lookup returning `(reading, concise_english_gloss)` for batch enrichment.
@@ -451,6 +692,41 @@ impl LocalJmDict {
         false
     }
 
+    pub fn has_godan_verb(&self, term: &str) -> bool {
+        for id in self.get_ids(term) {
+            if let Some(w) = self.words.get(id as usize) {
+                if w.senses.iter().any(|s| !s.arch_or_obs && is_godan_pos(&s.pos)) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// True if `term` is an Ichidan (`v1`) verb in JMdict that has an intransitive (`vi`) sense
+    /// and NO transitive (`vt`) sense — the exact POS signature of lexicalized potential verbs
+    /// (`読める`, `話せる`, `書ける`, `飲める`, `買える`, etc.), distinguishing them from
+    /// transitive Ichidan verbs (`開ける`, `止める`, `付ける`).
+    pub fn is_ichidan_intransitive_only(&self, term: &str) -> bool {
+        let mut saw_v1_vi = false;
+        for id in self.get_ids(term) {
+            if let Some(w) = self.words.get(id as usize) {
+                for s in &w.senses {
+                    if s.arch_or_obs || !is_ichidan_pos(&s.pos) {
+                        continue;
+                    }
+                    if s.pos.iter().any(|p| p == "vt") {
+                        return false;
+                    }
+                    if s.pos.iter().any(|p| p == "vi") {
+                        saw_v1_vi = true;
+                    }
+                }
+            }
+        }
+        saw_v1_vi
+    }
+
     pub fn has_adj_i(&self, term: &str) -> bool {
         for id in self.get_ids(term) {
             if let Some(w) = self.words.get(id as usize) {
@@ -473,9 +749,35 @@ impl LocalJmDict {
         false
     }
 
+    /// True if a pure-hiragana term has a non-archaic JMdict interjection/expression entry
+    /// (e.g. `ほれ`, `ほら`, `おい`, `いや`, `ねえ`, `まあ`) — used by the pure-hiragana sanity layer
+    /// so standalone interjections are never hijacked by bare verb stems like `惚れる`.
+    pub fn has_kana_interjection_or_expr(&self, term: &str) -> bool {
+        let Some(ids) = self.kana_index.get(term) else {
+            return false;
+        };
+        for &id in ids {
+            let Some(w) = self.words.get(id as usize) else { continue };
+            let is_primary_or_common = w.kana.iter().any(|(t, c, _)| t == term && *c)
+                || w.kana.first().map_or(false, |(t, _, _)| t == term);
+            if !is_primary_or_common {
+                continue;
+            }
+            if w.senses.iter().any(|s| {
+                !s.arch_or_obs
+                    && s.pos.iter().any(|p| p == "int" || p == "exp")
+                    && (s.uk || w.kanji.is_empty())
+            }) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Evaluates whether a pure-hiragana `term` is a genuinely strong, standalone kana word
     /// for the given IPADIC POS (distinguishes valid `particle + word` splits like `彼にあう`
     /// from IPADIC particle-theft shatters like `何かにおう` -> `に + おう` or `かしこ + まり`).
+    #[allow(dead_code)]
     pub fn is_strong_kana_word(&self, term: &str, pos_hint: &str, preceded_by_ni: bool) -> bool {
         let Some(ids) = self.kana_index.get(term) else {
             return false;
@@ -540,6 +842,7 @@ impl LocalJmDict {
     /// Checks whether a multi-token span (kanji+kana or pure kana, e.g. `初めまして`, `申し訳ない`,
     /// `仕方ない`, `おやすみなさい`) is a common/uk JMdict fixed expression or lexicalized i-adjective.
     /// Returns `(canonical_lemma, ipadic_pos)`.
+    #[allow(dead_code)]
     pub fn match_lexical_expression(&self, span: &str) -> Option<(String, String)> {
         let mut best: Option<(i32, String, String)> = None;
         for id in self.get_ids(span) {
@@ -580,8 +883,116 @@ impl LocalJmDict {
         best.map(|(_, l, p)| (l, p))
     }
 
+    /// Matches common multi-token lexicalized function/adverb/pronoun/conjunction phrases that
+    /// Sudachi splits into particles (e.g. `何+と+か -> 何とか`, `何+だ+か -> 何だか`,
+    /// `どこ+か -> どこか`, `誰+か -> 誰か`, `それ+とも -> それとも`, `か+も+しれ+ない -> かもしれない`).
+    /// Strictly requires an exact, common, non-rare JMdict entry with lexical POS (`adv`/`pn`/`conj`/`exp`).
+    pub fn match_lexical_function_phrase(&self, span: &str) -> Option<(String, String, &'static str)> {
+        let char_len = span.chars().count();
+        if char_len < 2 || char_len > 8 {
+            return None;
+        }
+        let mut best: Option<(i32, String, String, &'static str)> = None;
+        for id in self.get_ids(span) {
+            let Some(w) = self.words.get(id as usize) else { continue };
+            if w.senses.iter().all(|s| s.arch_or_obs) {
+                continue;
+            }
+            let exact_common = w.kanji.iter().any(|(t, c, rare)| t == span && *c && !*rare)
+                || w.kana.iter().any(|(t, c, rare)| t == span && *c && !*rare);
+            if !exact_common {
+                continue;
+            }
+            let all_pos: Vec<&str> = w
+                .senses
+                .iter()
+                .filter(|s| !s.arch_or_obs)
+                .flat_map(|s| s.pos.iter().map(|p| p.as_str()))
+                .collect();
+            let (ipadic_pos, prio) = if all_pos.iter().any(|p| *p == "adv" || *p == "adv-to") {
+                ("副詞", 50)
+            } else if all_pos.iter().any(|p| *p == "conj") {
+                ("接続詞", 45)
+            } else if all_pos.iter().any(|p| *p == "pn") {
+                ("代名詞", 42)
+            } else if char_len >= 3 && all_pos.iter().any(|p| *p == "exp") {
+                ("副詞", 38)
+            } else {
+                continue;
+            };
+            let reading = w
+                .kana
+                .iter()
+                .find(|(_, c, rare)| *c && !*rare)
+                .or_else(|| w.kana.first())
+                .map(|(r, _, _)| r.clone())
+                .unwrap_or_else(|| span.to_string());
+            let lemma = self.canonical_display_word(w, span);
+            if best.as_ref().map_or(true, |b| prio > b.0) {
+                best = Some((prio, lemma, reading, ipadic_pos));
+            }
+        }
+        best.map(|(_, l, r, p)| (l, r, p))
+    }
+
+    /// Matches fixed lexical `〜に` conjunctions and adverbs (e.g. `ちなみに`, `とっくに`, `めったに`,
+    /// `滅多に`, `むやみに`, `ろくに`, `要するに`, `特に`, `実に`, `単に`, `常に`, `既に`, `ついに`, `さすがに`)
+    /// so Sudachi splitting `ちなみ + に` merges back into the single dictionary word `ちなみに`!
+    pub fn match_fixed_ni_adverb(&self, span: &str) -> Option<(String, String)> {
+        if !span.ends_with('に') {
+            return None;
+        }
+        let mut best: Option<(i32, String, String)> = None;
+        for id in self.get_ids(span) {
+            let Some(w) = self.words.get(id as usize) else { continue };
+            if w.senses.iter().all(|s| s.arch_or_obs) {
+                continue;
+            }
+            let is_common = w.kanji.iter().any(|(t, c, _)| t == span && *c)
+                || w.kana.iter().any(|(t, c, _)| t == span && *c);
+            let is_uk = w.senses.iter().any(|s| s.uk);
+            if !is_common && !is_uk {
+                continue;
+            }
+            let all_pos: Vec<&str> = w
+                .senses
+                .iter()
+                .filter(|s| !s.arch_or_obs)
+                .flat_map(|s| s.pos.iter().map(|p| p.as_str()))
+                .collect();
+            let (ipadic_pos, prio) = if all_pos.iter().any(|p| *p == "conj") {
+                ("接続詞", 46)
+            } else if all_pos.iter().any(|p| *p == "adv") {
+                ("副詞", 44)
+            } else {
+                continue;
+            };
+            let score = prio + if is_common { 40 } else { 0 } + if is_uk { 20 } else { 0 };
+            let lemma = if is_uk {
+                w.kana
+                    .iter()
+                    .find(|(_, c, _)| *c)
+                    .or_else(|| w.kana.first())
+                    .map(|(r, _, _)| r.clone())
+                    .unwrap_or_else(|| span.to_string())
+            } else {
+                w.kanji
+                    .iter()
+                    .find(|(_, c, rare)| *c && !*rare)
+                    .map(|(k, _, _)| k.clone())
+                    .or_else(|| w.kana.iter().find(|(_, c, _)| *c).map(|(r, _, _)| r.clone()))
+                    .unwrap_or_else(|| span.to_string())
+            };
+            if best.as_ref().map_or(true, |b| score > b.0) {
+                best = Some((score, lemma, ipadic_pos.to_string()));
+            }
+        }
+        best.map(|(_, l, p)| (l, p))
+    }
+
     /// Checks whether a pure-hiragana `span` (3..=10 chars) is a legitimate single JMdict word or
     /// inflected verb/i-adjective form, returning `(canonical_lemma, ipadic_pos, is_common_or_uk, base_kana_len)`.
+    #[allow(dead_code)]
     pub fn match_kana_span(&self, span: &str, followed_by_verb_aux: bool) -> Option<(String, String, bool, usize)> {
         // 1. Exact kana headword match (preferring Verb/Adj over Noun when both exist, e.g. におう = 匂う [v5u] over 仁王 [n]!)
         if let Some(ids) = self.kana_index.get(span) {
@@ -706,11 +1117,26 @@ impl LocalJmDict {
     /// Maps kanji/okurigana/mixed-script spelling variants within the SAME JMdict entry
     /// (e.g. 分る -> 分かる, お話し -> お話, たび重なる -> 度重なる, バカ野郎 -> 馬鹿野郎, 行なう -> 行う)
     /// to the single unified canonical headword.
+    ///
+    /// Self-Identity Lock: if `term` ALREADY IS the canonical display headword of ANY non-archaic
+    /// JMdict entry (e.g. 父, 後, 外, 家, 歳, 本, 甘い, 悪い, 街, 数, 妻, 子, 左右), NEVER rewrite it
+    /// into a different kanji word just because another entry or POS hint matched!
     fn canonical_kanji_headword_with_pos(&self, term: &str, pos_hint: &str) -> Option<String> {
         if !has_kanji(term) {
             return None;
         }
         let ids = self.kanji_index.get(term)?;
+        // First pass: Self-Identity Lock — preserve canonical dictionary forms deterministically
+        // across ALL definitions and parts of speech so the same word ALWAYS maps to the same key!
+        for &id in ids {
+            let Some(w) = self.words.get(id as usize) else { continue };
+            if w.senses.iter().all(|s| s.arch_or_obs) {
+                continue;
+            }
+            if self.canonical_display_word(w, term) == term {
+                return Some(term.to_string());
+            }
+        }
         let mut best: Option<(i32, String)> = None;
         for &id in ids {
             let Some(w) = self.words.get(id as usize) else { continue };
@@ -730,22 +1156,223 @@ impl LocalJmDict {
         best.map(|(_, h)| h)
     }
 
+    /// Checks whether `a` and `b` are alternate spellings of the EXACT SAME non-archaic JMdict entry
+    /// (e.g. `分る`/`分かる` or `すごい`/`凄い`), never two distinct dictionary words.
+    pub fn are_same_entry_variants(&self, a: &str, b: &str) -> bool {
+        let a = a.trim();
+        let b = b.trim();
+        if a.is_empty() || b.is_empty() {
+            return false;
+        }
+        if a == b {
+            return true;
+        }
+        let ids_a = self.get_ids_flex(a);
+        if ids_a.is_empty() {
+            return false;
+        }
+        let ids_b = self.get_ids_flex(b);
+        if ids_b.is_empty() {
+            return false;
+        }
+        for id in ids_a {
+            if ids_b.contains(&id) {
+                if let Some(w) = self.words.get(id as usize) {
+                    if !w.senses.iter().all(|s| s.arch_or_obs) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// Checks whether a pure-kana word has a JMdict entry whose kanji headword is already in `known`.
+    /// Prefers common entries first.
     pub fn find_known_kanji_alias(&self, kana_term: &str, known: &std::collections::BTreeSet<String>) -> Option<String> {
         if !is_pure_kana(kana_term) {
             return None;
         }
         let ids = self.kana_index.get(kana_term)?;
+        let mut fallback: Option<String> = None;
         for &id in ids {
             if let Some(w) = self.words.get(id as usize) {
-                for (k, _, rare) in &w.kanji {
+                if w.senses.iter().all(|s| s.arch_or_obs) {
+                    continue;
+                }
+                for (k, common, rare) in &w.kanji {
                     if !*rare && known.contains(k) {
-                        return Some(k.clone());
+                        if *common {
+                            return Some(k.clone());
+                        }
+                        if fallback.is_none() {
+                            fallback = Some(k.clone());
+                        }
                     }
                 }
             }
         }
-        None
+        fallback
+    }
+
+    /// Checks whether a kanji word has a kana reading belonging to the SAME non-archaic JMdict entry
+    /// that is already present in `known` (e.g. user knows `すごい` and subtitle writes `凄い`).
+    pub fn find_known_kana_alias(
+        &self,
+        kanji_term: &str,
+        reading_hint: &str,
+        known: &std::collections::BTreeSet<String>,
+    ) -> Option<String> {
+        if !has_kanji(kanji_term) {
+            return None;
+        }
+        let ids = self.kanji_index.get(kanji_term)?;
+        let hint_hira = if !reading_hint.is_empty() {
+            katakana_to_hiragana_str(reading_hint.trim())
+        } else {
+            String::new()
+        };
+        if !hint_hira.is_empty() && known.contains(&hint_hira) {
+            for &id in ids {
+                let Some(w) = self.words.get(id as usize) else { continue };
+                if w.senses.iter().all(|s| s.arch_or_obs) {
+                    continue;
+                }
+                if w.kana.iter().any(|(r, _, rare)| !*rare && r == &hint_hira) {
+                    return Some(hint_hira);
+                }
+            }
+        }
+        let mut fallback: Option<String> = None;
+        for &id in ids {
+            let Some(w) = self.words.get(id as usize) else { continue };
+            if w.senses.iter().all(|s| s.arch_or_obs) {
+                continue;
+            }
+            for (r, common, rare) in &w.kana {
+                if !*rare && known.contains(r) {
+                    if *common {
+                        return Some(r.clone());
+                    }
+                    if fallback.is_none() {
+                        fallback = Some(r.clone());
+                    }
+                }
+            }
+        }
+        fallback
+    }
+
+    /// Strict alias lookup used when UNMARKING a word (`status == "unknown"`):
+    /// returns `Some(kanji)` ONLY if `kana_term` unambiguously refers to a single common kanji word
+    /// (so unmarking a multi-homophone kana reading like `ちち` [父 / 乳 / 遅々] NEVER silently wipes `父`!).
+    pub fn find_unambiguous_kanji_alias(&self, kana_term: &str, known: &std::collections::BTreeSet<String>) -> Option<String> {
+        if !is_pure_kana(kana_term) {
+            return None;
+        }
+        let ids = self.kana_index.get(kana_term)?;
+        let mut common_entries = 0usize;
+        let mut matched_kanji: Option<String> = None;
+        for &id in ids {
+            let Some(w) = self.words.get(id as usize) else { continue };
+            if w.senses.iter().all(|s| s.arch_or_obs) {
+                continue;
+            }
+            let is_common = w.kanji.iter().any(|(_, c, _)| *c) || w.kana.iter().any(|(_, c, _)| *c);
+            if is_common {
+                common_entries += 1;
+                if common_entries > 1 {
+                    return None;
+                }
+            }
+            for (k, _, rare) in &w.kanji {
+                if !*rare && known.contains(k) {
+                    matched_kanji = Some(k.clone());
+                }
+            }
+        }
+        matched_kanji
+    }
+
+    /// Resolves a pure-hiragana word to its canonical kanji dictionary headword ONLY when JMdict has
+    /// exactly ONE unambiguous common non-`uk` kanji entry for that reading and ZERO `uk` (usually-kana)
+    /// or competing common entries (e.g. `うわさ` -> `噂`, `かなえる` -> `叶える`, `やみ` -> `闇`,
+    /// while leaving ambiguous/kana words like `ちち`, `いつ`, `さっき`, `の`, `で`, `する` untouched!).
+    fn unambiguous_hiragana_kanji_headword(&self, hira_term: &str) -> Option<String> {
+        if hira_term.chars().count() < 2 || !hira_term.chars().all(|c| ('\u{3040}'..='\u{309F}').contains(&c)) {
+            return None;
+        }
+        let ids = self.kana_index.get(hira_term)?;
+        let mut candidate: Option<String> = None;
+        let mut common_count = 0usize;
+        for &id in ids {
+            let Some(w) = self.words.get(id as usize) else { continue };
+            if w.senses.iter().all(|s| s.arch_or_obs) {
+                continue;
+            }
+            // If ANY non-archaic entry for this reading is usually-kana (`uk`) or a grammatical particle/aux,
+            // never coerce the hiragana into a kanji homophone (e.g. いつ vs 五, さっき vs 殺気, くれる vs 暮れる)!
+            let is_uk_or_gram = w.senses.first().map_or(false, |s| {
+                s.uk || s.pos.iter().any(|p| matches!(p.as_str(), "prt" | "aux" | "aux-v" | "aux-adj" | "conj" | "int" | "pn" | "adv" | "exp"))
+            });
+            if is_uk_or_gram {
+                return None;
+            }
+            let has_common_kanji = w.kanji.iter().any(|(_, c, r)| *c && !*r);
+            let is_common = has_common_kanji || w.kana.iter().any(|(t, c, _)| t == hira_term && *c);
+            if is_common {
+                common_count += 1;
+                if common_count > 1 {
+                    return None;
+                }
+                if has_common_kanji {
+                    let head = self.canonical_display_word(w, hira_term);
+                    if has_kanji(&head) {
+                        candidate = Some(head);
+                    }
+                }
+            }
+        }
+        if common_count == 1 { candidate } else { None }
+    }
+
+    /// True when a pure-kana term is primarily a grammatical particle, copula, or bound auxiliary
+    /// (`prt`, `cop`, `aux`, `aux-v`, `aux-adj`) in JMdict, e.g. `は`, `が`, `を`, `に`, `の`, `で`, `です`, `ます`.
+    /// Never matches kanji words like `歯`, `葉`, `派`, or `刃`!
+    pub fn is_primary_grammar_particle(&self, term: &str) -> bool {
+        let t = term.trim();
+        if t.is_empty() || !is_pure_kana(t) || t.chars().count() > 4 {
+            return false;
+        }
+        let Some(ids) = self.kana_index.get(t) else {
+            return false;
+        };
+        let mut has_common_grammar = false;
+        let mut has_common_content_kana_only = false;
+        for &id in ids {
+            let Some(w) = self.words.get(id as usize) else { continue };
+            if w.senses.iter().all(|s| s.arch_or_obs) {
+                continue;
+            }
+            let is_common = w.kana.iter().any(|(k, c, _)| k == t && *c)
+                || w.kanji.iter().any(|(_, c, _)| *c);
+            if !is_common {
+                continue;
+            }
+            let first_pos = w.senses.first().map(|s| s.pos.as_slice()).unwrap_or(&[]);
+            let is_gram = !first_pos.is_empty()
+                && first_pos
+                    .iter()
+                    .all(|p| matches!(p.as_str(), "prt" | "cop" | "aux" | "aux-v" | "aux-adj"));
+            if is_gram {
+                has_common_grammar = true;
+            } else if w.kanji.is_empty() || w.senses.first().map_or(false, |s| s.uk) {
+                // Only treat as competing content word if it's genuinely a kana-only or usually-kana content word
+                // (kanji-written homophones like 歯/葉/派 are stored under their kanji, not bare kana `は`!)
+                has_common_content_kana_only = true;
+            }
+        }
+        has_common_grammar && !has_common_content_kana_only
     }
 
     /// Resolves spoken `ai/oi -> ee` i-adjective contractions against JMdict `adj-i`
@@ -912,29 +1539,61 @@ impl LocalJmDict {
         //    Handles ウワサ->噂, メシ->飯, カタクリコ->片栗粉, ストーップ->ストップ, エラい->偉い, コケる->こける, ブッ殺す->ぶっ殺す, バカ野郎->馬鹿野郎!
         //    Uses the EXACT SAME `get_ids_flex` + `canonical_display_word` as `lookup_with_reading`!
         if (has_katakana(w) || strip_colloq_elongation(w).is_some()) && w.chars().count() >= 2 {
-            let ids = self.get_ids_flex(w);
+            let mut ids = self.get_ids_flex(w);
+            let hira = katakana_to_hiragana_str(w);
+            // If direct katakana hits have NO common entry (e.g. チチ = obscure "pole loop on a flag"),
+            // also include the hiragana reading's entries so common emphasis words (父/乳/etc.) aren't eclipsed!
+            if has_katakana(w) && hira != w {
+                let any_common_direct = ids.iter().any(|&id| {
+                    self.words.get(id as usize).map_or(false, |ent| {
+                        !ent.senses.iter().all(|s| s.arch_or_obs)
+                            && (ent.kana.iter().any(|(t, c, _)| t == w && *c)
+                                || ent.kanji.iter().any(|(t, c, _)| t == w && *c))
+                    })
+                });
+                if !any_common_direct {
+                    for hid in self.get_ids(&hira) {
+                        if !ids.contains(&hid) {
+                            ids.push(hid);
+                        }
+                    }
+                }
+            }
             if !ids.is_empty() {
-                let hira = katakana_to_hiragana_str(w);
                 let mut best: Option<(i32, String)> = None;
-                for id in ids {
+                let mut has_common_exact = false;
+                let mut common_non_exact_kanji: usize = 0;
+                for &id in &ids {
                     let Some(ent) = self.words.get(id as usize) else { continue };
                     if ent.senses.iter().all(|s| s.arch_or_obs) {
                         continue;
                     }
-                    let all_pos: Vec<String> = ent.senses.iter().flat_map(|s| s.pos.iter().cloned()).collect();
-                    let is_common = ent.kana.iter().any(|(t, c, _)| (t == w || t == &hira) && *c)
-                        || ent.kanji.iter().any(|(_, c, _)| *c);
-                    let is_uk = ent.senses.iter().any(|s| s.uk);
                     let exact_direct = ent.kanji.iter().any(|(t, _, _)| t == w)
                         || ent.kana.iter().any(|(t, _, _)| t == w);
-                    let sc = (if exact_direct { 45 } else { 0 })
-                        + (if is_common { 40 } else { 0 })
+                    let is_common = ent.kana.iter().any(|(t, c, _)| (t == w || t == &hira) && *c)
+                        || ent.kanji.iter().any(|(_, c, _)| *c);
+                    if exact_direct && is_common {
+                        has_common_exact = true;
+                    } else if !exact_direct && is_common && !ent.kanji.is_empty() {
+                        common_non_exact_kanji += 1;
+                    }
+                    let all_pos: Vec<String> = ent.senses.iter().flat_map(|s| s.pos.iter().cloned()).collect();
+                    let is_uk = ent.senses.iter().any(|s| s.uk);
+                    // Common words MUST outrank obscure non-common exact katakana entries
+                    // (e.g. チチ must not be hijacked by obscure "pole loop on a flag"!).
+                    let sc = (if is_common { 65 } else { 0 })
+                        + (if exact_direct { 35 } else { 0 })
                         + (if is_uk { 22 } else { 0 })
                         + pos_hint_bonus(pos_hint, &all_pos);
                     let head = self.canonical_display_word(ent, w);
                     if best.as_ref().map_or(true, |b| sc > b.0) {
                         best = Some((sc, head));
                     }
+                }
+                // If pure-katakana emphasis has NO common katakana entry and 2+ competing common kanji homophones
+                // (e.g. チチ -> 父 vs 乳 vs 遅々), normalize to hiragana (ちち) so known-alias lookup matches cleanly!
+                if is_pure_katakana(w) && !has_common_exact && common_non_exact_kanji >= 2 && hira != w {
+                    return hira;
                 }
                 if let Some((_, head)) = best {
                     return head;
@@ -1038,6 +1697,9 @@ impl LocalJmDict {
         }
 
         if !has_kanji(&cur) {
+            if let Some(kanji_head) = self.unambiguous_hiragana_kanji_headword(&cur) {
+                return kanji_head;
+            }
             return cur;
         }
 
@@ -2401,12 +3063,627 @@ impl LocalJmDict {
             pitch: Vec::new(),
             freq: None,
             mono_defs: Vec::new(),
+            mono_source: None,
+            mono_groups: Vec::new(),
             mono_comp_pct: None,
             mono_unknowns: Vec::new(),
             mono_ready: false,
             matched_phrase: None,
             context_note,
+            inflection: Vec::new(),
+            is_expression: false,
         }
+    }
+
+    /// Converts ASCII romaji (Hepburn + Kunrei + `n'` + geminate `っ`) into hiragana.
+    /// Returns `None` if the input contains unconvertible non-romaji English consonant clusters.
+    pub fn romaji_to_hiragana(input: &str) -> Option<String> {
+        let s: String = input
+            .trim()
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace())
+            .collect();
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_alphabetic() || b == b'\'' || b == b'-') {
+            return None;
+        }
+        const TABLE: &[(&str, &str)] = &[
+            ("ltsu", "っ"), ("xtsu", "っ"),
+            ("sha", "しゃ"), ("shu", "しゅ"), ("sho", "しょ"), ("shi", "し"),
+            ("cha", "ちゃ"), ("chu", "ちゅ"), ("cho", "ちょ"), ("chi", "ち"),
+            ("tsu", "つ"), ("dzu", "づ"),
+            ("kya", "きゃ"), ("kyu", "きゅ"), ("kyo", "きょ"),
+            ("gya", "ぎゃ"), ("gyu", "ぎゅ"), ("gyo", "ぎょ"),
+            ("sya", "しゃ"), ("syu", "しゅ"), ("syo", "しょ"),
+            ("zya", "じゃ"), ("zyu", "じゅ"), ("zyo", "じょ"),
+            ("jya", "じゃ"), ("jyu", "じゅ"), ("jyo", "じょ"),
+            ("tya", "ちゃ"), ("tyu", "ちゅ"), ("tyo", "ちょ"),
+            ("cya", "ちゃ"), ("cyu", "ちゅ"), ("cyo", "ちょ"),
+            ("dya", "ぢゃ"), ("dyu", "ぢゅ"), ("dyo", "ぢょ"),
+            ("nya", "にゃ"), ("nyu", "にゅ"), ("nyo", "にょ"),
+            ("hya", "ひゃ"), ("hyu", "ひゅ"), ("hyo", "ひょ"),
+            ("bya", "びゃ"), ("byu", "びゅ"), ("byo", "びょ"),
+            ("pya", "ぴゃ"), ("pyu", "ぴゅ"), ("pyo", "ぴょ"),
+            ("mya", "みゃ"), ("myu", "みゅ"), ("myo", "みょ"),
+            ("rya", "りゃ"), ("ryu", "りゅ"), ("ryo", "りょ"),
+            ("fya", "ふゃ"), ("fyu", "ふゅ"), ("fyo", "ふょ"),
+            ("vya", "ゔゃ"), ("vyu", "ゔゅ"), ("vyo", "ゔょ"),
+            ("xtu", "っ"), ("ltu", "っ"),
+            ("xya", "ゃ"), ("xyu", "ゅ"), ("xyo", "ょ"),
+            ("lya", "ゃ"), ("lyu", "ゅ"), ("lyo", "ょ"),
+            ("xa", "ぁ"), ("xi", "ぃ"), ("xu", "ぅ"), ("xe", "ぇ"), ("xo", "ぉ"),
+            ("la", "ぁ"), ("li", "ぃ"), ("lu", "ぅ"), ("le", "ぇ"), ("lo", "ぉ"),
+            ("ka", "か"), ("ki", "き"), ("ku", "く"), ("ke", "け"), ("ko", "こ"),
+            ("ga", "が"), ("gi", "ぎ"), ("gu", "ぐ"), ("ge", "げ"), ("go", "ご"),
+            ("sa", "さ"), ("si", "し"), ("su", "す"), ("se", "せ"), ("so", "そ"),
+            ("za", "ざ"), ("zi", "じ"), ("zu", "ず"), ("ze", "ぜ"), ("zo", "ぞ"),
+            ("ja", "じゃ"), ("ji", "じ"), ("ju", "じゅ"), ("je", "じぇ"), ("jo", "じょ"),
+            ("ta", "た"), ("ti", "ち"), ("tu", "つ"), ("te", "て"), ("to", "と"),
+            ("da", "だ"), ("di", "ぢ"), ("du", "づ"), ("de", "で"), ("do", "ど"),
+            ("na", "な"), ("ni", "に"), ("nu", "ぬ"), ("ne", "ね"), ("no", "の"),
+            ("ha", "は"), ("hi", "ひ"), ("hu", "ふ"), ("he", "へ"), ("ho", "ほ"),
+            ("fa", "ふぁ"), ("fi", "ふぃ"), ("fu", "ふ"), ("fe", "ふぇ"), ("fo", "ふぉ"),
+            ("ba", "ば"), ("bi", "び"), ("bu", "ぶ"), ("be", "べ"), ("bo", "ぼ"),
+            ("pa", "ぱ"), ("pi", "ぴ"), ("pu", "ぷ"), ("pe", "ぺ"), ("po", "ぽ"),
+            ("ma", "ま"), ("mi", "み"), ("mu", "む"), ("me", "め"), ("mo", "も"),
+            ("ya", "や"), ("yu", "ゆ"), ("yo", "よ"),
+            ("ra", "ら"), ("ri", "り"), ("ru", "る"), ("re", "れ"), ("ro", "ろ"),
+            ("wa", "わ"), ("wi", "うぃ"), ("we", "うぇ"), ("wo", "を"),
+            ("va", "ゔぁ"), ("vi", "ゔぃ"), ("vu", "ゔ"), ("ve", "ゔぇ"), ("vo", "ゔぉ"),
+            ("nn", "ん"), ("n'", "ん"),
+            ("a", "あ"), ("i", "い"), ("u", "う"), ("e", "え"), ("o", "お"),
+            ("-", "ー"),
+        ];
+        let b = s.as_bytes();
+        let mut out = String::with_capacity(s.len() * 2);
+        let mut i = 0;
+        while i < b.len() {
+            // Geminate consonant -> っ (e.g. kk, tt, ss, pp, cc, tch -> っ + ch)
+            if i + 2 < b.len() && &s[i..i + 3] == "tch" {
+                out.push('っ');
+                i += 1;
+                continue;
+            }
+            if i + 1 < b.len()
+                && b[i] == b[i + 1]
+                && b[i].is_ascii_alphabetic()
+                && !matches!(b[i], b'a' | b'i' | b'u' | b'e' | b'o' | b'n')
+            {
+                out.push('っ');
+                i += 1;
+                continue;
+            }
+            // Syllabic `n` before consonant (not vowel/y) or end of string
+            if b[i] == b'n' {
+                if i + 1 == b.len() {
+                    out.push('ん');
+                    i += 1;
+                    continue;
+                }
+                let nx = b[i + 1];
+                if nx == b'\'' {
+                    out.push('ん');
+                    i += 2;
+                    continue;
+                }
+                if !matches!(nx, b'a' | b'i' | b'u' | b'e' | b'o' | b'y' | b'n') {
+                    out.push('ん');
+                    i += 1;
+                    continue;
+                }
+            }
+            let rest = &s[i..];
+            let mut matched = false;
+            for &(rom, kana) in TABLE {
+                if rest.starts_with(rom) {
+                    out.push_str(kana);
+                    i += rom.len();
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                return None;
+            }
+        }
+        if out.is_empty() { None } else { Some(out) }
+    }
+
+    /// Instant (<5ms) Dictionary Studio search across all 219k JMdict entries.
+    /// Supports kanji, hiragana, katakana, romaji, Sudachi-deinflected lemmas, AND English glosses!
+    pub fn search_dictionary(
+        &self,
+        raw_query: &str,
+        extra_lemmas: &[String],
+        freq: Option<&FreqStore>,
+        limit: usize,
+    ) -> Vec<DictEntry> {
+        let q = raw_query.trim();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let max_out = limit.clamp(1, 80);
+        let q_lower = q.to_ascii_lowercase();
+        let q_hira = katakana_to_hiragana_str(q);
+        let romaji_hira = if q.is_ascii() {
+            Self::romaji_to_hiragana(q)
+        } else {
+            None
+        };
+        let is_ascii_query = q.is_ascii();
+
+        // Accumulate best score per word ID
+        let mut best_scores: HashMap<u32, i32> = HashMap::with_capacity(256);
+        let mut bump = |id: u32, sc: i32| {
+            best_scores
+                .entry(id)
+                .and_modify(|e| {
+                    if sc > *e {
+                        *e = sc;
+                    }
+                })
+                .or_insert(sc);
+        };
+
+        // 1. Exact kanji/kana matches for raw query, hiragana form, Sudachi deinflected lemmas, and romaji->hiragana
+        for id in self.get_ids_flex(q) {
+            bump(id, 420);
+        }
+        if q_hira != q {
+            for id in self.get_ids(&q_hira) {
+                bump(id, 405);
+            }
+        }
+        for lem in extra_lemmas {
+            let l = lem.trim();
+            if !l.is_empty() && l != q {
+                for id in self.get_ids_flex(l) {
+                    bump(id, 390);
+                }
+            }
+        }
+        if let Some(ref rh) = romaji_hira {
+            for id in self.get_ids(rh) {
+                bump(id, 380);
+            }
+        }
+
+        // 2. O(log N) Prefix search across Japanese headwords & hiragana-normalized readings (fallback substring only if sparse!)
+        let jp_needle = if !is_ascii_query {
+            Some((q, q_hira.as_str()))
+        } else {
+            romaji_hira.as_deref().map(|r| (r, r))
+        };
+        if let Some((needle_raw, needle_hira)) = jp_needle {
+            let n_chars = needle_hira.chars().count();
+            if n_chars >= 1 {
+                let score_jp_candidate = |id: u32, bump_fn: &mut dyn FnMut(u32, i32)| {
+                    let Some(w) = self.words.get(id as usize) else { return };
+                    let mut hit_sc: i32 = 0;
+                    for (k, common, rare) in &w.kanji {
+                        if k == needle_raw {
+                            hit_sc = hit_sc.max(if *common { 430 } else if *rare { 360 } else { 400 });
+                        } else if k.starts_with(needle_raw) {
+                            let len_diff = (k.chars().count().saturating_sub(n_chars)) as i32;
+                            hit_sc = hit_sc.max(260 - len_diff.min(10) * 8 + if *common { 28 } else { 0 });
+                        } else if n_chars >= 2 && k.contains(needle_raw) {
+                            hit_sc = hit_sc.max(150 + if *common { 20 } else { 0 });
+                        }
+                    }
+                    for (r, common, rare) in &w.kana {
+                        let r_hira = if has_katakana(r) { katakana_to_hiragana_str(r) } else { String::new() };
+                        let r_cmp = if r_hira.is_empty() { r.as_str() } else { r_hira.as_str() };
+                        if r == needle_raw || r_cmp == needle_hira {
+                            hit_sc = hit_sc.max(if *common { 415 } else if *rare { 340 } else { 385 });
+                        } else if r_cmp.starts_with(needle_hira) && n_chars >= 2 {
+                            let len_diff = (r_cmp.chars().count().saturating_sub(n_chars)) as i32;
+                            hit_sc = hit_sc.max(230 - len_diff.min(10) * 8 + if *common { 24 } else { 0 });
+                        }
+                    }
+                    if hit_sc > 0 {
+                        bump_fn(id, hit_sc);
+                    }
+                };
+
+                if !self.jp_prefix_index.is_empty() {
+                    let mut pfx_hits = 0usize;
+                    let mut scan_prefix = |pfx: &str, cap: usize| {
+                        if pfx.is_empty() { return; }
+                        let start = self.jp_prefix_index.partition_point(|(k, _)| k.as_str() < pfx);
+                        let mut scanned = 0usize;
+                        for (k, id) in &self.jp_prefix_index[start..] {
+                            if !k.starts_with(pfx) {
+                                break;
+                            }
+                            score_jp_candidate(*id, &mut bump);
+                            pfx_hits += 1;
+                            scanned += 1;
+                            if scanned >= cap {
+                                break;
+                            }
+                        }
+                    };
+                    scan_prefix(needle_raw, 1200);
+                    if needle_hira != needle_raw {
+                        scan_prefix(needle_hira, 1200);
+                    }
+                    // Only fall back to substring scan on kanji if prefix results are sparse (< max_out) and query is >= 2 chars
+                    if pfx_hits < max_out && n_chars >= 2 {
+                        for (idx, w) in self.words.iter().enumerate() {
+                            if w.kanji.iter().any(|(k, _, _)| k.contains(needle_raw)) {
+                                score_jp_candidate(idx as u32, &mut bump);
+                            }
+                        }
+                    }
+                } else {
+                    for idx in 0..self.words.len() {
+                        score_jp_candidate(idx as u32, &mut bump);
+                    }
+                }
+            }
+        }
+
+        // 3. Indexed English gloss search when query is ASCII (e.g. "delete", "mountain", "beautiful girl")
+        if is_ascii_query && q_lower.len() >= 2 {
+            let terms: Vec<&str> = q_lower
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|t| t.len() >= 2)
+                .collect();
+            let to_prefixed = format!("to {}", q_lower);
+            let score_en_candidate = |id: u32, bump_fn: &mut dyn FnMut(u32, i32)| {
+                let Some(w) = self.words.get(id as usize) else { return };
+                let mut eng_sc: i32 = 0;
+                for (s_idx, s) in w.senses.iter().enumerate() {
+                    let sense_pen = (s_idx as i32).min(4) * 10;
+                    for d in &s.defs {
+                        let dl = d.to_ascii_lowercase();
+                        if dl == q_lower || dl == to_prefixed {
+                            eng_sc = eng_sc.max(365 - sense_pen);
+                        } else if dl.starts_with(&q_lower)
+                            && dl.as_bytes().get(q_lower.len()).map_or(true, |&b| !b.is_ascii_alphanumeric())
+                        {
+                            eng_sc = eng_sc.max(305 - sense_pen);
+                        } else if dl.starts_with(&to_prefixed)
+                            && dl.as_bytes().get(to_prefixed.len()).map_or(true, |&b| !b.is_ascii_alphanumeric())
+                        {
+                            eng_sc = eng_sc.max(300 - sense_pen);
+                        } else if let Some(pos) = dl.find(&q_lower) {
+                            let left_ok = pos == 0 || !dl.as_bytes()[pos - 1].is_ascii_alphanumeric();
+                            let right_ok = pos + q_lower.len() >= dl.len()
+                                || !dl.as_bytes()[pos + q_lower.len()].is_ascii_alphanumeric();
+                            if left_ok && right_ok {
+                                eng_sc = eng_sc.max(245 - sense_pen);
+                            } else if q_lower.len() >= 4 {
+                                eng_sc = eng_sc.max(155 - sense_pen);
+                            }
+                        } else if terms.len() >= 2 && terms.iter().all(|t| dl.contains(t)) {
+                            eng_sc = eng_sc.max(210 - sense_pen);
+                        }
+                    }
+                    if eng_sc >= 355 {
+                        break;
+                    }
+                }
+                if eng_sc > 0 {
+                    bump_fn(id, eng_sc);
+                }
+            };
+
+            let mut used_en_index = false;
+            if !self.en_word_index.is_empty() && !terms.is_empty() {
+                // Gather posting lists for all query terms and intersect (smallest list first!)
+                let mut lists: Vec<&[u32]> = Vec::with_capacity(terms.len());
+                let mut all_found = true;
+                for &t in &terms {
+                    if let Some(ids) = self.en_word_index.get(t) {
+                        lists.push(ids.as_slice());
+                    } else {
+                        all_found = false;
+                        break;
+                    }
+                }
+                if all_found && !lists.is_empty() {
+                    lists.sort_by_key(|l| l.len());
+                    if lists.len() == 1 {
+                        for &id in lists[0] {
+                            score_en_candidate(id, &mut bump);
+                        }
+                    } else {
+                        let rest: Vec<HashSet<u32>> = lists[1..]
+                            .iter()
+                            .map(|l| l.iter().copied().collect())
+                            .collect();
+                        for &id in lists[0] {
+                            if rest.iter().all(|s| s.contains(&id)) {
+                                score_en_candidate(id, &mut bump);
+                            }
+                        }
+                    }
+                    used_en_index = true;
+                } else if terms.len() == 1 && q_lower.len() >= 3 {
+                    // Partial English prefix query (e.g. "mount" matching "mountain"): scan matching index keys only!
+                    let mut cand_ids: Vec<u32> = Vec::with_capacity(256);
+                    for (k, ids) in &self.en_word_index {
+                        if k.starts_with(terms[0]) {
+                            cand_ids.extend_from_slice(ids);
+                            if cand_ids.len() >= 3000 {
+                                break;
+                            }
+                        }
+                    }
+                    if !cand_ids.is_empty() {
+                        cand_ids.sort_unstable();
+                        cand_ids.dedup();
+                        for id in cand_ids {
+                            score_en_candidate(id, &mut bump);
+                        }
+                        used_en_index = true;
+                    }
+                }
+            }
+            if !used_en_index {
+                for idx in 0..self.words.len() {
+                    score_en_candidate(idx as u32, &mut bump);
+                }
+            }
+        }
+
+        // 4. Score final ranking using JMdict commonness + JPDB/BCCWJ frequency + non-archaic priority!
+        let mut ranked: Vec<(i32, u32)> = best_scores
+            .into_iter()
+            .filter_map(|(id, base_sc)| {
+                let w = self.words.get(id as usize)?;
+                let mut sc = base_sc;
+                let is_common = w.kanji.iter().any(|x| x.1) || w.kana.iter().any(|x| x.1);
+                let all_arch = w.senses.iter().all(|s| s.arch_or_obs);
+                if is_common {
+                    sc += 34;
+                }
+                if all_arch {
+                    sc -= 75;
+                }
+                let head = self.canonical_display_word(w, q);
+                let read = w.kana.first().map(|k| k.0.as_str()).unwrap_or("");
+                if let Some(f) = freq {
+                    if let Some(wf) = f.lookup(&head, read) {
+                        let best_rank = match (wf.jpdb, wf.bccwj) {
+                            (Some(j), Some(b)) => j.min(b),
+                            (Some(j), None) => j,
+                            (None, Some(b)) => b,
+                            (None, None) => 999_999,
+                        };
+                        if best_rank <= 1_500 {
+                            sc += 48;
+                        } else if best_rank <= 5_000 {
+                            sc += 36;
+                        } else if best_rank <= 15_000 {
+                            sc += 24;
+                        } else if best_rank <= 40_000 {
+                            sc += 12;
+                        }
+                    }
+                }
+                Some((sc, id))
+            })
+            .collect();
+
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+        let empty_ctx = ContextProfile::default();
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        let mut out: Vec<DictEntry> = Vec::with_capacity(max_out);
+        for (_sc, id) in ranked {
+            if out.len() >= max_out {
+                break;
+            }
+            let Some(w) = self.words.get(id as usize) else { continue };
+            let entry = self.to_dict_entry_contextual(w, q, "", "", "", "", "", q, &empty_ctx);
+            if seen.insert((entry.word.clone(), entry.reading.clone())) {
+                out.push(entry);
+            }
+        }
+        out
+    }
+
+    /// Builds a clean standalone `DictEntry` for a known/canonical headword (for Dictionary Studio browse & detail).
+    pub fn lookup_exact_best(&self, word: &str, preferred_reading: &str, freq: Option<&FreqStore>) -> Option<DictEntry> {
+        let w_trim = word.trim();
+        if w_trim.is_empty() {
+            return None;
+        }
+        let ids = self.get_ids_flex(w_trim);
+        if ids.is_empty() {
+            return None;
+        }
+        let empty_ctx = ContextProfile::default();
+        let mut best: Option<(i32, DictEntry)> = None;
+        for id in ids {
+            let Some(w) = self.words.get(id as usize) else { continue };
+            let mut sc: i32 = 0;
+            if w.kanji.iter().any(|(k, c, _)| k == w_trim && *c) {
+                sc += 120;
+            } else if w.kanji.iter().any(|(k, _, _)| k == w_trim) {
+                sc += 95;
+            }
+            if !preferred_reading.is_empty() && w.kana.iter().any(|(r, _, _)| r == preferred_reading) {
+                sc += 80;
+            }
+            if w.kana.iter().any(|(r, c, _)| r == w_trim && *c) {
+                sc += 100;
+            }
+            if w.senses.iter().all(|s| s.arch_or_obs) {
+                sc -= 60;
+            }
+            let entry = self.to_dict_entry_contextual(w, w_trim, preferred_reading, "", "", "", "", w_trim, &empty_ctx);
+            if entry.word == w_trim {
+                sc += 45;
+            }
+            if let Some(f) = freq {
+                if let Some(r) = f.jpdb_rank_with_reading(&entry.word, &entry.reading) {
+                    if r <= 5_000 { sc += 25; } else if r <= 20_000 { sc += 12; }
+                }
+            }
+            if best.as_ref().map_or(true, |(bs, _)| sc > *bs) {
+                best = Some((sc, entry));
+            }
+        }
+        best.map(|(_, e)| e)
+    }
+
+    /// Yomitan-faithful JMdict POS condition flags (`v1`, `v5`, `vk`, `vs`, `vz`, `adj-i`)
+    /// matching `crate::yomitan_rules::COND_*`.
+    fn yomitan_entry_conditions(senses: &[CompactSense]) -> u32 {
+        use crate::yomitan_rules::*;
+        let mut flags: u32 = 0;
+        for s in senses {
+            if s.arch_or_obs {
+                continue;
+            }
+            for p in &s.pos {
+                match p.as_str() {
+                    "v1" | "v1-s" => flags |= COND_V1,
+                    "vk" => flags |= COND_VK,
+                    "vs" | "vs-i" | "vs-s" | "vs-c" => flags |= COND_VS,
+                    "vz" => flags |= COND_VZ,
+                    "adj-i" | "adj-ix" => flags |= COND_ADJ_I,
+                    _ if p.starts_with("v5") => flags |= COND_V5,
+                    _ => {}
+                }
+            }
+        }
+        flags
+    }
+
+    /// Yomitan-faithful exact dictionary lookup with full 22-condition POS validation,
+    /// rare/secondary-kanji detection, reading compatibility, and JPDB/BCCWJ frequency rank.
+    pub fn lookup_yomitan_term(
+        &self,
+        term: &str,
+        cond_mask: u32,
+        reading_hint: &str,
+        pos_hint: &str,
+        freq: Option<&FreqStore>,
+    ) -> Vec<crate::deinflect::YomitanTermHit> {
+        let w_trim = term.trim();
+        if w_trim.is_empty() {
+            return Vec::new();
+        }
+        let ids = self.get_ids(w_trim);
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let empty_ctx = ContextProfile::default();
+        let term_has_kanji = has_kanji(w_trim);
+        let read_hint_hira = katakana_to_hiragana_str(reading_hint.trim());
+        let mut out: Vec<crate::deinflect::YomitanTermHit> = Vec::new();
+
+        for id in ids {
+            let Some(w) = self.words.get(id as usize) else { continue };
+            let entry_conds = Self::yomitan_entry_conditions(&w.senses);
+            if cond_mask != 0 && (cond_mask & entry_conds) == 0 {
+                continue;
+            }
+
+            let is_archaic_only = w.senses.iter().all(|s| s.arch_or_obs);
+            let entry_is_common = w.kanji.iter().any(|(_, c, _)| *c) || w.kana.iter().any(|(_, c, _)| *c);
+            let has_lexical_adv_pos = w.senses.iter().any(|s| {
+                !s.arch_or_obs && s.pos.iter().any(|p| matches!(p.as_str(), "adv" | "adv-to" | "pn" | "conj"))
+            });
+            let is_expression = !has_lexical_adv_pos
+                && w.senses.iter().any(|s| !s.arch_or_obs && s.pos.iter().any(|p| p == "exp"));
+
+            // Determine exact-form quality (primary vs rare/obscure secondary kanji/kana)
+            let mut is_rare_form = false;
+            let mut exact_primary = false;
+            if term_has_kanji {
+                if let Some((kidx, (_, kc, kr))) = w.kanji.iter().enumerate().find(|(_, (k, _, _))| k == w_trim) {
+                    if *kr {
+                        is_rare_form = true;
+                    } else if *kc || kidx == 0 {
+                        exact_primary = true;
+                    } else if !entry_is_common {
+                        // Secondary uncommon kanji on an uncommon entry (e.g. `説明し` on `説き明かし`)
+                        is_rare_form = true;
+                    }
+                }
+            } else if let Some((ridx, (_, rc, rr))) = w.kana.iter().enumerate().find(|(_, (r, _, _))| r == w_trim) {
+                if *rr {
+                    is_rare_form = true;
+                } else if *rc || ridx == 0 {
+                    exact_primary = true;
+                }
+            }
+
+            let entry = self.to_dict_entry_contextual(w, w_trim, "", "", pos_hint, &read_hint_hira, "", w_trim, &empty_ctx);
+
+            // Check reading compatibility against Sudachi's contextual reading hint (if supplied):
+            // - For uninflected lookups (`cond_mask == 0`), compare exact/phonological reading (`今[いま]` vs `今[こん]`, `訳[わけ]` vs `訳[やく]`).
+            // - For inflected verb/adjective lookups (`cond_mask != 0`), compare the uninflected dictionary stem
+            //   (dropping the final inflecting mora of `rh`, e.g. `わかる`/`わかつ` -> `わか`, `たすける` -> `たすけ`,
+            //   `いく` -> `い` vs `おこなう` -> `おこな`, `にくい` -> `にく` vs `かたい` -> `かた`) so all Godan/Ichidan
+            //   conjugation rows (`促音便` `る/つ/う -> っ`, `て/た`, `ない`, etc.) match symmetrically and JPDB frequency breaks ties!
+            let reading_match = if read_hint_hira.is_empty() {
+                false
+            } else if cond_mask == 0 {
+                w.kana.iter().any(|(r, _, _)| {
+                    let rh = katakana_to_hiragana_str(r);
+                    rh == read_hint_hira || readings_phonologically_compatible(&read_hint_hira, &rh)
+                })
+            } else {
+                w.kana.iter().any(|(r, _, _)| {
+                    let rh = katakana_to_hiragana_str(r);
+                    if rh == read_hint_hira || readings_phonologically_compatible(&read_hint_hira, &rh) {
+                        return true;
+                    }
+                    let r_chars: Vec<char> = rh.chars().collect();
+                    if r_chars.len() >= 2 {
+                        let stem: String = r_chars[..r_chars.len() - 1].iter().collect();
+                        if read_hint_hira.starts_with(&stem) {
+                            return true;
+                        }
+                        // Handle `来る` (`くる` -> `き`/`こ`) and `する` (`する` -> `し`/`せ`/`さ`)
+                        if rh == "くる" && (read_hint_hira.starts_with('き') || read_hint_hira.starts_with('こ')) {
+                            return true;
+                        }
+                        if rh == "する" && (read_hint_hira.starts_with('し') || read_hint_hira.starts_with('せ') || read_hint_hira.starts_with('さ')) {
+                            return true;
+                        }
+                    }
+                    false
+                })
+            };
+
+            let all_pos: Vec<String> = w.senses.iter().flat_map(|s| s.pos.iter().cloned()).collect();
+            let pos_bonus = if pos_hint.is_empty() { 0 } else { pos_hint_bonus(pos_hint, &all_pos) };
+
+            let freq_rank = freq
+                .and_then(|f| {
+                    f.jpdb_rank_with_reading(&entry.word, &entry.reading)
+                        .or_else(|| f.lookup(&entry.word, &entry.reading).and_then(|wf| wf.bccwj))
+                })
+                .unwrap_or_else(|| {
+                    // Deterministic polysemy/commonality tie-breaker when FreqStore is absent (e.g. morph pass):
+                    // core everyday verbs like 見る (10+ senses) cleanly outrank narrow homophones like 看る (1 sense)
+                    // instead of letting raw JMdict sequence order pick 看る (1214780 < 1259290)!
+                    let active_senses = w.senses.iter().filter(|s| !s.arch_or_obs).count().min(30) as u32;
+                    let common_kanji = if w.kanji.iter().any(|(_, c, r)| *c && !*r) { 500 } else { 0 };
+                    999_999u32.saturating_sub(active_senses * 1000 + common_kanji)
+                });
+
+            out.push(crate::deinflect::YomitanTermHit {
+                entry,
+                is_common: entry_is_common,
+                is_rare_form,
+                exact_primary,
+                is_archaic_only,
+                is_expression,
+                reading_match,
+                pos_bonus,
+                freq_rank,
+            });
+        }
+
+        out
     }
 }
 
@@ -3318,12 +4595,14 @@ fn deinflect_multi(surface: &str) -> Vec<(String, DeinflectMode, DeinflectKind)>
         ("っ", &["う", "つ", "る", "く"], DeinflectMode::Stem, DeinflectKind::VerbGodan),
         ("ん", &["む", "ぶ", "ぬ"], DeinflectMode::Stem, DeinflectKind::VerbGodan),
         ("", &["る"], DeinflectMode::Stem, DeinflectKind::VerbIchidan),
-        // i-adjective inflections
+        // i-adjective inflections (including colloquial emphatic clipped `stem + っ/ッ` like まずっ -> まずい, すごっ -> すごい, 寒っ -> 寒い!)
         ("くなかった", &["い"], DeinflectMode::Conjugated, DeinflectKind::AdjI),
         ("くない", &["い"], DeinflectMode::Conjugated, DeinflectKind::AdjI),
         ("かった", &["い"], DeinflectMode::Conjugated, DeinflectKind::AdjI),
         ("くて", &["い"], DeinflectMode::Conjugated, DeinflectKind::AdjI),
         ("ければ", &["い"], DeinflectMode::Conjugated, DeinflectKind::AdjI),
+        ("っ", &["い"], DeinflectMode::Conjugated, DeinflectKind::AdjI),
+        ("ッ", &["い"], DeinflectMode::Conjugated, DeinflectKind::AdjI),
         ("く", &["い"], DeinflectMode::Stem, DeinflectKind::AdjI),
         ("さ", &["い"], DeinflectMode::Stem, DeinflectKind::AdjI),
     ];
@@ -3730,11 +5009,15 @@ impl LocalNameDict {
                 pitch: Vec::new(),
                 freq: None,
                 mono_defs: Vec::new(),
+            mono_source: None,
+            mono_groups: Vec::new(),
                 mono_comp_pct: None,
                 mono_unknowns: Vec::new(),
                 mono_ready: false,
                 matched_phrase: None,
                 context_note: None,
+                inflection: Vec::new(),
+                is_expression: false,
             })
             .collect()
     }
@@ -3762,10 +5045,27 @@ impl LocalNameDict {
 
 // ================= MULTI-CORPUS FREQUENCY ENGINE (JPDB v2.2 + BCCWJ) =================
 
+/// Maps a JPDB v2.2 rank into one of 8 empirical frequency bands:
+/// 0: 1..=500, 1: 501..=1000, 2: 1001..=2000, 3: 2001..=3500,
+/// 4: 3501..=6000, 5: 6001..=10000, 6: 10001..=20000, 7: >20000 or unranked.
+pub fn jpdb_rank_band(rank: Option<u32>) -> usize {
+    match rank {
+        Some(r) if r <= 500 => 0,
+        Some(r) if r <= 1_000 => 1,
+        Some(r) if r <= 2_000 => 2,
+        Some(r) if r <= 3_500 => 3,
+        Some(r) if r <= 6_000 => 4,
+        Some(r) if r <= 10_000 => 5,
+        Some(r) if r <= 20_000 => 6,
+        _ => 7,
+    }
+}
+
 #[derive(Default)]
 pub struct FreqStore {
     jpdb: HashMap<String, u32>,
     bccwj: HashMap<String, u32>,
+    jpdb_band_totals: [u32; 8],
 }
 
 fn load_freq_tsv(path: &Path) -> HashMap<String, u32> {
@@ -3794,7 +5094,11 @@ impl FreqStore {
     pub fn load_from_dir(freq_dir: &Path) -> Self {
         let jpdb = load_freq_tsv(&freq_dir.join("jpdb.tsv"));
         let bccwj = load_freq_tsv(&freq_dir.join("bccwj.tsv"));
-        Self { jpdb, bccwj }
+        let mut jpdb_band_totals = [0u32; 8];
+        for &r in jpdb.values() {
+            jpdb_band_totals[jpdb_rank_band(Some(r))] += 1;
+        }
+        Self { jpdb, bccwj, jpdb_band_totals }
     }
 
     pub fn jpdb_count(&self) -> usize {
@@ -3805,8 +5109,19 @@ impl FreqStore {
         self.bccwj.len()
     }
 
+    pub fn jpdb_band_totals(&self) -> &[u32; 8] {
+        &self.jpdb_band_totals
+    }
+
     pub fn jpdb_rank(&self, word: &str) -> Option<u32> {
         self.jpdb.get(word).copied()
+    }
+
+    pub fn jpdb_rank_with_reading(&self, word: &str, reading: &str) -> Option<u32> {
+        self.jpdb
+            .get(word)
+            .copied()
+            .or_else(|| if !reading.is_empty() { self.jpdb.get(reading).copied() } else { None })
     }
 
     /// Smooth [0.4 .. 5.0] dictionary commonality score blending JPDB v2.2 (65%) + BCCWJ (35%).
@@ -3984,11 +5299,15 @@ pub fn slang_lookup(term: &str) -> Vec<DictEntry> {
         pitch: Vec::new(),
         freq: None,
         mono_defs: Vec::new(),
+        mono_source: None,
+        mono_groups: Vec::new(),
         mono_comp_pct: None,
         mono_unknowns: Vec::new(),
         mono_ready: false,
         matched_phrase: None,
         context_note: None,
+        inflection: Vec::new(),
+        is_expression: false,
     }]
 }
 
@@ -4030,11 +5349,15 @@ pub fn lookup_series_characters(
                 pitch: Vec::new(),
                 freq: None,
                 mono_defs: Vec::new(),
+            mono_source: None,
+            mono_groups: Vec::new(),
                 mono_comp_pct: None,
                 mono_unknowns: Vec::new(),
                 mono_ready: false,
                 matched_phrase: None,
                 context_note: None,
+                inflection: Vec::new(),
+                is_expression: false,
             });
             if out.len() >= 2 {
                 break;
@@ -4149,12 +5472,43 @@ pub fn enrich_entries(entries: &mut [DictEntry], freq: Option<&FreqStore>, pitch
 
 /// Fast local Japanese→Japanese monolingual dictionary (国語辞典, compiled from Kaikki Wiktionary).
 pub struct LocalMonoDict {
-    by_word: HashMap<String, Vec<String>>,
+    by_word: HashMap<String, (String, Vec<String>)>, // word -> (optional TSV reading tag, defs)
+    by_word_reading: HashMap<(String, String), Vec<String>>,
+}
+
+fn is_kaikki_english_stub(s: &str) -> bool {
+    let low = s.to_ascii_lowercase();
+    if low.contains("transliteration") || low.contains("-row ") {
+        return true;
+    }
+    const STUB_SUFFIXES: &[&str] = &[
+        "alternative",
+        "continuative",
+        "imperfective",
+        "imperative",
+        "attributive",
+        "hypothetical",
+        "terminal",
+        "volitional",
+        "jitai",
+        "appearance stem",
+        "stem",
+        "inflection",
+        "conjugation",
+        "romanization",
+        "spelling",
+        "variant",
+        "godan",
+        "ichidan",
+        "realis",
+        "irrealis",
+    ];
+    STUB_SUFFIXES.iter().any(|sf| low.ends_with(sf))
 }
 
 fn clean_mono_gloss(raw: &str) -> Option<String> {
     let mut s = raw.trim().to_string();
-    if s.contains("transliteration") {
+    if is_kaikki_english_stub(&s) {
         return None;
     }
     // Strip trailing " はしる 参照" / "参照" stub pointers
@@ -4168,7 +5522,7 @@ fn clean_mono_gloss(raw: &str) -> Option<String> {
         }
     }
     let s = s.trim().to_string();
-    if s.chars().count() < 4 {
+    if s.chars().count() < 4 || is_kaikki_english_stub(&s) {
         return None;
     }
     Some(s)
@@ -4178,11 +5532,12 @@ impl LocalMonoDict {
     pub fn load_from_tsv(path: &Path) -> Result<Self, String> {
         let file = File::open(path).map_err(|e| format!("Cannot open monolingual dict: {}", e))?;
         let reader = BufReader::with_capacity(1 << 20, file);
-        let mut by_word: HashMap<String, Vec<String>> = HashMap::with_capacity(260_000);
+        let mut by_word: HashMap<String, (String, Vec<String>)> = HashMap::with_capacity(260_000);
+        let mut by_word_reading: HashMap<(String, String), Vec<String>> = HashMap::with_capacity(60_000);
         for line in reader.lines().map_while(Result::ok) {
             let mut parts = line.splitn(4, '\t');
             let Some(word) = parts.next() else { continue };
-            let _reading = parts.next();
+            let reading_raw = parts.next().unwrap_or("").trim();
             let _pos = parts.next();
             let Some(defs_raw) = parts.next() else { continue };
             let w = word.trim();
@@ -4192,13 +5547,17 @@ impl LocalMonoDict {
             let defs: Vec<String> = defs_raw
                 .split(" ｜ ")
                 .filter_map(clean_mono_gloss)
-                .take(4)
+                .take(8)
                 .collect();
             if !defs.is_empty() {
-                by_word.insert(w.to_string(), defs);
+                let r_hira = katakana_to_hiragana_str(reading_raw);
+                if !r_hira.is_empty() {
+                    by_word_reading.insert((w.to_string(), r_hira.clone()), defs.clone());
+                }
+                by_word.entry(w.to_string()).or_insert((r_hira, defs));
             }
         }
-        Ok(Self { by_word })
+        Ok(Self { by_word, by_word_reading })
     }
 
     pub fn entry_count(&self) -> usize {
@@ -4213,7 +5572,7 @@ impl LocalMonoDict {
                 if let Some(rest) = s.strip_prefix('「') {
                     if let Some((target, tail)) = rest.split_once('」') {
                         if tail.contains("参照") && !target.is_empty() && target != word {
-                            if let Some(tv) = self.by_word.get(target) {
+                            if let Some((_, tv)) = self.by_word.get(target) {
                                 if !tv.is_empty() {
                                     return Some(tv.clone());
                                 }
@@ -4224,31 +5583,128 @@ impl LocalMonoDict {
             }
             None
         };
-        if !word.is_empty() {
-            if let Some(v) = self.by_word.get(word) {
+        let is_dead_xref = |v: &[String]| -> bool {
+            v.len() == 1 && v[0].contains("を参照")
+        };
+        let read_hira = katakana_to_hiragana_str(reading.trim());
+        let mut found: Option<Vec<String>> = None;
+
+        // 1. Exact `(word, reading)` match first so homograph readings (`難い[にくい]` vs `難い[かたい]`) NEVER collide!
+        if !word.is_empty() && !read_hira.is_empty() {
+            if let Some(v) = self.by_word_reading.get(&(word.to_string(), read_hira.clone())) {
                 if let Some(resolved) = resolve_xref(v) {
-                    return Some(resolved);
+                    found = Some(resolved);
+                } else if !is_dead_xref(v) {
+                    found = Some(v.clone());
                 }
-                // If word entry is a stub like `「...」を参照` and reading has a full entry, prefer reading!
-                if v.len() == 1 && v[0].contains("を参照") && !reading.is_empty() && reading != word {
-                    if let Some(rv) = self.by_word.get(reading) {
-                        if !rv.is_empty() && !(rv.len() == 1 && rv[0].contains("を参照")) {
-                            return Some(rv.clone());
+            }
+        }
+        // 2. Word-keyed lookup — skip if the TSV entry is explicitly tagged for a DIFFERENT reading (`難い[かたい]` != `にくい`)!
+        if found.is_none() && !word.is_empty() {
+            if let Some((entry_r, v)) = self.by_word.get(word) {
+                let reading_conflicts = !entry_r.is_empty() && !read_hira.is_empty() && entry_r != &read_hira;
+                if !reading_conflicts {
+                    if let Some(resolved) = resolve_xref(v) {
+                        found = Some(resolved);
+                    } else if is_dead_xref(v) && !read_hira.is_empty() && read_hira != word {
+                        if let Some((_, rv)) = self.by_word.get(&read_hira) {
+                            if !rv.is_empty() && !is_dead_xref(rv) {
+                                found = Some(rv.clone());
+                            }
                         }
+                    } else if !is_dead_xref(v) {
+                        found = Some(v.clone());
                     }
                 }
-                return Some(v.clone());
             }
         }
-        if !reading.is_empty() && reading != word {
-            if let Some(v) = self.by_word.get(reading) {
+        // 3. Fallback to hiragana reading entry (`にくい`) when word lookup didn't find a matching-reading entry
+        if found.is_none() && !read_hira.is_empty() && read_hira != word {
+            if let Some((_, v)) = self.by_word.get(&read_hira) {
                 if let Some(resolved) = resolve_xref(v) {
-                    return Some(resolved);
+                    found = Some(resolved);
+                } else if !is_dead_xref(v) {
+                    found = Some(v.clone());
                 }
-                return Some(v.clone());
             }
+        }
+        if let Some(mut defs) = found {
+            Self::filter_orthographic_homophones(word, &mut defs);
+            return Some(defs);
         }
         None
+    }
+
+    /// Computes a homophone/orthography compatibility score for a single Kaikki monolingual gloss.
+    /// Prevents pure-kana words like `その` ("that; the") from displaying kanji-homophone senses like
+    /// `《転義》（園、苑）ある物事が行われる場所。` instead of `聞き手の近くに意識されるものを指す。`!
+    fn mono_orthography_score(word: &str, gloss: &str) -> f32 {
+        let mut sc: f32 = 0.0;
+        let word_has_kanji = has_kanji(word);
+        let word_kanji: HashSet<char> = word
+            .chars()
+            .filter(|c| ('\u{4E00}'..='\u{9FFF}').contains(c))
+            .collect();
+
+        // Inspect leading prefix (first ~32 chars) for parenthesized kanji annotations like `（園、苑）` or `（園/薗）`
+        let prefix: String = gloss.chars().take(36).collect();
+        let mut cursor = prefix.as_str();
+        let mut saw_kanji_tag = false;
+        let mut matched_target_kanji = false;
+        while let Some(open_i) = cursor.find('（') {
+            let after_open = &cursor[open_i + '（'.len_utf8()..];
+            let Some(close_i) = after_open.find('）') else { break };
+            let inner = &after_open[..close_i];
+            // Ignore furigana/reading tags like `（おんな）` (pure kana); check kanji-bearing tags like `（園、苑）`
+            if has_kanji(inner) {
+                saw_kanji_tag = true;
+                if word_has_kanji && inner.chars().any(|c| word_kanji.contains(&c)) {
+                    matched_target_kanji = true;
+                }
+            }
+            cursor = &after_open[close_i + '）'.len_utf8()..];
+        }
+
+        if saw_kanji_tag {
+            if !word_has_kanji {
+                // Pure-kana target (e.g. `その`): a sense tagged `（園、苑）` belongs to a kanji homophone!
+                sc -= 68.0;
+            } else if matched_target_kanji {
+                sc += 26.0;
+            } else {
+                // Kanji target (e.g. `園`) vs sense tagged with DIFFERENT kanji!
+                sc -= 56.0;
+            }
+        }
+        // Penalize archaic / historical / narrow encyclopedic glosses when a modern core sense exists
+        if gloss.contains("［古義］") || gloss.contains("《日本史》") || gloss.contains("《古語》") || gloss.contains("《廃語》") {
+            sc -= 30.0;
+        }
+        sc
+    }
+
+    fn filter_orthographic_homophones(word: &str, defs: &mut Vec<String>) {
+        if defs.len() <= 1 || word.is_empty() {
+            return;
+        }
+        let mut scored: Vec<(f32, usize, String)> = defs
+            .drain(..)
+            .enumerate()
+            .map(|(idx, d)| {
+                let ortho = Self::mono_orthography_score(word, &d);
+                let prior = -2.5 * (idx as f32);
+                (ortho + prior, idx, d)
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        // If we have clean non-homophone senses (score > -20), drop blatant wrong-homophone senses (score < -45)
+        let has_clean = scored.iter().any(|(s, _, _)| *s > -20.0);
+        *defs = scored
+            .into_iter()
+            .filter(|(s, _, _)| !has_clean || *s > -45.0)
+            .take(4)
+            .map(|(_, _, d)| d)
+            .collect();
     }
 
     /// Statistically ranks multiple `｜`-separated Japanese monolingual definitions (`国語辞典`)
@@ -4315,7 +5771,7 @@ impl LocalMonoDict {
             .drain(..)
             .enumerate()
             .map(|(idx, d)| {
-                let mut sc: f32 = -11.0 * ((idx + 1) as f32).ln();
+                let mut sc: f32 = -11.0 * ((idx + 1) as f32).ln() + Self::mono_orthography_score(word, &d);
                 // 1. Kanji overlap (excluding target word's own kanji so e.g. `火` in `火力` doesn't falsely boost `火の勢い`!)
                 let mut seen_k: HashSet<char> = HashSet::new();
                 for c in d.chars() {
@@ -4358,7 +5814,7 @@ impl LocalMonoDict {
     /// (covering N5-N2 everyday vocabulary) to compute accurate Monolingual Dictionary Comprehension %.
     pub fn benchmark_definitions(&self, freq: Option<&FreqStore>, limit: usize) -> Vec<(String, String)> {
         let mut scored: Vec<(u32, String, String)> = Vec::new();
-        for (w, defs) in &self.by_word {
+        for (w, (_, defs)) in &self.by_word {
             let wlen = w.chars().count();
             if wlen < 2 || wlen > 6 {
                 continue;
@@ -4380,7 +5836,7 @@ impl LocalMonoDict {
         if scored.is_empty() {
             // Fallback if freq store hasn't loaded yet
             let mut out = Vec::new();
-            for (w, defs) in &self.by_word {
+            for (w, (_, defs)) in &self.by_word {
                 if let Some(first) = defs.first() {
                     if w.chars().count() >= 2 && first.chars().count() >= 10 && first.chars().count() <= 80 {
                         out.push((w.clone(), first.clone()));
@@ -4400,5 +5856,55 @@ impl LocalMonoDict {
             .take(limit)
             .map(|(_, w, d)| (w, d))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    #[test]
+    fn test_canonical_lemma_identity_lock_and_homophone_safety() {
+        let p = Path::new("data/jmdict-eng.json");
+        if !p.is_file() {
+            return;
+        }
+        let jm = LocalJmDict::load_from_file(p).expect("load jmdict-eng.json");
+
+        // 1. Self-Identity Lock: canonical kanji words NEVER drift into other headwords across POS hints!
+        for w in ["父", "乳", "後", "外", "家", "歳", "本", "降る", "甘い", "悪い", "街", "数", "妻", "子", "左右"] {
+            for pos in ["", "名詞", "動詞", "形容詞", "副詞", "助詞"] {
+                assert_eq!(
+                    jm.canonicalize_lemma(w, pos),
+                    w,
+                    "word '{}' drifted under pos_hint '{}'",
+                    w,
+                    pos
+                );
+            }
+        }
+
+        // 2. Same-entry spelling variants STILL unify cleanly
+        assert_eq!(jm.canonicalize_lemma("分る", ""), "分かる");
+        assert_eq!(jm.canonicalize_lemma("ウワサ", ""), "噂");
+        assert_eq!(jm.canonicalize_lemma("うわさ", ""), "噂");
+        assert_eq!(jm.canonicalize_lemma("かなえる", ""), "叶える");
+
+        // 3. Ambiguous/usually-kana words are NEVER falsely coerced into kanji homophones
+        for kana in ["ちち", "いつ", "さっき", "くれる"] {
+            assert_eq!(jm.canonicalize_lemma(kana, ""), kana, "kana '{}' must stay kana", kana);
+        }
+
+        // 4. Katakana emphasis チチ must NOT be hijacked by obscure "pole loop on a flag"
+        assert_eq!(jm.canonicalize_lemma("チチ", ""), "ちち");
+
+        // 5. Unmarking homophone ちち MUST NOT silently delete 父 from Known, and 父/乳 are distinct entries
+        let known: BTreeSet<String> = ["父".to_string()].into_iter().collect();
+        assert_eq!(jm.find_known_kanji_alias("ちち", &known), Some("父".to_string()));
+        assert_eq!(jm.find_unambiguous_kanji_alias("ちち", &known), None);
+        assert!(!jm.are_same_entry_variants("父", "乳"));
+        assert!(jm.are_same_entry_variants("分る", "分かる"));
     }
 }

@@ -258,6 +258,7 @@ struct ParsedTorrentMeta {
     name: String,
     /// (1-based aria2 select-file index, relative path inside torrent, byte length)
     files: Vec<(usize, String, u64)>,
+    #[allow(dead_code)]
     total_bytes: u64,
 }
 
@@ -352,10 +353,52 @@ pub struct StreamBatchJob {
     #[serde(default)]
     pub paused: bool,
     #[serde(default)]
+    pub user_paused: bool,
+    #[serde(default)]
+    pub auto_retries: u32,
+    #[serde(default)]
     pub last_error: String,
     #[serde(default)]
     pub subs_matched_once: bool,
     pub created_at: i64,
+}
+
+static SEEDER_IO_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+
+fn seeder_io_lock() -> &'static std::sync::Mutex<()> {
+    SEEDER_IO_LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+fn atomic_read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    if let Ok(s) = fs::read_to_string(path) {
+        if let Ok(v) = serde_json::from_str::<T>(&s) {
+            return Some(v);
+        }
+    }
+    let bak = path.with_extension("json.bak");
+    if let Ok(s) = fs::read_to_string(&bak) {
+        if let Ok(v) = serde_json::from_str::<T>(&s) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn atomic_write_json<T: Serialize + ?Sized>(path: &Path, val: &T) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("create dir failed: {}", e))?;
+    }
+    let json = serde_json::to_string_pretty(val).map_err(|e| format!("serialize failed: {}", e))?;
+    if path.is_file() {
+        if let Ok(prev) = fs::read_to_string(path) {
+            if serde_json::from_str::<serde_json::Value>(&prev).is_ok() {
+                let _ = fs::write(path.with_extension("json.bak"), prev);
+            }
+        }
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, &json).map_err(|e| format!("write tmp failed: {}", e))?;
+    fs::rename(&tmp, path).map_err(|e| format!("rename tmp failed: {}", e))
 }
 
 fn stream_queue_path(app_root: &Path) -> PathBuf {
@@ -363,23 +406,23 @@ fn stream_queue_path(app_root: &Path) -> PathBuf {
 }
 
 pub fn load_stream_queue(app_root: &Path) -> Vec<StreamBatchJob> {
-    let p = stream_queue_path(app_root);
-    let Ok(s) = fs::read_to_string(&p) else {
-        return Vec::new();
-    };
-    serde_json::from_str(&s).unwrap_or_default()
+    let _g = seeder_io_lock().lock().unwrap();
+    atomic_read_json(&stream_queue_path(app_root)).unwrap_or_default()
 }
 
 fn save_stream_queue(app_root: &Path, jobs: &[StreamBatchJob]) {
-    let dir = seeder_dir(app_root);
-    let _ = fs::create_dir_all(&dir);
-    if let Ok(s) = serde_json::to_string_pretty(jobs) {
-        let _ = fs::write(stream_queue_path(app_root), s);
+    let _g = seeder_io_lock().lock().unwrap();
+    if let Err(e) = atomic_write_json(&stream_queue_path(app_root), jobs) {
+        eprintln!("[seeder] save_stream_queue failed: {}", e);
     }
 }
 
 pub fn has_active_stream_jobs(app_root: &Path) -> bool {
     !load_stream_queue(app_root).is_empty()
+}
+
+pub fn available_disk_bytes_pub(path: &Path) -> Option<u64> {
+    available_disk_bytes(path)
 }
 
 fn available_disk_bytes(path: &Path) -> Option<u64> {
@@ -399,90 +442,289 @@ fn available_disk_bytes(path: &Path) -> Option<u64> {
 }
 
 fn is_playable_video_or_audio(p: &Path) -> bool {
-    let Some(ext) = p.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "mp4" | "mkv" | "mov" | "m4v" | "webm" | "mp3" | "m4a" | "ogg" | "opus" | "wav" | "flac" | "aac"
-    )
+    crate::media_parser::is_playable_media_path(p)
 }
 
-fn parent_season_prefix(src: &Path, fname_str: &str) -> Option<String> {
-    let fl = fname_str.to_ascii_lowercase();
-    let bytes = fl.as_bytes();
-    for i in 0..bytes.len().saturating_sub(1) {
-        if bytes[i] == b's' && bytes[i + 1].is_ascii_digit() {
-            let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphabetic();
-            if prev_ok {
-                return None;
+/// Computes a collision-free relative destination filename using our unified Anitomy `media_parser`.
+/// Uses `torrent_root` + relative path (NEVER host OS directories!), preserving season context cleanly
+/// when identical basenames exist across season folders (e.g. `Dr Stone Season 2/Dr Stone - 01.mkv`!).
+fn build_catalog_filename(torrent_root: Option<&str>, rel_path: &str) -> String {
+    let p = Path::new(rel_path);
+    let fname_str = p
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| rel_path.to_string());
+    let file_only = crate::media_parser::parse_media_name(&fname_str);
+    let full_parsed = crate::media_parser::parse_media_path(torrent_root, rel_path);
+
+    // If the filename itself lacks an explicit season/special tag, prefix the season derived from parent dirs / torrent root!
+    if file_only.season.is_none() && !file_only.media_kind.is_special_season() {
+        if full_parsed.media_kind.is_special_season() {
+            return format!("S00 - {}", fname_str);
+        }
+        if let Some(ps) = full_parsed.season {
+            if ps >= 2 {
+                return format!("S{:02} - {}", ps, fname_str);
             }
         }
     }
-    for anc in src.ancestors().skip(1).take(3) {
-        let Some(dir_name) = anc.file_name().and_then(|s| s.to_str()) else { continue };
-        let dl = dir_name.to_ascii_lowercase();
-        if dl.contains("special") || dl.contains("ova") || dl.contains("extra") || dl.contains("ncop") || dl.contains("nced") || dl.contains("movie") {
-            return Some("S00".to_string());
+    fname_str
+}
+
+pub const CRITICAL_PAUSE_BYTES: u64 = 4 * 1024 * 1024 * 1024; // 4 GiB: auto-pause active downloads
+pub const AUTO_RESUME_BYTES: u64 = 8 * 1024 * 1024 * 1024; // 8 GiB: auto-resume disk-paused downloads
+const CACHE_PRUNE_THRESHOLD_BYTES: u64 = 12 * 1024 * 1024 * 1024; // 12 GiB: prune stale playback caches first
+const MIN_RESERVE_BYTES: u64 = 6 * 1024 * 1024 * 1024; // 6 GiB minimum SSD reserve
+const MAX_RESERVE_BYTES: u64 = 20 * 1024 * 1024 * 1024; // 20 GiB reserve cap on spacious drives
+const MIN_WINDOW_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB minimum dynamic chunk
+const MAX_WINDOW_BYTES: u64 = 24 * 1024 * 1024 * 1024; // 24 GiB max chunk before flushing to R2
+const MAX_FULL_SEQ_BYTES: u64 = 32 * 1024 * 1024 * 1024; // up to 32 GiB in one continuous pass when SSD is spacious
+const AUTO_PAUSE_DISK_PREFIX: &str = "Auto-paused: Mac SSD";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StorageBudgetPlan {
+    pub avail_bytes: u64,
+    pub committed_bytes: u64,
+    pub effective_free_bytes: u64,
+    pub reserve_bytes: u64,
+    pub usable_bytes: u64,
+    pub window_budget_bytes: u64,
+    pub full_seq_max_bytes: u64,
+    pub pause_required: bool,
+}
+
+/// Computes a dynamic download window budget from live SSD free space minus any bytes already
+/// committed by other in-flight downloads. Scales smoothly from 1 GiB trickle chunks on tight
+/// disks up to 24 GiB bursts (or 32 GiB single-pass downloads) on spacious drives while always
+/// protecting macOS headroom.
+pub fn compute_storage_budget(avail_bytes: u64, committed_bytes: u64) -> StorageBudgetPlan {
+    let pause_required = avail_bytes < CRITICAL_PAUSE_BYTES;
+    let effective_free_bytes = avail_bytes.saturating_sub(committed_bytes);
+    let reserve_bytes = (avail_bytes / 6).clamp(MIN_RESERVE_BYTES, MAX_RESERVE_BYTES);
+    let usable_bytes = effective_free_bytes.saturating_sub(reserve_bytes);
+    let full_seq_max_bytes = (usable_bytes / 2).min(MAX_FULL_SEQ_BYTES);
+    let window_budget_bytes = if pause_required || effective_free_bytes <= CRITICAL_PAUSE_BYTES {
+        0
+    } else if usable_bytes == 0 {
+        // Tight zone (between 4 GiB and reserve): still allow a lean 1 GiB trickle if effective_free >= 4 GiB
+        MIN_WINDOW_BYTES
+    } else {
+        (usable_bytes.saturating_mul(40) / 100).clamp(MIN_WINDOW_BYTES, MAX_WINDOW_BYTES)
+    };
+    StorageBudgetPlan {
+        avail_bytes,
+        committed_bytes,
+        effective_free_bytes,
+        reserve_bytes,
+        usable_bytes,
+        window_budget_bytes,
+        full_seq_max_bytes,
+        pause_required,
+    }
+}
+
+/// Sums remaining un-downloaded bytes across all active aria2c tasks (optionally excluding one GID)
+/// so concurrent torrents never double-spend the same free SSD headroom.
+fn active_aria2_committed_bytes(exclude_gid: Option<&str>) -> u64 {
+    let Ok(Value::Array(arr)) = rpc_call("aria2.tellActive", json!([])) else {
+        return 0;
+    };
+    let mut sum: u64 = 0;
+    for v in arr {
+        let gid = v.get("gid").and_then(|x| x.as_str()).unwrap_or("");
+        if let Some(ex) = exclude_gid {
+            if !ex.is_empty() && gid == ex {
+                continue;
+            }
         }
-        let cleaned = dl.replace(['.', '_', '-', '[', ']', '(', ')'], " ");
-        let toks: Vec<&str> = cleaned.split_whitespace().collect();
-        for (idx, tok) in toks.iter().enumerate() {
-            if *tok == "season" || *tok == "s" || *tok == "part" || *tok == "cour" {
-                if let Some(nxt) = toks.get(idx + 1) {
-                    if let Ok(n) = nxt.parse::<u32>() {
-                        if (1..=30).contains(&n) {
-                            return Some(format!("S{:02}", n));
-                        }
-                    }
+        let total = parse_u64_field(&v, "totalLength");
+        let done = parse_u64_field(&v, "completedLength");
+        sum = sum.saturating_add(total.saturating_sub(done));
+    }
+    sum
+}
+
+/// Reclaims stale Sango playback caches (`remux_cache`, `hls_cache`, `m4a_cache`) older than 30 min
+/// automatically whenever SSD space gets tight (< 12 GiB free) before shrinking or pausing torrents.
+fn auto_prune_stale_playback_caches(app_root: &Path) -> u64 {
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(30 * 60))
+        .unwrap_or(std::time::UNIX_EPOCH);
+    let mut freed: u64 = 0;
+    for sub in ["remux_cache", "hls_cache", "m4a_cache"] {
+        let dir = app_root.join("data").join(sub);
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for ent in rd.flatten() {
+            let p = ent.path();
+            let Ok(meta) = ent.metadata() else {
+                continue;
+            };
+            let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            if modified > cutoff {
+                continue;
+            }
+            if meta.is_file() {
+                let len = meta.len();
+                if fs::remove_file(&p).is_ok() {
+                    freed = freed.saturating_add(len);
                 }
-            } else if tok.starts_with('s') && tok.len() >= 2 && tok.len() <= 3 && tok[1..].chars().all(|c| c.is_ascii_digit()) {
-                if let Ok(n) = tok[1..].parse::<u32>() {
-                    if (1..=30).contains(&n) {
-                        return Some(format!("S{:02}", n));
-                    }
-                }
-            } else if let Some(ord) = match *tok {
-                "2nd" => Some(2u32),
-                "3rd" => Some(3u32),
-                "4th" => Some(4u32),
-                "5th" => Some(5u32),
-                "6th" => Some(6u32),
-                _ => None,
-            } {
-                if toks.get(idx + 1).copied() == Some("season") {
-                    return Some(format!("S{:02}", ord));
+            } else if meta.is_dir() {
+                let dir_sz = dir_size_bytes(&p);
+                if fs::remove_dir_all(&p).is_ok() {
+                    freed = freed.saturating_add(dir_sz);
                 }
             }
         }
     }
-    None
+    freed
+}
+
+fn dir_size_bytes(path: &Path) -> u64 {
+    let mut total = 0u64;
+    let Ok(rd) = fs::read_dir(path) else {
+        return 0;
+    };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if let Ok(m) = ent.metadata() {
+            if m.is_file() {
+                total = total.saturating_add(m.len());
+            } else if m.is_dir() {
+                total = total.saturating_add(dir_size_bytes(&p));
+            }
+        }
+    }
+    total
+}
+
+pub fn live_storage_budget_pub(app_root: &Path) -> Option<StorageBudgetPlan> {
+    let avail = available_disk_bytes(&app_root.join("data"))?;
+    let committed = active_aria2_committed_bytes(None);
+    Some(compute_storage_budget(avail, committed))
 }
 
 fn launch_next_stream_window(app_root: &Path, job: &mut StreamBatchJob) -> Result<bool, String> {
-    const STREAM_WINDOW_EPISODES: usize = 2;
-    const MIN_FREE_BYTES: u64 = 3 * 1024 * 1024 * 1024; // 3 GB safety floor
-
-    let pending: Vec<usize> = job
+    let pending_entries: Vec<(usize, String, u64)> = job
         .files
         .iter()
         .filter(|f| f.status == "pending")
-        .take(STREAM_WINDOW_EPISODES)
-        .map(|f| f.aria2_idx)
+        .map(|f| (f.aria2_idx, f.rel_path.clone(), f.length))
         .collect();
-    if pending.is_empty() {
+    if pending_entries.is_empty() {
         return Ok(false);
     }
 
     let dl_dir = PathBuf::from(&job.download_dir);
     let _ = fs::create_dir_all(&dl_dir);
-    if let Some(avail) = available_disk_bytes(&dl_dir) {
-        if avail < MIN_FREE_BYTES {
+    let mut avail = available_disk_bytes(&dl_dir);
+
+    // Self-heal tight storage before shrinking/pausing: prune stale Sango playback caches (>30m old)
+    if let Some(a) = avail {
+        if a < CACHE_PRUNE_THRESHOLD_BYTES {
+            let reclaimed = auto_prune_stale_playback_caches(app_root);
+            if reclaimed > 0 {
+                avail = available_disk_bytes(&dl_dir);
+                crate::pipeline::update_job(app_root, &job.id, |pj| {
+                    pj.push_event(
+                        "info",
+                        "acquire",
+                        None,
+                        format!(
+                            "Auto-pruned {:.2} GB of stale playback caches to protect SSD headroom",
+                            (reclaimed as f64) / 1e9
+                        ),
+                    );
+                });
+            }
+        }
+    }
+
+    let committed = active_aria2_committed_bytes(Some(&job.active_gid));
+    let plan = avail.map(|a| compute_storage_budget(a, committed));
+
+    if let Some(pl) = plan {
+        if pl.pause_required {
             job.last_error = format!(
-                "Paused: low disk space ({:.1} GB free, need ≥ 3 GB)",
-                (avail as f64) / 1e9
+                "{} below {:.1} GB free ({:.1} GB available) — will auto-resume at ≥ {:.1} GB",
+                AUTO_PAUSE_DISK_PREFIX,
+                (CRITICAL_PAUSE_BYTES as f64) / 1e9,
+                (pl.avail_bytes as f64) / 1e9,
+                (AUTO_RESUME_BYTES as f64) / 1e9
             );
             return Ok(false);
+        }
+        // Check if even the very next single file fits safely with a 2 GiB ffmpeg scratch cushion
+        let next_file_len = pending_entries[0].2;
+        if next_file_len.saturating_add(2 * 1024 * 1024 * 1024) > pl.effective_free_bytes {
+            job.last_error = format!(
+                "{} waiting for headroom: next file needs {:.2} GB, only {:.1} GB free after other active downloads",
+                AUTO_PAUSE_DISK_PREFIX,
+                (next_file_len as f64) / 1e9,
+                (pl.effective_free_bytes as f64) / 1e9
+            );
+            return Ok(false);
+        }
+    }
+
+    // Truly dynamic storage-adaptive window sizing:
+    // - If ALL remaining episodes fit inside `full_seq_max_bytes` (up to 32 GiB on spacious drives),
+    //   grab the entire remaining show in ONE continuous sequential pass!
+    // - Otherwise fill a dynamic window up to `window_budget_bytes` (1 GiB .. 24 GiB proportional to free SSD).
+    let pending_total_bytes: u64 = pending_entries.iter().map(|(_, _, l)| *l).sum();
+    let (pending, chosen_bytes, is_full_pass): (Vec<usize>, u64, bool) = match plan {
+        Some(pl) if pending_total_bytes <= pl.full_seq_max_bytes && pl.full_seq_max_bytes > 0 => (
+            pending_entries.iter().map(|(idx, _, _)| *idx).collect(),
+            pending_total_bytes,
+            true,
+        ),
+        Some(pl) => {
+            let budget = pl.window_budget_bytes.max(MIN_WINDOW_BYTES);
+            let mut acc: u64 = 0;
+            let mut chosen = Vec::new();
+            for (idx, _, len) in &pending_entries {
+                if !chosen.is_empty() && acc.saturating_add(*len) > budget {
+                    break;
+                }
+                chosen.push(*idx);
+                acc = acc.saturating_add(*len);
+            }
+            let full = chosen.len() == pending_entries.len();
+            (chosen, acc, full)
+        }
+        None => {
+            // Fallback when `df` is unavailable: conservative 4 GiB window
+            let fallback_budget = 4 * 1024 * 1024 * 1024u64;
+            let mut acc: u64 = 0;
+            let mut chosen = Vec::new();
+            for (idx, _, len) in &pending_entries {
+                if !chosen.is_empty() && acc.saturating_add(*len) > fallback_budget {
+                    break;
+                }
+                chosen.push(*idx);
+                acc = acc.saturating_add(*len);
+            }
+            let full = chosen.len() == pending_entries.len();
+            (chosen, acc, full)
+        }
+    };
+
+    // Clean any stale `.aria2` control file and any 0-byte/truncated stub files for selected indices
+    // so aria2c NEVER skips verification or ghosts 0-byte files after a restart/previous window!
+    let ctrl = dl_dir.join(format!("{}.aria2", job.name));
+    let _ = fs::remove_file(&ctrl);
+    let torrent_root = dl_dir.join(&job.name);
+    for (idx, rel, exp_len) in &pending_entries {
+        if !pending.contains(idx) {
+            continue;
+        }
+        let fp = torrent_root.join(rel);
+        if fp.is_file() {
+            let cur_len = fs::metadata(&fp).map(|m| m.len()).unwrap_or(0);
+            if cur_len == 0 || (*exp_len > 0 && cur_len < exp_len.saturating_sub(4096)) {
+                let _ = fs::remove_file(&fp);
+            }
         }
     }
 
@@ -499,11 +741,22 @@ fn launch_next_stream_window(app_root: &Path, job: &mut StreamBatchJob) -> Resul
         "dir": job.download_dir,
         "select-file": select_str,
         "bt-remove-unselected-file": "true",
+        "bt-seed-unverified": "false",
         "seed-ratio": "0.0",
         "file-allocation": "none",
         "continue": "true",
+        "allow-overwrite": "true",
+        "check-integrity": "true",
     });
-    let gid_val = rpc_call("aria2.addTorrent", json!([b64, [], opts]))?;
+    let _ = ensure_daemon(app_root);
+    let gid_val = match rpc_call("aria2.addTorrent", json!([b64, [], opts])) {
+        Ok(v) => v,
+        Err(e) if e.contains("Broken pipe") || e.contains("write failed") || e.contains("unreachable") => {
+            let _ = ensure_daemon(app_root);
+            rpc_call("aria2.addTorrent", json!([b64, [], opts]))?
+        }
+        Err(e) => return Err(e),
+    };
     let gid = gid_val.as_str().unwrap_or("").to_string();
     job.active_gid = gid;
     job.active_indices = pending.clone();
@@ -514,6 +767,28 @@ fn launch_next_stream_window(app_root: &Path, job: &mut StreamBatchJob) -> Resul
         }
     }
     let _ = rpc_call("aria2.saveSession", json!([]));
+
+    // Transparently log the dynamic storage-adaptive window decision into the Pipeline Inspector
+    if let Some(pl) = plan {
+        let mode_lbl = if is_full_pass {
+            "Full-pass storage window"
+        } else {
+            "Storage-adaptive window"
+        };
+        let msg = format!(
+            "{}: {} file(s) ({:.2} GB) · {:.1} GB free on SSD (keeping {:.1} GB reserve)",
+            mode_lbl,
+            pending.len(),
+            (chosen_bytes as f64) / 1e9,
+            (pl.avail_bytes as f64) / 1e9,
+            (pl.reserve_bytes as f64) / 1e9
+        );
+        crate::pipeline::update_job(app_root, &job.id, |pj| {
+            pj.gid = job.active_gid.clone();
+            pj.set_stage("acquire", "running", &msg, None);
+            pj.push_event("info", "acquire", None, msg);
+        });
+    }
     Ok(true)
 }
 
@@ -554,46 +829,105 @@ fn create_stream_batch_from_torrent(
     };
     crate::library::unmark_anime_deleted(media_root, &series_id);
 
-    let mut entries: Vec<StreamFileEntry> = playable
-        .into_iter()
-        .map(|(idx, rel, len)| {
-            let p = Path::new(&rel);
-            let fname_str = p
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| rel.clone());
-            let final_name = if let Some(sp) = parent_season_prefix(p, &fname_str) {
-                format!("{} - {}", sp, fname_str)
+    // Deduplicate flattened names safely & separate skipped extras (NCOP/NCED/Trailer/CM + non-JP sidecars)!
+    let mut used_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut entries: Vec<StreamFileEntry> = Vec::new();
+    let mut job_items: Vec<crate::pipeline::JobItem> = Vec::new();
+
+    for (idx, rel, len) in playable {
+        let parsed = crate::media_parser::parse_media_path(Some(&meta.name), &rel);
+        let mut final_name = build_catalog_filename(Some(&meta.name), &rel);
+        if !used_names.insert(final_name.to_ascii_lowercase()) {
+            let p = Path::new(&final_name);
+            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+            let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
+            final_name = if ext.is_empty() {
+                format!("{}_{}", stem, idx)
             } else {
-                fname_str
+                format!("{}_{}.{}", stem, idx, ext)
             };
-            StreamFileEntry {
-                aria2_idx: idx,
-                rel_path: rel,
-                final_name,
-                length: len,
-                status: "pending".to_string(),
-            }
-        })
-        .collect();
-    // Sort main seasons (S01..S99) FIRST, then regular files, then S00/Movies/OVAs/Specials LAST
-    // so Season 1 Episode 1 downloads & streams to Cloudflare R2 immediately!
+            used_names.insert(final_name.to_ascii_lowercase());
+        }
+
+        // Skip NCOP/NCED/Trailer/CM AND explicit non-Japanese sidecar subs by default (still 100% visible in Glass Inspector!)
+        let is_non_jp_sub = parsed.is_subtitle
+            && parsed
+                .sub_lang_hint
+                .as_deref()
+                .map(|l| l != "ja")
+                .unwrap_or(false);
+        let skip_default = parsed.skip_by_default || is_non_jp_sub;
+        let ep_id = parsed.stable_episode_id(&final_name);
+
+        let entry_status = if skip_default { "skipped" } else { "pending" };
+        entries.push(StreamFileEntry {
+            aria2_idx: idx,
+            rel_path: rel.clone(),
+            final_name: final_name.clone(),
+            length: len,
+            status: entry_status.to_string(),
+        });
+
+        let mut ji = crate::pipeline::JobItem {
+            item_id: format!("idx-{}", idx),
+            aria2_idx: Some(idx),
+            rel_path: rel,
+            final_name,
+            file_size: len,
+            media_kind: parsed.media_kind,
+            skip_by_default: skip_default,
+            included: !skip_default,
+            parsed,
+            episode_id: ep_id,
+            acquire: if skip_default {
+                crate::pipeline::ItemStageCell::skipped("Skipped extra / non-JP sidecar (click Include to add)")
+            } else {
+                crate::pipeline::ItemStageCell::pending()
+            },
+            verify: if skip_default { crate::pipeline::ItemStageCell::skipped("") } else { crate::pipeline::ItemStageCell::pending() },
+            subtitles: if skip_default { crate::pipeline::ItemStageCell::skipped("") } else { crate::pipeline::ItemStageCell::pending() },
+            sync: if skip_default { crate::pipeline::ItemStageCell::skipped("") } else { crate::pipeline::ItemStageCell::pending() },
+            tokenize: if skip_default { crate::pipeline::ItemStageCell::skipped("") } else { crate::pipeline::ItemStageCell::pending() },
+            prep: if skip_default { crate::pipeline::ItemStageCell::skipped("") } else { crate::pipeline::ItemStageCell::pending() },
+            offload: if skip_default { crate::pipeline::ItemStageCell::skipped("") } else { crate::pipeline::ItemStageCell::pending() },
+            ..Default::default()
+        };
+        if ji.parsed.is_subtitle && !skip_default {
+            ji.subtitles = crate::pipeline::ItemStageCell::done("Bundled subtitle file");
+        }
+        job_items.push(ji);
+    }
+
+    // Sort main seasons (S01..S99) FIRST, then specials/OVAs/movies, then skipped extras LAST!
     entries.sort_by(|a, b| {
-        let prio = |name: &str| -> u8 {
-            if name.starts_with("S00") || name.to_ascii_lowercase().contains("movie") || name.to_ascii_lowercase().contains(" ova") {
-                2
-            } else if name.len() >= 3 && name.as_bytes()[0] == b'S' && name.as_bytes()[1].is_ascii_digit() && name.as_bytes()[2].is_ascii_digit() {
+        let pa = crate::media_parser::parse_media_path(Some(&meta.name), &a.rel_path);
+        let pb = crate::media_parser::parse_media_path(Some(&meta.name), &b.rel_path);
+        let rank = |p: &crate::media_parser::ParsedMediaName, st: &str| -> u8 {
+            if st == "skipped" {
+                3
+            } else if p.is_subtitle || p.is_archive {
                 0
+            } else if p.media_kind.is_special_season() {
+                2
             } else {
                 1
             }
         };
-        prio(&a.final_name)
-            .cmp(&prio(&b.final_name))
-            .then_with(|| a.final_name.cmp(&b.final_name))
+        rank(&pa, &a.status)
+            .cmp(&rank(&pb, &b.status))
+            .then_with(|| pa.effective_season().cmp(&pb.effective_season()))
+            .then_with(|| pa.episode.unwrap_or(u32::MAX).cmp(&pb.episode.unwrap_or(u32::MAX)))
+            .then_with(|| crate::library::natural_cmp(&a.final_name, &b.final_name))
     });
 
-    let total_bytes: u64 = entries.iter().map(|e| e.length).sum();
+    let active_total_bytes: u64 = entries
+        .iter()
+        .filter(|e| e.status != "skipped")
+        .map(|e| e.length)
+        .sum();
+    let active_total_eps = entries.iter().filter(|e| e.status != "skipped").count();
+    let skipped_cnt = entries.iter().filter(|e| e.status == "skipped").count();
+
     let mut job = StreamBatchJob {
         id: meta.info_hash.clone(),
         name: meta.name.clone(),
@@ -601,22 +935,74 @@ fn create_stream_batch_from_torrent(
         download_dir: download_dir.to_string_lossy().to_string(),
         series_id: series_id.clone(),
         target_series_id: target_series.to_string(),
-        total_bytes,
+        total_bytes: active_total_bytes,
         files: entries,
         active_gid: String::new(),
         active_indices: Vec::new(),
         paused: false,
+        user_paused: false,
+        auto_retries: 0,
         last_error: String::new(),
         subs_matched_once: false,
         created_at: now_unix_secs(),
     };
 
-    let _ = launch_next_stream_window(app_root, &mut job);
+    if let Err(e) = launch_next_stream_window(app_root, &mut job) {
+        job.last_error = format!("Window launch error: {}", e);
+    }
 
     let mut q = load_stream_queue(app_root);
     q.retain(|j| !j.id.eq_ignore_ascii_case(&job.id));
     q.insert(0, job.clone());
     save_stream_queue(app_root, &q);
+
+    // Register rich PipelineJob in jobs.json for complete Liquid Glass transparency!
+    let mut pjob = crate::pipeline::PipelineJob::new(
+        job.id.clone(),
+        "torrent",
+        &job.name,
+        &series_id,
+    );
+    pjob.gid = job.active_gid.clone();
+    pjob.magnet = build_magnet(&job.id, &job.name);
+    pjob.has_torrent = true;
+    pjob.total_bytes = job.total_bytes;
+    pjob.window_total = active_total_eps;
+    pjob.items = job_items;
+    let active_win_cnt = job.active_indices.len();
+    let active_win_gb = job
+        .files
+        .iter()
+        .filter(|f| job.active_indices.contains(&f.aria2_idx))
+        .map(|f| f.length)
+        .sum::<u64>() as f64
+        / 1e9;
+    pjob.set_stage(
+        "acquire",
+        if job.last_error.is_empty() { "running" } else { "warning" },
+        if job.last_error.is_empty() && active_win_cnt > 0 {
+            format!(
+                "Storage-adaptive download: {}/{} item(s) in current window ({:.2} GB · {} extra(s) skipped)",
+                active_win_cnt, active_total_eps, active_win_gb, skipped_cnt
+            )
+        } else {
+            format!(
+                "Storage-adaptive queue: {} item(s) ({} extra(s) skipped by default)",
+                active_total_eps, skipped_cnt
+            )
+        },
+        if job.last_error.is_empty() { None } else { Some(job.last_error.clone()) },
+    );
+    pjob.push_event(
+        "info",
+        "acquire",
+        None,
+        format!(
+            "Parsed '{}' -> series '{}' ({} active files, {} skipped extras)",
+            job.name, series_id, active_total_eps, skipped_cnt
+        ),
+    );
+    crate::pipeline::upsert_job(app_root, pjob);
 
     upsert_record(
         app_root,
@@ -643,26 +1029,33 @@ pub struct StreamWindowReady {
     pub series_id: String,
     pub episode_indices: Vec<usize>,
     pub local_download_paths: Vec<PathBuf>,
+    pub placed_files: Vec<(usize, String, PathBuf)>,
+    #[allow(dead_code)]
+    pub place_errors: Vec<String>,
+    #[allow(dead_code)]
     pub trigger_subs: bool,
     pub is_final_window: bool,
 }
 
 /// Autonomous episode-by-episode streaming tick:
 /// 1. Converts any completed `bt-metadata-only` magnet tasks into episode-windowed `StreamBatchJob`s (≤2 episodes at a time!).
-/// 2. Detects completed 2-episode windows, moves them into `media/<series_id>/`, and returns them for immediate R2 offload + local delete!
-/// 3. Launches the next 2-episode window once the previous window is offloaded!
+/// 2. Recovers orphaned `"downloading"` entries after a crash (zero deadlocks!).
+/// 3. Detects completed 2-episode windows, hardlinks/copies them into `media/<series_id>/`, and returns them for full 9-stage processing!
 pub fn tick_streaming_batches(app_root: &Path, media_root: &Path) -> Vec<StreamWindowReady> {
     let mut ready_windows = Vec::new();
     if rpc_call("aria2.getVersion", json!([])).is_err() {
-        return ready_windows;
+        let has_active = load_stream_queue(app_root).iter().any(|j| !j.paused);
+        if !has_active || ensure_daemon(app_root).is_err() {
+            return ready_windows;
+        }
     }
 
-    let dl_dir = seeder_dir(app_root).join("downloads");
+    let default_dl_dir = seeder_dir(app_root).join("downloads");
     let saved_idx = load_index(app_root);
 
-    // Phase 1: Promote completed metadata-only magnet tasks (where `<info_hash>.torrent` was saved in `downloads/`)
+    // Phase 1: Promote completed metadata-only magnet tasks (paginated up to 256!)
     let mut stopped_and_active = Vec::new();
-    for (m, p) in [("aria2.tellStopped", json!([0, 64])), ("aria2.tellActive", json!([]))] {
+    for (m, p) in [("aria2.tellStopped", json!([0, 256])), ("aria2.tellActive", json!([]))] {
         if let Ok(Value::Array(arr)) = rpc_call(m, p) {
             stopped_and_active.extend(arr);
         }
@@ -675,35 +1068,61 @@ pub fn tick_streaming_batches(app_root: &Path, media_root: &Path) -> Vec<StreamW
         if ih.len() != 40 || existing_jobs.iter().any(|j| j.id.eq_ignore_ascii_case(&ih)) {
             continue;
         }
-        // Check if this is a metadata-only task that finished (no followedBy or status == "complete" with 0-byte or [METADATA] file)
         let first_path = v.pointer("/files/0/path").and_then(|x| x.as_str()).unwrap_or("");
         let is_meta_task = first_path.starts_with("[METADATA]") || (status == "complete" && parse_u64_field(&v, "totalLength") == 0);
         if !is_meta_task || status != "complete" {
             continue;
         }
+        let saved_rec = saved_idx
+            .iter()
+            .find(|r| r.info_hash.eq_ignore_ascii_case(&ih) || r.gid == gid);
+        let dl_dir = saved_rec
+            .map(|r| PathBuf::from(&r.source_path))
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(|| default_dl_dir.clone());
         let saved_tor = {
             let p1 = dl_dir.join(format!("{}.torrent", ih));
             let p2 = dl_dir.join(format!("{}.torrent", ih.to_uppercase()));
-            if p1.is_file() { p1 } else { p2 }
+            let p3 = default_dl_dir.join(format!("{}.torrent", ih));
+            if p1.is_file() { p1 } else if p2.is_file() { p2 } else { p3 }
         };
         let Ok(tbytes) = fs::read(&saved_tor) else {
             continue;
         };
-        let target_s = saved_idx
-            .iter()
-            .find(|r| r.info_hash.eq_ignore_ascii_case(&ih) || r.gid == gid)
+        let target_s = saved_rec
             .map(|r| r.target_series_id.clone())
             .unwrap_or_default();
 
-        let _ = rpc_call("aria2.forceRemove", json!([gid]));
-        let _ = rpc_call("aria2.removeDownloadResult", json!([gid]));
-
+        // Promote FIRST before removing metadata GID so errors never vanish the torrent!
         match create_stream_batch_from_torrent(app_root, media_root, &tbytes, &dl_dir, &target_s) {
             Ok(Some(_job)) => {
-                // Windowed episode-by-episode job started!
+                let _ = rpc_call("aria2.forceRemove", json!([gid]));
+                let _ = rpc_call("aria2.removeDownloadResult", json!([gid]));
             }
             Ok(None) => {
-                // Small 1–2 episode torrent -> start full download normally!
+                // Small 1–2 episode torrent (or movie) -> verify SSD headroom before starting direct download!
+                let tor_bytes_needed: u64 = parse_torrent_meta(&tbytes)
+                    .map(|m| m.files.iter().map(|(_, _, l)| *l).sum())
+                    .unwrap_or(0);
+                if let Some(avail) = available_disk_bytes(&dl_dir) {
+                    let committed = active_aria2_committed_bytes(None);
+                    let eff_free = avail.saturating_sub(committed);
+                    if avail < CRITICAL_PAUSE_BYTES
+                        || tor_bytes_needed.saturating_add(2 * 1024 * 1024 * 1024) > eff_free
+                    {
+                        let msg = format!(
+                            "{} waiting for headroom: torrent needs {:.2} GB, {:.1} GB safely free",
+                            AUTO_PAUSE_DISK_PREFIX,
+                            (tor_bytes_needed as f64) / 1e9,
+                            (eff_free as f64) / 1e9
+                        );
+                        crate::pipeline::update_job(app_root, &ih, |pj| {
+                            pj.set_stage("acquire", "warning", &msg, Some(msg.clone()));
+                            pj.push_event("warn", "acquire", None, msg);
+                        });
+                        continue;
+                    }
+                }
                 let b64 = base64::engine::general_purpose::STANDARD.encode(&tbytes);
                 let opts = json!({
                     "dir": dl_dir.to_string_lossy().to_string(),
@@ -711,33 +1130,112 @@ pub fn tick_streaming_batches(app_root: &Path, media_root: &Path) -> Vec<StreamW
                     "file-allocation": "none",
                     "continue": "true",
                 });
-                if let Ok(new_gid_v) = rpc_call("aria2.addTorrent", json!([b64, [], opts])) {
-                    if let Some(new_gid) = new_gid_v.as_str() {
-                        let mut list = load_index(app_root);
-                        for r in &mut list {
-                            if r.info_hash.eq_ignore_ascii_case(&ih) || r.gid == gid {
-                                r.gid = new_gid.to_string();
+                match rpc_call("aria2.addTorrent", json!([b64, [], opts])) {
+                    Ok(new_gid_v) => {
+                        let _ = rpc_call("aria2.forceRemove", json!([gid]));
+                        let _ = rpc_call("aria2.removeDownloadResult", json!([gid]));
+                        if let Some(new_gid) = new_gid_v.as_str() {
+                            let mut list = load_index(app_root);
+                            for r in &mut list {
+                                if r.info_hash.eq_ignore_ascii_case(&ih) || r.gid == gid {
+                                    r.gid = new_gid.to_string();
+                                }
                             }
+                            save_index(app_root, &list);
+                            crate::pipeline::update_job(app_root, &ih, |pj| {
+                                pj.gid = new_gid.to_string();
+                                pj.push_event("info", "acquire", None, "Metadata resolved -> downloading direct 1–2 ep torrent");
+                            });
                         }
-                        save_index(app_root, &list);
+                    }
+                    Err(e) => {
+                        crate::pipeline::update_job(app_root, &ih, |pj| {
+                            pj.set_stage("acquire", "failed", "Failed starting torrent after metadata", Some(e.clone()));
+                            pj.push_event("error", "acquire", None, format!("aria2.addTorrent failed: {}", e));
+                            pj.recompute_overall_status();
+                        });
                     }
                 }
             }
-            Err(_) => {}
+            Err(e) => {
+                crate::pipeline::update_job(app_root, &ih, |pj| {
+                    pj.set_stage("acquire", "failed", "Metadata promotion failed", Some(e.clone()));
+                    pj.push_event("error", "acquire", None, format!("Stream batch create failed: {}", e));
+                    pj.recompute_overall_status();
+                });
+            }
         }
     }
 
-    // Phase 2: Advance active StreamBatchJobs window-by-window
+    // Phase 2: Advance active StreamBatchJobs window-by-window + Live Disk-Pressure Circuit Breaker
     let mut jobs = load_stream_queue(app_root);
     let mut dirty = false;
 
     for job in &mut jobs {
+        let dl_dir_check = PathBuf::from(&job.download_dir);
+        let live_avail = available_disk_bytes(&dl_dir_check);
+
+        // Auto-resume jobs that were auto-paused for low disk once SSD space rebounds >= 8 GiB!
+        if job.paused && !job.user_paused && job.last_error.starts_with(AUTO_PAUSE_DISK_PREFIX) {
+            if let Some(avail) = live_avail {
+                if avail >= AUTO_RESUME_BYTES {
+                    job.paused = false;
+                    job.last_error.clear();
+                    if !job.active_gid.is_empty() {
+                        let _ = rpc_call("aria2.unpause", json!([job.active_gid]));
+                    }
+                    dirty = true;
+                    crate::pipeline::update_job(app_root, &job.id, |pj| {
+                        pj.status = "active".into();
+                        let msg = format!(
+                            "Auto-resumed download: Mac SSD headroom restored ({:.1} GB free)",
+                            (avail as f64) / 1e9
+                        );
+                        pj.set_stage("acquire", "running", &msg, None);
+                        pj.push_event("info", "acquire", None, msg);
+                    });
+                }
+            }
+        }
+
         if job.paused {
             continue;
         }
+
+        // In-flight low-disk circuit breaker: if live SSD free space drops below 4 GiB mid-download,
+        // prune stale playback caches first, and if STILL < 4 GiB, pause aria2c before macOS chokes!
+        if !job.active_gid.is_empty() {
+            if let Some(mut avail) = live_avail {
+                if avail < CRITICAL_PAUSE_BYTES {
+                    let freed = auto_prune_stale_playback_caches(app_root);
+                    if freed > 0 {
+                        avail = available_disk_bytes(&dl_dir_check).unwrap_or(avail);
+                    }
+                }
+                if avail < CRITICAL_PAUSE_BYTES {
+                    let _ = rpc_call("aria2.forcePause", json!([job.active_gid]));
+                    job.paused = true;
+                    job.last_error = format!(
+                        "{} below {:.1} GB free ({:.1} GB available) — will auto-resume at ≥ {:.1} GB",
+                        AUTO_PAUSE_DISK_PREFIX,
+                        (CRITICAL_PAUSE_BYTES as f64) / 1e9,
+                        (avail as f64) / 1e9,
+                        (AUTO_RESUME_BYTES as f64) / 1e9
+                    );
+                    dirty = true;
+                    let emsg = job.last_error.clone();
+                    crate::pipeline::update_job(app_root, &job.id, |pj| {
+                        pj.status = "paused".into();
+                        pj.set_stage("acquire", "warning", &emsg, Some(emsg.clone()));
+                        pj.push_event("warn", "acquire", None, emsg);
+                    });
+                    continue;
+                }
+            }
+        }
+
         if !job.active_gid.is_empty() {
             let Ok(tv) = rpc_call("aria2.tellStatus", json!([job.active_gid])) else {
-                // GID disappeared -> reset downloading entries back to pending and relaunch
                 for f in &mut job.files {
                     if f.status == "downloading" {
                         f.status = "pending".to_string();
@@ -753,12 +1251,19 @@ pub fn tick_streaming_batches(app_root: &Path, media_root: &Path) -> Vec<StreamW
             let done_window = st == "complete" || (st == "active" && seeder);
 
             if done_window {
-                // Collect exact paths of the completed window files BEFORE removing from aria2
                 let files_arr = tv.get("files").and_then(|x| x.as_array()).cloned().unwrap_or_default();
                 let dest_dir = media_root.join(&job.series_id);
-                let _ = fs::create_dir_all(&dest_dir);
+                if let Err(e) = fs::create_dir_all(&dest_dir) {
+                    job.last_error = format!("Failed creating {}: {}", dest_dir.display(), e);
+                    dirty = true;
+                    continue;
+                }
 
                 let mut dl_paths_to_clean = Vec::new();
+                let mut placed_files = Vec::new();
+                let mut place_errors = Vec::new();
+                let mut requeue_indices: Vec<usize> = Vec::new();
+
                 for &idx in &job.active_indices {
                     let Some(entry) = job.files.iter().find(|f| f.aria2_idx == idx) else {
                         continue;
@@ -770,37 +1275,82 @@ pub fn tick_streaming_batches(app_root: &Path, media_root: &Path) -> Vec<StreamW
                         .map(PathBuf::from)
                         .filter(|p| p.is_file())
                         .unwrap_or_else(|| PathBuf::from(&job.download_dir).join(&job.name).join(&entry.rel_path));
-                    if src_path.is_file() {
-                        let dst = dest_dir.join(&entry.final_name);
-                        if !dst.exists() {
-                            let _ = fs::hard_link(&src_path, &dst).or_else(|_| fs::copy(&src_path, &dst).map(|_| ()));
+                    let actual_len = fs::metadata(&src_path).map(|m| m.len()).unwrap_or(0);
+                    let len_invalid = actual_len == 0
+                        || (entry.length > 0 && actual_len < entry.length.saturating_sub(4096));
+                    if !src_path.is_file() || len_invalid {
+                        let _ = fs::remove_file(&src_path);
+                        requeue_indices.push(idx);
+                        continue;
+                    }
+                    let dst = dest_dir.join(&entry.final_name);
+                    if let Some(parent) = dst.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    if dst.exists() {
+                        let _ = fs::remove_file(&dst);
+                    }
+                    let place_res = fs::hard_link(&src_path, &dst)
+                        .or_else(|_| fs::copy(&src_path, &dst).map(|_| ()));
+                    match place_res {
+                        Ok(()) => {
+                            placed_files.push((idx, entry.final_name.clone(), dst));
+                            dl_paths_to_clean.push(src_path);
                         }
-                        dl_paths_to_clean.push(src_path);
+                        Err(e) => {
+                            place_errors.push(format!("Failed placing {}: {}", entry.final_name, e));
+                        }
                     }
                 }
 
-                // Release file handles in aria2c immediately!
                 let _ = rpc_call("aria2.forceRemove", json!([job.active_gid]));
                 let _ = rpc_call("aria2.removeDownloadResult", json!([job.active_gid]));
-                let idxs = job.active_indices.clone();
+                let ctrl = PathBuf::from(&job.download_dir).join(format!("{}.aria2", job.name));
+                let _ = fs::remove_file(&ctrl);
+                let idxs: Vec<usize> = job
+                    .active_indices
+                    .iter()
+                    .copied()
+                    .filter(|i| !requeue_indices.contains(i))
+                    .collect();
+                for f in &mut job.files {
+                    if requeue_indices.contains(&f.aria2_idx) {
+                        f.status = "pending".to_string();
+                    }
+                }
                 job.active_gid.clear();
                 job.active_indices.clear();
                 dirty = true;
+
+                if placed_files.is_empty() && !requeue_indices.is_empty() {
+                    let rc = requeue_indices.len();
+                    crate::pipeline::update_job(app_root, &job.id, |pj| {
+                        pj.push_event(
+                            "warn",
+                            "acquire",
+                            None,
+                            format!("Rejected {} incomplete/0-byte file(s) from aria2c — re-queuing cleanly", rc),
+                        );
+                    });
+                    continue;
+                }
 
                 let remaining_after = job
                     .files
                     .iter()
                     .filter(|f| f.status == "pending")
                     .count();
-                let trigger_subs = !job.subs_matched_once || remaining_after == 0;
-                if trigger_subs {
-                    job.subs_matched_once = true;
-                }
+                // Trigger subtitle + sync + tokenize on EVERY completed window so every episode gets verified & timed while local!
+                let trigger_subs = true;
+                job.subs_matched_once = true;
+
                 ready_windows.push(StreamWindowReady {
                     job_id: job.id.clone(),
                     series_id: job.series_id.clone(),
                     episode_indices: idxs,
                     local_download_paths: dl_paths_to_clean,
+                    placed_files,
+                    place_errors,
                     trigger_subs,
                     is_final_window: remaining_after == 0,
                 });
@@ -818,12 +1368,48 @@ pub fn tick_streaming_batches(app_root: &Path, media_root: &Path) -> Vec<StreamW
                 job.active_indices.clear();
                 job.paused = true;
                 dirty = true;
+                crate::pipeline::update_job(app_root, &job.id, |pj| {
+                    pj.status = "paused".into();
+                    pj.set_stage("acquire", "failed", "aria2c download error", Some(emsg.to_string()));
+                    pj.push_event("error", "acquire", None, format!("aria2c error: {}", emsg));
+                });
             }
         } else {
-            // Ready to launch next 2-episode window!
-            if let Ok(launched) = launch_next_stream_window(app_root, job) {
-                if launched {
+            // CRASH RECOVERY: If process died mid-offload with active_gid == "", reset orphaned "downloading" entries to "pending"!
+            let mut recovered = false;
+            for f in &mut job.files {
+                if f.status == "downloading" {
+                    f.status = "pending".to_string();
+                    recovered = true;
+                }
+            }
+            if recovered {
+                dirty = true;
+                crate::pipeline::update_job(app_root, &job.id, |pj| {
+                    pj.push_event("warn", "acquire", None, "Recovered interrupted window after restart — re-queuing cleanly");
+                });
+            }
+            let prev_err = job.last_error.clone();
+            match launch_next_stream_window(app_root, job) {
+                Ok(launched) => {
+                    if launched || job.last_error != prev_err {
+                        dirty = true;
+                        if !job.last_error.is_empty() {
+                            let emsg = job.last_error.clone();
+                            crate::pipeline::update_job(app_root, &job.id, |pj| {
+                                pj.set_stage("acquire", "warning", &emsg, Some(emsg.clone()));
+                                pj.push_event("warn", "acquire", None, emsg);
+                            });
+                        }
+                    }
+                }
+                Err(e) => {
+                    job.last_error = e.clone();
                     dirty = true;
+                    crate::pipeline::update_job(app_root, &job.id, |pj| {
+                        pj.set_stage("acquire", "failed", "Failed launching next window", Some(e.clone()));
+                        pj.push_event("error", "acquire", None, e);
+                    });
                 }
             }
         }
@@ -835,23 +1421,29 @@ pub fn tick_streaming_batches(app_root: &Path, media_root: &Path) -> Vec<StreamW
     ready_windows
 }
 
-/// Called right after `offload_series_to_r2_sync` finishes uploading a completed episode window to R2:
-/// deletes those downloaded episode files from `data/seeder/downloads/`, marks them `"offloaded"`,
-/// and immediately starts the next 2-episode window (or cleans up the finished batch!).
-pub fn finish_stream_window_offload(app_root: &Path, win: &StreamWindowReady) {
-    // Delete the just-offloaded episode files from data/seeder/downloads/ immediately!
-    let dl_root = seeder_dir(app_root).join("downloads");
-    for p in &win.local_download_paths {
-        let _ = fs::remove_file(p);
-        let mut cur = p.parent();
-        while let Some(dir) = cur {
-            if dir == dl_root || !dir.starts_with(&dl_root) {
-                break;
+/// Completes a streaming window cleanly for BOTH R2-enabled (`delete_downloads = true`) AND local-only
+/// non-R2 (`delete_downloads = false`) setups!
+/// CRITICAL: Only marks episodes done & deletes `downloads/` copies when `succeeded == true` (zero data loss!).
+pub fn finish_stream_window(
+    app_root: &Path,
+    win: &StreamWindowReady,
+    succeeded: bool,
+    delete_downloads: bool,
+) {
+    if succeeded && delete_downloads {
+        let dl_root = seeder_dir(app_root).join("downloads");
+        for p in &win.local_download_paths {
+            let _ = fs::remove_file(p);
+            let mut cur = p.parent();
+            while let Some(dir) = cur {
+                if dir == dl_root || !dir.starts_with(&dl_root) {
+                    break;
+                }
+                if fs::remove_dir(dir).is_err() {
+                    break;
+                }
+                cur = dir.parent();
             }
-            if fs::remove_dir(dir).is_err() {
-                break;
-            }
-            cur = dir.parent();
         }
     }
 
@@ -864,32 +1456,125 @@ pub fn finish_stream_window_offload(app_root: &Path, win: &StreamWindowReady) {
         }
         for f in &mut job.files {
             if win.episode_indices.contains(&f.aria2_idx) {
-                f.status = "offloaded".to_string();
+                f.status = if succeeded {
+                    "offloaded".to_string()
+                } else {
+                    "failed".to_string()
+                };
             }
         }
-        // Delete .aria2 control file between windows so aria2 starts fresh on next 2 episodes cleanly
         let ctrl = PathBuf::from(&job.download_dir).join(format!("{}.aria2", job.name));
         let _ = fs::remove_file(&ctrl);
 
         let pending_left = job.files.iter().filter(|f| f.status == "pending").count();
+        let failed_cnt = job.files.iter().filter(|f| f.status == "failed").count();
         if pending_left == 0 {
-            completed_batch = Some((job.id.clone(), job.download_dir.clone(), job.name.clone()));
+            if failed_cnt == 0 {
+                completed_batch = Some((job.id.clone(), job.download_dir.clone(), job.name.clone()));
+            } else {
+                job.paused = true;
+                job.last_error = format!("{} item(s) failed pipeline — inspect Glass view to retry", failed_cnt);
+            }
         } else if !job.paused {
-            let _ = launch_next_stream_window(app_root, job);
+            if let Err(e) = launch_next_stream_window(app_root, job) {
+                job.last_error = format!("Next window launch failed: {}", e);
+            }
         }
     }
 
     if let Some((jid, dl_dir, tname)) = completed_batch {
         jobs.retain(|j| !j.id.eq_ignore_ascii_case(&jid));
-        // Clean up the now-empty torrent folder and control files
-        let root_folder = PathBuf::from(&dl_dir).join(&tname);
-        if root_folder.is_dir() {
-            let _ = fs::remove_dir_all(&root_folder);
-        } else if root_folder.is_file() {
-            let _ = fs::remove_file(&root_folder);
+        if delete_downloads {
+            let root_folder = PathBuf::from(&dl_dir).join(&tname);
+            if root_folder.is_dir() {
+                let _ = fs::remove_dir_all(&root_folder);
+            } else if root_folder.is_file() {
+                let _ = fs::remove_file(&root_folder);
+            }
+            let _ = fs::remove_file(PathBuf::from(&dl_dir).join(format!("{}.aria2", tname)));
+            let _ = fs::remove_file(PathBuf::from(&dl_dir).join(format!("{}.torrent", jid)));
         }
-        let _ = fs::remove_file(PathBuf::from(&dl_dir).join(format!("{}.aria2", tname)));
-        let _ = fs::remove_file(PathBuf::from(&dl_dir).join(format!("{}.torrent", jid)));
+
+        // Guarantee final PipelineJob state transitions cleanly out of "active" into "complete"!
+        let total_w = win.episode_indices.len();
+        crate::pipeline::update_job(app_root, &jid, |pj| {
+            pj.gid.clear();
+            pj.download_speed = 0;
+            pj.upload_speed = 0;
+            pj.connections = 0;
+            if pj.total_bytes > 0 {
+                pj.completed_bytes = pj.total_bytes;
+            }
+            if pj.window_total > 0 {
+                pj.window_done = pj.window_total;
+            }
+            let acq_running = pj
+                .stages
+                .iter()
+                .find(|s| s.key == "acquire")
+                .map(|s| s.status == "running")
+                .unwrap_or(false);
+            if acq_running {
+                pj.set_stage(
+                    "acquire",
+                    "done",
+                    format!("All {} file(s) acquired & verified", pj.window_total.max(total_w)),
+                    None,
+                );
+            }
+            pj.recompute_overall_status();
+        });
+
+        // If this was an auto-heal job (`heal-<series_id>-*`), also clear the companion `repair-<series_id>` job!
+        if jid.starts_with("heal-") && !win.series_id.is_empty() {
+            let repair_jid = format!("repair-{}", win.series_id);
+            let healed_names: Vec<String> = win
+                .placed_files
+                .iter()
+                .map(|(_, fname, _)| fname.clone())
+                .collect();
+            let heal_id_c = jid.clone();
+            crate::pipeline::update_job(app_root, &repair_jid, |rj| {
+                for fnm in &healed_names {
+                    if let Some(it) = rj.items.iter_mut().find(|x| {
+                        x.final_name.eq_ignore_ascii_case(fnm) || x.rel_path.eq_ignore_ascii_case(fnm)
+                    }) {
+                        it.verify = crate::pipeline::ItemStageCell::done("Auto-healed & verified in R2");
+                        it.r2_verified = true;
+                        if it.offload.status == "failed" {
+                            it.offload = crate::pipeline::ItemStageCell::done("Healed in R2");
+                        }
+                    }
+                }
+                let still_corrupt = rj
+                    .items
+                    .iter()
+                    .any(|i| i.included && i.verify.status == "failed");
+                if !still_corrupt {
+                    if let Some(acq) = rj.stages.iter_mut().find(|s| s.key == "acquire") {
+                        if acq.status == "failed" {
+                            acq.status = "done".into();
+                            acq.error = None;
+                            acq.detail = format!("Healed via {}", heal_id_c);
+                        }
+                    }
+                    if let Some(rdy) = rj.stages.iter_mut().find(|s| s.key == "ready") {
+                        if rdy.status == "failed" {
+                            rdy.status = "done".into();
+                            rdy.error = None;
+                            rdy.detail = "Ready in Anime (auto-healed)".into();
+                        }
+                    }
+                }
+                rj.push_event(
+                    "info",
+                    "ready",
+                    None,
+                    format!("Auto-heal job {} succeeded — cleared resolved corrupt-media error(s)", heal_id_c),
+                );
+                rj.recompute_overall_status();
+            });
+        }
 
         let mut list = load_index(app_root);
         for r in &mut list {
@@ -902,6 +1587,39 @@ pub fn finish_stream_window_offload(app_root: &Path, win: &StreamWindowReady) {
     }
 
     save_stream_queue(app_root, &jobs);
+}
+
+/// Allows the user to 1-click "Include" a previously skipped Extra/NCOP item in an active or finished torrent job!
+pub fn include_skipped_torrent_item(app_root: &Path, job_id: &str, aria2_idx: usize) -> Result<(), String> {
+    let mut jobs = load_stream_queue(app_root);
+    let mut found_in_queue = false;
+    for j in &mut jobs {
+        if j.id.eq_ignore_ascii_case(job_id) {
+            for f in &mut j.files {
+                if f.aria2_idx == aria2_idx {
+                    f.status = "pending".to_string();
+                    found_in_queue = true;
+                }
+            }
+            if found_in_queue {
+                j.paused = false;
+            }
+        }
+    }
+    if found_in_queue {
+        save_stream_queue(app_root, &jobs);
+    }
+    crate::pipeline::update_job(app_root, job_id, |pj| {
+        for it in &mut pj.items {
+            if it.aria2_idx == Some(aria2_idx) {
+                it.included = true;
+                it.acquire = crate::pipeline::ItemStageCell::pending();
+                it.verify = crate::pipeline::ItemStageCell::pending();
+            }
+        }
+        pj.push_event("info", "acquire", Some(format!("idx-{}", aria2_idx)), "User opted in skipped item — queued for download");
+    });
+    Ok(())
 }
 
 // ================= MODELS =================
@@ -982,18 +1700,14 @@ fn torrent_file_path(app_root: &Path, info_hash: &str) -> PathBuf {
 }
 
 fn load_index(app_root: &Path) -> Vec<SavedSeedRecord> {
-    let p = index_path(app_root);
-    let Ok(s) = fs::read_to_string(&p) else {
-        return Vec::new();
-    };
-    serde_json::from_str(&s).unwrap_or_default()
+    let _g = seeder_io_lock().lock().unwrap();
+    atomic_read_json(&index_path(app_root)).unwrap_or_default()
 }
 
 fn save_index(app_root: &Path, records: &[SavedSeedRecord]) {
-    let dir = seeder_dir(app_root);
-    let _ = fs::create_dir_all(&dir);
-    if let Ok(json_s) = serde_json::to_string_pretty(records) {
-        let _ = fs::write(index_path(app_root), json_s);
+    let _g = seeder_io_lock().lock().unwrap();
+    if let Err(e) = atomic_write_json(&index_path(app_root), records) {
+        eprintln!("[seeder] save_index failed: {}", e);
     }
 }
 
@@ -1286,8 +2000,8 @@ fn rpc_call(method: &str, params: Value) -> Result<Value, String> {
         Duration::from_millis(900),
     )
     .map_err(|e| format!("aria2 RPC unreachable: {}", e))?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
 
     let req = format!(
         "POST /jsonrpc HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -1326,13 +2040,35 @@ fn rpc_call(method: &str, params: Value) -> Result<Value, String> {
     Ok(parsed.get("result").cloned().unwrap_or(Value::Null))
 }
 
+const MIN_RPC_MAX_REQUEST_BYTES: u64 = 32 * 1024 * 1024;
+
 pub fn ensure_daemon(app_root: &Path) -> Result<String, String> {
     if let Ok(v) = rpc_call("aria2.getVersion", json!([])) {
-        return Ok(v
-            .get("version")
-            .and_then(|x| x.as_str())
-            .unwrap_or("running")
-            .to_string());
+        // Auto-upgrade legacy aria2c instances running with the 2MB default RPC cap
+        // (multi-season anime batch .torrent files exceed 2MB when base64-encoded!).
+        let cur_cap: u64 = rpc_call("aria2.getGlobalOption", json!([]))
+            .ok()
+            .and_then(|o| o.get("rpc-max-request-size").and_then(|x| x.as_str()).map(|s| s.to_string()))
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        if cur_cap >= MIN_RPC_MAX_REQUEST_BYTES {
+            return Ok(v
+                .get("version")
+                .and_then(|x| x.as_str())
+                .unwrap_or("running")
+                .to_string());
+        }
+        let _ = rpc_call("aria2.saveSession", json!([]));
+        let _ = rpc_call("aria2.shutdown", json!([]));
+        for i in 0..45 {
+            std::thread::sleep(Duration::from_millis(120));
+            if i == 20 {
+                let _ = rpc_call("aria2.forceShutdown", json!([]));
+            }
+            if std::net::TcpListener::bind(("127.0.0.1", ARIA2_RPC_PORT)).is_ok() {
+                break;
+            }
+        }
     }
 
     let bin = find_aria2c(app_root)
@@ -1343,6 +2079,9 @@ pub fn ensure_daemon(app_root: &Path) -> Result<String, String> {
     let _ = fs::create_dir_all(&dl_dir);
     let dht_path = sdir.join("dht.dat");
     let session_path = sdir.join("aria2.session");
+    let log_path = sdir.join("aria2c.log");
+    // Keep aria2c.log fresh on restart so Engine Health log viewer stays clean and fast
+    let _ = fs::write(&log_path, "");
 
     let trackers_csv = DEFAULT_TRACKERS.join(",");
     let mut cmd = Command::new(&bin);
@@ -1350,6 +2089,10 @@ pub fn ensure_daemon(app_root: &Path) -> Result<String, String> {
         "--enable-rpc=true",
         "--rpc-listen-all=false",
         &format!("--rpc-listen-port={}", ARIA2_RPC_PORT),
+        "--rpc-max-request-size=64M",
+        "--rpc-save-upload-metadata=false",
+        "--async-dns=false",
+        "--disable-ipv6=true",
         "--enable-dht=true",
         "--dht-entry-point=router.bittorrent.com:6881",
         "--enable-peer-exchange=true",
@@ -1359,15 +2102,15 @@ pub fn ensure_daemon(app_root: &Path) -> Result<String, String> {
         "--bt-tracker-connect-timeout=10",
         "--bt-tracker-timeout=10",
         "--seed-ratio=0.0",
-        "--bt-seed-unverified=true",
         "--bt-save-metadata=true",
         "--file-allocation=none",
         "--continue=true",
         "--bt-max-open-files=100",
         "--max-concurrent-downloads=16",
-        "--quiet=true",
         "--force-save=true",
         "--save-session-interval=15",
+        "--log-level=notice",
+        &format!("--log={}", log_path.to_string_lossy()),
         &format!("--save-session={}", session_path.to_string_lossy()),
         &format!("--dht-file-path={}", dht_path.to_string_lossy()),
         &format!("--dir={}", dl_dir.to_string_lossy()),
@@ -1518,6 +2261,35 @@ fn restore_saved_seeds(app_root: &Path) {
 }
 
 pub fn auto_resume_if_cached(app_root: &Path) {
+    // Self-heal any non-user-paused StreamBatchJobs that got parked by a restart/transient error (up to 2 automatic retries)
+    let mut sjobs = load_stream_queue(app_root);
+    let mut sdirty = false;
+    for j in &mut sjobs {
+        if j.paused && !j.user_paused && j.auto_retries < 2 {
+            let has_retryable = j.files.iter().any(|f| f.status == "failed" || f.status == "pending" || f.status == "downloading");
+            if has_retryable {
+                for f in &mut j.files {
+                    if f.status == "failed" || f.status == "downloading" {
+                        f.status = "pending".to_string();
+                    }
+                }
+                j.paused = false;
+                j.active_gid.clear();
+                j.active_indices.clear();
+                j.last_error.clear();
+                j.auto_retries = j.auto_retries.saturating_add(1);
+                sdirty = true;
+                crate::pipeline::update_job(app_root, &j.id, |pj| {
+                    pj.status = "active".into();
+                    pj.push_event("info", "acquire", None, "Auto-resumed interrupted batch after restart");
+                });
+            }
+        }
+    }
+    if sdirty {
+        save_stream_queue(app_root, &sjobs);
+    }
+
     let has_pending_idx = load_index(app_root).iter().any(|r| !r.catalogued);
     if has_pending_idx || has_active_stream_jobs(app_root) {
         if ensure_daemon(app_root).is_ok() {
@@ -1705,8 +2477,8 @@ pub fn get_status(app_root: &Path) -> SeederStatus {
 
     for (method, params) in [
         ("aria2.tellActive", json!([])),
-        ("aria2.tellWaiting", json!([0, 64])),
-        ("aria2.tellStopped", json!([0, 64])),
+        ("aria2.tellWaiting", json!([0, 256])),
+        ("aria2.tellStopped", json!([0, 256])),
     ] {
         if let Ok(Value::Array(arr)) = rpc_call(method, params) {
             for v in arr {
@@ -1842,7 +2614,15 @@ pub fn seed_local_path(
         "seed-ratio": "0.0",
         "continue": "true"
     });
-    let gid_val = rpc_call("aria2.addTorrent", json!([b64, [], opts]))?;
+    let _ = ensure_daemon(app_root);
+    let gid_val = match rpc_call("aria2.addTorrent", json!([b64, [], opts])) {
+        Ok(v) => v,
+        Err(e) if e.contains("Broken pipe") || e.contains("write failed") || e.contains("unreachable") => {
+            let _ = ensure_daemon(app_root);
+            rpc_call("aria2.addTorrent", json!([b64, [], opts]))?
+        }
+        Err(e) => return Err(e),
+    };
     let gid = gid_val.as_str().unwrap_or("").to_string();
 
     upsert_record(
@@ -1876,6 +2656,35 @@ pub fn seed_local_path(
     })
 }
 
+fn decode_base32_btih_to_hex(raw: &str) -> String {
+    let clean = raw.trim();
+    if clean.len() == 40 && clean.chars().all(|c| c.is_ascii_hexdigit()) {
+        return clean.to_lowercase();
+    }
+    if clean.len() == 32 {
+        let mut bits: u64 = 0;
+        let mut bit_count = 0u32;
+        let mut bytes = Vec::with_capacity(20);
+        for ch in clean.chars() {
+            let val = match ch.to_ascii_uppercase() {
+                'A'..='Z' => (ch.to_ascii_uppercase() as u8 - b'A') as u64,
+                '2'..='7' => (ch as u8 - b'2' + 26) as u64,
+                _ => return clean.to_lowercase(),
+            };
+            bits = (bits << 5) | val;
+            bit_count += 5;
+            while bit_count >= 8 {
+                bit_count -= 8;
+                bytes.push(((bits >> bit_count) & 0xff) as u8);
+            }
+        }
+        if bytes.len() == 20 {
+            return bytes.iter().map(|b| format!("{:02x}", b)).collect();
+        }
+    }
+    clean.to_lowercase()
+}
+
 pub fn add_magnet(
     app_root: &Path,
     magnet_uri: &str,
@@ -1894,8 +2703,6 @@ pub fn add_magnet(
     };
     let _ = fs::create_dir_all(&dir);
 
-    // Fetch ONLY tiny .torrent metadata first (zero video bytes on SSD!),
-    // then `tick_streaming_batches` splits multi-episode packs into 2-episode R2-offloaded windows!
     let opts = json!({
         "dir": dir.to_string_lossy().to_string(),
         "seed-ratio": "0.0",
@@ -1908,13 +2715,25 @@ pub fn add_magnet(
     let gid_val = rpc_call("aria2.addUri", json!([[uri], opts]))?;
     let gid = gid_val.as_str().unwrap_or("").to_string();
 
-    // Extract btih if present
-    let info_hash = uri
+    // Extract btih (40-char hex OR 32-char Base32!) or btmh (v2)
+    let raw_hash = uri
         .split("btih:")
         .nth(1)
+        .or_else(|| uri.split("btmh:").nth(1))
         .and_then(|rest| rest.split('&').next())
-        .unwrap_or("")
-        .to_lowercase();
+        .unwrap_or("");
+    let info_hash = decode_base32_btih_to_hex(raw_hash);
+
+    // Extract display name `dn=` from magnet URI so the Glass card shows the real title immediately!
+    let dn_name = uri
+        .split('&')
+        .find_map(|p| p.strip_prefix("dn=").or_else(|| p.strip_prefix("magnet:?dn=")))
+        .map(|raw| {
+            percent_encoding::percent_decode_str(&raw.replace('+', " "))
+                .decode_utf8_lossy()
+                .into_owned()
+        })
+        .unwrap_or_default();
 
     let target_slug = target_series
         .map(|s| s.trim())
@@ -1922,12 +2741,34 @@ pub fn add_magnet(
         .map(clean_series_slug)
         .unwrap_or_default();
 
+    let job_id = if !info_hash.is_empty() {
+        info_hash.clone()
+    } else {
+        gid.clone()
+    };
+    let display_nm = if !dn_name.is_empty() {
+        dn_name.clone()
+    } else {
+        format!("Magnet {}", &job_id[..10.min(job_id.len())])
+    };
+    let mut pjob = crate::pipeline::PipelineJob::new(
+        job_id,
+        "magnet",
+        &display_nm,
+        &target_slug,
+    );
+    pjob.gid = gid.clone();
+    pjob.magnet = uri.to_string();
+    pjob.set_stage("acquire", "running", "Fetching torrent metadata via DHT & trackers…", None);
+    pjob.push_event("info", "acquire", None, format!("Added magnet '{}'", display_nm));
+    crate::pipeline::upsert_job(app_root, pjob);
+
     upsert_record(
         app_root,
         SavedSeedRecord {
             gid: gid.clone(),
             info_hash,
-            name: String::new(),
+            name: dn_name,
             magnet: uri.to_string(),
             source_path: dir.to_string_lossy().to_string(),
             total_bytes: 0,
@@ -1984,7 +2825,15 @@ pub fn add_torrent_bytes(
         "file-allocation": "none",
         "continue": "true"
     });
-    let gid_val = rpc_call("aria2.addTorrent", json!([b64, [], opts]))?;
+    let _ = ensure_daemon(app_root);
+    let gid_val = match rpc_call("aria2.addTorrent", json!([b64, [], opts])) {
+        Ok(v) => v,
+        Err(e) if e.contains("Broken pipe") || e.contains("write failed") || e.contains("unreachable") => {
+            let _ = ensure_daemon(app_root);
+            rpc_call("aria2.addTorrent", json!([b64, [], opts]))?
+        }
+        Err(e) => return Err(e),
+    };
     let gid = gid_val.as_str().unwrap_or("").to_string();
 
     // Query aria2 immediately for parsed infoHash & torrent name
@@ -2017,21 +2866,60 @@ pub fn add_torrent_bytes(
         String::new()
     };
 
+    let saved_info_hash = info_hash.clone();
+    let saved_name = bt_name.clone();
+    let saved_magnet = magnet.clone();
+    let saved_total = parse_u64_field(&status_val, "totalLength");
     upsert_record(
         app_root,
         SavedSeedRecord {
             gid: gid.clone(),
-            info_hash,
-            name: bt_name,
+            info_hash: saved_info_hash.clone(),
+            name: saved_name.clone(),
             magnet,
             source_path: dir.to_string_lossy().to_string(),
-            total_bytes: parse_u64_field(&status_val, "totalLength"),
+            total_bytes: saved_total,
             created_at: now_unix_secs(),
             catalogued: false,
             catalog_series_id: String::new(),
-            target_series_id: target_slug,
+            target_series_id: target_slug.clone(),
         },
     );
+
+    // Register a tracked PipelineJob immediately so non-streamed torrents are also visible in Liquid Glass!
+    let job_id = if !saved_info_hash.is_empty() {
+        saved_info_hash.clone()
+    } else {
+        format!("gid-{}", gid)
+    };
+    let display = if !saved_name.is_empty() {
+        saved_name.clone()
+    } else {
+        filename_hint.unwrap_or("Torrent").to_string()
+    };
+    let resolved = if !target_slug.is_empty() {
+        target_slug
+    } else {
+        resolve_series_id(&app_root.join("media"), &display)
+    };
+    let mut pjob = crate::pipeline::PipelineJob::new(
+        job_id,
+        "torrent",
+        &display,
+        &resolved,
+    );
+    pjob.magnet = saved_magnet;
+    pjob.has_torrent = saved_info_hash.len() == 40;
+    pjob.gid = gid.clone();
+    pjob.total_bytes = saved_total;
+    pjob.set_stage("acquire", "running", "Downloading torrent...", None);
+    pjob.push_event(
+        "info",
+        "acquire",
+        None,
+        format!("Added torrent '{}' (gid {})", display, gid),
+    );
+    crate::pipeline::upsert_job(app_root, pjob);
 
     let _ = rpc_call("aria2.saveSession", json!([]));
     Ok(gid)
@@ -2040,43 +2928,92 @@ pub fn add_torrent_bytes(
 pub fn pause_gid(app_root: &Path, gid: &str) -> Result<(), String> {
     let mut jobs = load_stream_queue(app_root);
     let mut hit_job = false;
+    let mut paused_job_ids: Vec<String> = Vec::new();
     for j in &mut jobs {
-        if j.active_gid == gid || format!("stream-{}", &j.id[..12.min(j.id.len())]) == gid {
+        if j.active_gid == gid
+            || j.id == gid
+            || format!("stream-{}", &j.id[..12.min(j.id.len())]) == gid
+        {
             j.paused = true;
+            j.user_paused = true;
             if !j.active_gid.is_empty() {
                 let _ = rpc_call("aria2.forcePause", json!([j.active_gid]));
             }
+            paused_job_ids.push(j.id.clone());
             hit_job = true;
         }
     }
     if hit_job {
         save_stream_queue(app_root, &jobs);
+        for jid in paused_job_ids {
+            crate::pipeline::update_job(app_root, &jid, |pj| {
+                pj.status = "paused".to_string();
+                pj.push_event("info", "acquire", None, "Paused by user");
+            });
+        }
         return Ok(());
     }
     let _ = rpc_call("aria2.forcePause", json!([gid]))?;
+    let pjobs = crate::pipeline::load_jobs(app_root);
+    for pj in pjobs {
+        if pj.gid == gid || pj.id == gid {
+            crate::pipeline::update_job(app_root, &pj.id, |job| {
+                job.status = "paused".to_string();
+                job.push_event("info", "acquire", None, "Paused by user");
+            });
+        }
+    }
     Ok(())
 }
 
 pub fn resume_gid(app_root: &Path, gid: &str) -> Result<(), String> {
     let mut jobs = load_stream_queue(app_root);
     let mut hit_job = false;
+    let mut resumed_job_ids: Vec<String> = Vec::new();
     for j in &mut jobs {
-        if j.active_gid == gid || format!("stream-{}", &j.id[..12.min(j.id.len())]) == gid {
+        if j.active_gid == gid
+            || j.id == gid
+            || format!("stream-{}", &j.id[..12.min(j.id.len())]) == gid
+        {
             j.paused = false;
+            j.user_paused = false;
+            j.auto_retries = 0;
             j.last_error.clear();
+            // Reset failed items so Resume retries them cleanly!
+            for it in &mut j.files {
+                if it.status == "failed" {
+                    it.status = "pending".to_string();
+                }
+            }
             if !j.active_gid.is_empty() {
                 let _ = rpc_call("aria2.unpause", json!([j.active_gid]));
             } else {
                 let _ = launch_next_stream_window(app_root, j);
             }
+            resumed_job_ids.push(j.id.clone());
             hit_job = true;
         }
     }
     if hit_job {
         save_stream_queue(app_root, &jobs);
+        for jid in resumed_job_ids {
+            crate::pipeline::update_job(app_root, &jid, |pj| {
+                pj.status = "active".to_string();
+                pj.push_event("info", "acquire", None, "Resumed by user");
+            });
+        }
         return Ok(());
     }
     let _ = rpc_call("aria2.unpause", json!([gid]))?;
+    let pjobs = crate::pipeline::load_jobs(app_root);
+    for pj in pjobs {
+        if pj.gid == gid || pj.id == gid {
+            crate::pipeline::update_job(app_root, &pj.id, |job| {
+                job.status = "active".to_string();
+                job.push_event("info", "acquire", None, "Resumed by user");
+            });
+        }
+    }
     Ok(())
 }
 
@@ -2087,7 +3024,10 @@ pub fn remove_gid(app_root: &Path, gid: &str, info_hash: &str) -> Result<(), Str
     let mut jobs = load_stream_queue(app_root);
     let mut removed_jobs = Vec::new();
     jobs.retain(|j| {
-        let hit = (!gid.is_empty() && (j.active_gid == gid || format!("stream-{}", &j.id[..12.min(j.id.len())]) == gid))
+        let hit = (!gid.is_empty()
+            && (j.active_gid == gid
+                || j.id == gid
+                || format!("stream-{}", &j.id[..12.min(j.id.len())]) == gid))
             || (!info_hash.is_empty() && j.id.eq_ignore_ascii_case(info_hash));
         if hit {
             removed_jobs.push(j.clone());
@@ -2109,8 +3049,30 @@ pub fn remove_gid(app_root: &Path, gid: &str, info_hash: &str) -> Result<(), Str
                 let _ = fs::remove_file(&folder);
             }
             let _ = fs::remove_file(PathBuf::from(&j.download_dir).join(format!("{}.aria2", j.name)));
+            // Clean up orphaned .torrent metadata file
+            let tf = torrent_file_path(app_root, &j.id);
+            if tf.is_file() {
+                let _ = fs::remove_file(&tf);
+            }
+            crate::pipeline::remove_job(app_root, &j.id);
         }
         save_stream_queue(app_root, &jobs);
+    }
+    if !info_hash.is_empty() {
+        let tf = torrent_file_path(app_root, info_hash);
+        if tf.is_file() {
+            let _ = fs::remove_file(&tf);
+        }
+        crate::pipeline::remove_job(app_root, info_hash);
+    }
+    // Remove any PipelineJob matched by gid
+    if !gid.is_empty() {
+        let pjobs = crate::pipeline::load_jobs(app_root);
+        for pj in pjobs {
+            if pj.gid == gid || pj.id == gid {
+                crate::pipeline::remove_job(app_root, &pj.id);
+            }
+        }
     }
     remove_record(app_root, gid, info_hash);
     Ok(())
@@ -2119,175 +3081,73 @@ pub fn remove_gid(app_root: &Path, gid: &str, info_hash: &str) -> Result<(), Str
 // ================= AUTOMATIC LIBRARY CATALOGUING =================
 
 fn clean_series_slug(raw: &str) -> String {
-    // Strip bracketed release tags like [SubsPlease], (1080p), (BD), file extensions, and trailing episode numbers
-    let mut cleaned = String::new();
-    let mut depth_sq = 0usize;
-    let mut depth_pa = 0usize;
-    for ch in raw.chars() {
-        match ch {
-            '[' => depth_sq += 1,
-            ']' => depth_sq = depth_sq.saturating_sub(1),
-            '(' => depth_pa += 1,
-            ')' => depth_pa = depth_pa.saturating_sub(1),
-            _ if depth_sq == 0 && depth_pa == 0 => cleaned.push(ch),
-            _ => {}
-        }
-    }
-    // Strip known media extension if single-file torrent
-    let lower = cleaned.trim().to_ascii_lowercase();
-    let trimmed = if let Some(dot) = lower.rfind('.') {
-        let ext = &lower[dot + 1..];
-        if matches!(
-            ext,
-            "mp4" | "mkv" | "webm" | "mov" | "m4v" | "mp3" | "m4a" | "flac" | "wav" | "ogg" | "opus"
-        ) {
-            cleaned.trim()[..dot].trim()
-        } else {
-            cleaned.trim()
-        }
+    let parsed = crate::media_parser::parse_media_name(raw);
+    if !parsed.canonical_slug.is_empty() {
+        parsed.canonical_slug
     } else {
-        cleaned.trim()
-    };
-
-    // Strip trailing " - 01" or scene/season/special/batch tags like S01-02, S01+SP, S06E10, E01, 1080p, BluRay
-    let mut base = trimmed
-        .split(" - ")
-        .next()
-        .unwrap_or(trimmed)
-        .replace('.', " ")
-        .replace('_', " ")
-        .replace('+', " ")
-        .replace('~', " ")
-        .replace('–', " ")
-        .replace('—', " ");
-    // Also split hyphenated season/range tokens like "S01-02", "S01-S03", "S1-2", "01-24" while preserving real hyphenated names like "Steins-Gate" or "Re-Zero"
-    let mut split_base = String::with_capacity(base.len() + 8);
-    for part in base.split_whitespace() {
-        let lp = part.to_ascii_lowercase();
-        let is_range_hyphen = part.contains('-') && (
-            lp.starts_with('s') && lp.chars().nth(1).map(|c| c.is_ascii_digit()).unwrap_or(false)
-            || lp.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
-        );
-        if is_range_hyphen {
-            for sub in part.split('-') {
-                if !sub.is_empty() {
-                    split_base.push_str(sub);
-                    split_base.push(' ');
-                }
-            }
-        } else {
-            split_base.push_str(part);
-            split_base.push(' ');
-        }
-    }
-    base = split_base;
-    let words: Vec<&str> = base.split_whitespace().collect();
-    let mut kept = Vec::new();
-    for w in words {
-        let low = w.to_ascii_lowercase();
-        let is_season_tag = low.starts_with('s')
-            && low.len() >= 2
-            && low.len() <= 3
-            && low[1..].chars().all(|c| c.is_ascii_digit());
-        // Catch compact multi-part / cour / season tags like S02P02, S2P2, S01C02, P02, Part2, Cour2, Season2, 2nd, 3rd, II, III!
-        let is_compact_season_part = (low.starts_with('s')
-            && low.len() >= 4
-            && low.chars().nth(1).map(|c| c.is_ascii_digit()).unwrap_or(false)
-            && (low[1..].contains('p') || low[1..].contains('c') || low[1..].contains('e') || low[1..].contains('s'))
-            && low.chars().filter(|c| c.is_ascii_digit()).count() >= 2)
-            || (low.starts_with('p') && low.len() >= 2 && low.len() <= 3 && low[1..].chars().all(|c| c.is_ascii_digit()) && !kept.is_empty())
-            || (low.starts_with("part") && low.len() >= 5 && low[4..].chars().all(|c| c.is_ascii_digit()))
-            || (low.starts_with("cour") && low.len() >= 5 && low[4..].chars().all(|c| c.is_ascii_digit()))
-            || (low.starts_with("season") && low.len() >= 7 && low[6..].chars().all(|c| c.is_ascii_digit()))
-            || (matches!(low.as_str(), "2nd" | "3rd" | "4th" | "5th" | "6th" | "ii" | "iii" | "iv") && !kept.is_empty());
-        let is_year_tag = low.len() == 4
-            && (low.starts_with("19") || low.starts_with("20"))
-            && low.chars().all(|c| c.is_ascii_digit());
-        let is_ep_num = low.len() <= 3 && low.chars().all(|c| c.is_ascii_digit()) && !kept.is_empty();
-        let is_ep_v = low.len() >= 3
-            && low.contains('v')
-            && low.split_once('v').map(|(a, b)| !a.is_empty() && a.chars().all(|c| c.is_ascii_digit()) && !b.is_empty() && b.chars().all(|c| c.is_ascii_digit())).unwrap_or(false);
-        let is_hash_ep = low.starts_with('#') && low.len() >= 2 && low[1..].chars().all(|c| c.is_ascii_digit());
-        let is_ep_prefix = low.starts_with("ep") && low.len() >= 3 && low[2..].chars().all(|c| c.is_ascii_digit());
-        let is_jp_ep = low.starts_with('第') && (low.ends_with('話') || low.ends_with('回'));
-        let is_ep_tag = is_season_tag
-            || is_compact_season_part
-            || is_year_tag
-            || is_ep_num
-            || is_ep_v
-            || is_hash_ep
-            || is_ep_prefix
-            || is_jp_ep
-            || (low.starts_with('e') && low.len() >= 2 && low.len() <= 4 && low[1..].chars().all(|c| c.is_ascii_digit()))
-            || matches!(
-                low.as_str(),
-                "season" | "seasons" | "episode" | "episodes" | "ep" | "complete" | "batch" | "bd" | "dvd" | "10bit" | "8bit" | "flac" | "opus"
-                | "1080p" | "720p" | "2160p" | "480p" | "web-dl" | "webrip" | "web" | "bluray" | "hdtv"
-                | "bdrip" | "dvdrip" | "remux" | "repack" | "h264" | "h265" | "x264" | "x265" | "hevc" | "av1"
-                | "aac" | "ddp" | "dual" | "dual-audio" | "multi" | "msubs" | "subs" | "sub" | "dub" | "raw"
-                | "nf" | "amzn" | "cr" | "sp" | "ova" | "oad" | "ona" | "special" | "specials" | "extras"
-                | "ncop" | "nced" | "movie" | "movies" | "part" | "cour" | "vol" | "uncensored"
-            );
-        if is_ep_tag && !kept.is_empty() {
-            break;
-        }
-        kept.push(w);
-    }
-    base = kept.join(" ");
-
-    let mut slug = String::new();
-    let mut prev_dash = false;
-    for ch in base.chars() {
-        if ch.is_ascii_alphanumeric() {
-            slug.push(ch.to_ascii_lowercase());
-            prev_dash = false;
-        } else if ch.is_alphanumeric() {
-            slug.push(ch);
-            prev_dash = false;
-        } else if !prev_dash && !slug.is_empty() {
-            slug.push('-');
-            prev_dash = true;
-        }
-    }
-    let slug = slug.trim_matches('-').to_string();
-    if slug.is_empty() {
         "magnet-import".to_string()
-    } else {
-        slug.chars().take(64).collect()
     }
 }
 
 fn is_cataloguable_file(p: &Path) -> bool {
-    let Some(ext) = p.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "mp3" | "m4a" | "ogg" | "opus" | "wav" | "flac" | "webm" | "aac"
-            | "mp4" | "mkv" | "mov" | "m4v"
-            | "srt" | "vtt" | "ass" | "ssa"
-            | "jpg" | "jpeg" | "png" | "webp"
-    )
+    crate::media_parser::is_cataloguable_path(p)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CatalogueResult {
     pub series_id: String,
     pub linked_files: usize,
+    #[serde(default)]
+    pub job_id: String,
+    #[serde(default)]
+    pub placed_files: Vec<(String, PathBuf)>,
 }
 
-fn resolve_series_id(media_root: &Path, raw_name: &str) -> String {
-    let base_slug = clean_series_slug(raw_name);
+/// Resolves a torrent/media name to an existing series folder OR a canonical AniList root slug.
+/// Checks exact slug, normalized `series_meta.json` (`title`, `romaji_title`, `jp_title`, `anilist_root_id`,
+/// and `franchise_seasons`), NEVER blindly merging distinct shows via 4-char prefix matching!
+pub fn resolve_series_id(media_root: &Path, raw_name: &str) -> String {
+    let parsed = crate::media_parser::parse_media_name(raw_name);
+    let base_slug = if !parsed.canonical_slug.is_empty() {
+        parsed.canonical_slug.clone()
+    } else {
+        clean_series_slug(raw_name)
+    };
     let norm = |s: &str| -> String {
         s.chars()
             .filter(|c| c.is_alphanumeric())
             .flat_map(|c| c.to_lowercase())
             .collect()
     };
-    let target_norm = norm(&base_slug);
+
+    let mut target_norms: Vec<String> = Vec::new();
+    let base_n = norm(&base_slug);
+    if !base_n.is_empty() {
+        target_norms.push(base_n);
+    }
+    if !parsed.title.is_empty() {
+        let tn = norm(&parsed.title);
+        if !tn.is_empty() && !target_norms.contains(&tn) {
+            target_norms.push(tn);
+        }
+    }
+    for alt in &parsed.alt_titles {
+        let an = norm(alt);
+        if !an.is_empty() && !target_norms.contains(&an) {
+            target_norms.push(an);
+        }
+    }
+
     let deleted = crate::library::load_deleted_anime(media_root);
+    let aliases = crate::library::load_series_aliases(media_root);
+    if let Some(mapped) = aliases.get(&base_slug) {
+        if !deleted.contains(mapped) {
+            return mapped.clone();
+        }
+    }
+
+    // 1. Scan existing media/ folders for exact slug, exact normalized title/romaji/jp_title, or franchise match
     if let Ok(entries) = fs::read_dir(media_root) {
-        let mut best: Option<(usize, String)> = None;
         for entry in entries.flatten() {
             if !entry.path().is_dir() {
                 continue;
@@ -2302,44 +3162,82 @@ fn resolve_series_id(media_root: &Path, raw_name: &str) -> String {
                 return name;
             }
             let cand_norm = norm(&name);
-            if cand_norm.len() < 4 || target_norm.len() < 4 {
-                continue;
-            }
-            if cand_norm == target_norm {
+            let cand_stripped = norm(&crate::media_parser::parse_media_name(&name.replace('-', " ")).canonical_slug);
+            if target_norms.iter().any(|tn| tn.len() >= 3 && (tn == &cand_norm || (!cand_stripped.is_empty() && tn == &cand_stripped))) {
                 return name;
             }
-            if target_norm.starts_with(&cand_norm) || cand_norm.starts_with(&target_norm) {
-                let score = cand_norm.len().min(target_norm.len());
-                if best.as_ref().map(|(sc, _)| score > *sc).unwrap_or(true) {
-                    best = Some((score, name.clone()));
-                }
-            }
-            // Also match against existing folder's series_meta.json titles (English <-> Romaji <-> Japanese!)
-            // e.g. "My Hero Academia S01" automatically merges into existing "boku-no-hero-academia" folder!
             if let Ok(meta_raw) = fs::read_to_string(entry.path().join("series_meta.json")) {
-                if let Ok(mv) = serde_json::from_str::<serde_json::Value>(&meta_raw) {
-                    for key in ["title", "title_en", "title_jp", "jp_title"] {
-                        if let Some(t) = mv.get(key).and_then(|x| x.as_str()) {
-                            let tn = norm(t);
-                            if tn.len() >= 5
-                                && (tn == target_norm
-                                    || tn.starts_with(&target_norm)
-                                    || target_norm.starts_with(&tn))
-                            {
-                                let score = tn.len().min(target_norm.len());
-                                if best.as_ref().map(|(sc, _)| score > *sc).unwrap_or(true) {
-                                    best = Some((score, name.clone()));
-                                }
-                            }
+                if let Ok(meta) = serde_json::from_str::<crate::kitsunekko::CachedSeriesMeta>(&meta_raw) {
+                    let mut meta_titles: Vec<&str> = vec![
+                        meta.title.as_str(),
+                        meta.romaji_title.as_str(),
+                        meta.jp_title.as_str(),
+                    ];
+                    for fe in &meta.franchise_seasons {
+                        meta_titles.push(fe.title_en.as_str());
+                        meta_titles.push(fe.title_romaji.as_str());
+                        meta_titles.push(fe.title_native.as_str());
+                    }
+                    for mt in meta_titles {
+                        let mn = norm(mt);
+                        if mn.len() >= 3 && target_norms.iter().any(|tn| tn == &mn) {
+                            return name;
                         }
                     }
                 }
             }
         }
-        if let Some((_, matched)) = best {
-            return matched;
+    }
+
+    // 2. Consult Unified Japanese Media DB (TVMaze Live-Action, AniList Anime, IMDb Movies)
+    //    with strict title verification so e.g. `Alice in Borderland` NEVER gets hijacked as `Alice in Wonderland`!
+    let query_title = if !parsed.title.is_empty() {
+        parsed.title.as_str()
+    } else {
+        raw_name
+    };
+    if let Some(canon) = crate::media_db::resolve_unified_media_identity(query_title, &parsed.alt_titles) {
+        if let Ok(entries) = fs::read_dir(media_root) {
+            for entry in entries.flatten() {
+                if !entry.path().is_dir() {
+                    continue;
+                }
+                let Ok(name) = entry.file_name().into_string() else { continue };
+                if name.starts_with('.') || deleted.contains(&name) {
+                    continue;
+                }
+                if name == canon.canonical_slug {
+                    return name;
+                }
+                if let Ok(meta_raw) = fs::read_to_string(entry.path().join("series_meta.json")) {
+                    if let Ok(meta) = serde_json::from_str::<crate::kitsunekko::CachedSeriesMeta>(&meta_raw) {
+                        if canon.anilist_root_id > 0 && meta.anilist_root_id == canon.anilist_root_id {
+                            return name;
+                        }
+                        if canon.tvmaze_id > 0 && meta.tvmaze_id == canon.tvmaze_id {
+                            return name;
+                        }
+                        if !canon.imdb_id.is_empty() && meta.imdb_id == canon.imdb_id {
+                            return name;
+                        }
+                        let c_en = norm(&canon.title_en);
+                        let c_rom = norm(&canon.title_romaji);
+                        let m_t = norm(&meta.title);
+                        let m_r = norm(&meta.romaji_title);
+                        if (!c_en.is_empty() && (c_en == m_t || c_en == m_r))
+                            || (!c_rom.is_empty() && (c_rom == m_t || c_rom == m_r))
+                        {
+                            return name;
+                        }
+                    }
+                }
+            }
+        }
+        if !canon.canonical_slug.is_empty() && !canon.canonical_slug.starts_with("jp-") {
+            return canon.canonical_slug;
         }
     }
+
     base_slug
 }
 
@@ -2359,6 +3257,7 @@ pub fn catalogue_gid(
         .and_then(|x| x.as_str())
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
+    let dl_dir_str = v.get("dir").and_then(|x| x.as_str()).unwrap_or("");
     let files_arr = v
         .get("files")
         .and_then(|x| x.as_array())
@@ -2379,6 +3278,7 @@ pub fn catalogue_gid(
     }
 
     let raw_name = bt_name
+        .clone()
         .or_else(|| {
             media_paths[0]
                 .file_stem()
@@ -2400,33 +3300,134 @@ pub fn catalogue_gid(
     } else {
         resolve_series_id(media_root, &raw_name)
     };
-    // Un-tombstone so an intentionally downloaded torrent always appears in Anime
     crate::library::unmark_anime_deleted(media_root, &series_id);
     let dest_dir = media_root.join(&series_id);
     fs::create_dir_all(&dest_dir)
         .map_err(|e| format!("Failed creating series folder {}: {}", dest_dir.display(), e))?;
 
     let mut linked_files = 0usize;
+    let mut placed_files = Vec::new();
+    let mut place_errors = Vec::new();
+    let dl_dir_path = Path::new(dl_dir_str);
+
     for src in &media_paths {
-        let Some(fname) = src.file_name() else {
-            continue;
-        };
-        let fname_str = fname.to_string_lossy();
-        let final_name = if let Some(sp) = parent_season_prefix(src, &fname_str) {
-            format!("{} - {}", sp, fname_str)
-        } else {
-            fname_str.to_string()
-        };
-        let dst = dest_dir.join(&final_name);
-        if dst.exists() {
-            linked_files += 1;
+        // Compute relative path inside torrent (NEVER inspecting host OS parent dirs!)
+        // CRITICAL: For single-file torrents (e.g. a movie `.mkv`), `bt_name == filename`,
+        // so `r.strip_prefix(root_nm)` returns `Ok("")`! Only strip `root_nm` when it is an
+        // actual enclosing directory (i.e. remainder is non-empty).
+        let rel_path = src
+            .strip_prefix(dl_dir_path)
+            .ok()
+            .and_then(|r| {
+                if let Some(ref root_nm) = bt_name {
+                    match r.strip_prefix(root_nm) {
+                        Ok(rest) if !rest.as_os_str().is_empty() => Some(rest),
+                        _ => Some(r),
+                    }
+                } else {
+                    Some(r)
+                }
+            })
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                src.file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            });
+
+        let parsed = crate::media_parser::parse_media_path(bt_name.as_deref(), &rel_path);
+        if parsed.skip_by_default {
             continue;
         }
-        // Hardlink first (zero duplicate disk space, aria2c continues seeding untouched!), fallback to copy
-        if fs::hard_link(src, &dst).is_ok() || fs::copy(src, &dst).is_ok() {
+        let mut final_name = build_catalog_filename(bt_name.as_deref(), &rel_path);
+        if final_name.trim().is_empty() {
+            final_name = src
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+        }
+        if final_name.trim().is_empty() {
+            continue;
+        }
+        let dst = dest_dir.join(&final_name);
+        if dst.is_file() {
             linked_files += 1;
+            placed_files.push((final_name, dst));
+            continue;
+        }
+        match fs::hard_link(src, &dst).or_else(|_| fs::copy(src, &dst).map(|_| ())) {
+            Ok(()) => {
+                linked_files += 1;
+                placed_files.push((final_name, dst));
+            }
+            Err(e) => {
+                place_errors.push(format!("Failed linking {}: {}", final_name, e));
+            }
         }
     }
+
+    if linked_files == 0 {
+        return Err(if !place_errors.is_empty() {
+            place_errors.join("; ")
+        } else {
+            "No eligible episode/audio files remained after filtering extras".into()
+        });
+    }
+
+    let job_id = if !info_hash.is_empty() {
+        info_hash.clone()
+    } else {
+        gid.to_string()
+    };
+
+    // Upsert/update PipelineJob so 1-2 ep torrents have identical Liquid Glass visibility!
+    let mut pj = crate::pipeline::load_jobs(app_root)
+        .into_iter()
+        .find(|j| j.id.eq_ignore_ascii_case(&job_id))
+        .unwrap_or_else(|| crate::pipeline::PipelineJob::new(job_id.clone(), "torrent", &raw_name, &series_id));
+    pj.raw_name = raw_name.clone();
+    pj.parsed_series = crate::media_parser::parse_media_name(&raw_name);
+    pj.resolved_series_id = series_id.clone();
+    pj.total_bytes = parse_u64_field(&v, "totalLength");
+    pj.completed_bytes = pj.total_bytes;
+    pj.set_stage("acquire", "done", format!("{} file(s) acquired & staged", linked_files), None);
+    pj.items = placed_files
+        .iter()
+        .enumerate()
+        .map(|(i, (fname, dst))| {
+            let p = crate::media_parser::parse_media_path(bt_name.as_deref(), fname);
+            let eid = p.stable_episode_id(fname);
+            let sz = fs::metadata(dst).map(|m| m.len()).unwrap_or(0);
+            crate::pipeline::JobItem {
+                item_id: format!("file-{}", i),
+                aria2_idx: None,
+                rel_path: fname.clone(),
+                final_name: fname.clone(),
+                file_size: sz,
+                media_kind: p.media_kind,
+                skip_by_default: false,
+                included: true,
+                parsed: p,
+                episode_id: eid,
+                acquire: crate::pipeline::ItemStageCell::done("Downloaded"),
+                verify: crate::pipeline::ItemStageCell::pending(),
+                subtitles: crate::pipeline::ItemStageCell::pending(),
+                sync: crate::pipeline::ItemStageCell::pending(),
+                tokenize: crate::pipeline::ItemStageCell::pending(),
+                prep: crate::pipeline::ItemStageCell::pending(),
+                offload: crate::pipeline::ItemStageCell::pending(),
+                ..Default::default()
+            }
+        })
+        .collect();
+    pj.push_event(
+        "info",
+        "acquire",
+        None,
+        format!("Catalogued {} file(s) -> media/{}/", linked_files, series_id),
+    );
+    crate::pipeline::upsert_job(app_root, pj);
 
     // Mark record as catalogued
     let mut list = load_index(app_root);
@@ -2469,28 +3470,203 @@ pub fn catalogue_gid(
     Ok(CatalogueResult {
         series_id,
         linked_files,
+        job_id,
+        placed_files,
     })
 }
 
-/// Automatically catalogues any completed magnet download into `media/<series>/` (idempotent).
-/// Returns the list of newly catalogued series IDs so the server can trigger `rescan()`.
-pub fn auto_catalogue_completed(app_root: &Path, media_root: &Path) -> Vec<String> {
+/// Syncs live aria2 transfer metrics (download/upload speeds, peers, seeders, byte progress, stall warnings)
+/// into `data/seeder/jobs.json` in a SINGLE batched dirty-checked write so idle polls do ZERO disk I/O!
+pub fn sync_live_status_to_jobs(app_root: &Path, st: &SeederStatus) {
+    if st.items.is_empty() {
+        return;
+    }
+    let now = now_unix_secs();
+    let queue = load_stream_queue(app_root);
+    let mut q_by_id: HashMap<String, &StreamBatchJob> = HashMap::new();
+    let mut q_by_gid: HashMap<String, &StreamBatchJob> = HashMap::new();
+    for q in &queue {
+        q_by_id.insert(q.id.to_lowercase(), q);
+        if !q.active_gid.is_empty() {
+            q_by_gid.insert(q.active_gid.clone(), q);
+        }
+    }
+    crate::pipeline::mutate_jobs_if_dirty(app_root, |jobs| {
+        let mut dirty = false;
+        for it in &st.items {
+            let jid = if let Some(sq) = q_by_gid.get(&it.gid) {
+                sq.id.to_lowercase()
+            } else if !it.info_hash.is_empty() {
+                it.info_hash.to_lowercase()
+            } else {
+                it.gid.clone()
+            };
+            if jid.is_empty() {
+                continue;
+            }
+            let Some(pj) = jobs.iter_mut().find(|j| j.id.eq_ignore_ascii_case(&jid)) else {
+                continue;
+            };
+            pj.ensure_stages();
+            let before_sig = (
+                pj.gid.clone(),
+                pj.completed_bytes,
+                pj.uploaded_bytes,
+                pj.download_speed,
+                pj.upload_speed,
+                pj.connections,
+                pj.num_seeders,
+                pj.status.clone(),
+                pj.window_done,
+                pj.window_total,
+            );
+            pj.gid = it.gid.clone();
+            if !it.magnet.is_empty() {
+                pj.magnet = it.magnet.clone();
+            }
+            pj.has_torrent = it.has_torrent;
+            if it.total_bytes > 0 {
+                pj.total_bytes = it.total_bytes;
+            }
+            pj.completed_bytes = it.completed_bytes;
+            pj.uploaded_bytes = it.uploaded_bytes;
+            pj.download_speed = it.download_speed;
+            pj.upload_speed = it.upload_speed;
+            pj.connections = it.connections;
+            pj.num_seeders = it.num_seeders;
+
+            if let Some(sq) = q_by_id.get(&jid) {
+                let done_eps = sq.files.iter().filter(|f| f.status == "offloaded").count();
+                let active_total = sq.files.iter().filter(|f| f.status != "skipped").count();
+                pj.window_done = done_eps;
+                pj.window_total = active_total;
+                if sq.paused {
+                    pj.status = "paused".into();
+                } else if pj.status == "paused" {
+                    pj.status = "active".into();
+                }
+                if sq.active_gid.is_empty() && !sq.paused && done_eps < active_total {
+                    let acq_done = pj
+                        .stages
+                        .iter()
+                        .find(|s| s.key == "acquire")
+                        .map(|s| s.status == "done")
+                        .unwrap_or(false);
+                    if !acq_done {
+                        pj.set_stage("acquire", "running", format!("Window {}/{} acquired · processing pipeline", done_eps, active_total), None);
+                    }
+                } else if !sq.active_gid.is_empty() {
+                    if it.download_speed == 0 && it.connections == 0 && it.status == "active" {
+                        if pj.stalled_since == 0 {
+                            pj.stalled_since = now;
+                        }
+                        let wait_s = now.saturating_sub(pj.stalled_since);
+                        let msg = if wait_s >= 45 {
+                            format!("Stalled ({}s with 0 peers) · searching DHT & trackers", wait_s)
+                        } else {
+                            format!("Window {}/{} · searching DHT & trackers…", done_eps, active_total)
+                        };
+                        pj.set_stage("acquire", if wait_s >= 45 { "warning" } else { "running" }, msg, None);
+                    } else {
+                        pj.stalled_since = 0;
+                        let pct = if it.total_bytes > 0 {
+                            ((it.completed_bytes as f64 / it.total_bytes as f64) * 100.0).min(100.0)
+                        } else {
+                            0.0
+                        };
+                        pj.set_stage(
+                            "acquire",
+                            "running",
+                            format!("Window {}/{} · {:.1}% · {} peers", done_eps, active_total, pct, it.connections),
+                            None,
+                        );
+                    }
+                }
+            } else if it.status == "active" {
+                if it.download_speed == 0 && it.connections == 0 {
+                    if pj.stalled_since == 0 {
+                        pj.stalled_since = now;
+                    }
+                    let wait_s = now.saturating_sub(pj.stalled_since);
+                    let lbl = if it.total_bytes == 0 {
+                        format!("Fetching magnet metadata via DHT… ({}s)", wait_s)
+                    } else if wait_s >= 45 {
+                        format!("Stalled ({}s with 0 peers) · searching trackers", wait_s)
+                    } else {
+                        "Connecting to peers…".into()
+                    };
+                    pj.set_stage("acquire", if wait_s >= 45 { "warning" } else { "running" }, lbl, None);
+                } else {
+                    pj.stalled_since = 0;
+                    let pct = if it.total_bytes > 0 {
+                        ((it.completed_bytes as f64 / it.total_bytes as f64) * 100.0).min(100.0)
+                    } else {
+                        0.0
+                    };
+                    pj.set_stage("acquire", "running", format!("Downloading {:.1}% · {} peers", pct, it.connections), None);
+                }
+            }
+            let after_sig = (
+                pj.gid.clone(),
+                pj.completed_bytes,
+                pj.uploaded_bytes,
+                pj.download_speed,
+                pj.upload_speed,
+                pj.connections,
+                pj.num_seeders,
+                pj.status.clone(),
+                pj.window_done,
+                pj.window_total,
+            );
+            if after_sig != before_sig {
+                pj.updated_at = now;
+                dirty = true;
+            }
+        }
+        (dirty, ())
+    });
+}
+
+/// Automatically catalogues any completed direct (1-2 ep) magnet/torrent download into `media/<series>/`.
+/// Guarded by a mutex so concurrent callers NEVER race!
+static AUTO_CAT_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+
+pub fn auto_catalogue_completed_detailed(app_root: &Path, media_root: &Path) -> Vec<CatalogueResult> {
+    let _g = AUTO_CAT_LOCK.get_or_init(|| std::sync::Mutex::new(())).lock().unwrap();
     let st = get_status(app_root);
     if !st.daemon_running {
         return Vec::new();
     }
+    sync_live_status_to_jobs(app_root, &st);
+    let active_stream_ids: std::collections::HashSet<String> = load_stream_queue(app_root)
+        .into_iter()
+        .map(|j| j.id.to_lowercase())
+        .collect();
     let mut newly = Vec::new();
     let media_prefix = media_root.to_string_lossy().to_string();
     for it in st.items {
+        // NEVER race with an active StreamBatchJob on its final window!
+        if !it.info_hash.is_empty() && active_stream_ids.contains(&it.info_hash.to_lowercase()) {
+            continue;
+        }
         let is_done = (it.status == "seeding" || it.status == "complete")
             && it.total_bytes > 0
             && it.completed_bytes >= it.total_bytes;
         if !is_done || it.catalogued || it.dir.starts_with(&media_prefix) {
             continue;
         }
-        if let Ok(res) = catalogue_gid(app_root, media_root, &it.gid) {
-            if res.linked_files > 0 {
-                newly.push(res.series_id);
+        match catalogue_gid(app_root, media_root, &it.gid) {
+            Ok(res) if res.linked_files > 0 => {
+                newly.push(res);
+            }
+            Ok(_) => {}
+            Err(e) => {
+                let jid = if !it.info_hash.is_empty() { it.info_hash.clone() } else { it.gid.clone() };
+                crate::pipeline::update_job(app_root, &jid, |pj| {
+                    pj.set_stage("acquire", "failed", "Catalogue failed", Some(e.clone()));
+                    pj.push_event("error", "acquire", None, format!("catalogue_gid error: {}", e));
+                    pj.recompute_overall_status();
+                });
             }
         }
     }
@@ -2544,4 +3720,330 @@ pub fn cleanup_offloaded_torrent(app_root: &Path, series_id: &str) -> usize {
         let _ = rpc_call("aria2.saveSession", json!([]));
     }
     cleaned
+}
+
+#[derive(Debug, Clone)]
+pub struct HealQueueOutcome {
+    pub queued_jobs: Vec<String>,
+    pub matched_files: Vec<(String, String, usize)>, // (final_name, info_hash, aria2_idx)
+    pub unmatched_files: Vec<String>,
+}
+
+/// Autonomous single-episode self-healer:
+/// Scans stored `.torrent` files in `data/seeder/` to locate exact 1-based `aria2_idx` entries
+/// matching each corrupt/zeroed R2 filename, then queues surgical `select-file` re-downloads
+/// through the existing streaming batch + 4-stage verification/R2-overwrite pipeline!
+pub fn queue_single_file_heal_from_stored_torrents(
+    app_root: &Path,
+    media_root: &Path,
+    series_id: &str,
+    corrupt_filenames: &[String],
+) -> Result<HealQueueOutcome, String> {
+    let mut out = HealQueueOutcome {
+        queued_jobs: Vec::new(),
+        matched_files: Vec::new(),
+        unmatched_files: Vec::new(),
+    };
+    if corrupt_filenames.is_empty() {
+        return Ok(out);
+    }
+
+    let sdir = seeder_dir(app_root);
+    let Ok(rd) = fs::read_dir(&sdir) else {
+        out.unmatched_files = corrupt_filenames.to_vec();
+        return Ok(out);
+    };
+
+    // Prioritize torrents already associated with this series_id in index.json
+    let preferred_hashes: std::collections::HashSet<String> = load_index(app_root)
+        .into_iter()
+        .filter(|r| r.catalog_series_id == series_id || r.target_series_id == series_id)
+        .map(|r| r.info_hash.to_ascii_lowercase())
+        .collect();
+
+    let mut torrent_paths: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("torrent"))
+                    .unwrap_or(false)
+        })
+        .collect();
+    torrent_paths.sort_by_key(|p| {
+        let stem = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if preferred_hashes.contains(&stem) { 0u8 } else { 1u8 }
+    });
+
+    // Map info_hash -> (torrent_path, ParsedTorrentMeta, Vec<(aria2_idx, rel, final_name, len)>)
+    let mut by_torrent: std::collections::BTreeMap<
+        String,
+        (PathBuf, ParsedTorrentMeta, Vec<(usize, String, String, u64)>),
+    > = std::collections::BTreeMap::new();
+
+    // Parse all candidate torrents once
+    let mut parsed_torrents: Vec<(PathBuf, ParsedTorrentMeta)> = Vec::new();
+    for tp in torrent_paths {
+        if let Ok(bytes) = fs::read(&tp) {
+            if let Some(meta) = parse_torrent_meta(&bytes) {
+                parsed_torrents.push((tp, meta));
+            }
+        }
+    }
+
+    for target_fname in corrupt_filenames {
+        let target_lc = target_fname.trim().to_ascii_lowercase();
+        let target_base = Path::new(target_fname)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(target_fname)
+            .to_ascii_lowercase();
+        // Strip leading "s01 - " prefix that catalog naming sometimes prepends
+        let stripped_target = if target_base.len() > 6
+            && target_base.starts_with('s')
+            && target_base.as_bytes().get(3..6) == Some(b" - ")
+        {
+            target_base[6..].to_string()
+        } else {
+            target_base.clone()
+        };
+
+        let mut found: Option<(PathBuf, usize, String, u64, String, String)> = None;
+        for (tp, meta) in &parsed_torrents {
+            for (idx, rel, len) in &meta.files {
+                if !is_playable_video_or_audio(Path::new(rel)) {
+                    continue;
+                }
+                let built = build_catalog_filename(Some(&meta.name), rel).to_ascii_lowercase();
+                let rel_base = Path::new(rel)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(rel)
+                    .to_ascii_lowercase();
+                if built == target_lc || rel_base == target_base || rel_base == stripped_target {
+                    found = Some((
+                        tp.clone(),
+                        *idx,
+                        rel.clone(),
+                        *len,
+                        meta.info_hash.clone(),
+                        meta.name.clone(),
+                    ));
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+
+        if let Some((tp, idx, rel, len, ih, _tname)) = found {
+            out.matched_files
+                .push((target_fname.clone(), ih.clone(), idx));
+            let entry = by_torrent.entry(ih.clone()).or_insert_with(|| {
+                let bytes = fs::read(&tp).unwrap_or_default();
+                let meta = parse_torrent_meta(&bytes).unwrap();
+                (tp, meta, Vec::new())
+            });
+            if !entry.2.iter().any(|x| x.0 == idx) {
+                entry.2.push((idx, rel, target_fname.clone(), len));
+            }
+        } else {
+            out.unmatched_files.push(target_fname.clone());
+        }
+    }
+
+    if by_torrent.is_empty() {
+        return Ok(out);
+    }
+
+    // Ensure aria2c daemon is running before launching surgical single-episode heal windows!
+    ensure_daemon(app_root)?;
+    let dl_dir = app_root.join("data").join("seeder").join("downloads");
+    let _ = fs::create_dir_all(&dl_dir);
+    crate::library::unmark_anime_deleted(media_root, series_id);
+
+    let mut q = load_stream_queue(app_root);
+
+    for (ih, (tpath, meta, matched)) in by_torrent {
+        let short_ih = &ih[..ih.len().min(8)];
+        let heal_job_id = format!("heal-{}-{}", series_id, short_ih);
+        // Never double-queue if this exact heal job is already active in stream_queue.json!
+        if q.iter().any(|j| j.id.eq_ignore_ascii_case(&heal_job_id)) {
+            out.queued_jobs.push(heal_job_id);
+            continue;
+        }
+
+        let total_bytes: u64 = matched.iter().map(|x| x.3).sum();
+        let mut entries = Vec::new();
+        let mut job_items = Vec::new();
+        for (idx, rel, final_name, len) in &matched {
+            let parsed = crate::media_parser::parse_media_path(Some(&meta.name), rel);
+            let ep_id = parsed.stable_episode_id(final_name);
+            entries.push(StreamFileEntry {
+                aria2_idx: *idx,
+                rel_path: rel.clone(),
+                final_name: final_name.clone(),
+                length: *len,
+                status: "pending".to_string(),
+            });
+            job_items.push(crate::pipeline::JobItem {
+                item_id: format!("idx-{}", idx),
+                aria2_idx: Some(*idx),
+                rel_path: rel.clone(),
+                final_name: final_name.clone(),
+                file_size: *len,
+                media_kind: parsed.media_kind,
+                skip_by_default: false,
+                included: true,
+                parsed,
+                episode_id: ep_id,
+                acquire: crate::pipeline::ItemStageCell::pending(),
+                verify: crate::pipeline::ItemStageCell::pending(),
+                subtitles: crate::pipeline::ItemStageCell::pending(),
+                sync: crate::pipeline::ItemStageCell::pending(),
+                tokenize: crate::pipeline::ItemStageCell::pending(),
+                prep: crate::pipeline::ItemStageCell::pending(),
+                offload: crate::pipeline::ItemStageCell::pending(),
+                ..Default::default()
+            });
+        }
+
+        let mut sjob = StreamBatchJob {
+            id: heal_job_id.clone(),
+            name: meta.name.clone(),
+            torrent_path: tpath.to_string_lossy().to_string(),
+            download_dir: dl_dir.to_string_lossy().to_string(),
+            series_id: series_id.to_string(),
+            target_series_id: series_id.to_string(),
+            total_bytes,
+            files: entries,
+            active_gid: String::new(),
+            active_indices: Vec::new(),
+            paused: false,
+            user_paused: false,
+            auto_retries: 0,
+            last_error: String::new(),
+            subs_matched_once: false,
+            created_at: now_unix_secs(),
+        };
+
+        if let Err(e) = launch_next_stream_window(app_root, &mut sjob) {
+            sjob.last_error = format!("Auto-heal launch error: {}", e);
+        }
+
+        q.insert(0, sjob.clone());
+
+        // Track transparently as a CLI PipelineJob!
+        let mut pjob = crate::pipeline::PipelineJob::new(
+            heal_job_id.clone(),
+            "torrent",
+            &format!("Auto-Heal ({} ep): {}", matched.len(), meta.name),
+            series_id,
+        );
+        pjob.gid = sjob.active_gid.clone();
+        pjob.magnet = build_magnet(&ih, &meta.name);
+        pjob.has_torrent = true;
+        pjob.total_bytes = total_bytes;
+        pjob.window_total = matched.len();
+        pjob.items = job_items;
+        let idx_list: String = matched
+            .iter()
+            .map(|x| x.0.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let names_list: String = matched
+            .iter()
+            .map(|x| x.2.clone())
+            .collect::<Vec<_>>()
+            .join(", ");
+        pjob.set_stage(
+            "acquire",
+            if sjob.last_error.is_empty() { "running" } else { "warning" },
+            format!(
+                "Auto-healing {} corrupt R2 ep(s) via stored .torrent (select-file={})",
+                matched.len(),
+                idx_list
+            ),
+            if sjob.last_error.is_empty() {
+                None
+            } else {
+                Some(sjob.last_error.clone())
+            },
+        );
+        pjob.push_event(
+            "info",
+            "acquire",
+            None,
+            format!(
+                "Auto-heal started from stored .torrent ({}…): re-downloading {}",
+                short_ih, names_list
+            ),
+        );
+        crate::pipeline::upsert_job(app_root, pjob);
+        out.queued_jobs.push(heal_job_id);
+    }
+
+    save_stream_queue(app_root, &q);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod storage_budget_tests {
+    use super::*;
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    #[test]
+    fn pauses_below_critical_floor() {
+        let p = compute_storage_budget(3 * GIB, 0);
+        assert!(p.pause_required);
+        assert_eq!(p.window_budget_bytes, 0);
+        assert_eq!(p.full_seq_max_bytes, 0);
+    }
+
+    #[test]
+    fn tight_disk_uses_lean_trickle_window() {
+        let p = compute_storage_budget(8 * GIB, 0);
+        assert!(!p.pause_required);
+        assert_eq!(p.reserve_bytes, 6 * GIB);
+        assert_eq!(p.usable_bytes, 2 * GIB);
+        assert_eq!(p.window_budget_bytes, 1 * GIB);
+        assert_eq!(p.full_seq_max_bytes, 1 * GIB);
+    }
+
+    #[test]
+    fn medium_and_spacious_disks_scale_smoothly() {
+        let p40 = compute_storage_budget(40 * GIB, 0);
+        assert!(!p40.pause_required);
+        assert!(p40.window_budget_bytes >= 13 * GIB && p40.window_budget_bytes <= 14 * GIB);
+        assert!(p40.full_seq_max_bytes >= 16 * GIB && p40.full_seq_max_bytes <= 17 * GIB);
+
+        let p83 = compute_storage_budget(83 * GIB, 0);
+        assert_eq!(p83.window_budget_bytes, 24 * GIB);
+        assert_eq!(p83.full_seq_max_bytes, 32 * GIB);
+        assert!(p83.reserve_bytes >= 13 * GIB && p83.reserve_bytes <= 14 * GIB);
+
+        let p140 = compute_storage_budget(140 * GIB, 0);
+        assert_eq!(p140.reserve_bytes, 20 * GIB);
+        assert_eq!(p140.window_budget_bytes, 24 * GIB);
+        assert_eq!(p140.full_seq_max_bytes, 32 * GIB);
+    }
+
+    #[test]
+    fn concurrent_committed_bytes_shrink_next_window() {
+        // 30 GiB free, but another torrent already committed 18 GiB -> 12 GiB effective free
+        let p = compute_storage_budget(30 * GIB, 18 * GIB);
+        assert!(!p.pause_required);
+        assert_eq!(p.effective_free_bytes, 12 * GIB);
+        assert_eq!(p.reserve_bytes, 6 * GIB);
+        assert_eq!(p.usable_bytes, 6 * GIB);
+        assert!(p.window_budget_bytes >= 2 * GIB && p.window_budget_bytes <= 3 * GIB);
+    }
 }

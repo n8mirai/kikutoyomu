@@ -254,53 +254,15 @@ const BUILTIN_CATALOG: &[CatalogSeed] = &[
 ];
 
 pub fn is_audio_file(path: &Path) -> bool {
-    if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
-        if name.contains(".whisper_tmp.") {
-            return false;
-        }
-    }
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "mp3" | "m4a" | "ogg" | "opus" | "wav" | "flac" | "webm" | "aac" | "mp4" | "mkv" | "mov" | "m4v"
-    )
+    crate::media_parser::is_playable_media_path(path)
 }
 
 pub fn is_cover_file(path: &Path) -> bool {
-    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    let stem_low = stem.to_ascii_lowercase();
-    let ext_low = ext.to_ascii_lowercase();
-    matches!(
-        stem_low.as_str(),
-        "cover" | "folder" | "poster" | "thumb" | "thumbnail"
-    ) && matches!(ext_low.as_str(), "jpg" | "jpeg" | "png" | "webp" | "svg")
+    crate::media_parser::is_cover_path(path)
 }
 
 pub fn slugify(raw: &str) -> String {
-    let mut out = String::new();
-    let mut prev_dash = false;
-    for ch in raw.trim().chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-            prev_dash = false;
-        } else if !prev_dash && !out.is_empty() {
-            out.push('-');
-            prev_dash = true;
-        }
-    }
-    let trimmed = out.trim_matches('-').to_string();
-    if trimmed.is_empty() {
-        format!("anime-{}", crate::timeutil::now_unix_secs())
-    } else {
-        trimmed
-    }
+    crate::media_parser::deterministic_slug(raw)
 }
 
 /// Natural numeric-aware string comparison: "ep2.mp3" < "ep10.mp3", "S01E02" < "S01E10".
@@ -360,39 +322,85 @@ pub fn detect_anime_for_file(
     rel_path: &str,
     library: &[AnimeSeries],
 ) -> Option<String> {
-    let hay = format!("{} {}", rel_path, filename).to_lowercase();
-    let hay_compact: String = hay
-        .chars()
-        .filter(|c| c.is_alphanumeric() || !c.is_ascii())
+    let input_path = if rel_path.trim().is_empty() {
+        filename
+    } else {
+        rel_path
+    };
+    let parsed = crate::media_parser::parse_media_path(None, input_path);
+    let mut query_titles: Vec<String> = Vec::new();
+    if !parsed.title.is_empty() {
+        query_titles.push(parsed.title.clone());
+    }
+    for alt in &parsed.alt_titles {
+        if !alt.is_empty() {
+            query_titles.push(alt.clone());
+        }
+    }
+    let norm_key = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(|c| c.to_lowercase())
+            .collect()
+    };
+    let query_norms: Vec<String> = query_titles
+        .iter()
+        .map(|t| norm_key(t))
+        .filter(|s| !s.is_empty())
         .collect();
 
-    for seed in BUILTIN_CATALOG {
-        for &alias in seed.aliases {
-            let a_low = alias.to_lowercase();
-            let a_comp: String = a_low
-                .chars()
-                .filter(|c| c.is_alphanumeric() || !c.is_ascii())
-                .collect();
-            if hay.contains(&a_low) || (!a_comp.is_empty() && hay_compact.contains(&a_comp)) {
-                return Some(seed.id.to_string());
+    // 1. Prefer exact normalized match against existing user library first!
+    for anime in library {
+        let cand_keys = [
+            norm_key(&anime.id),
+            norm_key(&anime.title),
+            norm_key(&anime.jp_title),
+        ];
+        for qn in &query_norms {
+            if cand_keys.iter().any(|ck| !ck.is_empty() && ck == qn) {
+                return Some(anime.id.clone());
             }
         }
     }
 
+    // 2. Strict word-bounded match against existing library (NO unbounded `.contains()` hijacking!)
+    let hay = format!("{} {}", rel_path, filename);
     for anime in library {
         let id_sp = anime.id.replace('-', " ");
-        let title_low = anime.title.to_lowercase();
-        let title_comp: String = title_low
-            .chars()
-            .filter(|c| c.is_alphanumeric() || !c.is_ascii())
-            .collect();
-        if hay.contains(&anime.id.to_lowercase())
-            || hay.contains(&id_sp)
-            || (!title_low.is_empty() && hay.contains(&title_low))
-            || (title_comp.len() >= 4 && hay_compact.contains(&title_comp))
-            || (!anime.jp_title.is_empty() && hay.contains(&anime.jp_title.to_lowercase()))
-        {
+        let cands = [id_sp.as_str(), anime.title.as_str(), anime.jp_title.as_str()];
+        for c in cands {
+            if c.trim().is_empty() {
+                continue;
+            }
+            if query_titles.iter().any(|qt| crate::media_parser::has_token_match(qt, c) || crate::media_parser::has_token_match(c, qt)) {
+                return Some(anime.id.clone());
+            }
+        }
+        // Only fall back to full path token match if title has >= 2 words or >= 6 chars (prevents `k`, `86`, `aot` hijacks)
+        if anime.title.chars().count() >= 6 && crate::media_parser::has_token_match(&hay, &anime.title) {
             return Some(anime.id.clone());
+        }
+    }
+
+    // 3. Builtin catalog seeds using strict exact or word-bounded alias match (never hijacking `Naoto` -> `aot` or `Monster Musume` -> `monster`!)
+    for seed in BUILTIN_CATALOG {
+        for &alias in seed.aliases {
+            let a_norm = norm_key(alias);
+            if a_norm.is_empty() {
+                continue;
+            }
+            if query_norms.iter().any(|qn| qn == &a_norm) {
+                return Some(seed.id.to_string());
+            }
+            // Only allow multi-word or >= 5-char aliases to match parsed title tokens
+            let alias_words = alias.split_whitespace().count();
+            if (alias_words >= 2 || a_norm.chars().count() >= 6)
+                && query_titles
+                    .iter()
+                    .any(|qt| crate::media_parser::has_token_match(qt, alias))
+            {
+                return Some(seed.id.to_string());
+            }
         }
     }
 
@@ -526,237 +534,32 @@ pub fn sync_japanese_stories_playlist(playlists: &mut Vec<Playlist>, library: &[
 }
 
 pub fn is_extra_or_special_filename(filename: &str) -> bool {
-    let stem = Path::new(filename)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(filename);
-    let u = stem.to_ascii_uppercase();
-    // Explicit S00 prefix (e.g. "S00 - ...", "S00E01")
-    if u.starts_with("S00 ") || u.starts_with("S00-") || u.starts_with("S00_") || u.starts_with("S00.") || u.contains("S00E") {
-        return true;
-    }
-    if u.contains("NCOP")
-        || u.contains("NCED")
-        || u.contains("TEXTLESS")
-        || u.contains("[SP")
-        || u.contains("(SP")
-        || u.contains(" SP ")
-        || u.contains("SPECIAL")
-        || u.contains("MOVIE")
-        || u.contains(" OVA")
-        || u.contains("OVA ")
-        || u.contains("OVA-")
-        || u.contains(" OAD")
-        || u.contains(" - OP")
-        || u.contains(" - ED")
-    {
-        return true;
-    }
-    false
+    crate::media_parser::parse_media_path(None, filename)
+        .media_kind
+        .is_special_season()
 }
 
-fn strip_brackets_and_parens(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut sq = 0usize;
-    let mut pa = 0usize;
-    for ch in s.chars() {
-        match ch {
-            '[' => sq += 1,
-            ']' => sq = sq.saturating_sub(1),
-            '(' => pa += 1,
-            ')' => pa = pa.saturating_sub(1),
-            _ if sq == 0 && pa == 0 => out.push(ch),
-            _ => {}
-        }
-    }
-    out
-}
-
-fn extract_ep_num_from_upper(upper: &str) -> Option<u32> {
-    let bytes = upper.as_bytes();
-    // 1. EPxx / E04 / Episode 04 pattern
-    for i in 0..bytes.len() {
-        if bytes[i] == b'E' {
-            if i > 0 && bytes[i - 1].is_ascii_alphabetic() {
-                continue;
-            }
-            let mut j = i + 1;
-            if upper[j..].starts_with("PISODE") {
-                j += 6;
-            } else if j < bytes.len() && bytes[j] == b'P' {
-                j += 1;
-            }
-            while j < bytes.len() && matches!(bytes[j], b' ' | b'.' | b'_' | b'-' | b'#') {
-                j += 1;
-            }
-            let start = j;
-            while j < bytes.len() && bytes[j].is_ascii_digit() {
-                j += 1;
-            }
-            if j > start {
-                if let Ok(n) = upper[start..j].parse::<u32>() {
-                    if n > 0 && n < 2000 {
-                        return Some(n);
-                    }
-                }
-            }
-        }
-    }
-
-    // 2. Leading number
-    let trimmed = upper.trim_start();
-    let tb = trimmed.as_bytes();
-    let mut end = 0;
-    while end < tb.len() && tb[end].is_ascii_digit() {
-        end += 1;
-    }
-    if end > 0 && (end == tb.len() || !tb[end].is_ascii_alphabetic()) {
-        if let Ok(n) = trimmed[..end].parse::<u32>() {
-            if n > 0 && n < 2000 {
-                return Some(n);
-            }
-        }
-    }
-
-    // 3. Standalone number (skip resolutions/bitrates/codecs like 1080p, 720p, 10bit, x265)
-    let mut last_num: Option<u32> = None;
-    let mut k = 0;
-    while k < bytes.len() {
-        if bytes[k].is_ascii_digit() {
-            let s = k;
-            while k < bytes.len() && bytes[k].is_ascii_digit() {
-                k += 1;
-            }
-            let prev_alpha = s > 0 && bytes[s - 1].is_ascii_alphabetic();
-            let next_tag = upper[k..].starts_with("KB")
-                || upper[k..].starts_with("P")
-                || upper[k..].starts_with("BIT");
-            if !prev_alpha && !next_tag {
-                if let Ok(n) = upper[s..k].parse::<u32>() {
-                    if n > 0 && n < 1500 && !matches!(n, 360 | 480 | 576 | 720 | 1080 | 2160) {
-                        last_num = Some(n);
-                    }
-                }
-            }
-        } else {
-            k += 1;
-        }
-    }
-    last_num
-}
-
+#[allow(dead_code)]
 pub fn extract_season_episode(filename: &str) -> (u32, Option<u32>) {
-    let stem = Path::new(filename)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(filename);
-    let upper = stem.to_ascii_uppercase();
-    let bytes = upper.as_bytes();
-
-    // 0. Extras / Specials / Movies / OVAs / NCOP / NCED -> Season 0 (NEVER pollute S01..S08!)
-    if is_extra_or_special_filename(filename) {
-        // Strip leading "S00 - " / "S01 - " / "S2 " season prefix and brackets before extracting special number
-        let clean = strip_brackets_and_parens(&upper);
-        let mut work = clean.trim().to_string();
-        if work.starts_with('S') {
-            let wb = work.as_bytes();
-            let mut j = 1;
-            while j < wb.len() && wb[j].is_ascii_digit() {
-                j += 1;
-            }
-            if j > 1 && j <= 3 && (j == wb.len() || matches!(wb[j], b' ' | b'-' | b'_' | b'.')) {
-                work = work[j..].trim_start_matches([' ', '-', '_', '.']).to_string();
-            }
-        }
-        return (0, extract_ep_num_from_upper(&work));
-    }
-
-    // 1. SxxExx pattern (e.g. "[Judas] Boku no Hero Academia - S08E01v2")
-    for i in 0..bytes.len() {
-        if bytes[i] == b'S' && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
-            let mut j = i + 1;
-            let s_start = j;
-            while j < bytes.len() && bytes[j].is_ascii_digit() {
-                j += 1;
-            }
-            if j > s_start && j - s_start <= 2 && j < bytes.len() && bytes[j] == b'E' {
-                let season = upper[s_start..j].parse::<u32>().unwrap_or(1);
-                j += 1;
-                let e_start = j;
-                while j < bytes.len() && bytes[j].is_ascii_digit() {
-                    j += 1;
-                }
-                if j > e_start {
-                    if let Ok(ep) = upper[e_start..j].parse::<u32>() {
-                        if ep > 0 && ep < 2000 {
-                            return (season, Some(ep));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // 1b. Standalone season marker anywhere outside brackets:
-    // e.g. "S02 - [Anime Time] My Hero Academia - 16", "S07 - My Hero Academia - 141", "Season 2 - 04"
-    let clean_upper = strip_brackets_and_parens(&upper);
-    let cb = clean_upper.as_bytes();
-    for i in 0..cb.len() {
-        if cb[i] == b'S' && (i == 0 || !cb[i - 1].is_ascii_alphanumeric()) {
-            let mut j = i + 1;
-            if clean_upper[j..].starts_with("EASON") {
-                j += 5;
-                while j < cb.len() && matches!(cb[j], b' ' | b'.' | b'_') {
-                    j += 1;
-                }
-            }
-            let s_start = j;
-            while j < cb.len() && cb[j].is_ascii_digit() {
-                j += 1;
-            }
-            let after_ok = j == cb.len() || matches!(cb[j], b' ' | b'-' | b'_' | b'.');
-            if j > s_start && j - s_start <= 2 && after_ok {
-                if let Ok(season) = clean_upper[s_start..j].parse::<u32>() {
-                    if (1..=30).contains(&season) {
-                        // Remove this season token and extract the episode number from the rest!
-                        let remainder = format!("{} {}", &clean_upper[..i], &clean_upper[j..]);
-                        let ep = extract_ep_num_from_upper(&remainder);
-                        return (season, ep);
-                    }
-                }
-            }
-        }
-    }
-
-    // 2. Fallback: Season 1 + episode number from bracket-stripped filename
-    (1, extract_ep_num_from_upper(&clean_upper))
+    let parsed = crate::media_parser::parse_media_path(None, filename);
+    (parsed.effective_season(), parsed.episode)
 }
 
 fn clean_display_title(filename: &str) -> String {
+    let parsed = crate::media_parser::parse_media_path(None, filename);
+    if let Some(et) = parsed.episode_title {
+        if !et.is_empty() {
+            return et;
+        }
+    }
+    if !parsed.title.is_empty() && parsed.episode.is_none() {
+        return parsed.title;
+    }
     let stem = Path::new(filename)
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or(filename);
-    let mut s = stem.replace('_', " ").trim().to_string();
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i > 0 && i < bytes.len() {
-        let rest = s[i..].trim_start();
-        if let Some(after) = rest
-            .strip_prefix('-')
-            .or_else(|| rest.strip_prefix('.'))
-            .or_else(|| rest.strip_prefix('–'))
-        {
-            let trimmed = after.trim();
-            if !trimmed.is_empty() {
-                s = trimmed.to_string();
-            }
-        }
-    }
-    s
+    stem.replace('_', " ").trim().to_string()
 }
 
 pub fn estimate_mp3_duration(path: &Path, file_size: u64) -> Option<u64> {
@@ -853,22 +656,61 @@ fn save_series_aliases(media_root: &Path, aliases: &HashMap<String, String>) {
 }
 
 fn strip_slug_season_suffix(slug: &str) -> String {
+    let parsed = crate::media_parser::parse_media_name(&slug.replace('-', " "));
+    if !parsed.canonical_slug.is_empty() && !parsed.canonical_slug.starts_with("jp-") {
+        return parsed.canonical_slug;
+    }
     let parts: Vec<&str> = slug.split('-').filter(|s| !s.is_empty()).collect();
     let mut kept: Vec<&str> = Vec::new();
     for (i, &w) in parts.iter().enumerate() {
         let low = w.to_ascii_lowercase();
-        let is_season_marker = i > 0 && (
-            (low.starts_with('s') && low.len() >= 2 && low.chars().nth(1).map(|c| c.is_ascii_digit()).unwrap_or(false)
-                && low[1..].chars().all(|c| c.is_ascii_digit() || c == 'p' || c == 'c' || c == 'e'))
-            || (low.starts_with('p') && low.len() >= 2 && low.len() <= 3 && low[1..].chars().all(|c| c.is_ascii_digit()))
-            || matches!(low.as_str(), "season" | "part" | "cour" | "sp" | "ova" | "specials" | "2nd" | "3rd" | "4th" | "ii" | "iii")
-        );
+        let is_season_marker = i > 0
+            && ((low.starts_with('s')
+                && low.len() >= 2
+                && low.chars().nth(1).map(|c| c.is_ascii_digit()).unwrap_or(false)
+                && low[1..]
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || c == 'p' || c == 'c' || c == 'e'))
+                || (low.starts_with('p')
+                    && low.len() >= 2
+                    && low.len() <= 3
+                    && low[1..].chars().all(|c| c.is_ascii_digit()))
+                || matches!(
+                    low.as_str(),
+                    "season"
+                        | "seasons"
+                        | "part"
+                        | "cour"
+                        | "sp"
+                        | "ova"
+                        | "oad"
+                        | "ona"
+                        | "movie"
+                        | "batch"
+                        | "final"
+                        | "specials"
+                        | "2nd"
+                        | "3rd"
+                        | "4th"
+                        | "5th"
+                        | "6th"
+                        | "7th"
+                        | "8th"
+                        | "ii"
+                        | "iii"
+                        | "iv"
+                        | "v"
+                ));
         if is_season_marker {
             break;
         }
         kept.push(w);
     }
-    if kept.is_empty() { slug.to_string() } else { kept.join("-") }
+    if kept.is_empty() {
+        slug.to_string()
+    } else {
+        kept.join("-")
+    }
 }
 
 fn norm_merge_key(s: &str) -> String {
@@ -876,6 +718,122 @@ fn norm_merge_key(s: &str) -> String {
         .filter(|c| c.is_alphanumeric())
         .flat_map(|c| c.to_lowercase())
         .collect()
+}
+
+/// Safely moves all files from `sec_dir` into `primary_dir` recursively.
+/// NEVER deletes colliding media/subtitle files — preserves collisions with a `merged_<sec>_` prefix,
+/// and only removes `sec_dir` once every media/subtitle file has been safely relocated!
+fn safe_merge_dir_recursive(
+    sec_name: &str,
+    src_root: &Path,
+    cur_src: &Path,
+    primary_dir: &Path,
+) -> bool {
+    let mut all_clean = true;
+    let Ok(entries) = fs::read_dir(cur_src) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let rel = p.strip_prefix(src_root).unwrap_or(&p);
+        if cur_src == src_root && fname == ".thumbs" && p.is_dir() {
+            let dst_thumbs = primary_dir.join(".thumbs");
+            let _ = fs::create_dir_all(&dst_thumbs);
+            if let Ok(te) = fs::read_dir(&p) {
+                for tf in te.flatten() {
+                    if let Some(tn) = tf.file_name().to_str() {
+                        let dest = dst_thumbs.join(tn);
+                        if !dest.exists() {
+                            let _ = fs::rename(tf.path(), dest);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if cur_src == src_root && fname == ".tokens" && p.is_dir() {
+            let dst_toks = primary_dir.join(".tokens");
+            let _ = fs::create_dir_all(&dst_toks);
+            if let Ok(te) = fs::read_dir(&p) {
+                for tf in te.flatten() {
+                    if let Some(tn) = tf.file_name().to_str() {
+                        let dest = dst_toks.join(tn);
+                        if !dest.exists() {
+                            let _ = fs::rename(tf.path(), dest);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if cur_src == src_root && fname == ".skip_segments.json" {
+            if let Ok(sec_sk) = fs::read_to_string(&p)
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .ok_or(())
+            {
+                let pri_sk_path = primary_dir.join(".skip_segments.json");
+                let mut pri_sk = fs::read_to_string(&pri_sk_path)
+                    .ok()
+                    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                    .filter(|v| v.is_object())
+                    .unwrap_or_else(|| serde_json::json!({}));
+                if let (Some(po), Some(so)) = (pri_sk.as_object_mut(), sec_sk.as_object()) {
+                    for (k, v) in so {
+                        po.entry(k.clone()).or_insert_with(|| v.clone());
+                    }
+                    if let Ok(out) = serde_json::to_string_pretty(&pri_sk) {
+                        let _ = fs::write(&pri_sk_path, out);
+                    }
+                }
+            }
+            continue;
+        }
+        if p.is_dir() {
+            if fname.starts_with('.') {
+                continue;
+            }
+            if !safe_merge_dir_recursive(sec_name, src_root, &p, primary_dir) {
+                all_clean = false;
+            }
+            continue;
+        }
+        if cur_src == src_root && (fname == "series_meta.json" || is_cover_file(&p)) {
+            let dest = primary_dir.join(fname);
+            if !dest.exists() {
+                let _ = fs::rename(&p, dest);
+            }
+            continue;
+        }
+        if is_audio_file(&p) || is_subtitle_file(&p) {
+            let mut dest = primary_dir.join(rel);
+            if let Some(parent) = dest.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if dest.exists() {
+                // Only skip if identical size; otherwise preserve colliding S2/different episode safely!
+                let src_sz = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                let dst_sz = fs::metadata(&dest).map(|m| m.len()).unwrap_or(1);
+                if src_sz != dst_sz {
+                    let alt_name = format!("merged_{}_{}", sec_name, fname);
+                    dest = dest.with_file_name(alt_name);
+                } else {
+                    continue;
+                }
+            }
+            if fs::rename(&p, &dest).is_err() {
+                if fs::copy(&p, &dest).is_ok() {
+                    let _ = fs::remove_file(&p);
+                } else {
+                    all_clean = false;
+                }
+            }
+        }
+    }
+    all_clean
 }
 
 /// Automatically detects and merges duplicate anime folders (e.g. `jibaku-shounen-hanako-kun` +
@@ -905,9 +863,6 @@ pub fn merge_duplicate_series_folders(
     }
     local_dirs.sort_by(|a, b| natural_cmp(a, b));
 
-    // Group candidate IDs (local folders + remote-only IDs) by canonical identity key:
-    // 1. Normalized `series_meta.json` title (if present & >= 4 chars), else
-    // 2. Normalized season-stripped base slug!
     let mut all_ids: Vec<String> = local_dirs.clone();
     let mut seen_all: HashSet<String> = local_dirs.iter().cloned().collect();
     for rf in remote_files {
@@ -924,12 +879,22 @@ pub fn merge_duplicate_series_folders(
 
     let mut groups: HashMap<String, Vec<String>> = HashMap::new();
     for id in &all_ids {
-        let meta_title: Option<String> = fs::read_to_string(media_root.join(id).join("series_meta.json"))
+        let meta_val: Option<serde_json::Value> = fs::read_to_string(media_root.join(id).join("series_meta.json"))
             .ok()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|s| serde_json::from_str(&s).ok());
+        let anilist_key = meta_val
+            .as_ref()
+            .and_then(|v| v.get("anilist_root_id").or_else(|| v.get("anilist_id")))
+            .and_then(|v| v.as_u64())
+            .filter(|&n| n > 0)
+            .map(|n| format!("al:{}", n));
+        let meta_title: Option<String> = meta_val
+            .as_ref()
             .and_then(|v| v.get("title").and_then(|t| t.as_str()).map(|s| s.to_string()))
             .filter(|t| norm_merge_key(t).len() >= 4);
-        let key = if let Some(t) = meta_title {
+        let key = if let Some(ak) = anilist_key {
+            ak
+        } else if let Some(t) = meta_title {
             format!("title:{}", norm_merge_key(&t))
         } else {
             let base = strip_slug_season_suffix(id);
@@ -967,13 +932,17 @@ pub fn merge_duplicate_series_folders(
         }
     }
 
+    let builtin_ids: HashSet<&str> = BUILTIN_CATALOG.iter().map(|s| s.id).collect();
     for mut cluster in merge_clusters {
         // Choose canonical primary: prefer clean base slug (no season suffix), then builtin, then shortest slug
         cluster.sort_by(|a, b| {
             let a_clean = strip_slug_season_suffix(a) == *a;
             let b_clean = strip_slug_season_suffix(b) == *b;
+            let a_bi = builtin_ids.contains(a.as_str());
+            let b_bi = builtin_ids.contains(b.as_str());
             b_clean
                 .cmp(&a_clean)
+                .then_with(|| b_bi.cmp(&a_bi))
                 .then_with(|| a.len().cmp(&b.len()))
                 .then_with(|| natural_cmp(a, b))
         });
@@ -987,67 +956,10 @@ pub fn merge_duplicate_series_folders(
             }
             let sec_dir = media_root.join(&sec);
             if sec_dir.is_dir() {
-                // Move all media, subtitles, cover (if primary missing), and .thumbs into primary_dir
-                if let Ok(entries) = fs::read_dir(&sec_dir) {
-                    for entry in entries.flatten() {
-                        let p = entry.path();
-                        let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
-                            continue;
-                        };
-                        if fname == ".thumbs" && p.is_dir() {
-                            let dst_thumbs = primary_dir.join(".thumbs");
-                            let _ = fs::create_dir_all(&dst_thumbs);
-                            if let Ok(te) = fs::read_dir(&p) {
-                                for tf in te.flatten() {
-                                    if let Some(tn) = tf.file_name().to_str() {
-                                        let dest = dst_thumbs.join(tn);
-                                        if !dest.exists() {
-                                            let _ = fs::rename(tf.path(), dest);
-                                        }
-                                    }
-                                }
-                            }
-                            continue;
-                        }
-                        if fname == ".skip_segments.json" {
-                            if let Ok(sec_sk) = fs::read_to_string(&p)
-                                .ok()
-                                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                                .ok_or(())
-                            {
-                                let pri_sk_path = primary_dir.join(".skip_segments.json");
-                                let mut pri_sk = fs::read_to_string(&pri_sk_path)
-                                    .ok()
-                                    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                                    .filter(|v| v.is_object())
-                                    .unwrap_or_else(|| serde_json::json!({}));
-                                if let (Some(po), Some(so)) = (pri_sk.as_object_mut(), sec_sk.as_object()) {
-                                    for (k, v) in so {
-                                        po.entry(k.clone()).or_insert_with(|| v.clone());
-                                    }
-                                    if let Ok(out) = serde_json::to_string_pretty(&pri_sk) {
-                                        let _ = fs::write(&pri_sk_path, out);
-                                    }
-                                }
-                            }
-                            continue;
-                        }
-                        if fname == "series_meta.json" || fname == "cover.jpg" || fname == "cover.png" {
-                            let dest = primary_dir.join(fname);
-                            if !dest.exists() {
-                                let _ = fs::rename(&p, dest);
-                            }
-                            continue;
-                        }
-                        if p.is_file() && (is_audio_file(&p) || is_subtitle_file(&p)) {
-                            let dest = primary_dir.join(fname);
-                            if !dest.exists() {
-                                let _ = fs::rename(&p, dest);
-                            }
-                        }
-                    }
+                let relocated_ok = safe_merge_dir_recursive(&sec, &sec_dir, &sec_dir, &primary_dir);
+                if relocated_ok {
+                    let _ = fs::remove_dir_all(&sec_dir);
                 }
-                let _ = fs::remove_dir_all(&sec_dir);
             }
             if aliases.get(&sec).map(|v| v.as_str()) != Some(primary.as_str()) {
                 aliases.insert(sec.clone(), primary.clone());
@@ -1060,6 +972,105 @@ pub fn merge_duplicate_series_folders(
         save_series_aliases(media_root, &aliases);
     }
     aliases
+}
+
+/// Recursively collects media, subtitles, and covers inside a series folder (skipping hidden dot-dirs like `.thumbs`, `.tokens`, `.subs_orig`).
+fn collect_series_files_recursive(
+    series_root: &Path,
+    cur_dir: &Path,
+    depth: usize,
+    cover_file: &mut Option<String>,
+    audio_files: &mut Vec<(String, PathBuf, u64)>,
+    sub_files: &mut Vec<String>,
+) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(cur_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        if p.is_dir() {
+            collect_series_files_recursive(series_root, &p, depth + 1, cover_file, audio_files, sub_files);
+            continue;
+        }
+        if !p.is_file() {
+            continue;
+        }
+        let rel = p
+            .strip_prefix(series_root)
+            .ok()
+            .and_then(|r| r.to_str())
+            .map(|s| s.replace('\\', "/"))
+            .unwrap_or_else(|| name.to_string());
+        if depth == 0 && is_cover_file(&p) {
+            let replace = match cover_file {
+                None => true,
+                Some(prev) => prev.ends_with(".svg") && !rel.ends_with(".svg"),
+            };
+            if replace {
+                *cover_file = Some(rel);
+            }
+        } else if is_audio_file(&p) {
+            let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            audio_files.push((rel, p, sz));
+        } else if is_subtitle_file(&p) {
+            sub_files.push(rel);
+        }
+    }
+}
+
+/// Loads cached ffprobe durations (`filename -> duration_secs`) from `media/<series_id>/.media_probe.json`.
+fn load_probed_durations(series_dir: &Path) -> HashMap<String, u64> {
+    let p = series_dir.join(".media_probe.json");
+    let Ok(raw) = fs::read_to_string(&p) else {
+        return HashMap::new();
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return HashMap::new();
+    };
+    let mut out = HashMap::new();
+    if let Some(obj) = val.as_object() {
+        for (k, v) in obj {
+            if let Some(d) = v.get("duration_secs").and_then(|x| x.as_f64()).or_else(|| v.as_f64()) {
+                if d >= 1.0 {
+                    out.insert(k.clone(), d.round() as u64);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn sub_ext_rank(path_str: &str) -> u8 {
+    match Path::new(path_str)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "srt" => 0,
+        "vtt" => 1,
+        "ass" => 2,
+        "ssa" => 3,
+        _ => 4,
+    }
+}
+
+fn is_explicitly_non_japanese_sub(path_str: &str) -> bool {
+    let parsed = crate::media_parser::parse_media_name(path_str);
+    match parsed.sub_lang_hint.as_deref() {
+        Some("ja") | None => false,
+        Some(_) => true,
+    }
 }
 
 pub fn scan_library(media_root: &Path, custom_meta: &[CustomAnimeMeta]) -> Vec<AnimeSeries> {
@@ -1082,7 +1093,6 @@ pub fn scan_library_with_remote(
                 let sid = series_aliases.get(raw_sid).map(|s| s.as_str()).unwrap_or(raw_sid);
                 if !sid.is_empty()
                     && !fname.is_empty()
-                    && !fname.contains('/')
                     && !deleted.contains(sid)
                     && !deleted.contains(raw_sid)
                     && is_audio_file(Path::new(fname))
@@ -1154,33 +1164,10 @@ pub fn scan_library_with_remote(
         let mut cover_file: Option<String> = None;
         let mut audio_files: Vec<(String, PathBuf, u64)> = Vec::new();
         let mut sub_files: Vec<String> = Vec::new();
+        let probed_durations = load_probed_durations(&folder);
 
-        if let Ok(entries) = fs::read_dir(&folder) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if !p.is_file() {
-                    continue;
-                }
-                let Some(name) = p.file_name().and_then(|n| n.to_str()).map(|s| s.to_string())
-                else {
-                    continue;
-                };
-                if is_cover_file(&p) {
-                    let replace = match &cover_file {
-                        None => true,
-                        Some(prev) => prev.ends_with(".svg") && !name.ends_with(".svg"),
-                    };
-                    if replace {
-                        cover_file = Some(name);
-                    }
-                } else if is_audio_file(&p) {
-                    let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                    audio_files.push((name, p, sz));
-                } else if is_subtitle_file(&p) {
-                    sub_files.push(name);
-                }
-            }
-        }
+        collect_series_files_recursive(&folder, &folder, 0, &mut cover_file, &mut audio_files, &mut sub_files);
+
         // Merge R2 cloud-offloaded episodes directly into audio_files so IDs, titles, seasons, thumbs & progress stay 100% identical!
         if let Some(rfiles) = remote_by_series.get(&id) {
             for (rfname, rsize) in rfiles {
@@ -1189,18 +1176,29 @@ pub fn scan_library_with_remote(
                 }
             }
         }
-        sub_files.sort_by(|a, b| natural_cmp(a, b));
+        // CRITICAL: Always rank `.srt` BEFORE `.vtt` BEFORE `.ass`/`.ssa` so synced `.srt` is NEVER shadowed by an unshifted `.ass`!
+        sub_files.sort_by(|a, b| sub_ext_rank(a).cmp(&sub_ext_rank(b)).then_with(|| natural_cmp(a, b)));
 
-        let find_sub = |season: u32, ep_num: u32, audio_name: Option<&str>| -> Option<String> {
-            // 1. Exact stem match (or stem + .ja/.jp/.jpn)
+        // Pre-filter Japanese-eligible subtitles (never let an explicit `.en.srt` block Japanese subtitle discovery!)
+        let jp_sub_files: Vec<&String> = sub_files
+            .iter()
+            .filter(|sf| !is_explicitly_non_japanese_sub(sf))
+            .collect();
+
+        let find_sub = |season: u32,
+                        ep_num: u32,
+                        kind: crate::media_parser::MediaKind,
+                        audio_name: Option<&str>|
+         -> Option<String> {
+            // 1. Exact stem match (or stem + .ja/.jp/.jpn/.ja-jp/.japanese/.jpn.default/.ja.cc)
             if let Some(af) = audio_name {
                 let stem = Path::new(af)
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .unwrap_or("")
                     .to_ascii_lowercase();
-                if let Some(m) = sub_files.iter().find(|sf| {
-                    let ss = Path::new(sf)
+                if let Some(m) = jp_sub_files.iter().find(|sf| {
+                    let ss = Path::new(sf.as_str())
                         .file_stem()
                         .and_then(|s| s.to_str())
                         .unwrap_or("")
@@ -1209,30 +1207,55 @@ pub fn scan_library_with_remote(
                         || ss == format!("{}.ja", stem)
                         || ss == format!("{}.jp", stem)
                         || ss == format!("{}.jpn", stem)
+                        || ss == format!("{}.ja-jp", stem)
+                        || ss == format!("{}.japanese", stem)
+                        || ss == format!("{}.jpn.default", stem)
+                        || ss == format!("{}.ja.cc", stem)
+                        || ss == format!("{}_jp", stem)
+                        || ss == format!("{}_ja", stem)
                 }) {
-                    return Some(m.clone());
+                    return Some((*m).clone());
                 }
             }
-            // 2. Season + episode number match (ONLY for regular seasons >= 1 — NEVER cross-match S00 specials/movies/NCOPs!)
-            if season == 0 {
-                return None;
+            // 2. Season + episode number match (regular seasons >= 1)
+            if season >= 1 {
+                return jp_sub_files
+                    .iter()
+                    .find(|sf| {
+                        let sp = crate::media_parser::parse_media_path(None, sf);
+                        sp.effective_season() == season && sp.episode == Some(ep_num)
+                    })
+                    .map(|s| (*s).clone());
             }
-            sub_files
-                .iter()
-                .find(|sf| {
-                    let (sf_s, sf_e) = extract_season_episode(sf);
-                    sf_s == season && sf_e == Some(ep_num)
-                })
-                .cloned()
+            // 3. Specials/OVAs/Movies: only match if both share exact same special kind & episode number
+            if matches!(
+                kind,
+                crate::media_parser::MediaKind::Movie
+                    | crate::media_parser::MediaKind::Ova
+                    | crate::media_parser::MediaKind::Special
+            ) && ep_num > 0
+            {
+                return jp_sub_files
+                    .iter()
+                    .find(|sf| {
+                        let sp = crate::media_parser::parse_media_path(None, sf);
+                        sp.effective_season() == 0 && sp.episode == Some(ep_num)
+                    })
+                    .map(|s| (*s).clone());
+            }
+            None
         };
 
         audio_files.sort_by(|a, b| {
-            let (sa, ea) = extract_season_episode(&a.0);
-            let (sb, eb) = extract_season_episode(&b.0);
-            let norm_s = |s: u32| if s == 0 { u32::MAX - 1 } else { s }; // Specials (S00E##) sort AFTER main seasons!
+            let pa = crate::media_parser::parse_media_path(None, &a.0);
+            let pb = crate::media_parser::parse_media_path(None, &b.0);
+            let sa = pa.effective_season();
+            let sb = pb.effective_season();
+            let norm_s = |s: u32| if s == 0 { u32::MAX - 1 } else { s }; // Specials sort AFTER main seasons!
             norm_s(sa)
                 .cmp(&norm_s(sb))
-                .then_with(|| ea.unwrap_or(u32::MAX).cmp(&eb.unwrap_or(u32::MAX)))
+                .then_with(|| pa.episode.unwrap_or(u32::MAX).cmp(&pb.episode.unwrap_or(u32::MAX)))
+                .then_with(|| pa.episode_half.cmp(&pb.episode_half))
                 .then_with(|| natural_cmp(&a.0, &b.0))
         });
 
@@ -1246,10 +1269,30 @@ pub fn scan_library_with_remote(
         // Count how many distinct regular seasons (season >= 1) exist in this folder
         let regular_seasons: HashSet<u32> = audio_files
             .iter()
-            .map(|(f, _, _)| extract_season_episode(f).0)
+            .map(|(f, _, _)| crate::media_parser::parse_media_path(None, f).effective_season())
             .filter(|&s| s >= 1)
             .collect();
         let is_multi_season = regular_seasons.len() > 1;
+
+        let media_type = custom
+            .and_then(|c| (!c.media_type.trim().is_empty()).then_some(c.media_type.as_str()))
+            .or_else(|| {
+                cached_meta
+                    .as_ref()
+                    .and_then(|m| (!m.media_type.trim().is_empty()).then_some(m.media_type.as_str()))
+            })
+            .map(crate::media_db::normalize_media_type)
+            .unwrap_or(crate::media_db::MEDIA_TYPE_ANIME)
+            .to_string();
+        let source_db = cached_meta
+            .as_ref()
+            .map(|m| m.source_db.clone())
+            .unwrap_or_default();
+        let imdb_id = cached_meta
+            .as_ref()
+            .map(|m| m.imdb_id.clone())
+            .unwrap_or_default();
+        let year = cached_meta.as_ref().and_then(|m| m.year);
 
         let (title, jp_title, subtitle, accent) = if let Some(c) = custom {
             (
@@ -1273,14 +1316,14 @@ pub fn scan_library_with_remote(
                     title_from_slug(&id)
                 },
                 cm.jp_title.clone(),
-                "Local Anime".into(),
+                crate::media_db::default_subtitle_for_type(&media_type).into(),
                 "#B49DE0".into(),
             )
         } else {
             (
                 title_from_slug(&id),
                 String::new(),
-                "Local Folder".into(),
+                crate::media_db::default_subtitle_for_type(&media_type).into(),
                 "#B49DE0".into(),
             )
         };
@@ -1292,9 +1335,9 @@ pub fn scan_library_with_remote(
             if !s.episodes.is_empty() {
                 let mut by_num: BTreeMap<u32, &(String, PathBuf, u64)> = BTreeMap::new();
                 for af in &audio_files {
-                    let (season, ep_opt) = extract_season_episode(&af.0);
-                    if season == 1 {
-                        if let Some(n) = ep_opt {
+                    let parsed = crate::media_parser::parse_media_path(None, &af.0);
+                    if parsed.effective_season() == 1 && !parsed.episode_half {
+                        if let Some(n) = parsed.episode {
                             by_num.entry(n).or_insert(af);
                         }
                     }
@@ -1303,7 +1346,11 @@ pub fn scan_library_with_remote(
                 for &(num, ep_title, ep_jp) in s.episodes {
                     if let Some((fname, fpath, fsize)) = by_num.get(&num).copied() {
                         matched_files.insert(fname.clone());
-                        let sub = find_sub(1, num, Some(fname));
+                        let sub = find_sub(1, num, crate::media_parser::MediaKind::Episode, Some(fname));
+                        let dur = probed_durations
+                            .get(fname)
+                            .copied()
+                            .or_else(|| estimate_mp3_duration(fpath, *fsize));
                         episodes.push(Episode {
                             id: format!("ep-{:02}", num),
                             season: 1,
@@ -1312,13 +1359,13 @@ pub fn scan_library_with_remote(
                             jp_title: ep_jp.to_string(),
                             filename: Some(fname.clone()),
                             file_size: *fsize,
-                            duration_secs: estimate_mp3_duration(fpath, *fsize),
+                            duration_secs: dur,
                             available: true,
                             has_subtitles: sub.is_some(),
                             subtitle_file: sub,
                         });
                     } else {
-                        let sub = find_sub(1, num, None);
+                        let sub = find_sub(1, num, crate::media_parser::MediaKind::Episode, None);
                         episodes.push(Episode {
                             id: format!("ep-{:02}", num),
                             season: 1,
@@ -1337,66 +1384,76 @@ pub fn scan_library_with_remote(
             }
         }
 
-        // Per-season minimum episode number so absolute-numbered seasons (e.g. MHA S02 = 14..38)
-        // map cleanly onto TVMaze's 1-based per-season episode titles ("2:1".."2:25")!
+        // Per-season minimum episode number ONLY for Season 2+ absolute-numbered seasons (e.g. MHA S02 = 14..38, S03 = 39..63).
+        // NEVER rebase Season 1 partial downloads (e.g. Ep 05..12 stays Ep 05..12!).
         let mut season_min_ep: HashMap<u32, u32> = HashMap::new();
         for (f, _, _) in &audio_files {
-            let (s, e_opt) = extract_season_episode(f);
-            if s >= 1 {
-                if let Some(e) = e_opt {
-                    season_min_ep
-                        .entry(s)
-                        .and_modify(|m| *m = (*m).min(e))
-                        .or_insert(e);
+            let p = crate::media_parser::parse_media_path(None, f);
+            let s = p.effective_season();
+            if s >= 2 {
+                if let Some(e) = p.episode {
+                    if e > 0 {
+                        season_min_ep
+                            .entry(s)
+                            .and_modify(|m| *m = (*m).min(e))
+                            .or_insert(e);
+                    }
                 }
             }
         }
-        let max_s1_file_ep = audio_files
-            .iter()
-            .filter_map(|(f, _, _)| {
-                let (s, e) = extract_season_episode(f);
-                if s == 1 { e } else { None }
-            })
-            .max()
-            .unwrap_or(0);
-        let mut next_num = episodes
-            .iter()
-            .map(|e| e.number)
-            .max()
-            .unwrap_or(0)
-            .max(max_s1_file_ep)
-            + 1;
+
+        let mut next_season_ep: HashMap<u32, u32> = HashMap::new();
+        for ep in &episodes {
+            next_season_ep
+                .entry(ep.season)
+                .and_modify(|m| *m = (*m).max(ep.number + 1))
+                .or_insert(ep.number + 1);
+        }
+
         for (fname, fpath, fsize) in audio_files {
             if matched_files.contains(&fname) {
                 continue;
             }
-            let (season, ep_opt) = extract_season_episode(&fname);
-            let num = if season == 1 {
-                ep_opt
-                    .filter(|n| !episodes.iter().any(|e| e.number == *n))
-                    .unwrap_or_else(|| {
-                        let n = next_num;
-                        next_num += 1;
-                        n
-                    })
-            } else {
-                let n = next_num;
-                next_num += 1;
-                n
-            };
-            let ep_id = format!("ep-{:02}", num);
-            let final_id = if episodes.iter().any(|e| e.id == ep_id) {
-                format!("file-{}", slugify(&fname))
-            } else {
-                ep_id
-            };
-            let raw_ep = ep_opt.unwrap_or(num);
+            let parsed = crate::media_parser::parse_media_path(None, &fname);
+            let season = parsed.effective_season();
+            let ep_opt = parsed.episode;
+
             let s_min = season_min_ep.get(&season).copied().unwrap_or(1);
-            let rel_ep = if season >= 1 && s_min > 1 && raw_ep >= s_min {
+            let raw_ep = ep_opt.unwrap_or_else(|| {
+                let entry = next_season_ep.entry(season).or_insert(1);
+                let n = *entry;
+                *entry += 1;
+                n
+            });
+            // Only apply absolute->relative rebase for Season 2+ when the season clearly starts at an absolute offset (>= 10)!
+            let rel_ep = if season >= 2 && s_min >= 10 && raw_ep >= s_min {
                 raw_ep - s_min + 1
             } else {
                 raw_ep
             };
+
+            let display_num = if season >= 1 {
+                rel_ep
+            } else {
+                ep_opt.unwrap_or_else(|| {
+                    let entry = next_season_ep.entry(0).or_insert(1);
+                    let n = *entry;
+                    *entry += 1;
+                    n
+                })
+            };
+
+            // Stable deterministic episode ID: S1 -> `ep-01`, S2+ -> `s02e01`, Specials -> `ova-01` / `mv-01` / `sp-01`
+            let mut base_id = if season >= 2 && rel_ep > 0 {
+                let half_sfx = if parsed.episode_half { "p5" } else { "" };
+                format!("s{:02}e{:02}{}", season, rel_ep, half_sfx)
+            } else {
+                parsed.stable_episode_id(&fname)
+            };
+            if episodes.iter().any(|e| e.id == base_id) {
+                base_id = format!("{}-{}", base_id, crate::media_parser::short_hash8(&fname));
+            }
+
             let jp = if id == "example-japanese-stories" {
                 if fname.contains("Toshishun") {
                     "芥川龍之介・杜子春".into()
@@ -1420,12 +1477,20 @@ pub fn scan_library_with_remote(
             } else if season > 1 {
                 format!("Season {}", season)
             } else if season == 0 {
-                "Special".into()
+                match parsed.media_kind {
+                    crate::media_parser::MediaKind::Movie => "Movie".into(),
+                    crate::media_parser::MediaKind::Ova => "OVA".into(),
+                    crate::media_parser::MediaKind::CreditlessOpEd => "OP / ED".into(),
+                    crate::media_parser::MediaKind::Extra => "Extra".into(),
+                    _ => "Special".into(),
+                }
             } else {
                 String::new()
             };
-            let sub = find_sub(season, raw_ep, Some(&fname));
-            let meta_ep_title = if season >= 1 {
+
+            let sub = find_sub(season, raw_ep, parsed.media_kind, Some(&fname))
+                .or_else(|| if rel_ep != raw_ep { find_sub(season, rel_ep, parsed.media_kind, Some(&fname)) } else { None });
+            let meta_ep_title = if season >= 1 && !parsed.episode_half {
                 cached_meta.as_ref().and_then(|cm| {
                     let k_rel = format!("{}:{}", season, rel_ep);
                     let k_raw = format!("{}:{}", season, raw_ep);
@@ -1441,49 +1506,47 @@ pub fn scan_library_with_remote(
                     mt
                 }
             } else if season == 0 {
-                let cleaned_sp = strip_brackets_and_parens(
-                    Path::new(&fname).file_stem().and_then(|s| s.to_str()).unwrap_or(&fname),
-                );
-                let trimmed_sp = cleaned_sp
-                    .trim()
-                    .trim_start_matches("S00")
-                    .trim_start_matches("S01")
-                    .trim_start_matches("S02")
-                    .trim_start_matches("S03")
-                    .trim_start_matches("S04")
-                    .trim_start_matches("S05")
-                    .trim_start_matches("S06")
-                    .trim_start_matches("S07")
-                    .trim_start_matches([' ', '-', '_', '.'])
-                    .trim()
-                    .to_string();
-                if !trimmed_sp.is_empty() {
-                    trimmed_sp
+                if let Some(ref et) = parsed.episode_title {
+                    et.clone()
+                } else if !parsed.title.is_empty() && parsed.media_kind == crate::media_parser::MediaKind::Movie {
+                    format!("{} (Movie{})", parsed.title, ep_opt.map(|n| format!(" {}", n)).unwrap_or_default())
                 } else {
-                    format!("Special {:02}", raw_ep)
+                    let lbl = match parsed.media_kind {
+                        crate::media_parser::MediaKind::Movie => "Movie",
+                        crate::media_parser::MediaKind::Ova => "OVA",
+                        crate::media_parser::MediaKind::CreditlessOpEd => "Creditless OP/ED",
+                        crate::media_parser::MediaKind::Extra => "Extra",
+                        _ => "Special",
+                    };
+                    format!("{} {:02}", lbl, display_num)
+                }
+            } else if let Some(ref et) = parsed.episode_title {
+                if is_multi_season {
+                    format!("S{}E{:02} · {}", season, rel_ep, et)
+                } else {
+                    et.clone()
                 }
             } else if is_multi_season {
-                format!("Season {} · Episode {:02}", season, rel_ep)
-            } else if let Some(epn) = ep_opt {
-                // Clean fallback when not yet fetched from AniList/TVMaze: never dump raw [1080p][BDRIP][x265.OPUS]!
-                let raw_clean = clean_display_title(&fname);
-                if raw_clean.contains('[') || raw_clean.to_ascii_lowercase().contains("bdrip") || raw_clean.to_ascii_lowercase().contains("1080p") {
-                    format!("Episode {:02}", epn)
-                } else {
-                    raw_clean
-                }
+                format!("Season {} · Episode {:02}{}", season, rel_ep, if parsed.episode_half { ".5" } else { "" })
+            } else if ep_opt.is_some() {
+                format!("Episode {:02}{}", rel_ep, if parsed.episode_half { ".5" } else { "" })
             } else {
                 clean_display_title(&fname)
             };
+
+            let dur = probed_durations
+                .get(&fname)
+                .copied()
+                .or_else(|| estimate_mp3_duration(&fpath, fsize));
             episodes.push(Episode {
-                id: final_id,
+                id: base_id,
                 season,
-                number: num,
+                number: display_num,
                 title: display_title,
                 jp_title: jp,
                 filename: Some(fname),
                 file_size: fsize,
-                duration_secs: estimate_mp3_duration(&fpath, fsize),
+                duration_secs: dur,
                 available: true,
                 has_subtitles: sub.is_some(),
                 subtitle_file: sub,
@@ -1491,12 +1554,16 @@ pub fn scan_library_with_remote(
         }
 
         episodes.sort_by(|a, b| {
-            a.number.cmp(&b.number).then_with(|| {
-                natural_cmp(
-                    a.filename.as_deref().unwrap_or(&a.title),
-                    b.filename.as_deref().unwrap_or(&b.title),
-                )
-            })
+            let norm_s = |s: u32| if s == 0 { u32::MAX } else { s };
+            norm_s(a.season)
+                .cmp(&norm_s(b.season))
+                .then_with(|| a.number.cmp(&b.number))
+                .then_with(|| {
+                    natural_cmp(
+                        a.filename.as_deref().unwrap_or(&a.title),
+                        b.filename.as_deref().unwrap_or(&b.title),
+                    )
+                })
         });
 
         let description = cached_meta
@@ -1512,6 +1579,10 @@ pub fn scan_library_with_remote(
             title,
             jp_title,
             subtitle,
+            media_type,
+            source_db,
+            imdb_id,
+            year,
             description,
             genres,
             accent,
@@ -1527,6 +1598,7 @@ pub fn scan_library_with_remote(
 
 /// Merges remote Cloudflare R2 media objects (`media/<series_id>/<filename>`) into the local library
 /// so offloaded episodes remain 100% playable via HTTP 206 streaming even with zero local media files.
+#[allow(dead_code)]
 pub fn merge_remote_media(
     library: &mut Vec<AnimeSeries>,
     remote_files: &[crate::cloud_sync::RemoteMediaFile],
@@ -1576,6 +1648,10 @@ pub fn merge_remote_media(
                 title: pretty,
                 jp_title: String::new(),
                 subtitle: "Cloudflare R2".into(),
+                media_type: crate::media_db::MEDIA_TYPE_ANIME.to_string(),
+                source_db: String::new(),
+                imdb_id: String::new(),
+                year: None,
                 description: String::new(),
                 genres: Vec::new(),
                 accent: "#B49DE0".into(),

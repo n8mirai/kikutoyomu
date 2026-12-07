@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -54,6 +54,25 @@ pub struct MatchSubtitlesResult {
     pub skipped_existing: usize,
     pub total_episodes: usize,
     pub files: Vec<String>,
+    #[serde(default)]
+    pub source: String, // "jimaku" | "kitsunekko" | "mixed" | ""
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    #[serde(default)]
+    pub episode_results: Vec<EpisodeSubOutcome>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EpisodeSubOutcome {
+    pub episode_id: String,
+    pub season: u32,
+    pub episode_num: u32,
+    pub status: String, // "matched" | "existing" | "missing" | "error"
+    pub source: String, // "jimaku" | "kitsunekko" | "existing" | ""
+    pub matched_folder: String,
+    pub subtitle_file: Option<String>,
+    pub sync: Option<crate::subs::SyncReport>,
+    pub error: Option<String>,
 }
 
 // ================= CROSS-PLATFORM HTTPS GET (ZERO NEW CRATES) =================
@@ -64,35 +83,51 @@ pub fn https_get_text(url: &str) -> Result<String, String> {
 }
 
 #[cfg(not(windows))]
-fn https_get_bytes(url: &str) -> Result<Vec<u8>, String> {
+fn https_get_bytes_with_auth(url: &str, auth_header: Option<&str>) -> Result<Vec<u8>, String> {
     use std::process::Command;
 
-    let out = Command::new("/usr/bin/curl")
-        .args([
-            "-sSL",
-            "--fail",
-            "--max-time",
-            "20",
-            "-H",
-            "User-Agent: Mingo-Kiku/1.0",
-            "-H",
-            "Accept: application/vnd.github+json",
-            url,
-        ])
-        .output()
-        .map_err(|e| format!("curl failed: {}", e))?;
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.args([
+        "-sSL",
+        "--fail",
+        "--max-time",
+        "25",
+        "-H",
+        "User-Agent: Mingo-Kiku/1.0",
+        "-H",
+        "Accept: application/vnd.github+json, application/json, */*",
+    ]);
+    if let Some(auth) = auth_header.filter(|s| !s.trim().is_empty()) {
+        cmd.args(["-H", &format!("Authorization: {}", auth.trim())]);
+    } else if url.starts_with("https://api.github.com/") {
+        if let Ok(tok) = std::env::var("GITHUB_TOKEN") {
+            if !tok.trim().is_empty() {
+                cmd.args(["-H", &format!("Authorization: Bearer {}", tok.trim())]);
+            }
+        }
+    }
+    cmd.arg(url);
+
+    let out = cmd.output().map_err(|e| format!("curl failed: {}", e))?;
     if !out.status.success() {
-        return Err(format!(
-            "HTTP GET {} failed: {}",
-            url,
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let hint = if stderr.contains("403") && url.contains("api.github.com") {
+            " (GitHub API 60 req/hr rate limit — set GITHUB_TOKEN or Jimaku API key)"
+        } else {
+            ""
+        };
+        return Err(format!("HTTP GET {} failed: {}{}", url, stderr, hint));
     }
     Ok(out.stdout)
 }
 
+#[cfg(not(windows))]
+pub(crate) fn https_get_bytes(url: &str) -> Result<Vec<u8>, String> {
+    https_get_bytes_with_auth(url, None)
+}
+
 #[cfg(windows)]
-fn https_get_bytes(url: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn https_get_bytes(url: &str) -> Result<Vec<u8>, String> {
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::GetLastError;
@@ -221,9 +256,136 @@ fn https_get_bytes(url: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+#[cfg(windows)]
+fn https_get_bytes_with_auth(url: &str, _auth_header: Option<&str>) -> Result<Vec<u8>, String> {
+    https_get_bytes(url)
+}
+
 pub fn https_get_json(url: &str) -> Result<Value, String> {
     let bytes = https_get_bytes(url)?;
     serde_json::from_slice(&bytes).map_err(|e| format!("Invalid JSON from {}: {}", url, e))
+}
+
+fn https_get_json_with_auth(url: &str, auth_header: Option<&str>) -> Result<Value, String> {
+    let bytes = https_get_bytes_with_auth(url, auth_header)?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("Invalid JSON from {}: {}", url, e))
+}
+
+/// Disk-cached GitHub folder tree lookup (7-day TTL) to prevent 60 req/hr unauthenticated rate limits!
+fn load_or_fetch_folder_tree(app_root: &Path, folder_sha: &str) -> Result<Vec<Value>, String> {
+    let cache_dir = app_root.join("data").join("kitsunekko-trees");
+    let cache_p = cache_dir.join(format!("{}.json", folder_sha));
+    let now = now_unix_secs();
+    const TREE_TTL_SECS: i64 = 7 * 24 * 3600;
+
+    if let Ok(raw) = fs::read_to_string(&cache_p) {
+        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+            let fetched_at = val.get("fetched_at").and_then(|v| v.as_i64()).unwrap_or(0);
+            if (now - fetched_at) < TREE_TTL_SECS {
+                if let Some(arr) = val.get("tree").and_then(|v| v.as_array()) {
+                    return Ok(arr.clone());
+                }
+            }
+        }
+    }
+
+    let tree_url = format!(
+        "https://api.github.com/repos/{}/{}/git/trees/{}?recursive=1",
+        REPO_OWNER, REPO_NAME, folder_sha
+    );
+    let tree_json = https_get_json(&tree_url)?;
+    let arr = tree_json
+        .get("tree")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| format!("Unexpected tree response for sha {}", folder_sha))?
+        .clone();
+
+    let _ = fs::create_dir_all(&cache_dir);
+    let cached = serde_json::json!({ "fetched_at": now, "tree": arr });
+    if let Ok(s) = serde_json::to_string(&cached) {
+        let _ = fs::write(&cache_p, s);
+    }
+    Ok(arr)
+}
+
+/// Safely extracts subtitle files from a `.zip` / `.7z` / `.rar` archive bytes into a temporary directory
+/// and returns `(rel_name, ext, file_bytes)` pairs.
+pub fn extract_subtitles_from_archive_bytes(
+    archive_name: &str,
+    bytes: &[u8],
+) -> Result<Vec<(String, String, Vec<u8>)>, String> {
+    let ext = Path::new(archive_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "zip" | "7z" | "rar") {
+        return Ok(Vec::new());
+    }
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "sango_sub_arc_{}_{}",
+        now_unix_secs(),
+        crate::media_parser::short_hash8(archive_name)
+    ));
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).map_err(|e| format!("Failed creating temp archive dir: {}", e))?;
+    let arc_path = tmp_dir.join(format!("pack.{}", ext));
+    fs::write(&arc_path, bytes).map_err(|e| format!("Failed writing temp archive: {}", e))?;
+    let out_dir = tmp_dir.join("out");
+    let _ = fs::create_dir_all(&out_dir);
+
+    let extracted_ok = match ext.as_str() {
+        "zip" => std::process::Command::new("unzip")
+            .args(["-o", "-q", &arc_path.to_string_lossy(), "-d", &out_dir.to_string_lossy()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false),
+        "7z" | "rar" => ["7z", "7zz", "unrar"]
+            .iter()
+            .any(|bin| {
+                let mut cmd = std::process::Command::new(bin);
+                if *bin == "unrar" {
+                    cmd.args(["x", "-o+", "-idq", &arc_path.to_string_lossy(), &format!("{}/", out_dir.to_string_lossy())]);
+                } else {
+                    cmd.args(["x", "-y", &format!("-o{}", out_dir.to_string_lossy()), &arc_path.to_string_lossy()]);
+                }
+                cmd.status().map(|s| s.success()).unwrap_or(false)
+            }),
+        _ => false,
+    };
+
+    let mut found = Vec::new();
+    if extracted_ok {
+        fn walk(root: &Path, cur: &Path, out: &mut Vec<(String, String, Vec<u8>)>) {
+            let Ok(rd) = fs::read_dir(cur) else { return };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(root, &p, out);
+                } else if p.is_file() && crate::media_parser::is_subtitle_path(&p) {
+                    let rel = p
+                        .strip_prefix(root)
+                        .ok()
+                        .and_then(|r| r.to_str())
+                        .map(|s| s.replace('\\', "/"))
+                        .unwrap_or_default();
+                    let ext = p
+                        .extension()
+                        .and_then(|x| x.to_str())
+                        .unwrap_or("srt")
+                        .to_ascii_lowercase();
+                    if let Ok(b) = fs::read(&p) {
+                        if !b.is_empty() {
+                            out.push((rel, ext, b));
+                        }
+                    }
+                }
+            }
+        }
+        walk(&out_dir, &out_dir, &mut found);
+    }
+    let _ = fs::remove_dir_all(&tmp_dir);
+    Ok(found)
 }
 
 // ================= INDEX CACHING =================
@@ -306,7 +468,7 @@ fn load_or_fetch_index(app_root: &Path) -> Result<KitsunekkoIndex, String> {
 
 // ================= FUZZY TITLE MATCHING =================
 
-fn normalize_title(s: &str) -> String {
+pub(crate) fn normalize_title(s: &str) -> String {
     let mut out = String::new();
     let mut prev_space = false;
     for ch in s.chars() {
@@ -332,7 +494,7 @@ fn bigrams(s: &str) -> HashSet<(char, char)> {
     set
 }
 
-fn title_similarity(query: &str, candidate: &str) -> f64 {
+pub(crate) fn title_similarity(query: &str, candidate: &str) -> f64 {
     let q = normalize_title(query);
     let c = normalize_title(candidate);
     if q.is_empty() || c.is_empty() {
@@ -440,6 +602,8 @@ fn strip_season_suffix_from_query(q: &str) -> String {
 fn best_folder_match_for_season<'a>(
     base_queries: &[String],
     season: u32,
+    is_movie: bool,
+    is_live: bool,
     folders: &'a [KitsunekkoFolder],
 ) -> Option<(&'a KitsunekkoFolder, f64)> {
     let ordinal = |n: u32| -> String {
@@ -482,13 +646,26 @@ fn best_folder_match_for_season<'a>(
         let f_season = folder_season_hint(&f.name);
         let f_final = is_final_season_folder(&f.name);
         let f_low = f.name.to_ascii_lowercase();
-        let is_spin_or_ova = f.category == "anime_movie"
-            || f_low.contains("movie")
+        let is_movie_folder = f.category == "anime_movie"
+            || f.category == "drama_movie"
+            || f_low.contains("movie");
+        let is_spin_or_ova = is_movie_folder
             || f_low.contains("(ona)")
             || f_low.contains("ova")
             || f_low.contains("special");
 
-        if season <= 1 {
+        if is_movie {
+            if is_movie_folder {
+                s += if (is_live && f.category == "drama_movie") || (!is_live && f.category == "anime_movie") {
+                    0.18
+                } else {
+                    0.10
+                };
+            }
+            if f_season.map(|n| n >= 2).unwrap_or(false) || f_final {
+                s -= 0.35;
+            }
+        } else if season <= 1 {
             if f_season.map(|n| n >= 2).unwrap_or(false) || f_final {
                 s -= 0.40;
             }
@@ -512,8 +689,12 @@ fn best_folder_match_for_season<'a>(
                 s -= 0.30;
             }
         }
-        if f.category == "anime_tv" {
-            s += 0.02;
+        if !is_movie {
+            if is_live && f.category == "drama_tv" {
+                s += 0.08;
+            } else if !is_live && f.category == "anime_tv" {
+                s += 0.02;
+            }
         }
         if best.map(|(_, bs)| s > bs).unwrap_or(true) {
             best = Some((f, s));
@@ -546,95 +727,222 @@ fn best_folder_match<'a>(
     best.filter(|(_, score)| *score >= 0.42)
 }
 
-// ================= EPISODE NUMBER EXTRACTION =================
+/// Finds ALL candidate Kitsunekko folders matching a given season (including split cours like
+/// `Mushoku Tensei...` + `...Part 2`, or named sequels from the AniList franchise graph like
+/// `Dr. STONE. STONE WARS` and `Dr. STONE. NEW WORLD` + `Part 2`!).
+fn match_folders_for_season<'a>(
+    base_queries: &[String],
+    franchise_entries: &[FranchiseEntry],
+    season: u32,
+    is_movie: bool,
+    is_live: bool,
+    folders: &'a [KitsunekkoFolder],
+) -> Vec<(&'a KitsunekkoFolder, f64, Option<u32>)> {
+    let mut picked: Vec<(&KitsunekkoFolder, f64, Option<u32>)> = Vec::new();
+    let mut seen_sha: HashSet<&str> = HashSet::new();
 
-fn extract_episode_number(filename: &str) -> Option<u32> {
-    let stem = Path::new(filename)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(filename);
-
-    // Strip bracketed tags like [1080p], [BD], [CRC32], (1920x1080), (2024)
-    let mut cleaned = String::new();
-    let mut sq = 0usize;
-    let mut pa = 0usize;
-    for ch in stem.chars() {
-        match ch {
-            '[' => sq += 1,
-            ']' => sq = sq.saturating_sub(1),
-            '(' => pa += 1,
-            ')' => pa = pa.saturating_sub(1),
-            _ if sq == 0 && pa == 0 => cleaned.push(ch),
-            _ => {}
-        }
-    }
-    let work = if cleaned.trim().is_empty() {
-        stem.to_string()
+    // 1. First try explicit AniList franchise entries mapped to this season (solves STONE WARS, NEW WORLD Part 2, Dai Raitaisai-hen, Mushoku Part 2, and Movies!)
+    let matching_entries: Vec<&FranchiseEntry> = if season == 0 || is_movie {
+        franchise_entries
+            .iter()
+            .filter(|e| matches!(e.format.as_str(), "MOVIE" | "OVA" | "SPECIAL") || e.season_num == season)
+            .collect()
     } else {
-        cleaned
+        franchise_entries
+            .iter()
+            .filter(|e| e.season_num == season)
+            .collect()
     };
 
-    // 1. Explicit SxxExx or Exx / EPxx / 第xx話
-    let lower = work.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
-    for i in 0..bytes.len() {
-        // S01E05 or E05 or EP05
-        if bytes[i] == b'e' {
-            let start = if i + 1 < bytes.len() && bytes[i + 1] == b'p' {
-                i + 2
-            } else {
-                i + 1
-            };
-            let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphabetic() || bytes[i - 1] == b's' || bytes[i - 1].is_ascii_digit();
-            if prev_ok && start < bytes.len() && bytes[start].is_ascii_digit() {
-                let mut end = start;
-                while end < bytes.len() && bytes[end].is_ascii_digit() {
-                    end += 1;
-                }
-                if let Ok(n) = lower[start..end].parse::<u32>() {
-                    if n > 0 && n < 2000 {
-                        return Some(n);
+    for fe in matching_entries {
+        let mut qs = Vec::new();
+        if !fe.title_romaji.trim().is_empty() {
+            qs.push(fe.title_romaji.clone());
+        }
+        if !fe.title_en.trim().is_empty() && !qs.iter().any(|x| x.eq_ignore_ascii_case(&fe.title_en)) {
+            qs.push(fe.title_en.clone());
+        }
+        if qs.is_empty() {
+            continue;
+        }
+        if let Some((folder, sc)) = best_folder_match(&qs, folders) {
+            if sc >= 0.64 && seen_sha.insert(folder.sha.as_str()) {
+                picked.push((folder, sc, fe.part_num));
+            }
+        }
+    }
+
+    // 2. Fallback / supplement via numeric season matcher (e.g. `Ansatsu Kyoushitsu 2`, `Boku no Hero Academia 7`, `FINAL SEASON`, or `anime_movie`/`drama_movie`)
+    if season >= 1 {
+        if let Some((folder, sc)) = best_folder_match_for_season(base_queries, season, is_movie, is_live, folders) {
+            if seen_sha.insert(folder.sha.as_str()) {
+                picked.push((folder, sc, None));
+            }
+        }
+        // Also look for explicit `Part 2` / `Cour 2` sibling folders of any matched folder!
+        if !is_movie {
+            let base_names: Vec<String> = picked.iter().map(|(f, _, _)| f.name.clone()).collect();
+            for bn in base_names {
+                for p_suf in ["Part 2", "Part 3", "Cour 2"] {
+                    let target = format!("{} {}", bn, p_suf);
+                    if let Some((pf, psc)) = best_folder_match(&[target], folders) {
+                        if psc >= 0.72 && pf.name.to_ascii_lowercase().contains("part") && seen_sha.insert(pf.sha.as_str()) {
+                            let pnum = if p_suf.contains('3') { Some(3) } else { Some(2) };
+                            picked.push((pf, psc, pnum));
+                        }
                     }
                 }
             }
         }
     }
-
-    // 2. Japanese 第01話 / 01話
-    if let Some(pos) = work.find('第') {
-        let rest = &work[pos + '第'.len_utf8()..];
-        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if let Ok(n) = digits.parse::<u32>() {
-            if n > 0 && n < 2000 {
-                return Some(n);
+    if picked.is_empty() && (season == 0 || is_movie) {
+        // Movie / OVA fallback directly across anime_movie & drama_movie folders
+        let mut mv_qs = Vec::new();
+        for q in base_queries {
+            let clean = strip_season_suffix_from_query(q);
+            if !clean.is_empty() {
+                mv_qs.push(clean.clone());
+                mv_qs.push(format!("{} Movie", clean));
+            }
+        }
+        for f in folders {
+            if f.category != "anime_movie"
+                && f.category != "drama_movie"
+                && !f.name.to_ascii_lowercase().contains("ova")
+            {
+                continue;
+            }
+            let sc = mv_qs
+                .iter()
+                .map(|q| title_similarity(q, &f.name))
+                .fold(0.0f64, f64::max);
+            if sc >= 0.46 && seen_sha.insert(f.sha.as_str()) {
+                picked.push((f, sc, None));
             }
         }
     }
 
-    // 3. Separator-bounded numbers (e.g. " - 01", "_01_", " 01 ") — take the last plausible episode number
-    let mut nums = Vec::new();
-    let mut cur = String::new();
-    for ch in work.chars() {
+    picked.sort_by(|a, b| {
+        a.2.unwrap_or(1)
+            .cmp(&b.2.unwrap_or(1))
+            .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    picked
+}
+
+// ================= EPISODE NUMBER EXTRACTION (UNIFIED MEDIA PARSER) =================
+
+/// Detects half-episode recaps (e.g. `第13.5話`, `13.5`, `recap`, `総集編`) so they NEVER hijack regular episodes!
+fn is_recap_or_half_ep_filename(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    if low.contains("recap") || low.contains("総集編") || low.contains("ダイジェスト") {
+        return true;
+    }
+    let bytes = name.as_bytes();
+    for i in 0..bytes.len().saturating_sub(2) {
+        if bytes[i].is_ascii_digit() && bytes[i + 1] == b'.' && bytes[i + 2] == b'5' {
+            let after_ok = i + 3 >= bytes.len() || !bytes[i + 3].is_ascii_digit();
+            if after_ok {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Extracts explicit Japanese episode number `第(\d+)話` (ignoring decimals like `第13.5話`).
+/// Critical for Amazon releases like `S02E14.第26話` where S02E14 is shifted relative numbering
+/// while `第26話` is the true ground-truth absolute episode number!
+fn extract_explicit_jp_episode(name: &str) -> Option<u32> {
+    let idx = name.find('第')?;
+    let rest = &name[idx + '第'.len_utf8()..];
+    let mut digits = String::new();
+    let mut rest_chars = rest.chars().peekable();
+    while let Some(&ch) = rest_chars.peek() {
         if ch.is_ascii_digit() {
-            cur.push(ch);
-        } else if !cur.is_empty() {
-            if let Ok(n) = cur.parse::<u32>() {
-                // Skip resolutions & years
-                if n > 0 && n < 1500 && !matches!(n, 480 | 576 | 720 | 1080) {
-                    nums.push(n);
-                }
-            }
-            cur.clear();
+            digits.push(ch);
+            rest_chars.next();
+        } else if ch >= '０' && ch <= '９' {
+            digits.push((b'0' + (ch as u32 - '０' as u32) as u8) as char);
+            rest_chars.next();
+        } else {
+            break;
         }
     }
-    if !cur.is_empty() {
-        if let Ok(n) = cur.parse::<u32>() {
-            if n > 0 && n < 1500 && !matches!(n, 480 | 576 | 720 | 1080) {
-                nums.push(n);
+    if digits.is_empty() {
+        return None;
+    }
+    // Reject decimal half-episodes like `第13.5話`
+    if matches!(rest_chars.peek(), Some('.') | Some('．')) {
+        return None;
+    }
+    if matches!(rest_chars.peek(), Some('話')) {
+        return digits.parse::<u32>().ok();
+    }
+    None
+}
+
+/// Groups subtitle files into a canonical Release Pack key so multi-pack acoustic scoring
+/// can evaluate multiple season ZIPs / release groups and pick the one consistent across the whole episode!
+fn subtitle_pack_key(name: &str, archive_origin: Option<&str>) -> String {
+    if let Some(arc) = archive_origin {
+        let a = arc.trim().to_ascii_lowercase();
+        if !a.is_empty() {
+            return format!("arc:{}", a);
+        }
+    }
+    let low = name.to_ascii_lowercase();
+    let mut parts: Vec<String> = Vec::new();
+    // Leading release group tag like `[ghost]`, `[horriblesubs]`, `[animekaizoku]`, `[sfeo-raws]`
+    let trimmed = name.trim();
+    if trimmed.starts_with('[') {
+        if let Some(end) = trimmed.find(']') {
+            let grp = trimmed[1..end].trim().to_ascii_lowercase();
+            if !grp.is_empty() && grp.len() <= 24 {
+                parts.push(format!("grp:{}", grp));
             }
         }
     }
-    nums.last().copied()
+    if low.contains("[fixed]") {
+        parts.push("fixed".into());
+    }
+    if low.contains("retimed") {
+        parts.push("retimed".into());
+    }
+    if low.contains("netflix") || low.contains(".nf.") {
+        parts.push("netflix".into());
+    } else if low.contains("amazon") || low.contains(".amzn.") {
+        parts.push("amazon".into());
+    } else if low.contains("bdrip") || low.contains("[bd") || low.contains("(bd") || low.contains("bluray") {
+        parts.push("bd".into());
+    } else if low.contains("[tv]") || low.contains("(tbs") || low.contains("(ntv") || low.contains("(mx") {
+        parts.push("tv".into());
+    }
+    if parts.is_empty() {
+        let ext = Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("sub")
+            .to_ascii_lowercase();
+        format!("loose:{}", ext)
+    } else {
+        parts.join("|")
+    }
+}
+
+fn is_bitmap_sub_archive(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    low.contains(" sup.") || low.contains(" sup]") || low.contains("pgs") || low.contains("vobsub")
+}
+
+fn extract_episode_number(filename: &str) -> Option<u32> {
+    if is_recap_or_half_ep_filename(filename) {
+        return None;
+    }
+    if let Some(jp_ep) = extract_explicit_jp_episode(filename) {
+        return Some(jp_ep);
+    }
+    crate::media_parser::parse_media_path(None, filename).episode
 }
 
 fn sub_ext_priority(ext: &str) -> u8 {
@@ -654,38 +962,159 @@ fn encode_github_path(rel: &str) -> String {
         .join("/")
 }
 
-// ================= MAIN MATCHING ENTRYPOINT =================
+// ================= JIMAKU.CC API CLIENT (OPTIONAL KEY, DIRECT ANILIST ID LOOKUP) =================
 
-pub fn match_series_subtitles(
+struct JimakuFileCand {
+    name: String,
+    url: String,
+    ext: String,
+    prio: u8,
+    ep_num: Option<u32>,
+    is_archive: bool,
+}
+
+fn fetch_jimaku_candidates(
+    api_key: &str,
+    anilist_ids: &[u64],
+    fallback_queries: &[String],
+) -> Result<(Vec<JimakuFileCand>, Vec<String>), String> {
+    let key = api_key.trim();
+    if key.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let mut entry_ids: Vec<(u64, String)> = Vec::new();
+    let mut seen_entries: HashSet<u64> = HashSet::new();
+
+    for &al_id in anilist_ids {
+        if al_id == 0 {
+            continue;
+        }
+        let url = format!("https://jimaku.cc/api/entries/search?anilist_id={}", al_id);
+        match https_get_json_with_auth(&url, Some(key)) {
+            Ok(val) => {
+                if let Some(arr) = val.as_array() {
+                    for item in arr {
+                        if let Some(eid) = item.get("id").and_then(|v| v.as_u64()) {
+                            let nm = item.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            if seen_entries.insert(eid) {
+                                entry_ids.push((eid, nm));
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                if e.contains("401") || e.contains("403") {
+                    return Err(format!("Jimaku API auth failed: {}", e));
+                }
+            }
+        }
+    }
+
+    if entry_ids.is_empty() {
+        for q in fallback_queries.iter().take(2) {
+            let enc = utf8_percent_encode(q, PATH_SEG_ENCODE_SET).to_string();
+            let url = format!("https://jimaku.cc/api/entries/search?query={}", enc);
+            if let Ok(val) = https_get_json_with_auth(&url, Some(key)) {
+                if let Some(arr) = val.as_array() {
+                    for item in arr.iter().take(3) {
+                        if let Some(eid) = item.get("id").and_then(|v| v.as_u64()) {
+                            let nm = item.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            if title_similarity(q, &nm) >= 0.45 && seen_entries.insert(eid) {
+                                entry_ids.push((eid, nm));
+                            }
+                        }
+                    }
+                }
+            }
+            if !entry_ids.is_empty() {
+                break;
+            }
+        }
+    }
+
+    let mut cands = Vec::new();
+    let mut matched_names = Vec::new();
+    for (eid, nm) in entry_ids {
+        let files_url = format!("https://jimaku.cc/api/entries/{}/files", eid);
+        let Ok(val) = https_get_json_with_auth(&files_url, Some(key)) else {
+            continue;
+        };
+        let Some(arr) = val.as_array() else { continue };
+        if !arr.is_empty() && !nm.is_empty() {
+            matched_names.push(format!("Jimaku:{}", nm));
+        }
+        for f in arr {
+            let Some(name) = f.get("name").and_then(|v| v.as_str()) else { continue };
+            let Some(url) = f.get("url").and_then(|v| v.as_str()) else { continue };
+            let ext = Path::new(name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let prio = sub_ext_priority(&ext);
+            let is_arc = crate::media_parser::is_archive_ext(&ext);
+            if prio == 0 && !is_arc {
+                continue;
+            }
+            if crate::subs::is_suspected_ai_subtitle_filename(name) {
+                continue;
+            }
+            cands.push(JimakuFileCand {
+                name: name.to_string(),
+                url: url.to_string(),
+                ext,
+                prio,
+                ep_num: extract_episode_number(name),
+                is_archive: is_arc,
+            });
+        }
+    }
+    Ok((cands, matched_names))
+}
+
+// ================= MAIN MATCHING ENTRYPOINTS =================
+
+/// Rich, transparent, multi-source (Jimaku.cc + Franchise-Aware Kitsunekko + `.zip`/`.7z`)
+/// Japanese subtitle matcher with R2-capable 2-pass auto-timing sync!
+pub fn match_series_subtitles_detailed<F>(
     app_root: &Path,
     media_root: &Path,
     series: &AnimeSeries,
     query_override: Option<&str>,
-) -> Result<MatchSubtitlesResult, String> {
-    let idx = load_or_fetch_index(app_root)?;
+    jimaku_api_key: Option<&str>,
+    media_input_resolver: F,
+) -> Result<MatchSubtitlesResult, String>
+where
+    F: Fn(&crate::models::Episode, &Path) -> String,
+{
+    let series_dir = media_root.join(&series.id);
+    let _ = fs::create_dir_all(&series_dir);
+
+    let meta_path = series_dir.join("series_meta.json");
+    let cached_meta: CachedSeriesMeta = fs::read_to_string(&meta_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
 
     let mut base_queries = Vec::new();
     if let Some(q) = query_override.map(|s| s.trim()).filter(|s| !s.is_empty()) {
         base_queries.push(q.to_string());
     }
     base_queries.push(series.title.clone());
+    if !cached_meta.romaji_title.trim().is_empty()
+        && !base_queries
+            .iter()
+            .any(|q| q.eq_ignore_ascii_case(cached_meta.romaji_title.trim()))
+    {
+        base_queries.push(cached_meta.romaji_title.trim().to_string());
+    }
     if !series.jp_title.is_empty() {
         base_queries.push(series.jp_title.clone());
     }
-    // Also include cached AniList romaji_title (e.g. "Yakusoku no Neverland" for "The Promised Neverland")
-    let meta_path = media_root.join(&series.id).join("series_meta.json");
-    if let Ok(raw_meta) = fs::read_to_string(&meta_path) {
-        if let Ok(meta) = serde_json::from_str::<CachedSeriesMeta>(&raw_meta) {
-            if !meta.romaji_title.trim().is_empty() && !base_queries.iter().any(|q| q.eq_ignore_ascii_case(meta.romaji_title.trim())) {
-                base_queries.push(meta.romaji_title.trim().to_string());
-            }
-        }
-    }
     base_queries.push(series.id.replace('-', " "));
 
-    let is_special_file = |name: &str| -> bool {
-        crate::library::is_extra_or_special_filename(name)
-    };
+    let is_special_file = |name: &str| -> bool { crate::library::is_extra_or_special_filename(name) };
     let score_candidate = |rel: &str, prio: u8, video_name: &str| -> i32 {
         let rlow = rel.to_ascii_lowercase();
         let vlow = video_name.to_ascii_lowercase();
@@ -703,208 +1132,918 @@ pub fn match_series_subtitles(
         if !is_special_file(video_name) && is_special_file(rel) {
             s -= 60;
         }
+        if is_recap_or_half_ep_filename(rel) && !is_recap_or_half_ep_filename(video_name) {
+            s -= 500;
+        }
+        if rlow.contains("netflix") {
+            s += 20;
+        }
+        if rlow.contains("retimed from netflix") || rlow.contains("[fixed]") {
+            s += 15;
+        }
+        // Strongly penalize explicit non-Japanese language tags
+        let p = crate::media_parser::parse_media_name(rel);
+        let vp = crate::media_parser::parse_media_path(None, video_name);
+        if let (Some(cs), Some(vs)) = (p.season, vp.season) {
+            if cs > 0 && vs > 0 {
+                if cs == vs {
+                    s += 15;
+                } else {
+                    s -= 120;
+                }
+            }
+        }
+        if let Some(ref lang) = p.sub_lang_hint {
+            if lang == "ja" {
+                s += 15;
+            } else {
+                s -= 200;
+            }
+        }
         s
     };
 
-    let series_dir = media_root.join(&series.id);
-    let _ = fs::create_dir_all(&series_dir);
+    let available_eps: Vec<&crate::models::Episode> = series.episodes.iter().filter(|e| e.available).collect();
+    let total_episodes = available_eps.len();
+    let is_live = matches!(
+        cached_meta.media_type.as_str(),
+        "live_action" | "live_movie" | "drama" | "live_tv"
+    );
+    let is_movie = matches!(
+        cached_meta.media_type.as_str(),
+        "anime_movie" | "live_movie" | "movie"
+    ) || (!cached_meta.franchise_seasons.is_empty()
+        && cached_meta
+            .franchise_seasons
+            .iter()
+            .all(|fe| fe.format == "MOVIE"));
+
+    // CRITICAL FIX: Compute `season_min_ep` across ALL available episodes of each season
+    // (NOT just the remaining unmatched episodes!) so multi-window batches NEVER shift episode numbers!
+    let mut all_season_min_ep: BTreeMap<u32, u32> = BTreeMap::new();
+    for ep in &available_eps {
+        if let Some(ref fname) = ep.filename {
+            let parsed = crate::media_parser::parse_media_path(None, fname);
+            let s = parsed.effective_season();
+            if s >= 1 {
+                if let Some(e) = parsed.episode {
+                    if e > 0 {
+                        all_season_min_ep
+                            .entry(s)
+                            .and_modify(|m| *m = (*m).min(e))
+                            .or_insert(e);
+                    }
+                }
+            }
+        }
+    }
 
     let mut downloaded = 0usize;
     let mut skipped_existing = 0usize;
     let mut saved_files = Vec::new();
-    let available_eps: Vec<_> = series.episodes.iter().filter(|e| e.available).collect();
-    let total_episodes = available_eps.len();
-
-    // Group episodes needing subtitles by season (S01, S02, ..., S08) so multi-season folders
-    // automatically match each season's exact kitsunekko-mirror folder (never stamping S01 onto S02-S08!).
-    let mut by_season: BTreeMap<u32, Vec<&crate::models::Episode>> = BTreeMap::new();
-    for ep in &available_eps {
-        let Some(ref fname) = ep.filename else {
-            continue;
-        };
-        if ep.has_subtitles {
-            if let Some(ref sname) = ep.subtitle_file {
-                let media_path = series_dir.join(fname);
-                let sub_path = series_dir.join(sname);
-                if media_path.is_file() && sub_path.is_file() {
-                    let _ = crate::subs::auto_sync_subtitles_to_media(&media_path, &sub_path);
-                }
-            }
-            skipped_existing += 1;
-            continue;
-        }
-        if ep.season == 0 || (is_special_file(fname) && total_episodes > 1) {
-            continue;
-        }
-        let s_num = ep.season.max(1);
-        by_season.entry(s_num).or_default().push(ep);
-    }
-
+    let mut warnings: Vec<String> = Vec::new();
+    let mut episode_results: Vec<EpisodeSubOutcome> = Vec::new();
     let mut matched_folders: Vec<String> = Vec::new();
+    let mut used_jimaku = false;
+    let mut used_kitsunekko = false;
     let mut last_category = "anime_tv".to_string();
     let mut best_score = 0.0f64;
 
+    let mut by_season: BTreeMap<u32, Vec<&crate::models::Episode>> = BTreeMap::new();
+    for ep in &available_eps {
+        let Some(ref fname) = ep.filename else { continue };
+        let parsed_ep = crate::media_parser::parse_media_path(None, fname);
+        if parsed_ep.skip_by_default {
+            continue;
+        }
+        if ep.has_subtitles {
+            // Fast-path: do NOT re-stream gigabytes of already-subtitled R2 MKVs here!
+            // Newly downloaded subs are synced on download below, and existing local subs
+            // are synced in Stage 2's dedicated auto-time pass (which respects .subs_orig & force_resync).
+            skipped_existing += 1;
+            episode_results.push(EpisodeSubOutcome {
+                episode_id: ep.id.clone(),
+                season: ep.season,
+                episode_num: ep.number,
+                status: "existing".into(),
+                source: "existing".into(),
+                matched_folder: String::new(),
+                subtitle_file: ep.subtitle_file.clone(),
+                sync: None,
+                error: None,
+            });
+            continue;
+        }
+        by_season.entry(ep.season).or_default().push(ep);
+    }
+
     if by_season.is_empty() {
-        let fallback_name = best_folder_match(&base_queries, &idx.folders)
-            .map(|(f, sc)| {
-                last_category = f.category.clone();
-                best_score = sc;
-                f.name.clone()
-            })
-            .unwrap_or_default();
         return Ok(MatchSubtitlesResult {
             anime_id: series.id.clone(),
-            matched_folder: fallback_name,
+            matched_folder: String::new(),
             category: last_category,
-            score: best_score,
+            score: 1.0,
             downloaded,
             skipped_existing,
             total_episodes,
             files: saved_files,
+            source: "existing".into(),
+            warnings,
+            episode_results,
         });
     }
 
-    for (season_num, season_eps) in by_season {
-        let match_res = if let Some(q) = query_override.map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            best_folder_match(&[q.to_string()], &idx.folders)
-        } else {
-            best_folder_match_for_season(&base_queries, season_num, &idx.folders)
-        };
-        let Some((folder, score)) = match_res else {
-            continue;
-        };
-        matched_folders.push(folder.name.clone());
-        last_category = folder.category.clone();
-        best_score = best_score.max(score);
+    // Track which episodes still need subs after Jimaku so Kitsunekko fills any remainder
+    let mut matched_ep_ids: HashSet<String> = HashSet::new();
 
-        let tree_url = format!(
-            "https://api.github.com/repos/{}/{}/git/trees/{}?recursive=1",
-            REPO_OWNER, REPO_NAME, folder.sha
-        );
-        let Ok(tree_json) = https_get_json(&tree_url) else {
-            continue;
-        };
-        let Some(tree_items) = tree_json.get("tree").and_then(|v| v.as_array()) else {
-            continue;
-        };
+    // ---- SOURCE 2A: JIMAKU.CC (when API key configured) ----
+    if let Some(jkey) = jimaku_api_key.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        for (&season_num, season_eps) in &by_season {
+            let mut al_ids: Vec<u64> = cached_meta
+                .franchise_seasons
+                .iter()
+                .filter(|fe| {
+                    if season_num == 0 {
+                        matches!(fe.format.as_str(), "MOVIE" | "OVA" | "SPECIAL")
+                    } else {
+                        fe.season_num == season_num
+                    }
+                })
+                .map(|fe| fe.anilist_id)
+                .filter(|&id| id > 0)
+                .collect();
+            if al_ids.is_empty() && season_num <= 1 && cached_meta.anilist_root_id > 0 {
+                al_ids.push(cached_meta.anilist_root_id);
+            }
+            match fetch_jimaku_candidates(jkey, &al_ids, &base_queries) {
+                Ok((cands, jnames)) => {
+                    for jn in jnames {
+                        if !matched_folders.contains(&jn) {
+                            matched_folders.push(jn);
+                        }
+                    }
+                    struct JimakuPackItem {
+                        name: String,
+                        ext: String,
+                        prio: u8,
+                        url: String,
+                        pre_bytes: Option<Vec<u8>>,
+                        pack_key: String,
+                    }
+                    let mut by_ep: BTreeMap<u32, Vec<JimakuPackItem>> = BTreeMap::new();
+                    let mut all_jimaku_subs: Vec<JimakuPackItem> = Vec::new();
+                    for c in &cands {
+                        if !c.is_archive {
+                            if is_recap_or_half_ep_filename(&c.name) {
+                                continue;
+                            }
+                            // Never let an explicitly mismatched season tag (e.g. S02E01 inside S1 Jimaku entry) poison this season!
+                            if !is_movie && season_num >= 1 {
+                                if let Some(cs) = crate::media_parser::parse_media_name(&c.name).season {
+                                    if cs > 0 && cs != season_num {
+                                        continue;
+                                    }
+                                }
+                            }
+                            let pk = subtitle_pack_key(&c.name, None);
+                            let item = JimakuPackItem {
+                                name: c.name.clone(),
+                                ext: c.ext.clone(),
+                                prio: c.prio,
+                                url: c.url.clone(),
+                                pre_bytes: None,
+                                pack_key: pk,
+                            };
+                            if let Some(en) = c.ep_num {
+                                by_ep.entry(en).or_default().push(item);
+                            } else {
+                                all_jimaku_subs.push(item);
+                            }
+                        }
+                    }
+                    // Always inspect & unpack up to 4 season subtitle archives (.zip/.7z/.rar) so multi-pack
+                    // dual-act audio scoring can compare ZIP packs alongside loose files (skipping bitmap SUP packs)!
+                    let mut arc_cands: Vec<&JimakuFileCand> = cands
+                        .iter()
+                        .filter(|x| x.is_archive && !is_bitmap_sub_archive(&x.name))
+                        .collect();
+                    arc_cands.sort_by_key(|a| {
+                        let low = a.name.to_ascii_lowercase();
+                        let mut sc = 0i32;
+                        if low.contains("bd") || low.contains("bluray") { sc += 25; }
+                        if low.contains("retimed") || low.contains("fixed") { sc += 20; }
+                        if low.contains("ja") || low.contains("jp") { sc += 10; }
+                        -sc
+                    });
+                    for c in arc_cands.into_iter().take(4) {
+                        if let Ok(arc_bytes) = https_get_bytes_with_auth(&c.url, Some(jkey)) {
+                            if let Ok(extracted) = extract_subtitles_from_archive_bytes(&c.name, &arc_bytes) {
+                                for (rel, ext, bytes) in extracted {
+                                    let prio = sub_ext_priority(&ext);
+                                    if prio == 0 || is_recap_or_half_ep_filename(&rel) {
+                                        continue;
+                                    }
+                                    if season_num >= 1 {
+                                        if let Some(cs) = crate::media_parser::parse_media_name(&rel).season {
+                                            if cs > 0 && cs != season_num {
+                                                continue;
+                                            }
+                                        }
+                                    }
+                                    let pk = subtitle_pack_key(&rel, Some(&c.name));
+                                    let item = JimakuPackItem {
+                                        name: rel.clone(),
+                                        ext,
+                                        prio,
+                                        url: String::new(),
+                                        pre_bytes: Some(bytes),
+                                        pack_key: pk,
+                                    };
+                                    if let Some(en) = extract_episode_number(&rel) {
+                                        by_ep.entry(en).or_default().push(item);
+                                    } else {
+                                        all_jimaku_subs.push(item);
+                                    }
+                                }
+                            }
+                        }
+                    }
 
-        let mut by_ep: BTreeMap<u32, Vec<(String, String, u8)>> = BTreeMap::new();
-        let mut all_subs: Vec<(String, String, u8)> = Vec::new();
-        for item in tree_items {
-            if item.get("type").and_then(|v| v.as_str()) != Some("blob") {
-                continue;
-            }
-            let Some(rel) = item.get("path").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let ext = Path::new(rel)
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let prio = sub_ext_priority(&ext);
-            if prio == 0 {
-                continue;
-            }
-            all_subs.push((rel.to_string(), ext.clone(), prio));
-            if let Some(ep_num) = extract_episode_number(rel) {
-                by_ep.entry(ep_num).or_default().push((rel.to_string(), ext, prio));
+                    let season_min = all_season_min_ep.get(&season_num).copied().unwrap_or(1);
+                    let min_key = by_ep.keys().next().copied().unwrap_or(1);
+
+                    // ---- MULTI-PACK DUAL-ACT ACOUSTIC TOURNAMENT (Act 1 + Act 2 Eyecatch Verification!) ----
+                    // Probe the first episode of this season ONCE against BOTH halves of the video audio,
+                    // then score up to 8 distinct release packs/archives to pick the pack that stays locked
+                    // across the ENTIRE episode (including the mid-episode ad break / eyecatch)!
+                    let mut pack_bonus: HashMap<String, i32> = HashMap::new();
+                    if let Some(probe_ep) = season_eps.first() {
+                        if let Some(ref probe_fname) = probe_ep.filename {
+                            let probe_media = media_input_resolver(probe_ep, &series_dir.join(probe_fname));
+                            let probe_raw_ep = crate::media_parser::parse_media_path(None, probe_fname)
+                                .episode
+                                .unwrap_or(probe_ep.number);
+                            let probe_rel_idx = if season_num >= 2 && season_min >= 10 && probe_raw_ep >= season_min {
+                                probe_raw_ep - season_min + 1
+                            } else {
+                                probe_raw_ep
+                            };
+                            let mut probe_keys = vec![probe_rel_idx, probe_raw_ep];
+                            if min_key >= 10 && probe_rel_idx >= 1 {
+                                probe_keys.push(min_key + probe_rel_idx - 1);
+                            }
+                            probe_keys.sort_unstable();
+                            probe_keys.dedup();
+
+                            // Collect one representative candidate per distinct release pack for the probe episode
+                            let mut rep_by_pack: HashMap<String, &JimakuPackItem> = HashMap::new();
+                            for pk_ep in &probe_keys {
+                                if let Some(cs) = by_ep.get(pk_ep) {
+                                    for item in cs {
+                                        rep_by_pack
+                                            .entry(item.pack_key.clone())
+                                            .and_modify(|cur| {
+                                                if score_candidate(&item.name, item.prio, probe_fname)
+                                                    > score_candidate(&cur.name, cur.prio, probe_fname)
+                                                {
+                                                    *cur = item;
+                                                }
+                                            })
+                                            .or_insert(item);
+                                    }
+                                }
+                            }
+                            if rep_by_pack.len() > 1 {
+                                if let Some(vad_probe) = crate::subs::extract_dual_act_vad(&probe_media, None) {
+                                    let mut pack_reps: Vec<(String, &JimakuPackItem)> = rep_by_pack.into_iter().collect();
+                                    pack_reps.sort_by_key(|(_, it)| -score_candidate(&it.name, it.prio, probe_fname));
+                                    let mut scored_packs: Vec<(String, crate::subs::DualActPackScore)> = Vec::new();
+                                    for (pk, item) in pack_reps.into_iter().take(8) {
+                                        let bytes_opt = if let Some(ref b) = item.pre_bytes {
+                                            Some(b.clone())
+                                        } else {
+                                            https_get_bytes_with_auth(&item.url, Some(jkey)).ok()
+                                        };
+                                        if let Some(bytes) = bytes_opt {
+                                            if let Some(sc) = crate::subs::score_subtitle_bytes_dual_act(&vad_probe, &item.ext, &bytes) {
+                                                scored_packs.push((pk, sc));
+                                            }
+                                        }
+                                    }
+                                    scored_packs.sort_by(|a, b| {
+                                        b.1.composite
+                                            .partial_cmp(&a.1.composite)
+                                            .unwrap_or(std::cmp::Ordering::Equal)
+                                    });
+                                    for (rank, (pk, sc)) in scored_packs.iter().enumerate() {
+                                        let mut bonus = match rank {
+                                            0 => 300,
+                                            1 => 170,
+                                            2 => 80,
+                                            _ => 0,
+                                        };
+                                        if sc.act2_delta.is_some() && sc.eyecatch_drift >= 1.5 {
+                                            bonus -= 220;
+                                        }
+                                        pack_bonus.insert(pk.clone(), bonus);
+                                    }
+                                    if let Some((win_pk, win_sc)) = scored_packs.first() {
+                                        warnings.push(format!(
+                                            "S{} multi-pack check ({} packs): picked '{}' (Act1 {:+.1}s, Act2 {}s, drift {:.1}s)",
+                                            season_num,
+                                            scored_packs.len(),
+                                            win_pk,
+                                            win_sc.act1_delta,
+                                            win_sc.act2_delta.map(|d| format!("{:+.1}", d)).unwrap_or_else(|| "n/a".into()),
+                                            win_sc.eyecatch_drift
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    for ep in season_eps {
+                        let Some(ref fname) = ep.filename else { continue };
+                        let raw_ep = crate::media_parser::parse_media_path(None, fname)
+                            .episode
+                            .unwrap_or(ep.number);
+                        let rel_idx = if season_num >= 2 && season_min >= 10 && raw_ep >= season_min {
+                            raw_ep - season_min + 1
+                        } else {
+                            raw_ep
+                        };
+                        let mut cand_refs: Vec<&JimakuPackItem> = Vec::new();
+                        let mut ep_keys = vec![rel_idx, raw_ep];
+                        if min_key >= 10 && rel_idx >= 1 {
+                            ep_keys.push(min_key + rel_idx - 1);
+                        }
+                        ep_keys.sort_unstable();
+                        ep_keys.dedup();
+                        for ek in ep_keys {
+                            if let Some(cs) = by_ep.get(&ek) {
+                                cand_refs.extend(cs.iter());
+                            }
+                        }
+                        if is_movie || total_episodes == 1 || season_num == 0 {
+                            cand_refs.extend(all_jimaku_subs.iter());
+                        }
+                        let picked = cand_refs.into_iter().max_by_key(|x| {
+                            score_candidate(&x.name, x.prio, fname)
+                                + pack_bonus.get(&x.pack_key).copied().unwrap_or(0)
+                        });
+
+                        let Some(item) = picked else {
+                            continue;
+                        };
+                        let cand_name = &item.name;
+                        let ext = &item.ext;
+                        let bytes_res = if let Some(ref b) = item.pre_bytes {
+                            Ok(b.clone())
+                        } else {
+                            https_get_bytes_with_auth(&item.url, Some(jkey))
+                        };
+                        match bytes_res {
+                            Ok(bytes) if !bytes.is_empty() => {
+                                let stem = Path::new(fname)
+                                    .file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or(&ep.id);
+                                let out_name = format!("{}.{}", stem, ext);
+                                let out_path = series_dir.join(&out_name);
+                                if let Some(parent) = out_path.parent() {
+                                    let _ = fs::create_dir_all(parent);
+                                }
+                                if fs::write(&out_path, &bytes).is_ok() {
+                                    // Verify genuine human Japanese content before keeping!
+                                    let is_jp = crate::subs::is_japanese_subtitle_file(&out_path)
+                                        .map(|(ok, _, _)| ok)
+                                        .unwrap_or(false);
+                                    if !is_jp {
+                                        let _ = fs::remove_file(&out_path);
+                                        warnings.push(format!(
+                                            "Rejected non-JP Jimaku candidate '{}' for {}",
+                                            cand_name, ep.id
+                                        ));
+                                        continue;
+                                    }
+                                    if let Some(ai_reason) = crate::subs::is_suspected_ai_subtitle_file(&out_path) {
+                                        let _ = fs::remove_file(&out_path);
+                                        warnings.push(format!(
+                                            "Rejected suspected AI/Whisper Jimaku candidate '{}' for {} ({})",
+                                            cand_name, ep.id, ai_reason
+                                        ));
+                                        continue;
+                                    }
+                                    let media_input = media_input_resolver(ep, &series_dir.join(fname));
+                                    let sync_rep = crate::subs::auto_sync_subtitles_detailed(&media_input, &out_path, None);
+                                    let final_sub_name = sync_rep
+                                        .output_path
+                                        .as_deref()
+                                        .and_then(|p| Path::new(p).strip_prefix(&series_dir).ok())
+                                        .map(|p| p.to_string_lossy().replace('\\', "/"))
+                                        .unwrap_or_else(|| out_name.clone());
+                                    downloaded += 1;
+                                    used_jimaku = true;
+                                    best_score = 1.0;
+                                    saved_files.push(final_sub_name.clone());
+                                    matched_ep_ids.insert(ep.id.clone());
+                                    episode_results.push(EpisodeSubOutcome {
+                                        episode_id: ep.id.clone(),
+                                        season: ep.season,
+                                        episode_num: ep.number,
+                                        status: "matched".into(),
+                                        source: "jimaku".into(),
+                                        matched_folder: "jimaku.cc".into(),
+                                        subtitle_file: Some(final_sub_name),
+                                        sync: Some(sync_rep),
+                                        error: None,
+                                    });
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(e) => warnings.push(format!("Jimaku download failed for {}: {}", ep.id, e)),
+                        }
+                    }
+                }
+                Err(e) => warnings.push(e),
             }
         }
-        // Build sorted keys so seasons using cumulative episode numbers (e.g. S2 = EP 14..38)
-        // map cleanly BOTH ways (cumulative files <-> relative subs AND relative files <-> cumulative subs)!
-        let sorted_ep_keys: Vec<u32> = by_ep.keys().copied().collect();
-        let min_key = sorted_ep_keys.first().copied().unwrap_or(1);
-        let season_min_ep = season_eps
-            .iter()
-            .filter_map(|e| e.filename.as_deref().and_then(|f| crate::library::extract_season_episode(f).1))
-            .min()
-            .unwrap_or(1);
+    }
 
-        for ep in season_eps {
-            let Some(ref fname) = ep.filename else {
-                continue;
-            };
-            let ep_in_season = crate::library::extract_season_episode(fname)
-                .1
-                .or_else(|| extract_episode_number(fname))
-                .unwrap_or(ep.number);
-            let rel_idx = if season_min_ep > 1 && ep_in_season >= season_min_ep {
-                ep_in_season - season_min_ep + 1
-            } else {
-                ep_in_season
-            };
-            let picked = by_ep
-                .get(&ep_in_season)
-                .or_else(|| {
-                    // Absolute file numbering (e.g. S02 EP 14..38) -> Kitsunekko 1-based season subs (1..25)
-                    if rel_idx != ep_in_season {
-                        by_ep.get(&rel_idx)
-                    } else {
-                        None
-                    }
-                })
-                .or_else(|| {
-                    // Cumulative Kitsunekko numbering (e.g. kitsunekko S2 starts at 14, file is S02E01 -> 14 + 0 = 14)
-                    if min_key > 1 && rel_idx >= 1 {
-                        by_ep.get(&(min_key + rel_idx - 1))
-                    } else {
-                        None
-                    }
-                })
-                .and_then(|cands| {
-                    cands
+    // ---- SOURCE 2B: FRANCHISE-AWARE KITSUNEKKO MIRROR ----
+    let need_kitsunekko = by_season
+        .values()
+        .flat_map(|v| v.iter())
+        .any(|ep| !matched_ep_ids.contains(&ep.id));
+
+    if need_kitsunekko {
+        match load_or_fetch_index(app_root) {
+            Err(e) => warnings.push(format!("Kitsunekko index load failed: {}", e)),
+            Ok(idx) => {
+                for (&season_num, season_eps) in &by_season {
+                    let remaining: Vec<&crate::models::Episode> = season_eps
                         .iter()
-                        .max_by_key(|(rel, _, p)| score_candidate(rel, *p, fname))
-                        .cloned()
-                })
-                .or_else(|| {
-                    if total_episodes == 1 {
-                        all_subs
-                            .iter()
-                            .max_by_key(|(rel, _, p)| score_candidate(rel, *p, fname))
-                            .cloned()
-                    } else {
-                        None
+                        .copied()
+                        .filter(|ep| !matched_ep_ids.contains(&ep.id))
+                        .collect();
+                    if remaining.is_empty() {
+                        continue;
                     }
-                });
 
-            let Some((rel_path, ext, _)) = picked else {
-                continue;
-            };
+                    let candidate_folders: Vec<(&KitsunekkoFolder, f64, Option<u32>)> =
+                        if let Some(q) = query_override.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                            best_folder_match(&[q.to_string()], &idx.folders)
+                                .map(|(f, sc)| vec![(f, sc, None)])
+                                .unwrap_or_default()
+                        } else {
+                            match_folders_for_season(
+                                &base_queries,
+                                &cached_meta.franchise_seasons,
+                                season_num,
+                                is_movie,
+                                is_live,
+                                &idx.folders,
+                            )
+                        };
 
-            let full_repo_path = format!("subtitles/{}/{}/{}", folder.category, folder.name, rel_path);
-            let raw_url = format!(
-                "https://raw.githubusercontent.com/{}/{}/main/{}",
-                REPO_OWNER,
-                REPO_NAME,
-                encode_github_path(&full_repo_path)
-            );
-            if let Ok(bytes) = https_get_bytes(&raw_url) {
-                if !bytes.is_empty() {
-                    let stem = Path::new(fname)
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or(&ep.id);
-                    let out_name = format!("{}.{}", stem, ext);
-                    let out_path = series_dir.join(&out_name);
-                    if fs::write(&out_path, &bytes).is_ok() {
-                        let media_path = series_dir.join(fname);
-                        let _ = crate::subs::auto_sync_subtitles_to_media(&media_path, &out_path);
-                        downloaded += 1;
-                        saved_files.push(out_name);
+                    if candidate_folders.is_empty() {
+                        warnings.push(format!(
+                            "No Kitsunekko folder matched Season {} for \"{}\"",
+                            season_num,
+                            base_queries.first().cloned().unwrap_or_default()
+                        ));
+                        continue;
+                    }
+
+                    // Aggregate subtitle blobs across ALL matched cour folders for this season
+                    // (e.g. Mushoku Tensei S1 Cour 1 [1..11] + Part 2 [12..23]!)
+                    struct KitBlob {
+                        folder_cat: String,
+                        folder_name: String,
+                        rel_path: String,
+                        ext: String,
+                        prio: u8,
+                        pre_bytes: Option<Vec<u8>>,
+                        pack_key: String,
+                    }
+
+                    let mut by_ep: BTreeMap<u32, Vec<KitBlob>> = BTreeMap::new();
+                    let mut all_subs: Vec<KitBlob> = Vec::new();
+                    let mut cour_offset_acc: u32 = 0;
+
+                    for (folder, score, part_hint) in candidate_folders {
+                        if !matched_folders.contains(&folder.name) {
+                            matched_folders.push(folder.name.clone());
+                        }
+                        last_category = folder.category.clone();
+                        best_score = best_score.max(score);
+
+                        let tree_items = match load_or_fetch_folder_tree(app_root, &folder.sha) {
+                            Ok(t) => t,
+                            Err(e) => {
+                                warnings.push(format!("Kitsunekko tree '{}': {}", folder.name, e));
+                                continue;
+                            }
+                        };
+
+                        let mut folder_by_ep: BTreeMap<u32, Vec<KitBlob>> = BTreeMap::new();
+                        let mut archive_blobs: Vec<String> = Vec::new();
+
+                        for item in &tree_items {
+                            if item.get("type").and_then(|v| v.as_str()) != Some("blob") {
+                                continue;
+                            }
+                            let Some(rel) = item.get("path").and_then(|v| v.as_str()) else {
+                                continue;
+                            };
+                            let ext = Path::new(rel)
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            let prio = sub_ext_priority(&ext);
+                            if prio > 0 {
+                                if is_recap_or_half_ep_filename(rel) {
+                                    continue;
+                                }
+                                let pk = subtitle_pack_key(rel, None);
+                                let blob = KitBlob {
+                                    folder_cat: folder.category.clone(),
+                                    folder_name: folder.name.clone(),
+                                    rel_path: rel.to_string(),
+                                    ext: ext.clone(),
+                                    prio,
+                                    pre_bytes: None,
+                                    pack_key: pk,
+                                };
+                                if let Some(ep_n) = extract_episode_number(rel) {
+                                    folder_by_ep.entry(ep_n).or_default().push(blob);
+                                } else {
+                                    all_subs.push(blob);
+                                }
+                            } else if crate::media_parser::is_archive_ext(&ext) && !is_bitmap_sub_archive(rel) {
+                                archive_blobs.push(rel.to_string());
+                            }
+                        }
+
+                        // Always pull & inspect up to 4 season `.zip`/`.7z`/`.rar` archives (even when loose files exist!)
+                        // so our Dual-Act acoustic tournament can compare multiple season packs against Act 1 + Act 2!
+                        if !archive_blobs.is_empty() {
+                            archive_blobs.sort_by_key(|a| {
+                                let low = a.to_ascii_lowercase();
+                                let mut sc = 0i32;
+                                if low.contains("bd") || low.contains("bluray") { sc += 25; }
+                                if low.contains("retimed") || low.contains("fixed") { sc += 20; }
+                                if low.contains("ja") || low.contains("jp") { sc += 10; }
+                                -sc
+                            });
+                            for arc_rel in archive_blobs.iter().take(4) {
+                                let full_repo_path = format!("subtitles/{}/{}/{}", folder.category, folder.name, arc_rel);
+                                let raw_url = format!(
+                                    "https://raw.githubusercontent.com/{}/{}/main/{}",
+                                    REPO_OWNER,
+                                    REPO_NAME,
+                                    encode_github_path(&full_repo_path)
+                                );
+                                if let Ok(ab) = https_get_bytes(&raw_url) {
+                                    if let Ok(extracted) = extract_subtitles_from_archive_bytes(arc_rel, &ab) {
+                                        for (erel, eext, ebytes) in extracted {
+                                            let prio = sub_ext_priority(&eext);
+                                            if prio == 0
+                                                || is_recap_or_half_ep_filename(&erel)
+                                                || crate::subs::is_suspected_ai_subtitle_filename(&erel)
+                                            {
+                                                continue;
+                                            }
+                                            let pk = subtitle_pack_key(&erel, Some(arc_rel));
+                                            let blob = KitBlob {
+                                                folder_cat: folder.category.clone(),
+                                                folder_name: folder.name.clone(),
+                                                rel_path: erel.clone(),
+                                                ext: eext,
+                                                prio,
+                                                pre_bytes: Some(ebytes),
+                                                pack_key: pk,
+                                            };
+                                            if let Some(ep_n) = extract_episode_number(&erel) {
+                                                folder_by_ep.entry(ep_n).or_default().push(blob);
+                                            } else {
+                                                all_subs.push(blob);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Handle Part 2 folders that restart numbering at 1 (e.g. `Part 2` has eps 1..12 while Part 1 had 1..11 -> shift to 12..23!)
+                        let folder_min = folder_by_ep.keys().next().copied().unwrap_or(1);
+                        let folder_max = folder_by_ep.keys().next_back().copied().unwrap_or(0);
+                        let shift_cour = part_hint.unwrap_or(1) >= 2 && folder_min == 1 && cour_offset_acc > 0;
+                        for (k, blobs) in folder_by_ep {
+                            let target_k = if shift_cour { k + cour_offset_acc } else { k };
+                            for b in blobs {
+                                by_ep.entry(target_k).or_default().push(b);
+                            }
+                        }
+                        if folder_max > 0 {
+                            cour_offset_acc = cour_offset_acc.max(if shift_cour {
+                                folder_max + cour_offset_acc
+                            } else {
+                                folder_max
+                            });
+                        }
+                    }
+
+                    let min_key = by_ep.keys().next().copied().unwrap_or(1);
+                    let season_min_ep = all_season_min_ep.get(&season_num).copied().unwrap_or(1);
+
+                    // ---- MULTI-PACK DUAL-ACT ACOUSTIC TOURNAMENT FOR KITSUNEKKO ----
+                    let mut kit_pack_bonus: HashMap<String, i32> = HashMap::new();
+                    if let Some(probe_ep) = remaining.first() {
+                        if let Some(ref probe_fname) = probe_ep.filename {
+                            let probe_media = media_input_resolver(probe_ep, &series_dir.join(probe_fname));
+                            let ep_in_s = crate::media_parser::parse_media_path(None, probe_fname)
+                                .episode
+                                .unwrap_or(probe_ep.number);
+                            let rel_i = if season_num >= 2 && season_min_ep >= 10 && ep_in_s >= season_min_ep {
+                                ep_in_s - season_min_ep + 1
+                            } else {
+                                ep_in_s
+                            };
+                            let mut pkeys = vec![ep_in_s, rel_i];
+                            if min_key >= 10 && rel_i >= 1 {
+                                pkeys.push(min_key + rel_i - 1);
+                            }
+                            pkeys.sort_unstable();
+                            pkeys.dedup();
+                            let mut rep_by_pack: HashMap<String, &KitBlob> = HashMap::new();
+                            for pk_ep in &pkeys {
+                                if let Some(cs) = by_ep.get(pk_ep) {
+                                    for b in cs {
+                                        rep_by_pack
+                                            .entry(b.pack_key.clone())
+                                            .and_modify(|cur| {
+                                                if score_candidate(&b.rel_path, b.prio, probe_fname)
+                                                    > score_candidate(&cur.rel_path, cur.prio, probe_fname)
+                                                {
+                                                    *cur = b;
+                                                }
+                                            })
+                                            .or_insert(b);
+                                    }
+                                }
+                            }
+                            if is_movie || total_episodes == 1 || season_num == 0 {
+                                for b in &all_subs {
+                                    // For movies, treat each distinct filename as its own candidate in the acoustic tournament!
+                                    let mk = format!("movie:{}", b.rel_path.to_ascii_lowercase());
+                                    rep_by_pack.entry(mk).or_insert(b);
+                                }
+                            }
+                            if rep_by_pack.len() > 1 {
+                                if let Some(vad_probe) = crate::subs::extract_dual_act_vad(&probe_media, None) {
+                                    let mut pack_reps: Vec<(String, &KitBlob)> = rep_by_pack.into_iter().collect();
+                                    pack_reps.sort_by_key(|(_, b)| -score_candidate(&b.rel_path, b.prio, probe_fname));
+                                    let mut scored_packs: Vec<(String, crate::subs::DualActPackScore)> = Vec::new();
+                                    for (pk, b) in pack_reps.into_iter().take(8) {
+                                        let bytes_opt = if let Some(ref pre) = b.pre_bytes {
+                                            Some(pre.clone())
+                                        } else {
+                                            let full_repo_path = format!(
+                                                "subtitles/{}/{}/{}",
+                                                b.folder_cat, b.folder_name, b.rel_path
+                                            );
+                                            let raw_url = format!(
+                                                "https://raw.githubusercontent.com/{}/{}/main/{}",
+                                                REPO_OWNER,
+                                                REPO_NAME,
+                                                encode_github_path(&full_repo_path)
+                                            );
+                                            https_get_bytes(&raw_url).ok()
+                                        };
+                                        if let Some(bytes) = bytes_opt {
+                                            if let Some(sc) = crate::subs::score_subtitle_bytes_dual_act(&vad_probe, &b.ext, &bytes) {
+                                                scored_packs.push((pk, sc));
+                                            }
+                                        }
+                                    }
+                                    scored_packs.sort_by(|a, b| {
+                                        b.1.composite
+                                            .partial_cmp(&a.1.composite)
+                                            .unwrap_or(std::cmp::Ordering::Equal)
+                                    });
+                                    for (rank, (pk, sc)) in scored_packs.iter().enumerate() {
+                                        let mut bonus = match rank {
+                                            0 => 300,
+                                            1 => 170,
+                                            2 => 80,
+                                            _ => 0,
+                                        };
+                                        if sc.act2_delta.is_some() && sc.eyecatch_drift >= 1.5 {
+                                            bonus -= 220;
+                                        }
+                                        kit_pack_bonus.insert(pk.clone(), bonus);
+                                    }
+                                    if let Some((win_pk, win_sc)) = scored_packs.first() {
+                                        warnings.push(format!(
+                                            "S{} Kitsunekko multi-pack check ({} packs): picked '{}' (Act1 {:+.1}s, Act2 {}s, drift {:.1}s)",
+                                            season_num,
+                                            scored_packs.len(),
+                                            win_pk,
+                                            win_sc.act1_delta,
+                                            win_sc.act2_delta.map(|d| format!("{:+.1}", d)).unwrap_or_else(|| "n/a".into()),
+                                            win_sc.eyecatch_drift
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    for ep in remaining {
+                        let Some(ref fname) = ep.filename else { continue };
+                        let ep_in_season = crate::media_parser::parse_media_path(None, fname)
+                            .episode
+                            .unwrap_or(ep.number);
+                        // FIXED: Only rebase `rel_idx` when season >= 2 AND season's ALL-episode min >= 10!
+                        let rel_idx = if season_num >= 2 && season_min_ep >= 10 && ep_in_season >= season_min_ep {
+                            ep_in_season - season_min_ep + 1
+                        } else {
+                            ep_in_season
+                        };
+
+                        let mut cand_refs: Vec<&KitBlob> = Vec::new();
+                        let mut ep_keys = vec![ep_in_season, rel_idx];
+                        if min_key >= 10 && rel_idx >= 1 {
+                            ep_keys.push(min_key + rel_idx - 1);
+                        }
+                        ep_keys.sort_unstable();
+                        ep_keys.dedup();
+                        for ek in ep_keys {
+                            if let Some(cs) = by_ep.get(&ek) {
+                                cand_refs.extend(cs.iter());
+                            }
+                        }
+                        if is_movie || total_episodes == 1 || season_num == 0 {
+                            cand_refs.extend(all_subs.iter());
+                        }
+
+                        let picked = cand_refs
+                            .into_iter()
+                            .max_by_key(|b| {
+                                let mk = format!("movie:{}", b.rel_path.to_ascii_lowercase());
+                                score_candidate(&b.rel_path, b.prio, fname)
+                                    + kit_pack_bonus
+                                        .get(&mk)
+                                        .or_else(|| kit_pack_bonus.get(&b.pack_key))
+                                        .copied()
+                                        .unwrap_or(0)
+                            });
+
+                        let Some(blob) = picked else {
+                            episode_results.push(EpisodeSubOutcome {
+                                episode_id: ep.id.clone(),
+                                season: ep.season,
+                                episode_num: ep.number,
+                                status: "missing".into(),
+                                source: String::new(),
+                                matched_folder: matched_folders.join(" + "),
+                                subtitle_file: None,
+                                sync: None,
+                                error: Some(format!(
+                                    "No episode {} found in Kitsunekko folder(s) [{}]",
+                                    rel_idx,
+                                    matched_folders.join(", ")
+                                )),
+                            });
+                            continue;
+                        };
+
+                        let bytes_res = if let Some(ref b) = blob.pre_bytes {
+                            Ok(b.clone())
+                        } else {
+                            let full_repo_path = format!(
+                                "subtitles/{}/{}/{}",
+                                blob.folder_cat, blob.folder_name, blob.rel_path
+                            );
+                            let raw_url = format!(
+                                "https://raw.githubusercontent.com/{}/{}/main/{}",
+                                REPO_OWNER,
+                                REPO_NAME,
+                                encode_github_path(&full_repo_path)
+                            );
+                            https_get_bytes(&raw_url)
+                        };
+
+                        match bytes_res {
+                            Ok(bytes) if !bytes.is_empty() => {
+                                // Place subtitle right next to the media file (preserving nested subdir if any!)
+                                let media_rel = Path::new(fname);
+                                let sub_rel_path = media_rel.with_extension(&blob.ext);
+                                let out_name = sub_rel_path.to_string_lossy().replace('\\', "/");
+                                let out_path = series_dir.join(&sub_rel_path);
+                                if let Some(parent) = out_path.parent() {
+                                    let _ = fs::create_dir_all(parent);
+                                }
+                                match fs::write(&out_path, &bytes) {
+                                    Ok(()) => {
+                                        if let Some(ai_reason) = crate::subs::is_suspected_ai_subtitle_file(&out_path) {
+                                            let _ = fs::remove_file(&out_path);
+                                            warnings.push(format!(
+                                                "Rejected suspected AI/Whisper Kitsunekko file '{}' for {} ({})",
+                                                blob.rel_path, ep.id, ai_reason
+                                            ));
+                                            continue;
+                                        }
+                                        let media_input = media_input_resolver(ep, &series_dir.join(fname));
+                                        let sync_rep = crate::subs::auto_sync_subtitles_detailed(
+                                            &media_input,
+                                            &out_path,
+                                            None,
+                                        );
+                                        let final_sub_name = sync_rep
+                                            .output_path
+                                            .as_deref()
+                                            .and_then(|p| Path::new(p).strip_prefix(&series_dir).ok())
+                                            .map(|p| p.to_string_lossy().replace('\\', "/"))
+                                            .unwrap_or_else(|| out_name.clone());
+                                        downloaded += 1;
+                                        used_kitsunekko = true;
+                                        saved_files.push(final_sub_name.clone());
+                                        matched_ep_ids.insert(ep.id.clone());
+                                        episode_results.push(EpisodeSubOutcome {
+                                            episode_id: ep.id.clone(),
+                                            season: ep.season,
+                                            episode_num: ep.number,
+                                            status: "matched".into(),
+                                            source: "kitsunekko".into(),
+                                            matched_folder: blob.folder_name.clone(),
+                                            subtitle_file: Some(final_sub_name),
+                                            sync: Some(sync_rep),
+                                            error: None,
+                                        });
+                                    }
+                                    Err(e) => {
+                                        let msg = format!("Failed writing subtitle {}: {}", out_name, e);
+                                        warnings.push(msg.clone());
+                                        episode_results.push(EpisodeSubOutcome {
+                                            episode_id: ep.id.clone(),
+                                            season: ep.season,
+                                            episode_num: ep.number,
+                                            status: "error".into(),
+                                            source: "kitsunekko".into(),
+                                            matched_folder: blob.folder_name.clone(),
+                                            subtitle_file: None,
+                                            sync: None,
+                                            error: Some(msg),
+                                        });
+                                    }
+                                }
+                            }
+                            Ok(_) => {
+                                warnings.push(format!("Empty subtitle payload from Kitsunekko for {}", ep.id));
+                            }
+                            Err(e) => {
+                                warnings.push(format!("Download failed for {}: {}", ep.id, e));
+                                episode_results.push(EpisodeSubOutcome {
+                                    episode_id: ep.id.clone(),
+                                    season: ep.season,
+                                    episode_num: ep.number,
+                                    status: "error".into(),
+                                    source: "kitsunekko".into(),
+                                    matched_folder: blob.folder_name.clone(),
+                                    subtitle_file: None,
+                                    sync: None,
+                                    error: Some(e),
+                                });
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    if matched_folders.is_empty() {
-        return Err(format!(
-            "No close match found in kitsunekko-mirror for \"{}\"",
-            base_queries[0]
-        ));
+    if matched_folders.is_empty() && downloaded == 0 {
+        return Err(if !warnings.is_empty() {
+            warnings.join(" | ")
+        } else {
+            format!(
+                "No close match found in Jimaku/Kitsunekko for \"{}\"",
+                base_queries.first().cloned().unwrap_or_default()
+            )
+        });
     }
+
+    let source = match (used_jimaku, used_kitsunekko) {
+        (true, true) => "mixed",
+        (true, false) => "jimaku",
+        (false, true) => "kitsunekko",
+        (false, false) => "",
+    }
+    .to_string();
 
     Ok(MatchSubtitlesResult {
         anime_id: series.id.clone(),
@@ -915,10 +2054,32 @@ pub fn match_series_subtitles(
         skipped_existing,
         total_episodes,
         files: saved_files,
+        source,
+        warnings,
+        episode_results,
     })
 }
 
-// ================= AUTOMATIC ANIME METADATA, EPISODE TITLES & COVER CACHE =================
+// ================= AUTOMATIC ANIME METADATA, FRANCHISE GRAPH, EPISODE TITLES & COVER CACHE =================
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FranchiseEntry {
+    pub anilist_id: u64,
+    #[serde(default)]
+    pub season_num: u32, // 1..N for TV seasons, 0 for Movie/OVA/Special
+    #[serde(default)]
+    pub part_num: Option<u32>,
+    #[serde(default)]
+    pub title_en: String,
+    #[serde(default)]
+    pub title_romaji: String,
+    #[serde(default)]
+    pub title_native: String,
+    #[serde(default)]
+    pub format: String, // "TV" | "TV_SHORT" | "ONA" | "MOVIE" | "OVA" | "SPECIAL"
+    #[serde(default)]
+    pub episodes: u32,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SeriesCharacter {
@@ -933,6 +2094,18 @@ pub struct SeriesCharacter {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CachedSeriesMeta {
     #[serde(default)]
+    pub anilist_root_id: u64,
+    #[serde(default)]
+    pub tvmaze_id: u64,
+    #[serde(default)]
+    pub imdb_id: String,
+    #[serde(default)]
+    pub media_type: String,
+    #[serde(default)]
+    pub source_db: String,
+    #[serde(default)]
+    pub year: Option<u32>,
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub romaji_title: String,
@@ -946,6 +2119,8 @@ pub struct CachedSeriesMeta {
     pub episodes: BTreeMap<String, String>, // key: "season:episode" e.g. "1:13" -> "Metaphysics Necrosis"
     #[serde(default)]
     pub characters: Vec<SeriesCharacter>,
+    #[serde(default)]
+    pub franchise_seasons: Vec<FranchiseEntry>,
 }
 
 /// Strictly converts a single-word Japanese Romaji nickname (e.g. "Daru" -> "ダル", "Mayushii" -> "マユシー",
@@ -1183,14 +2358,53 @@ fn extract_character_jp_aliases(native: &str, alternatives: &[String]) -> Vec<St
     out
 }
 
-/// Loads cached AniList character cast for a series from `media/<anime_id>/series_meta.json`.
+/// Public helper so `media_db` can generate JP kana aliases for TVMaze/IMDb live-action casts too.
+pub(crate) fn extract_character_jp_aliases_public(native_name: &str, alts: &[String]) -> Vec<String> {
+    extract_character_jp_aliases(native_name, alts)
+}
+
+/// Loads cached character cast for a series from `media/<anime_id>/series_meta.json`
+/// with an in-memory mtime cache so hover lookups never re-read or re-parse JSON from disk!
 pub fn load_series_characters(media_root: &Path, anime_id: &str) -> Vec<SeriesCharacter> {
+    use std::sync::{OnceLock, RwLock};
+    static CAST_CACHE: OnceLock<RwLock<HashMap<PathBuf, (u64, Vec<SeriesCharacter>)>>> = OnceLock::new();
     let meta_path = media_root.join(anime_id).join("series_meta.json");
-    fs::read_to_string(&meta_path)
+    let sig = fs::metadata(&meta_path)
         .ok()
-        .and_then(|s| serde_json::from_str::<CachedSeriesMeta>(&s).ok())
-        .map(|m| m.characters)
-        .unwrap_or_default()
+        .map(|m| {
+            let mt = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            m.len().wrapping_mul(31) ^ mt
+        })
+        .unwrap_or(0);
+    let cache = CAST_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(r) = cache.read() {
+        if let Some((cached_sig, chars)) = r.get(&meta_path) {
+            if *cached_sig == sig {
+                return chars.clone();
+            }
+        }
+    }
+    let chars = if sig == 0 {
+        Vec::new()
+    } else {
+        fs::read_to_string(&meta_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<CachedSeriesMeta>(&s).ok())
+            .map(|m| m.characters)
+            .unwrap_or_default()
+    };
+    if let Ok(mut w) = cache.write() {
+        if w.len() >= 256 {
+            w.clear();
+        }
+        w.insert(meta_path, (sig, chars.clone()));
+    }
+    chars
 }
 
 #[cfg(not(windows))]
@@ -1231,7 +2445,7 @@ pub fn https_post_json(_url: &str, _body_json: &str) -> Result<Value, String> {
     Err("AniList POST skipped on windows; using TVMaze GET".into())
 }
 
-fn build_clean_anilist_queries(raw_title: &str, slug: &str) -> Vec<String> {
+pub(crate) fn build_clean_anilist_queries(raw_title: &str, slug: &str) -> Vec<String> {
     let raw = if !raw_title.trim().is_empty() {
         raw_title.trim().to_string()
     } else {
@@ -1289,49 +2503,252 @@ fn build_clean_anilist_queries(raw_title: &str, slug: &str) -> Vec<String> {
     out
 }
 
-/// Fetches official title, Japanese title, high-res cover art, and ALL seasons & episode titles
-/// from AniList GraphQL + TVMaze, caching them in `media/<series_id>/series_meta.json` and `cover.jpg`.
-pub fn fetch_series_metadata_and_cover(
-    media_root: &Path,
-    series: &AnimeSeries,
-) -> Result<bool, String> {
-    let series_dir = media_root.join(&series.id);
-    let _ = fs::create_dir_all(&series_dir);
-    let meta_path = series_dir.join("series_meta.json");
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CanonicalAnilistIdentity {
+    pub anilist_root_id: u64,
+    pub canonical_slug: String,
+    pub title_en: String,
+    pub title_romaji: String,
+    pub title_native: String,
+    #[serde(default)]
+    pub format: String,
+    pub franchise_seasons: Vec<FranchiseEntry>,
+}
 
-    let mut meta: CachedSeriesMeta = fs::read_to_string(&meta_path)
+fn fetch_anilist_by_id(id: u64) -> Option<serde_json::Value> {
+    let body = serde_json::json!({
+        "query": "query($id:Int){Media(id:$id,type:ANIME){id episodes startDate{year} format genres title{romaji english native} description(asHtml:false) coverImage{extraLarge large} streamingEpisodes{title} relations{edges{relationType node{id format episodes startDate{year} title{romaji english native}}}} characters(perPage:25,sort:[ROLE,RELEVANCE]){edges{role node{name{first last full native alternative}}}}}}",
+        "variables": { "id": id }
+    })
+    .to_string();
+    https_post_json("https://graphql.anilist.co", &body)
         .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+        .and_then(|v| v.pointer("/data/Media").cloned())
+        .filter(|v| v.is_object())
+}
 
-    let queries = build_clean_anilist_queries(&series.title, &series.id);
-    let query = queries.first().cloned().unwrap_or_else(|| series.id.replace('-', " "));
+/// Walks `PREQUEL` edges to find the canonical Season 1 root entry, then walks `SEQUEL` / `SIDE_STORY` / `MOVIE`
+/// edges to map every season & cour (`Dr. STONE` -> `STONE WARS` -> `NEW WORLD` -> `NEW WORLD Part 2`,
+/// `Mushoku Tensei` -> `Part 2` -> `Mushoku Tensei II`, `Baki` -> `Dai Raitaisai-hen`, etc.)!
+fn build_franchise_from_media(initial: serde_json::Value) -> (serde_json::Value, Vec<FranchiseEntry>) {
+    let mut root = initial;
+    let mut visited_pre: HashSet<u64> = HashSet::new();
+    // Walk up PREQUEL edges (up to 4 hops) when matched media is a TV sequel/cour
+    for _ in 0..4 {
+        let cur_id = root.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+        if cur_id == 0 || !visited_pre.insert(cur_id) {
+            break;
+        }
+        let pre_id = root
+            .pointer("/relations/edges")
+            .and_then(|v| v.as_array())
+            .and_then(|edges| {
+                edges.iter().find_map(|e| {
+                    let rtype = e.get("relationType").and_then(|v| v.as_str()).unwrap_or("");
+                    let fmt = e.pointer("/node/format").and_then(|v| v.as_str()).unwrap_or("");
+                    if rtype == "PREQUEL" && matches!(fmt, "TV" | "TV_SHORT" | "ONA") {
+                        e.pointer("/node/id").and_then(|v| v.as_u64())
+                    } else {
+                        None
+                    }
+                })
+            });
+        let Some(pid) = pre_id else { break };
+        if visited_pre.contains(&pid) {
+            break;
+        }
+        if let Some(prev_media) = fetch_anilist_by_id(pid) {
+            root = prev_media;
+        } else {
+            break;
+        }
+    }
 
-    let mut changed = false;
-    let mut cover_url: Option<String> = None;
+    let make_entry = |m: &serde_json::Value, season_num: u32, part_num: Option<u32>| -> FranchiseEntry {
+        FranchiseEntry {
+            anilist_id: m.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
+            season_num,
+            part_num,
+            title_en: m.pointer("/title/english").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(),
+            title_romaji: m.pointer("/title/romaji").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(),
+            title_native: m.pointer("/title/native").and_then(|v| v.as_str()).unwrap_or("").trim().to_string(),
+            format: m.get("format").and_then(|v| v.as_str()).unwrap_or("TV").to_string(),
+            episodes: m.get("episodes").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+        }
+    };
 
-    // 1. AniList GraphQL: fetch top TV matches and prefer the earliest root Season 1 entry
-    // (never lock onto "FINAL SEASON" / "Season 7" when naming a multi-season franchise folder!)
-    let mut matched_media: Option<serde_json::Value> = None;
-    for q in &queries {
+    let mut entries: Vec<FranchiseEntry> = Vec::new();
+    let mut seen_ids: HashSet<u64> = HashSet::new();
+    let root_id = root.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+    if root_id > 0 {
+        seen_ids.insert(root_id);
+        entries.push(make_entry(&root, 1, Some(1)));
+    }
+
+    // Collect immediate MOVIE / OVA / SPECIAL relations from root & walk SEQUEL chain up to 8 hops
+    let mut cur_node = root.clone();
+    let mut cur_season: u32 = 1;
+    for _ in 0..8 {
+        let mut next_sequel_id: Option<u64> = None;
+        let mut next_is_part2 = false;
+        if let Some(edges) = cur_node.pointer("/relations/edges").and_then(|v| v.as_array()) {
+            for e in edges {
+                let rtype = e.get("relationType").and_then(|v| v.as_str()).unwrap_or("");
+                let Some(node) = e.get("node") else { continue };
+                let nid = node.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+                let fmt = node.get("format").and_then(|v| v.as_str()).unwrap_or("");
+                if nid == 0 || seen_ids.contains(&nid) {
+                    continue;
+                }
+                if rtype == "SEQUEL" && matches!(fmt, "TV" | "TV_SHORT" | "ONA") && next_sequel_id.is_none() {
+                    let t_check = format!(
+                        "{} {}",
+                        node.pointer("/title/english").and_then(|v| v.as_str()).unwrap_or(""),
+                        node.pointer("/title/romaji").and_then(|v| v.as_str()).unwrap_or("")
+                    )
+                    .to_ascii_lowercase();
+                    next_is_part2 = t_check.contains("part 2") || t_check.contains("cour 2") || t_check.contains("part ii");
+                    next_sequel_id = Some(nid);
+                } else if matches!(fmt, "MOVIE" | "OVA" | "SPECIAL")
+                    && matches!(rtype, "SIDE_STORY" | "SEQUEL" | "SPIN_OFF" | "ALTERNATIVE")
+                    && entries.len() < 24
+                {
+                    seen_ids.insert(nid);
+                    entries.push(make_entry(node, 0, None));
+                }
+            }
+        }
+        let Some(sid) = next_sequel_id else { break };
+        if !seen_ids.insert(sid) {
+            break;
+        }
+        if let Some(seq_node) = fetch_anilist_by_id(sid) {
+            if next_is_part2 {
+                entries.push(make_entry(&seq_node, cur_season, Some(2)));
+            } else {
+                cur_season += 1;
+                entries.push(make_entry(&seq_node, cur_season, Some(1)));
+            }
+            cur_node = seq_node;
+        } else {
+            break;
+        }
+    }
+
+    (root, entries)
+}
+
+/// Resolves a parsed media/torrent title (+ optional alt titles) to its canonical AniList Season 1 root identity.
+pub fn resolve_canonical_anilist_title(
+    raw_title: &str,
+    alt_titles: &[String],
+) -> Option<CanonicalAnilistIdentity> {
+    let mut queries = build_clean_anilist_queries(raw_title, "");
+    for alt in alt_titles {
+        let a = alt.trim();
+        if !a.is_empty() && !queries.iter().any(|q| q.eq_ignore_ascii_case(a)) {
+            queries.push(a.to_string());
+        }
+    }
+    for q in queries.iter().take(4) {
         let anilist_body = serde_json::json!({
-            "query": "query($s:String){Page(page:1,perPage:8){media(search:$s,type:ANIME,format_in:[TV,TV_SHORT,ONA,MOVIE]){startDate{year} format genres title{romaji english native} description(asHtml:false) coverImage{extraLarge large} streamingEpisodes{title} characters(perPage:25,sort:[ROLE,RELEVANCE]){edges{role node{name{first last full native alternative}}}}}}}",
+            "query": "query($s:String){Page(page:1,perPage:6){media(search:$s,type:ANIME,format_in:[TV,TV_SHORT,ONA,MOVIE]){id episodes startDate{year} format title{romaji english native} relations{edges{relationType node{id format episodes startDate{year} title{romaji english native}}}}}}}",
             "variables": { "s": q }
         })
         .to_string();
-        if let Ok(al) = https_post_json("https://graphql.anilist.co", &anilist_body) {
-            if let Some(arr) = al.pointer("/data/Page/media").and_then(|v| v.as_array()) {
-                let q_low = q.to_ascii_lowercase();
-                let want_root = !q_low.contains("season") && !q_low.contains("final") && !q_low.contains("movie");
-                let best = arr
-                    .iter()
-                    .max_by(|a, b| {
-                        let score = |m: &serde_json::Value| -> i64 {
+        let Ok(al) = https_post_json("https://graphql.anilist.co", &anilist_body) else {
+            continue;
+        };
+        let Some(arr) = al.pointer("/data/Page/media").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        let best = arr
+            .iter()
+            .filter_map(|m| {
+                let eng = m.pointer("/title/english").and_then(|v| v.as_str()).unwrap_or("");
+                let rom = m.pointer("/title/romaji").and_then(|v| v.as_str()).unwrap_or("");
+                let nat = m.pointer("/title/native").and_then(|v| v.as_str()).unwrap_or("");
+                let (ok_e, sim_e) = crate::media_db::strict_title_match(q, eng);
+                let (ok_r, sim_r) = crate::media_db::strict_title_match(q, rom);
+                let (ok_n, sim_n) = crate::media_db::strict_title_match(q, nat);
+                if !(ok_e || ok_r || ok_n) {
+                    return None;
+                }
+                let sim = sim_e.max(sim_r).max(sim_n);
+                let fmt = m.get("format").and_then(|v| v.as_str()).unwrap_or("");
+                let yr = m.pointer("/startDate/year").and_then(|v| v.as_i64()).unwrap_or(2099);
+                let mut sc = (sim * 1000.0) as i64;
+                if fmt == "TV" {
+                    sc += 120;
+                }
+                sc += (2050 - yr).clamp(0, 60) * 2;
+                Some((sc, m))
+            })
+            .max_by_key(|(sc, _)| *sc)
+            .map(|(_, m)| m.clone());
+
+        if let Some(m) = best {
+            let (root, franchise) = build_franchise_from_media(m);
+            let root_id = root.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+            let eng = root.pointer("/title/english").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let rom = root.pointer("/title/romaji").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let nat = root.pointer("/title/native").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let fmt = root.get("format").and_then(|v| v.as_str()).unwrap_or("TV").trim().to_string();
+            let pref = if !eng.is_empty() { &eng } else if !rom.is_empty() { &rom } else { &nat };
+            return Some(CanonicalAnilistIdentity {
+                anilist_root_id: root_id,
+                canonical_slug: crate::media_parser::deterministic_slug(pref),
+                title_en: eng,
+                title_romaji: rom,
+                title_native: nat,
+                format: fmt,
+                franchise_seasons: franchise,
+            });
+        }
+    }
+    None
+}
+
+/// Strictly matches and populates AniList metadata into `meta`.
+/// Returns `Some((changed, cover_url, is_movie))` ONLY when a strict title match succeeds.
+pub(crate) fn fetch_anilist_strict_for_series(
+    meta: &mut CachedSeriesMeta,
+    queries: &[String],
+    force_refresh: bool,
+) -> Option<(bool, Option<String>, bool)> {
+    let mut changed = false;
+    let mut cover_url: Option<String> = None;
+    let mut matched_media: Option<serde_json::Value> = None;
+
+    if !force_refresh && meta.anilist_root_id > 0 && meta.franchise_seasons.is_empty() {
+        matched_media = fetch_anilist_by_id(meta.anilist_root_id);
+    }
+    if matched_media.is_none() {
+        for q in queries {
+            let anilist_body = serde_json::json!({
+                "query": "query($s:String){Page(page:1,perPage:8){media(search:$s,type:ANIME,format_in:[TV,TV_SHORT,ONA,MOVIE]){id episodes startDate{year} format genres title{romaji english native} description(asHtml:false) coverImage{extraLarge large} streamingEpisodes{title} relations{edges{relationType node{id format episodes startDate{year} title{romaji english native}}}} characters(perPage:25,sort:[ROLE,RELEVANCE]){edges{role node{name{first last full native alternative}}}}}}}",
+                "variables": { "s": q }
+            })
+            .to_string();
+            if let Ok(al) = https_post_json("https://graphql.anilist.co", &anilist_body) {
+                if let Some(arr) = al.pointer("/data/Page/media").and_then(|v| v.as_array()) {
+                    let q_low = q.to_ascii_lowercase();
+                    let want_root = !q_low.contains("season") && !q_low.contains("final") && !q_low.contains("movie");
+                    let best = arr
+                        .iter()
+                        .filter_map(|m| {
                             let eng = m.pointer("/title/english").and_then(|v| v.as_str()).unwrap_or("");
                             let rom = m.pointer("/title/romaji").and_then(|v| v.as_str()).unwrap_or("");
+                            let nat = m.pointer("/title/native").and_then(|v| v.as_str()).unwrap_or("");
+                            let (ok_e, sim_e) = crate::media_db::strict_title_match(q, eng);
+                            let (ok_r, sim_r) = crate::media_db::strict_title_match(q, rom);
+                            let (ok_n, sim_n) = crate::media_db::strict_title_match(q, nat);
+                            if !(ok_e || ok_r || ok_n) {
+                                return None;
+                            }
+                            let sim = sim_e.max(sim_r).max(sim_n);
                             let fmt = m.get("format").and_then(|v| v.as_str()).unwrap_or("");
                             let yr = m.pointer("/startDate/year").and_then(|v| v.as_i64()).unwrap_or(2099);
-                            let sim = title_similarity(q, eng).max(title_similarity(q, rom));
                             let mut sc = (sim * 1000.0) as i64;
                             if fmt == "TV" { sc += 140; }
                             let low = format!("{} {}", eng, rom).to_ascii_lowercase();
@@ -1344,198 +2761,195 @@ pub fn fetch_series_metadata_and_cover(
                                 {
                                     sc -= 360;
                                 }
-                                // Slightly favor earlier Season 1 start year among close title matches
                                 sc += (2050 - yr).clamp(0, 60) * 2;
                             }
-                            sc
-                        };
-                        score(a).cmp(&score(b))
-                    })
-                    .cloned();
-                if let Some(m) = best {
-                    matched_media = Some(m);
-                    break;
-                }
-            }
-        }
-    }
-    if let Some(ref m) = matched_media {
-        {
-            let eng = m.pointer("/title/english").and_then(|v| v.as_str()).unwrap_or("").trim();
-            let rom = m.pointer("/title/romaji").and_then(|v| v.as_str()).unwrap_or("").trim();
-            let nat = m.pointer("/title/native").and_then(|v| v.as_str()).unwrap_or("").trim();
-            let best_title = if !eng.is_empty() { eng } else { rom };
-            if !best_title.is_empty() && meta.title != best_title {
-                meta.title = best_title.to_string();
-                changed = true;
-            }
-            if !rom.is_empty() && meta.romaji_title != rom {
-                meta.romaji_title = rom.to_string();
-                changed = true;
-            }
-            if !nat.is_empty() && meta.jp_title != nat {
-                meta.jp_title = nat.to_string();
-                changed = true;
-            }
-            if let Some(raw_desc) = m.get("description").and_then(|v| v.as_str()) {
-                let clean_desc = clean_anilist_description(raw_desc);
-                if !clean_desc.is_empty() && meta.description != clean_desc {
-                    meta.description = clean_desc;
-                    changed = true;
-                }
-            }
-            if let Some(g_arr) = m.get("genres").and_then(|v| v.as_array()) {
-                let genres: Vec<String> = g_arr
-                    .iter()
-                    .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                if !genres.is_empty() && meta.genres != genres {
-                    meta.genres = genres;
-                    changed = true;
-                }
-            }
-            if let Some(u) = m
-                .pointer("/coverImage/extraLarge")
-                .or_else(|| m.pointer("/coverImage/large"))
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-            {
-                cover_url = Some(u.to_string());
-            }
-            if let Some(edges) = m.pointer("/characters/edges").and_then(|v| v.as_array()) {
-                let mut chars_out: Vec<SeriesCharacter> = Vec::new();
-                for edge in edges {
-                    let role = edge.get("role").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let full_name = edge
-                        .pointer("/node/name/full")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    let native_name = edge
-                        .pointer("/node/name/native")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    let mut alts: Vec<String> = edge
-                        .pointer("/node/name/alternative")
-                        .and_then(|v| v.as_array())
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                                .collect()
+                            Some((sc, m.clone()))
                         })
-                        .unwrap_or_default();
-                    if let Some(first_rom) = edge.pointer("/node/name/first").and_then(|v| v.as_str()) {
-                        alts.push(first_rom.to_string());
-                    }
-                    let jp_aliases = extract_character_jp_aliases(&native_name, &alts);
-                    if !full_name.is_empty() && (!native_name.is_empty() || !jp_aliases.is_empty()) {
-                        chars_out.push(SeriesCharacter {
-                            full_name,
-                            native: native_name,
-                            role,
-                            aliases: jp_aliases,
-                        });
-                    }
-                }
-                if !chars_out.is_empty() {
-                    let prev_aliases: usize = meta.characters.iter().map(|c| c.aliases.len()).sum();
-                    let next_aliases: usize = chars_out.iter().map(|c| c.aliases.len()).sum();
-                    if meta.characters.len() != chars_out.len() || prev_aliases != next_aliases {
-                        meta.characters = chars_out;
-                        changed = true;
-                    }
-                }
-            }
-            if let Some(seps) = m.get("streamingEpisodes").and_then(|v| v.as_array()) {
-                for (idx, item) in seps.iter().enumerate() {
-                    if let Some(raw_t) = item.get("title").and_then(|v| v.as_str()) {
-                        // Streaming titles look like "Episode 1 - Turning Point"
-                        let clean_t = raw_t
-                            .split_once(" - ")
-                            .map(|(_, r)| r.trim())
-                            .unwrap_or(raw_t.trim());
-                        let key = format!("1:{}", idx + 1);
-                        if !clean_t.is_empty() && !meta.episodes.contains_key(&key) {
-                            meta.episodes.insert(key, clean_t.to_string());
-                            changed = true;
-                        }
+                        .max_by_key(|(sc, _)| *sc)
+                        .map(|(_, m)| m);
+                    if let Some(m) = best {
+                        matched_media = Some(m);
+                        break;
                     }
                 }
             }
         }
     }
 
-    // 2. TVMaze: complete multi-season episode title table across ALL seasons in one fast GET!
-    let tv_q = if !meta.title.is_empty() {
-        meta.title.as_str()
+    let raw_m = matched_media?;
+    let is_movie = raw_m
+        .get("format")
+        .and_then(|v| v.as_str())
+        .map_or(false, |f| f.eq_ignore_ascii_case("MOVIE"));
+    let (m, franchise) = if meta.franchise_seasons.is_empty() || force_refresh {
+        build_franchise_from_media(raw_m)
     } else {
-        query.as_str()
+        (raw_m, meta.franchise_seasons.clone())
     };
-    let enc_q = utf8_percent_encode(tv_q, PATH_SEG_ENCODE_SET).to_string();
-    let tvmaze_url = format!(
-        "https://api.tvmaze.com/singlesearch/shows?q={}&embed=episodes",
-        enc_q
-    );
-    if let Ok(tv) = https_get_json(&tvmaze_url) {
-        if meta.title.is_empty() {
-            if let Some(nm) = tv.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-                meta.title = nm.to_string();
+    if let Some(rid) = m.get("id").and_then(|v| v.as_u64()) {
+        if rid > 0 && meta.anilist_root_id != rid {
+            meta.anilist_root_id = rid;
+            changed = true;
+        }
+    }
+    if let Some(yr) = m.pointer("/startDate/year").and_then(|v| v.as_u64()) {
+        if meta.year != Some(yr as u32) {
+            meta.year = Some(yr as u32);
+            changed = true;
+        }
+    }
+    if !franchise.is_empty() && meta.franchise_seasons.len() != franchise.len() {
+        meta.franchise_seasons = franchise;
+        changed = true;
+    }
+    let eng = m.pointer("/title/english").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let rom = m.pointer("/title/romaji").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let nat = m.pointer("/title/native").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let best_title = if !eng.is_empty() { eng } else { rom };
+    if !best_title.is_empty() && meta.title != best_title && meta.source_db != "manual" {
+        meta.title = best_title.to_string();
+        changed = true;
+    }
+    if !rom.is_empty() && meta.romaji_title != rom {
+        meta.romaji_title = rom.to_string();
+        changed = true;
+    }
+    if !nat.is_empty() && meta.jp_title != nat && (meta.jp_title.is_empty() || meta.source_db != "manual") {
+        meta.jp_title = nat.to_string();
+        changed = true;
+    }
+    if let Some(raw_desc) = m.get("description").and_then(|v| v.as_str()) {
+        let clean_desc = clean_anilist_description(raw_desc);
+        if !clean_desc.is_empty() && meta.description != clean_desc {
+            meta.description = clean_desc;
+            changed = true;
+        }
+    }
+    if let Some(g_arr) = m.get("genres").and_then(|v| v.as_array()) {
+        let genres: Vec<String> = g_arr
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !genres.is_empty() && meta.genres != genres {
+            meta.genres = genres;
+            changed = true;
+        }
+    }
+    if let Some(u) = m
+        .pointer("/coverImage/extraLarge")
+        .or_else(|| m.pointer("/coverImage/large"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        cover_url = Some(u.to_string());
+    }
+    if let Some(edges) = m.pointer("/characters/edges").and_then(|v| v.as_array()) {
+        let mut chars_out: Vec<SeriesCharacter> = Vec::new();
+        for edge in edges {
+            let role = edge.get("role").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let full_name = edge
+                .pointer("/node/name/full")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let native_name = edge
+                .pointer("/node/name/native")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let mut alts: Vec<String> = edge
+                .pointer("/node/name/alternative")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(first_rom) = edge.pointer("/node/name/first").and_then(|v| v.as_str()) {
+                alts.push(first_rom.to_string());
+            }
+            let jp_aliases = extract_character_jp_aliases(&native_name, &alts);
+            if !full_name.is_empty() && (!native_name.is_empty() || !jp_aliases.is_empty()) {
+                chars_out.push(SeriesCharacter {
+                    full_name,
+                    native: native_name,
+                    role,
+                    aliases: jp_aliases,
+                });
+            }
+        }
+        if !chars_out.is_empty() {
+            let prev_aliases: usize = meta.characters.iter().map(|c| c.aliases.len()).sum();
+            let next_aliases: usize = chars_out.iter().map(|c| c.aliases.len()).sum();
+            if meta.characters.len() != chars_out.len() || prev_aliases != next_aliases {
+                meta.characters = chars_out;
                 changed = true;
             }
         }
-        if cover_url.is_none() {
-            if let Some(u) = tv
-                .pointer("/image/original")
-                .or_else(|| tv.pointer("/image/medium"))
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-            {
-                cover_url = Some(u.to_string());
-            }
-        }
-        if let Some(eps) = tv.pointer("/_embedded/episodes").and_then(|v| v.as_array()) {
-            for ep in eps {
-                let s = ep.get("season").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
-                let n = ep.get("number").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                let nm = ep.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
-                if n > 0 && !nm.is_empty() {
-                    let key = format!("{}:{}", s, n);
-                    if meta.episodes.get(&key).map(|v| v.as_str()) != Some(nm) {
-                        meta.episodes.insert(key, nm.to_string());
-                        changed = true;
-                    }
-                }
-            }
-        }
     }
-
-    if changed || (!meta_path.exists() && (!meta.title.is_empty() || !meta.episodes.is_empty())) {
-        if let Ok(s) = serde_json::to_string_pretty(&meta) {
-            let _ = fs::write(&meta_path, s);
-        }
-    }
-
-    // 3. Download cover.jpg if missing
-    let has_local_cover = ["cover.jpg", "cover.jpeg", "cover.png", "cover.webp"]
-        .iter()
-        .any(|name| series_dir.join(name).exists());
-    if !has_local_cover {
-        if let Some(img_url) = cover_url {
-            if let Ok(bytes) = https_get_bytes(&img_url) {
-                if bytes.len() >= 1024 && fs::write(series_dir.join("cover.jpg"), &bytes).is_ok() {
+    if let Some(seps) = m.get("streamingEpisodes").and_then(|v| v.as_array()) {
+        for (idx, item) in seps.iter().enumerate() {
+            if let Some(raw_t) = item.get("title").and_then(|v| v.as_str()) {
+                let clean_t = raw_t
+                    .split_once(" - ")
+                    .map(|(_, r)| r.trim())
+                    .unwrap_or(raw_t.trim());
+                let key = format!("1:{}", idx + 1);
+                if !clean_t.is_empty() && !meta.episodes.contains_key(&key) {
+                    meta.episodes.insert(key, clean_t.to_string());
                     changed = true;
                 }
             }
         }
     }
 
-    Ok(changed)
+    Some((changed, cover_url, is_movie))
+}
+
+/// Fetches unified Japanese Media metadata (Anime via AniList, Live Action via TVMaze+Wikipedia,
+/// Movies via IMDb+Wikipedia) and high-res cover art into `media/<series_id>/series_meta.json` and `cover.jpg`.
+pub fn fetch_series_metadata_and_cover(
+    media_root: &Path,
+    series: &AnimeSeries,
+) -> Result<bool, String> {
+    crate::media_db::fetch_unified_metadata_and_cover(media_root, series, false)
 }
 
 pub fn fetch_anime_cover(media_root: &Path, series: &AnimeSeries) -> Result<bool, String> {
     fetch_series_metadata_and_cover(media_root, series)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_movie_kitsunekko_folder_matches_spirited_away() {
+        let folders = vec![
+            KitsunekkoFolder {
+                category: "anime_movie".into(),
+                name: "Sen to Chihiro no Kamikakushi".into(),
+                sha: "9d02ba3d0f9abdfaef3ca2d815557d26f4802a8f".into(),
+            },
+            KitsunekkoFolder {
+                category: "drama_tv".into(),
+                name: "Mou Hitotsu no Sen to Chihiro no Kamikakushi. Butaika, 200-nichi no Kiroku".into(),
+                sha: "982c3250e618d9c4e5635cbc7bf36fca019896cc".into(),
+            },
+        ];
+        let queries = vec![
+            "Spirited Away".to_string(),
+            "Sen to Chihiro no Kamikakushi".to_string(),
+            "千と千尋の神隠し".to_string(),
+            "spirited away".to_string(),
+        ];
+        let picked = match_folders_for_season(&queries, &[], 1, true, false, &folders);
+        assert!(!picked.is_empty(), "Expected anime_movie folder match for Spirited Away");
+        assert_eq!(picked[0].0.category, "anime_movie");
+        assert_eq!(picked[0].0.name, "Sen to Chihiro no Kamikakushi");
+    }
 }

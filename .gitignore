@@ -3,9 +3,15 @@ target/
 kiku
 kiku.exe
 *.torrent
+*.aria2
+.DS_Store
+
+# Host-specific tunnel script (contains registration token — NEVER commit!)
+start-sango-tunnel.sh
 
 # Machine-local secrets, user profiles & runtime caches (NEVER commit!)
 data/secrets.json
+data/session_secret.key
 data/state.json
 data/vocab.json
 data/vocab.json.bak
@@ -13,28 +19,59 @@ data/dms.json
 data/feedback.json
 data/dict_cache.json
 data/dict_context_cache.json
+data/en_trans_cache.json
+data/synopses.json
+data/kitsunekko-index.json
+data/kitsunekko-trees/
+data/banners/
+data/logos/
+data/cards/
+data/notifications/
+data/profile_catalog.json
+data/profile_media/
+data/youtube.json
+data/yt_channel_fingerprints.json
+data/yt_curation_pool.json
 data/edge-profile/
 data/whisper-batch.log
 data/hls_cache/
 data/m4a_cache/
 data/remux_cache/
+data/clip_cache/
 data/seeder/
+data/verify/
 profile/accounts.json
-profile/profile.json.bak
+profile/profile.json.*
 profile/users/
 
 # Large downloadable dictionaries, Whisper models & portable Node/Gemini CLI (run setup.ps1 to fetch)
 data/jmdict-eng.json
 data/jmnedict.json
+data/ipadic.dic.zst
+data/sudachi/
+data/dictionaries/
+data/dicts_mdx/
+data/freq/
+data/jlpt.tsv
+data/monolingual-ja.tsv
+data/pitch_accents.tsv
 tools/whisper/
 tools/node/
 tools/yt-dlp/
 data/yt_subs/
 
-# Audio files (add your own MP3s locally; synced .srt subtitles & covers are tracked!)
+# Media files & per-series runtime caches
+media/.deleted_anime.json
+media/.series_aliases.json
+media/**/.thumbs/
+media/**/.tokens/
+media/**/.skip_segments.json
 media/**/*.mp3
 media/**/*.m4a
 media/**/*.ogg
 media/**/*.flac
 media/**/*.wav
 media/**/*.opus
+media/**/*.mkv
+media/**/*.mp4
+media/**/*.webm

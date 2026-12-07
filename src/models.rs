@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -121,6 +121,9 @@ pub struct AnkiConfig {
     /// Default card scope: "sentence" (sentence front) or "vocab" (target word front)
     #[serde(default = "default_card_scope")]
     pub card_scope: String,
+    /// Automatically include English target sentence translation (from EN anime subs or AI fallback) on mined cards
+    #[serde(default)]
+    pub include_translation: bool,
 }
 
 fn default_card_mode() -> String { "reading".to_string() }
@@ -142,6 +145,7 @@ impl Default for AnkiConfig {
             tracked_decks: Vec::new(),
             card_mode: default_card_mode(),
             card_scope: default_card_scope(),
+            include_translation: false,
         }
     }
 }
@@ -159,6 +163,8 @@ pub struct UserPrefs {
     pub show_unknown_underlines: bool,
     #[serde(default = "default_true")]
     pub show_furigana: bool,
+    #[serde(default)]
+    pub hide_annotations: bool,
     #[serde(default = "default_true")]
     pub show_trace: bool,
     #[serde(default = "default_true")]
@@ -177,6 +183,8 @@ pub struct UserPrefs {
     pub yt_fresh_mixup: bool,
     #[serde(default = "default_true")]
     pub liquid_glass: bool,
+    #[serde(default)]
+    pub rounded_edges: bool,
     pub sub_font_size: u16,
     #[serde(default = "default_sub_font_family")]
     pub sub_font_family: String,
@@ -192,6 +200,10 @@ pub struct UserPrefs {
     pub sub_stroke_on: bool,
     #[serde(default = "default_sub_stroke_size")]
     pub sub_stroke_size: f32,
+    #[serde(default)]
+    pub sub_height_pct: u8,
+    #[serde(default)]
+    pub sub_mode_prefs: std::collections::HashMap<String, serde_json::Value>,
     pub default_audio_only: bool,
     pub theme: String,
 }
@@ -208,6 +220,7 @@ impl Default for UserPrefs {
             dim_past_lines: true,
             show_unknown_underlines: true,
             show_furigana: true,
+            hide_annotations: false,
             show_trace: true,
             contextual_dict: true,
             hl_star_1: true,
@@ -217,6 +230,7 @@ impl Default for UserPrefs {
             hl_star_5: true,
             yt_fresh_mixup: true,
             liquid_glass: true,
+            rounded_edges: false,
             sub_font_size: 20,
             sub_font_family: default_sub_font_family(),
             sub_font_weight: default_sub_font_weight(),
@@ -225,6 +239,8 @@ impl Default for UserPrefs {
             sub_satin_spread: default_sub_satin_spread(),
             sub_stroke_on: false,
             sub_stroke_size: default_sub_stroke_size(),
+            sub_height_pct: 0,
+            sub_mode_prefs: std::collections::HashMap::new(),
             default_audio_only: false,
             theme: "washi".to_string(),
         }
@@ -316,6 +332,28 @@ pub struct YtOAuthTaste {
     pub synced_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct YtTasteProfile {
+    /// Channel ID -> learned affinity score (-3.0..+6.0) from deep watches, mined cards, & "More like this"
+    #[serde(default)]
+    pub boosted_channels: std::collections::HashMap<String, f32>,
+    /// Genre/category slug -> learned affinity score
+    #[serde(default)]
+    pub boosted_categories: std::collections::HashMap<String, f32>,
+    /// Learned Japanese keywords from completed videos, mined cards, & "More like this" (capped at 48)
+    #[serde(default)]
+    pub boosted_keywords: Vec<String>,
+    /// Video IDs dismissed via "Not interested" (capped at 400)
+    #[serde(default)]
+    pub dismissed_video_ids: Vec<String>,
+    /// Video ID -> max watch completion ratio (0.0..1.0)
+    #[serde(default)]
+    pub watch_signals: std::collections::HashMap<String, f32>,
+    /// User-pinned favorite genres (e.g. ["essays", "vlog", "gaming"])
+    #[serde(default)]
+    pub favorite_genres: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -334,6 +372,8 @@ pub struct AppConfig {
     pub yt_blocked_channels: Vec<YtBlockedChannel>,
     #[serde(default)]
     pub yt_oauth_taste: YtOAuthTaste,
+    #[serde(default)]
+    pub yt_taste: YtTasteProfile,
     #[serde(default)]
     pub anki: AnkiConfig,
     #[serde(default)]
@@ -367,6 +407,7 @@ impl Default for AppConfig {
             yt_subscriptions: Vec::new(),
             yt_blocked_channels: Vec::new(),
             yt_oauth_taste: YtOAuthTaste::default(),
+            yt_taste: YtTasteProfile::default(),
             anki: AnkiConfig::default(),
             dm_auto_share_to: Vec::new(),
             tracking_mode: "builtin".into(),
@@ -412,6 +453,14 @@ pub struct AnimeSeries {
     pub title: String,
     pub jp_title: String,
     pub subtitle: String,
+    #[serde(default = "default_media_type")]
+    pub media_type: String,
+    #[serde(default)]
+    pub source_db: String,
+    #[serde(default)]
+    pub imdb_id: String,
+    #[serde(default)]
+    pub year: Option<u32>,
     #[serde(default)]
     pub description: String,
     #[serde(default)]
@@ -421,6 +470,10 @@ pub struct AnimeSeries {
     pub cover_file: Option<String>,
     pub folder_path: String,
     pub episodes: Vec<Episode>,
+}
+
+fn default_media_type() -> String {
+    "anime".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -459,6 +512,8 @@ pub struct MingoCard {
     pub end_secs: f64,
     pub sentence: String,
     #[serde(default)]
+    pub sentence_translation: String,
+    #[serde(default)]
     pub target_word: String,
     #[serde(default)]
     pub target_reading: String,
@@ -486,6 +541,8 @@ pub struct MingoCard {
     pub anki_lapses: u32,
     #[serde(default)]
     pub anki_mature: bool,
+    #[serde(default)]
+    pub anki_audio_needs_patch: bool,
     /// "reading" | "audio"
     #[serde(default = "default_card_mode")]
     pub card_mode: String,
@@ -648,6 +705,102 @@ pub struct DmDrawGame {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmPokerAnswer {
+    /// Chosen index 0..3, or -1 if folded / timed out
+    pub choice_idx: i32,
+    #[serde(default)]
+    pub correct: bool,
+    #[serde(default)]
+    pub folded: bool,
+    #[serde(default)]
+    pub timed_out: bool,
+    #[serde(default)]
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmPokerCard {
+    pub word: String,
+    #[serde(default)]
+    pub reading: String,
+    #[serde(default)]
+    pub meaning: String,
+    #[serde(default)]
+    pub choices: Vec<String>,
+    /// True answer index in `choices` (stripped by sanitizer until player answers or showdown)
+    #[serde(default)]
+    pub correct_idx: i32,
+    /// JPDB frequency rank (0 if unlisted/ultra-rare)
+    #[serde(default)]
+    pub freq_rank: u32,
+    /// Inverted Empirical-Bayes Purple Highlight score (0..100, higher = more likely LARP!)
+    #[serde(default)]
+    pub larp_pct: u8,
+    /// "shared" | account_id of who originally claimed it known
+    #[serde(default)]
+    pub claim_scope: String,
+    /// Dealer's suspicion badge, e.g. "HIGH SUS" | "SHARED CLAIM" | "RARE KANJI" | "NO ANKI CARD"
+    #[serde(default)]
+    pub sus_tag: String,
+    /// Card suit aesthetic: "spade" | "heart" | "diamond" | "club"
+    #[serde(default)]
+    pub suit: String,
+    /// Card rank label aesthetic: "A" | "K" | "Q" | "J" | "10" | "9" | "8"
+    #[serde(default)]
+    pub card_rank: String,
+    /// Per-account answers (opponent's answers hidden until card resolves)
+    #[serde(default)]
+    pub answers: std::collections::HashMap<String, DmPokerAnswer>,
+    /// Account ids that have locked an answer for this card (safe to show live without leaking choice!)
+    #[serde(default)]
+    pub locked_players: Vec<String>,
+    /// Outcome after round reveal: "" | "steal" | "verified" | "double_larp"
+    #[serde(default)]
+    pub outcome: String,
+    /// Account id of the stealer if outcome == "steal"
+    #[serde(default)]
+    pub stolen_by: String,
+    /// Account ids whose word was demoted from Known -> Learning
+    #[serde(default)]
+    pub demoted_accounts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmPokerGame {
+    /// "invite" | "playing" | "reveal" | "finished" | "declined"
+    pub phase: String,
+    #[serde(default)]
+    pub turn_owner: String,
+    #[serde(default)]
+    pub per_card_secs: u64,
+    #[serde(default)]
+    pub card_count: usize,
+    /// Index of the current simultaneous round (0..cards.len())
+    #[serde(default)]
+    pub current_card_idx: usize,
+    /// Unix timestamp when the current round's answer clock starts (may be +2..+3s in future for 3-2-1 deal countdown)
+    #[serde(default)]
+    pub card_started_at_unix: u64,
+    /// Unix timestamp when the between-round reveal started (auto-advances after 4s)
+    #[serde(default)]
+    pub reveal_started_at_unix: u64,
+    #[serde(default)]
+    pub completed_by: Vec<String>,
+    #[serde(default)]
+    pub cards: Vec<DmPokerCard>,
+    #[serde(default)]
+    pub dealer_line: String,
+    #[serde(default)]
+    pub steals: std::collections::HashMap<String, u32>,
+    #[serde(default)]
+    pub correct_counts: std::collections::HashMap<String, u32>,
+    #[serde(default)]
+    pub larp_counts: std::collections::HashMap<String, u32>,
+    #[serde(default)]
+    pub winner_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DmMessage {
     pub id: String,
     pub from_account: String,
@@ -665,6 +818,8 @@ pub struct DmMessage {
     pub game: Option<DmWordGame>,
     #[serde(default)]
     pub draw_game: Option<DmDrawGame>,
+    #[serde(default)]
+    pub poker_game: Option<DmPokerGame>,
     #[serde(default)]
     pub read: bool,
 }
@@ -754,6 +909,8 @@ pub struct PersistedData {
     pub progress: BTreeMap<String, EpisodeProgress>,
     #[serde(default)]
     pub anki_card_counts: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub deleted_history_ids: BTreeSet<String>,
 }
 
 /// Clean portable user profile stored in `profile/profile.json` (safe to commit & sync via git — zero secrets!).
@@ -775,6 +932,8 @@ pub struct UserProfile {
     pub custom_anime: Vec<CustomAnimeMeta>,
     #[serde(default)]
     pub anki_card_counts: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub deleted_history_ids: BTreeSet<String>,
 }
 
 fn default_profile_name() -> String {
@@ -810,6 +969,8 @@ pub struct YouTubeOAuthTokens {
     #[serde(default)]
     pub email: String,
     #[serde(default)]
+    pub pfp_url: String,
+    #[serde(default)]
     pub synced_at: String,
 }
 
@@ -823,6 +984,8 @@ pub struct LocalSecrets {
     #[serde(default)]
     pub cloud_sync_secret: String,
     #[serde(default)]
+    pub jimaku_api_key: String,
+    #[serde(default)]
     pub google_oauth: GoogleOAuthSecrets,
     #[serde(default)]
     pub profile_yt_oauth: std::collections::HashMap<String, YouTubeOAuthTokens>,
@@ -835,6 +998,8 @@ pub struct CustomAnimeMeta {
     pub jp_title: String,
     pub subtitle: String,
     pub accent: String,
+    #[serde(default)]
+    pub media_type: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -862,6 +1027,7 @@ pub struct PublicConfig {
     pub has_google_client_secret: bool,
     pub yt_oauth_connected: bool,
     pub yt_oauth_email: String,
+    pub yt_oauth_pfp: String,
     pub yt_oauth_synced_at: String,
     pub yt_oauth_liked_count: usize,
     pub gemini_cli_installed: bool,
@@ -869,10 +1035,13 @@ pub struct PublicConfig {
     pub has_ai_auth: bool,
     pub cloud_sync_url: String,
     pub has_cloud_sync_secret: bool,
+    pub has_jimaku_key: bool,
     pub yt_tabs: Vec<YtCustomTab>,
     pub yt_watch_later: Vec<YtWatchLaterItem>,
     pub yt_subscriptions: Vec<YtSubscription>,
     pub yt_blocked_channels: Vec<YtBlockedChannel>,
+    pub yt_favorite_genres: Vec<String>,
+    pub yt_dismissed_ids: Vec<String>,
     pub anki: AnkiConfig,
     pub dm_auto_share_to: Vec<String>,
     pub tracking_mode: String,
@@ -914,6 +1083,7 @@ impl From<&AppConfig> for PublicConfig {
             has_google_client_secret: false,
             yt_oauth_connected: false,
             yt_oauth_email: String::new(),
+            yt_oauth_pfp: String::new(),
             yt_oauth_synced_at: c.yt_oauth_taste.synced_at.clone(),
             yt_oauth_liked_count: c.yt_oauth_taste.liked_video_ids.len(),
             gemini_cli_installed: false,
@@ -921,10 +1091,13 @@ impl From<&AppConfig> for PublicConfig {
             has_ai_auth: has_gem,
             cloud_sync_url: c.cloud_sync_url.clone(),
             has_cloud_sync_secret: false,
+            has_jimaku_key: false,
             yt_tabs: c.yt_tabs.clone(),
             yt_watch_later: c.yt_watch_later.clone(),
             yt_subscriptions: c.yt_subscriptions.clone(),
             yt_blocked_channels: c.yt_blocked_channels.clone(),
+            yt_favorite_genres: c.yt_taste.favorite_genres.clone(),
+            yt_dismissed_ids: c.yt_taste.dismissed_video_ids.clone(),
             anki: c.anki.clone(),
             dm_auto_share_to: c.dm_auto_share_to.clone(),
             tracking_mode: if c.tracking_mode == "toggl" { "toggl".into() } else { "builtin".into() },

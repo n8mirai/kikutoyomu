@@ -1,0 +1,272 @@
+/**
+ * Tier 4: Live Chrome End-to-End Functional User Flows
+ * Covers: Boot SLA, persistent chrome 0px drift, Anime filters, Subtitle player,
+ * Dictionary + Monolingual + Nested Lookup alignment/buttons, ImmersionTube layout,
+ * Paginated Vocab Playground, Engine CPU-core layout (no C## / no 4-core split),
+ * and Nathan-only Look-Dev Lab icon access control.
+ */
+import { sleep } from '../lib/http.mjs';
+
+export async function runUiFlowsSuite(ctx) {
+  const { cdp, reporter } = ctx;
+  reporter.beginTier('ui', 'Live Chrome End-to-End User Flows & Feature Invariants');
+  cdp.resetErrorLogs();
+
+  await cdp.setViewport(1440, 900, 2);
+  const bootMs = await cdp.navigate('/profile', 'nathan');
+  reporter.check('Cold page boot & interactive SLA (< 3000ms)', bootMs < 3000, `${bootMs}ms`);
+
+  // 1. Persistent social chrome 0px drift across 5 states
+  const rectOf = () => cdp.eval(`(() => {
+    const n = document.getElementById('fr-prof-notif-btn')?.getBoundingClientRect();
+    const s = document.getElementById('fr-prof-switch-btn')?.getBoundingClientRect();
+    const overflow = document.documentElement.scrollWidth - window.innerWidth;
+    return {
+      notif: n ? { x: Math.round(n.x), y: Math.round(n.y), w: Math.round(n.width) } : null,
+      sw: s ? { x: Math.round(s.x), y: Math.round(s.y), w: Math.round(s.width) } : null,
+      overflow,
+    };
+  })()`);
+
+  const states = [];
+  await cdp.gotoView('profile', 'stats');
+  states.push({ name: 'profile', ...(await rectOf()) });
+  await cdp.eval(`(() => { const p = document.getElementById('v-profile'); if (p) p.scrollTop = 450; })()`);
+  await sleep(180);
+  states.push({ name: 'profile-scrolled', ...(await rectOf()) });
+  for (const fold of ['dms', 'arena', 'notifs']) {
+    await cdp.gotoView('profile', fold);
+    states.push({ name: fold, ...(await rectOf()) });
+  }
+  const base = states[0];
+  let maxDrift = 0;
+  let maxOverflow = 0;
+  let chromeMissing = null;
+  for (const st of states) {
+    if (!st.notif || !st.sw || st.notif.w === 0 || st.sw.w === 0) {
+      chromeMissing = st.name;
+    } else {
+      const d = Math.abs(st.notif.x - base.notif.x) + Math.abs(st.notif.y - base.notif.y)
+        + Math.abs(st.sw.x - base.sw.x) + Math.abs(st.sw.y - base.sw.y);
+      if (d > maxDrift) maxDrift = d;
+    }
+    if (st.overflow > maxOverflow) maxOverflow = st.overflow;
+  }
+  reporter.check(
+    'Persistent top-right chrome 0px drift & 0 overflow across 5 social states',
+    !chromeMissing && maxDrift <= 1 && maxOverflow <= 2,
+    chromeMissing
+      ? `missing on ${chromeMissing}`
+      : `drift=${maxDrift}px, overflow=${maxOverflow}px, anchor=(${base.notif?.x},${base.notif?.y})`,
+  );
+
+  // 2. Nathan-only Look-Dev nav icon access control (non-destructive check of syncArenaDevNavIcon + panel close)
+  const devIconCheck = await cdp.eval(`(() => {
+    const b = document.getElementById('b-dev-lab');
+    const p = document.getElementById('arena-dev-panel');
+    const origAcct = state.active_account;
+    const nathanVisible = !!b && !b.hidden;
+    // Open panel as Nathan, then simulate switching to a non-Nathan profile -> icon AND panel MUST auto-hide!
+    if (typeof toggleArenaDevPanel === 'function') toggleArenaDevPanel();
+    const panelOpenedForNathan = !!p && !p.hidden;
+    const peer = (state.accounts || []).find(a => a.id !== 'default') || { id: 'u-peer', username: 'peer', display_name: 'Peer' };
+    state.active_account = peer;
+    if (typeof syncArenaDevNavIcon === 'function') syncArenaDevNavIcon();
+    const peerHidden = !b || b.hidden;
+    const peerPanelHidden = !p || p.hidden;
+    // Restore Nathan cleanly
+    state.active_account = origAcct;
+    if (typeof syncArenaDevNavIcon === 'function') syncArenaDevNavIcon();
+    return { nathanVisible, panelOpenedForNathan, peerHidden, peerPanelHidden };
+  })()`);
+  reporter.check(
+    'Look-Dev Lab nav icon (#b-dev-lab) & panel restricted strictly to Nathan profile',
+    devIconCheck.nathanVisible && devIconCheck.panelOpenedForNathan && devIconCheck.peerHidden && devIconCheck.peerPanelHidden,
+    JSON.stringify(devIconCheck),
+  );
+
+  // 3. Profile -> Words deep tab pagination (never dumps 10k DOM nodes at once!)
+  await cdp.gotoView('profile', 'stats');
+  const vocabCheck = await cdp.eval(`(async () => {
+    const wTab = document.querySelector('#prof-deep-tabs [data-prof-deep="words"]');
+    if (!wTab) return { ok: false, err: 'missing words tab' };
+    wTab.click();
+    await new Promise(r => setTimeout(r, 250));
+    const knBtn = document.getElementById('vp-tab-kn');
+    if (knBtn) { knBtn.click(); await new Promise(r => setTimeout(r, 280)); }
+    const chips = document.querySelectorAll('#vp-word-list .vp-chip, #vp-word-list .h-wchip, #vp-word-list button[data-w]').length;
+    const totalKids = document.getElementById('vp-word-list')?.children.length || 0;
+    return { ok: totalKids > 0 && totalKids <= 260, chips, totalKids };
+  })()`);
+  reporter.check(
+    'Profile Words tab renders cleanly & paginates Known list (<= 260 DOM nodes)',
+    vocabCheck.ok,
+    `children=${vocabCheck.totalKids}`,
+  );
+
+  // 4. Anime Library + Unified Media Category Filters (All / Anime / Live Action / Movies)
+  await cdp.gotoView('anime');
+  await cdp.waitFor(`document.querySelectorAll('#v-anime [data-media-cat]').length >= 2`, 6000);
+  const animeRes = await cdp.eval(`(async () => {
+    const cats = [...document.querySelectorAll('#v-anime [data-media-cat]')].map(b => b.dataset.mediaCat);
+    const hasHero = !!document.querySelector('#v-anime .hero-play-btn, #v-anime [data-hero-play]');
+    const cwCount = document.querySelectorAll('#v-anime .cw-card').length;
+    const gridCount = document.querySelectorAll('#v-anime .anime-poster-card, #v-anime .poster-card, #v-anime .media-card, #v-anime [data-open-anime]').length;
+    // Test clicking Live Action filter pill (re-query after renderAnimeView replaces pills!) and switch back to All
+    const laBtn = document.querySelector('#v-anime [data-media-cat="live_action"]');
+    let filterSwitched = true;
+    if (laBtn) {
+      laBtn.click();
+      await new Promise(r => setTimeout(r, 150));
+      filterSwitched = !!document.querySelector('#v-anime [data-media-cat="live_action"].on');
+      document.querySelector('#v-anime [data-media-cat="all"]')?.click();
+      await new Promise(r => setTimeout(r, 150));
+    }
+    return { cats, hasHero, cwCount, gridCount, filterSwitched };
+  })()`);
+  reporter.check(
+    'Anime Library: Hero, Continue Watching & Unified Media category filters',
+    animeRes.hasHero && animeRes.cats.includes('all') && animeRes.cats.includes('anime') && animeRes.filterSwitched,
+    `cats=[${animeRes.cats.join(',')}], cw=${animeRes.cwCount}, cards=${animeRes.gridCount}`,
+  );
+
+  // 5. Subtitle Player + Dictionary Lookup (Shift+Hover, non-destructive!) + Nested Monolingual Lookup alignment & full controls
+  const tSub0 = performance.now();
+  await cdp.eval(`document.querySelector('#v-anime .hero-play-btn, #v-anime [data-hero-play]')?.click()`);
+  const rowsLoaded = await cdp.waitFor(`document.querySelectorAll('.sub-row .tok[data-word]').length > 10`, 10000);
+  const subOpenMs = +(performance.now() - tSub0).toFixed(1);
+  reporter.check(
+    'Subtitle Player opens episode & renders tokenized rows (< 2500ms)',
+    !!rowsLoaded && subOpenMs < 2500,
+    `${subOpenMs}ms, tokens=${await cdp.eval(`document.querySelectorAll('.sub-row .tok[data-word]').length`)}`,
+  );
+
+  // Shift+Hover a Japanese content token -> verify #dict-pop opens with monolingual box -> click mono token -> verify #dict-sub-pop opens aligned with full controls!
+  const dictFlow = await cdp.eval(`(async () => {
+    const toks = [...document.querySelectorAll('.sub-row .tok[data-word]')].filter(t => t.dataset.autoign !== '1' && t.dataset.annot !== '1' && (t.dataset.word || '').length >= 2);
+    let popOpened = false, hasMono = false, nestedOpened = false, nestedAligned = false, nestedBtnCount = 0, mainBtnCount = 0;
+    let triedWord = '';
+    for (const tk of toks.slice(0, 12)) {
+      triedWord = tk.dataset.word || '';
+      const r = tk.getBoundingClientRect();
+      tk.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, shiftKey: true, pointerType: 'mouse', clientX: r.left + 6, clientY: r.top + 6 }));
+      await new Promise(res => setTimeout(res, 420));
+      const pop = document.getElementById('dict-pop');
+      if (pop && pop.classList.contains('open')) {
+        popOpened = true;
+        mainBtnCount = pop.querySelectorAll('button').length;
+        const monoTok = pop.querySelector('.dict-mono-tok[data-mono-tok="1"][data-autoign="0"]');
+        if (monoTok) {
+          hasMono = true;
+          monoTok.click();
+          await new Promise(res => setTimeout(res, 450));
+          const sp = document.getElementById('dict-sub-pop');
+          if (sp && sp.classList.contains('open')) {
+            nestedOpened = true;
+            const pr = pop.getBoundingClientRect();
+            const sr = sp.getBoundingClientRect();
+            nestedAligned = Math.abs(pr.top - sr.top) <= 32;
+            nestedBtnCount = sp.querySelectorAll('button').length;
+          }
+          break;
+        }
+      }
+    }
+    if (typeof closeDictPop === 'function') closeDictPop(true);
+    // Cleanly stop video/audio playback so background media decoder doesn't steal GPU/CPU from later Arena 3D FPS check!
+    if (typeof clearLocalMedia === 'function') clearLocalMedia();
+    await new Promise(res => setTimeout(res, 120));
+    return { triedWord, popOpened, hasMono, nestedOpened, nestedAligned, mainBtnCount, nestedBtnCount };
+  })()`);
+  reporter.check(
+    'Dictionary Lookup (Shift+Hover) & Nested Monolingual Lookup (click-to-open, aligned, full controls)',
+    dictFlow.popOpened && (!dictFlow.hasMono || (dictFlow.nestedOpened && dictFlow.nestedAligned && dictFlow.nestedBtnCount >= 4)),
+    `word="${dictFlow.triedWord}", pop=${dictFlow.popOpened}, mono=${dictFlow.hasMono}, nested=${dictFlow.nestedOpened}, aligned=${dictFlow.nestedAligned}, btns(main=${dictFlow.mainBtnCount}, nested=${dictFlow.nestedBtnCount})`,
+  );
+
+  // 6. ImmersionTube (/youtube) shelves, chevron & search/PFP non-overlap
+  const tYt0 = performance.now();
+  await cdp.gotoView('yt');
+  await cdp.waitFor(`document.querySelectorAll('#v-yt .yt-card, #yt-home-shelves > div').length > 0`, 8000);
+  const ytMs = +(performance.now() - tYt0).toFixed(1);
+  const ytLayout = await cdp.eval(`(() => {
+    const cards = document.querySelectorAll('#v-yt .yt-card, #v-yt .yt-home-card').length;
+    const hero = !!document.querySelector('#v-yt .hero-play-btn, #v-yt [data-yt-home-open]');
+    const search = document.querySelector('#v-yt input[type="search"], #yt-search-in, #yt-q')?.getBoundingClientRect();
+    const pfp = document.querySelector('#yt-oauth-pfp-btn, #yt-acct-btn')?.getBoundingClientRect();
+    let noOverlap = true;
+    if (search && pfp && search.width > 0 && pfp.width > 0) {
+      noOverlap = search.right <= pfp.left + 2 || pfp.right <= search.left + 2;
+    }
+    const leftHidden = [...document.querySelectorAll('#v-yt .yt-shelf-prev, #v-yt [data-can-left]')].every(el => {
+      if (el.hasAttribute('data-can-left')) return el.getAttribute('data-can-left') === '0' || el.scrollLeft > 0;
+      return true;
+    });
+    return { cards, hero, noOverlap, leftHidden };
+  })()`);
+  reporter.check(
+    'ImmersionTube renders Hero + shelves fast (< 2500ms) with clean header spacing',
+    ytMs < 2500 && ytLayout.hero && ytLayout.noOverlap && ytLayout.leftHidden,
+    `${ytMs}ms, hero=${ytLayout.hero}, cards=${ytLayout.cards}, noOverlap=${ytLayout.noOverlap}`,
+  );
+
+  // 7. Engine / Seeder Mission Control: media-type tags (no C##), no 4-core split on click
+  await cdp.eval(`(async () => {
+    if (typeof engineUnlocked !== 'undefined') engineUnlocked = true;
+    setTab('seed');
+    if (typeof renderSeedView === 'function') renderSeedView();
+  })()`);
+  await cdp.waitFor(`document.querySelectorAll('#v-seed .cpu-core:not(.cpu-core-add)').length > 0`, 6000);
+  const engCheck = await cdp.eval(`(async () => {
+    const cores = [...document.querySelectorAll('#v-seed .cpu-core:not(.cpu-core-add)')];
+    const hasCNum = cores.some(c => /\bC\d{2}\b/.test(c.textContent || ''));
+    const hasMtag = cores.length > 0 && cores.every(c => !!c.querySelector('.cpu-core-mtag'));
+    let splitIntoFour = false;
+    if (cores[0]) {
+      cores[0].click();
+      await new Promise(r => setTimeout(r, 200));
+      splitIntoFour = document.querySelectorAll('#v-seed .cpu-core-quad, #v-seed .cpu-quad-grid').length > 0;
+    }
+    const pinModalLeaked = (() => {
+      const m = document.getElementById('acct-modal');
+      return !!m && !m.hidden && getComputedStyle(m).display !== 'none';
+    })();
+    if (typeof engineUnlocked !== 'undefined') engineUnlocked = false;
+    return { coreCount: cores.length, hasCNum, hasMtag, splitIntoFour, pinModalLeaked };
+  })()`);
+  reporter.check(
+    'Engine Mission Control: CPU cores show media tag (no C##) & never split into 4-core',
+    engCheck.coreCount > 0 && !engCheck.hasCNum && engCheck.hasMtag && !engCheck.splitIntoFour && !engCheck.pinModalLeaked,
+    `cores=${engCheck.coreCount}, hasC##=${engCheck.hasCNum}, hasMtag=${engCheck.hasMtag}, quadSplit=${engCheck.splitIntoFour}, modalLeak=${engCheck.pinModalLeaked}`,
+  );
+
+  // 8. DMs & Cards Studio render without errors or overflow
+  await cdp.gotoView('cards');
+  const cardsOverflow = await cdp.eval(`document.documentElement.scrollWidth - window.innerWidth`);
+  await cdp.gotoView('profile', 'dms');
+  const dmsOk = await cdp.eval(`!!document.getElementById('dm-msgs') && !!document.getElementById('dm-stage-hd') && (document.documentElement.scrollWidth - window.innerWidth) <= 2`);
+  reporter.check(
+    'Anki Cards Studio & Direct Messages panes render cleanly (0 overflow)',
+    cardsOverflow <= 2 && dmsOk,
+    `cardsOverflow=${cardsOverflow}px, dmsOk=${dmsOk}`,
+  );
+
+  // 9. Zero runtime JS exceptions, console errors, or unexpected 4xx/5xx API failures across all flows!
+  reporter.check(
+    'Zero uncaught JS exceptions across all E2E flows',
+    cdp.jsExceptions.length === 0,
+    cdp.jsExceptions.length ? cdp.jsExceptions.slice(0, 2).join(' | ') : '0 exceptions',
+  );
+  reporter.check(
+    'Zero local HTTP 4xx/5xx API or asset failures across all E2E flows',
+    cdp.networkFailures.length === 0,
+    cdp.networkFailures.length
+      ? cdp.networkFailures.slice(0, 3).map(f => `${f.status} ${f.url}`).join(' | ')
+      : '0 failed local requests',
+  );
+  if (cdp.consoleErrors.length > 0) {
+    reporter.warn('Browser console.error messages observed', cdp.consoleErrors.slice(0, 2).join(' | '));
+  }
+
+  reporter.endTier();
+}
