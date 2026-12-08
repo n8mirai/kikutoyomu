@@ -241,7 +241,7 @@ pub(super) fn score_yt_feed_for_account(
         )
     };
     let mut mined_chs: HashSet<String> = HashSet::new();
-    for c in routes_cards_social::load_cards_cached(&app_root_c, acct_id) {
+    for c in routes_cards::load_cards_cached(&app_root_c, acct_id) {
         if c.source_kind == "youtube" && !c.source_title.is_empty() {
             mined_chs.insert(c.source_title);
         }

@@ -41,13 +41,19 @@
 
 - **Phase 0 — Quarantine Optional Integrations (`DONE`):**
   - Moved `agent.rs`, `synopsis.rs`, `oauth.rs`, `toggl.rs` into `src/integrations/`, purged 3 unused `allow(dead_code)` Toggl functions, and added integration unit tests.
-- **Phase 1 — Rust Engine & Route Floors (Next):**
-  - Split `src/server/routes_cards_social.rs` (`7.2kL`) → `routes_cards.rs`, `routes_social.rs`, `routes_arena.rs`, `routes_games.rs`.
-  - Split `src/server/mod.rs` (`6.9kL`) → `state.rs`, `router.rs`, `routes_auth.rs`.
-  - Group `morph.rs`, `deinflect.rs`, `yomitan_rules.rs`, `dict.rs` (`6.1kL`, split into `dict_index.rs`, `freq_pitch.rs`, `compound.rs`), `knowledge.rs` under `src/engines/jp/`.
+- **Phase 1 — Rust Engine & Route Floors (In Progress):**
+  - **P1S1 (`DONE`):** Split `src/server/routes_cards_social.rs` (`7.2kL`) → `routes_cards.rs` (`1.5kL`), `routes_social.rs` (`3.4kL`), `routes_anki.rs` (`0.6kL`), `routes_arena.rs` (`1.7kL`).
+  - **P1S2 (Next):** Split `src/server/mod.rs` (`6.9kL`) → `state.rs`, `router.rs`, `routes_auth.rs`.
+  - **P1S3:** Group `morph.rs`, `deinflect.rs`, `yomitan_rules.rs`, `dict.rs` (`6.1kL`, split into `dict_index.rs`, `freq_pitch.rs`, `compound.rs`), `knowledge.rs` under `src/engines/jp/`.
 - **Phase 2 — Zero-Build UI Floors + Static Floor-Direction Ratchet:**
   - Reorganize `src/ui/js/` via `src/ui/manifest.txt` into `engines/`, `utilities/`, and `features/` with clean namespaces (`Sango.Engine`, `Sango.Util`, `Sango.Feature`).
   - Co-locate each utility's renderer and click handlers together (pull `#dict-pop` click listeners out of `06_books_feedback.js` into `utilities/dictionary.js`; slice `08_anki_social_dms.js` `8.4kL` into `utilities/social.js`, `features/profile.js`, `features/dms_games.js`).
   - Add a downward-only dependency lint rule in `scripts/verify/lib/static_analysis.mjs` so `engines/*` and `utilities/*` can never backslide into calling `features/*`.
 - **Phase 3 — Self-Verifying `/chart` Blueprint:**
   - Derive `/chart` nodes and cross-floor edges directly from the real `src/{engines,utilities,features}/` directory tree and call graph instead of manual `chart_semantics.json` mapping, flagging layer violations automatically.
+
+---
+
+## 4. Storage Hygiene — Automatic YouTube HLS Cache Cap
+
+- `data/hls_cache/` currently sits at **~9.5 GB** on disk. Add an automatic LRU eviction cap (e.g., `2 GB` max or `7-day` TTL) on server startup and before caching new YouTube HLS segments so local disk usage stays bounded without manual cleanup.

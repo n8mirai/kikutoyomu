@@ -48,9 +48,12 @@ const WEB_MANIFEST_JSON: &str = r##"{"name":"Sango","short_name":"Sango","descri
 mod http;
 mod media;
 mod pipeline_runner;
-mod routes_cards_social;
+mod routes_anki;
+mod routes_arena;
+mod routes_cards;
 mod routes_dict_vocab;
 mod routes_seeder_oauth;
+mod routes_social;
 mod routes_yt;
 mod scoring;
 
@@ -4898,8 +4901,20 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
     }
 
 
-    if routes_cards_social::matches(path_only) {
-        routes_cards_social::handle(req, method, path_only, query, caller_acct_id, state_arc);
+    if routes_cards::matches(path_only) {
+        routes_cards::handle(req, method, path_only, query, caller_acct_id, state_arc);
+        return;
+    }
+    if routes_social::matches(path_only) {
+        routes_social::handle(req, method, path_only, query, caller_acct_id, state_arc);
+        return;
+    }
+    if routes_anki::matches(path_only) {
+        routes_anki::handle(req, method, path_only, query, caller_acct_id, state_arc);
+        return;
+    }
+    if routes_arena::matches(path_only) {
+        routes_arena::handle(req, method, path_only, query, caller_acct_id, state_arc);
         return;
     }
     // GET /api/anime/{id}/skip & POST /api/anime/{id}/detect-skip (Acoustic Intro & Outro timestamps!)
@@ -6781,7 +6796,7 @@ mod vocab_truth_tests {
 
     #[test]
     fn test_modular_route_dispatch_disjoint_and_complete() {
-        // 1. Dict / Vocab / Corpus domain
+        // 1. Dict / Vocab / Corpus / Eval domain
         for p in [
             "/api/yt/channel-freq",
             "/api/corpus/steins-gate",
@@ -6792,38 +6807,40 @@ mod vocab_truth_tests {
             "/api/dict",
             "/api/dict/search",
             "/api/dict/context",
+            "/api/dict/flag",
+            "/api/eval/golden",
             "/api/vocab",
             "/api/vocab/import",
             "/api/vocab/export",
         ] {
             assert!(routes_dict_vocab::matches(p), "dict_vocab must match {}", p);
-            assert!(!routes_cards_social::matches(p), "cards_social must not match {}", p);
+            assert!(!routes_cards::matches(p) && !routes_social::matches(p) && !routes_anki::matches(p) && !routes_arena::matches(p));
             assert!(!routes_seeder_oauth::matches(p), "seeder_oauth must not match {}", p);
         }
 
-        // 2. Cards / Social / Compare domain
-        for p in [
-            "/api/cards",
-            "/api/cards/c-1",
-            "/api/presence",
-            "/api/party/join",
-            "/api/dms",
-            "/api/dms/send",
-            "/api/notifications",
-            "/api/notifications/read",
-            "/api/anki/sync-vocab",
-            "/api/anki/proxy",
-            "/api/anki/tunnel/status",
-            "/api/anki/tunnel/rpc",
-            "/api/anki/media/test.mp3",
-            "/api/compare",
-            "/api/arena",
-            "/api/profile/public",
-        ] {
-            assert!(routes_cards_social::matches(p), "cards_social must match {}", p);
-            assert!(!routes_dict_vocab::matches(p));
-            assert!(!routes_yt::matches(p));
-            assert!(!routes_seeder_oauth::matches(p));
+        // 2a. Card Studio / Mining domain
+        for p in ["/api/cards", "/api/cards/c-1"] {
+            assert!(routes_cards::matches(p), "routes_cards must match {}", p);
+            assert!(!routes_social::matches(p) && !routes_anki::matches(p) && !routes_arena::matches(p));
+            assert!(!routes_dict_vocab::matches(p) && !routes_yt::matches(p) && !routes_seeder_oauth::matches(p));
+        }
+        // 2b. Social / Presence / Watch Party / DMs / Games / Notifications domain
+        for p in ["/api/presence", "/api/party/join", "/api/dms", "/api/dms/send", "/api/notifications", "/api/notifications/read"] {
+            assert!(routes_social::matches(p), "routes_social must match {}", p);
+            assert!(!routes_cards::matches(p) && !routes_anki::matches(p) && !routes_arena::matches(p));
+            assert!(!routes_dict_vocab::matches(p) && !routes_yt::matches(p) && !routes_seeder_oauth::matches(p));
+        }
+        // 2c. Anki Engine & sango2anki Tunnel domain
+        for p in ["/api/anki/sync-vocab", "/api/anki/proxy", "/api/anki/tunnel/status", "/api/anki/tunnel/rpc", "/api/anki/media/test.mp3"] {
+            assert!(routes_anki::matches(p), "routes_anki must match {}", p);
+            assert!(!routes_cards::matches(p) && !routes_social::matches(p) && !routes_arena::matches(p));
+            assert!(!routes_dict_vocab::matches(p) && !routes_yt::matches(p) && !routes_seeder_oauth::matches(p));
+        }
+        // 2d. Arena / Profile / Peer Compare domain
+        for p in ["/api/compare", "/api/arena", "/api/profile/public"] {
+            assert!(routes_arena::matches(p), "routes_arena must match {}", p);
+            assert!(!routes_cards::matches(p) && !routes_social::matches(p) && !routes_anki::matches(p));
+            assert!(!routes_dict_vocab::matches(p) && !routes_yt::matches(p) && !routes_seeder_oauth::matches(p));
         }
 
         // 3. YouTube ImmersionTube domain
@@ -6839,7 +6856,7 @@ mod vocab_truth_tests {
         ] {
             assert!(routes_yt::matches(p), "routes_yt must match {}", p);
             assert!(!routes_dict_vocab::matches(p));
-            assert!(!routes_cards_social::matches(p));
+            assert!(!routes_cards::matches(p) && !routes_social::matches(p) && !routes_anki::matches(p) && !routes_arena::matches(p));
             assert!(!routes_seeder_oauth::matches(p));
         }
 
@@ -6858,7 +6875,7 @@ mod vocab_truth_tests {
         ] {
             assert!(routes_seeder_oauth::matches(p), "seeder_oauth must match {}", p);
             assert!(!routes_dict_vocab::matches(p));
-            assert!(!routes_cards_social::matches(p));
+            assert!(!routes_cards::matches(p) && !routes_social::matches(p) && !routes_anki::matches(p) && !routes_arena::matches(p));
             assert!(!routes_yt::matches(p));
         }
 
@@ -6877,7 +6894,7 @@ mod vocab_truth_tests {
             "/api/debug/telemetry",
         ] {
             assert!(!routes_dict_vocab::matches(p), "dict_vocab must not steal {}", p);
-            assert!(!routes_cards_social::matches(p), "cards_social must not steal {}", p);
+            assert!(!routes_cards::matches(p) && !routes_social::matches(p) && !routes_anki::matches(p) && !routes_arena::matches(p), "split route module must not steal {}", p);
             assert!(!routes_yt::matches(p), "routes_yt must not steal {}", p);
             assert!(!routes_seeder_oauth::matches(p), "seeder_oauth must not steal {}", p);
         }

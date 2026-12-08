@@ -2,9 +2,10 @@
 /**
  * Sango 2-Level Building-Stack Architecture Blueprint & Structural Rot Tracker (`scripts/sango-chart.mjs`)
  * Zero external dependencies.
- *   Level 1: Software Factory outer frame wrapping:
- *            01 Entry & Bridges -> 02 Brain Engines -> 03 Utilities -> 04 Features -> 05 Databases
- *   Level 2: Click the Software Factory frame, any Engine/Utility/Feature, or any Database cylinder
+ *   Level 1: Software Factory outer envelope wrapping:
+ *            01 Entry & Bridges -> 02 Brain Engines -> 03 Utilities + Per-Utility Features -> 04 Databases
+ *            Uses single-build SVG + delegated events (ZERO innerHTML rebuild on hover so clicks NEVER drop!).
+ *   Level 2: Click Software Factory, any Engine, any Utility, any Feature chip, or any Database cylinder
  *            to zoom inside its UI -> Rust -> Storage breakdown & Structural Rot scores.
  *
  * Usage:
@@ -128,7 +129,7 @@ function buildNode(spec) {
     tagline: spec.tagline,
     importance: spec.importance || 0.7,
     what: spec.what,
-    poweredBy: spec.poweredBy || [],
+    features: spec.features || [],
     uiFiles,
     rustFiles,
     dbs: spec.dbs || [],
@@ -145,15 +146,6 @@ function buildNode(spec) {
 
 const factory = buildNode({ ...semantics.factory, layer: 'factory' });
 const systems = semantics.systems.map(buildNode);
-// Inherit pressure indicator lightly on pure-feature nodes from their primary powering utilities/engines so Rot X-Ray stays honest
-const sysById = new Map(systems.map(s => [s.id, s]));
-for (const s of systems) {
-  if (s.layer === 'feature' && s.loc === 0 && s.poweredBy.length) {
-    const parentRots = s.poweredBy.map(pid => sysById.get(pid)?.rotScore || 0);
-    s.rotScore = Math.round(Math.max(...parentRots) * 0.6);
-    s.health = s.rotScore >= 58 ? 'rot' : (s.rotScore >= 32 ? 'pressure' : 'healthy');
-  }
-}
 
 const databases = semantics.databases.map(db => {
   let diskBytes = 0;
@@ -185,6 +177,7 @@ const flagsPath = path.join(ROOT, 'data', 'eval', 'jp_flags.jsonl');
 const goldenPath = path.join(ROOT, 'data', 'eval', 'jp_golden.jsonl');
 const evalFlags = fs.existsSync(flagsPath) ? fs.readFileSync(flagsPath, 'utf8').split('\n').filter(Boolean).length : 0;
 const evalGoldens = fs.existsSync(goldenPath) ? fs.readFileSync(goldenPath, 'utf8').split('\n').filter(Boolean).length : 0;
+const totalFeatures = systems.reduce((a, s) => a + (s.features ? s.features.length : 0), 0);
 
 const ignoreUnmapped = new Set(['src/ui/head.html', 'src/ui/tail.html']);
 const unmappedFiles = allDiskFiles.filter(f => !mappedFiles.has(f) && !ignoreUnmapped.has(f));
@@ -202,6 +195,7 @@ const payload = {
   totalMonoliths,
   totalDeadCode,
   totalUnwraps,
+  totalFeatures,
   orphanedIdTotal: legacyIds.size,
   avgSystemRot,
   corpusCues,
@@ -221,30 +215,48 @@ const html = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sango — Building-Stack Architecture Blueprint &amp; Rot Tracker</title>
+  <title>Sango — Complete Building-Stack Atlas &amp; Rot Tracker</title>
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
+    :root {
+      --background: #121318;
+      --foreground: #f4f4f6;
+      --card: #1b1d24;
+      --border: rgba(255, 255, 255, 0.14);
+      --muted-foreground: #9ca3af;
+      --primary: #3b82f6;
+      --primary-foreground: #ffffff;
+      --chart-1: #38bdf8;
+      --chart-2: #a78bfa;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+    }
     * { box-sizing: border-box; }
     html, body { height: 100%; overflow: hidden; }
-    .bp-node { cursor: pointer; transition: opacity 150ms ease; }
+    .bp-node { cursor: pointer; transition: opacity 140ms ease; }
+    .bp-node:hover .bp-card-bg { filter: brightness(1.14); }
     .bp-node.dim { opacity: 0.16; }
-    .bp-edge { transition: opacity 150ms ease; }
-    .bp-edge.dim { opacity: 0.06; }
+    .bp-feat { cursor: pointer; transition: opacity 140ms ease; }
+    .bp-feat:hover rect { stroke: var(--primary); fill: color-mix(in srgb, var(--primary) 14%, var(--card)); }
+    .bp-feat.dim { opacity: 0.16; }
+    .bp-edge { transition: opacity 140ms ease; pointer-events: none; }
+    .bp-edge.dim { opacity: 0.05; }
+    .bp-edge.hot path { stroke-width: 2.5; stroke-opacity: 0.96; stroke-dasharray: 8 6; animation: flowDash 1.4s linear infinite; }
     @keyframes flowDash { to { stroke-dashoffset: -28; } }
-    .flow-anim { animation: flowDash 1.4s linear infinite; }
   </style>
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0 flex flex-col h-screen">
   <!-- SLIM TOP BAR -->
   <header class="flex-none flex flex-wrap items-center justify-between gap-2.5 px-4 py-2 border-b border-[var(--border)] bg-[var(--card)] text-xs">
     <div class="flex items-center gap-2.5 min-w-0">
-      <button id="back-btn" class="hidden px-2.5 py-1 rounded-md border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold">← Building Stack</button>
-      <span id="hdr-title" class="font-bold text-sm tracking-tight">Sango Building Stack</span>
+      <button id="back-btn" class="hidden px-2.5 py-1 rounded-md border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer">← Building Stack</button>
+      <span id="hdr-title" class="font-bold text-sm tracking-tight">Sango Complete Atlas</span>
       <span id="hdr-meta" class="font-mono text-[var(--muted-foreground)] hidden md:inline"></span>
     </div>
     <div class="flex items-center gap-2 flex-wrap">
       <div id="rot-pill" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] font-mono flex items-center gap-2"></div>
-      <button id="btn-rot-mode" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] font-medium">Rot X-Ray: Off</button>
+      <button id="btn-rot-mode" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] font-medium cursor-pointer">Rot X-Ray: Off</button>
     </div>
   </header>
 
@@ -289,48 +301,45 @@ const html = `<!DOCTYPE html>
     const svg = document.getElementById('l1-svg');
     const readout = document.getElementById('readout');
 
-    const cuesK = DATA.corpusCues ? (Math.round(DATA.corpusCues / 1000) + 'k cues') : '';
-    hdrMeta.textContent = (DATA.totalLoc / 1000).toFixed(1) + 'k LOC · ' + DATA.totalFiles + ' files · ' + cuesK + ' · ' + DATA.orphanedIdTotal + ' dead #id' + (DATA.unmappedFiles.length ? ' · +' + DATA.unmappedFiles.length + ' unmapped' : ' · 100% mapped');
+    hdrMeta.textContent = (DATA.totalLoc / 1000).toFixed(1) + 'k LOC · ' + DATA.totalFiles + ' files · ' + DATA.totalFeatures + ' features · ' + DATA.orphanedIdTotal + ' dead #id' + (DATA.unmappedFiles.length ? ' · +' + DATA.unmappedFiles.length + ' unmapped' : ' · 100% mapped');
     const rotCol = DATA.avgSystemRot >= 50 ? 'var(--error)' : (DATA.avgSystemRot >= 30 ? 'var(--warning)' : 'var(--success)');
     rotPill.innerHTML = '<span class="text-[var(--muted-foreground)]">Rot Index</span><b style="color:' + rotCol + '">' + DATA.avgSystemRot + '/100</b><span class="text-[var(--muted-foreground)]">· ' + DATA.totalMonoliths + ' monoliths · ' + DATA.totalDeadCode + ' dead_code</span>';
 
-    // ─── LEVEL 1: BUILDING STACK WRAPPED BY SOFTWARE FACTORY ───
-    const W = 1320, H = 760;
+    // ─── LEVEL 1: BUILDING STACK WITH PER-UTILITY FEATURE COLUMNS ───
+    const W = 1360, H = 820;
+
+    // 7 utility columns evenly spaced inside the building envelope (x = 34..1326, width = 1292 -> 7 * 176 + 6 * 10 = 1292)
+    const U_W = 176, U_GAP = 10, U_START = 34;
+    const utilOrder = ['util_dict', 'util_player', 'util_social', 'util_cards', 'util_anki', 'util_ops', 'util_legacy'];
+    const utilX = id => U_START + utilOrder.indexOf(id) * (U_W + U_GAP) + U_W / 2;
 
     const L1_POS = {
-      // FLOOR 01: ENTRY & EXTERNAL BRIDGES (y = 94)
-      ext_browser: { x: 222, y: 94, w: 300, h: 48, type: 'ext' },
-      ext_web:     { x: 658, y: 94, w: 432, h: 48, type: 'ext' },
-      ext_anki:    { x: 1094, y: 94, w: 280, h: 48, type: 'ext' },
+      // FLOOR 01: ENTRY & EXTERNAL BRIDGES (y = 88)
+      ext_browser: { x: 230, y: 88, w: 300, h: 46, type: 'ext' },
+      ext_web:     { x: 680, y: 88, w: 440, h: 46, type: 'ext' },
+      ext_anki:    { x: 1130, y: 88, w: 280, h: 46, type: 'ext' },
 
-      // FLOOR 02: BRAIN ENGINES (y = 216 — Heavy Core Machinery)
-      eng_jp:      { x: 204, y: 216, w: 304, h: 98, type: 'engine' },
-      eng_3d:      { x: 516, y: 216, w: 264, h: 92, type: 'engine' },
-      eng_auto:    { x: 822, y: 216, w: 294, h: 98, type: 'engine' },
-      eng_anki:    { x: 1126, y: 216, w: 256, h: 90, type: 'engine' },
+      // FLOOR 02: BRAIN ENGINES (y = 204)
+      eng_jp:      { x: 204, y: 204, w: 312, h: 94, type: 'engine' },
+      eng_3d:      { x: 528, y: 204, w: 274, h: 90, type: 'engine' },
+      eng_auto:    { x: 848, y: 204, w: 306, h: 94, type: 'engine' },
+      eng_anki:    { x: 1164, y: 204, w: 272, h: 90, type: 'engine' },
 
-      // FLOOR 03: UTILITIES (y = 354 — Reusable Primitives powered by Engines)
-      util_dict:   { x: 148, y: 354, w: 194, h: 80, type: 'utility' },
-      util_player: { x: 358, y: 354, w: 198, h: 80, type: 'utility' },
-      util_social: { x: 574, y: 354, w: 204, h: 80, type: 'utility' },
-      util_cards:  { x: 786, y: 354, w: 190, h: 80, type: 'utility' },
-      util_anki:   { x: 988, y: 354, w: 186, h: 80, type: 'utility' },
-      util_legacy: { x: 1178, y: 354, w: 164, h: 72, type: 'utility' },
+      // FLOOR 03 + 04: UTILITIES (top card y=322, h=70) + PER-UTILITY FEATURES STACK (y=364..574, total lane bottom = 582)
+      util_dict:   { x: utilX('util_dict'),   y: 332, w: U_W, h: 72, laneBot: 586, type: 'utility' },
+      util_player: { x: utilX('util_player'), y: 332, w: U_W, h: 72, laneBot: 586, type: 'utility' },
+      util_social: { x: utilX('util_social'), y: 332, w: U_W, h: 72, laneBot: 586, type: 'utility' },
+      util_cards:  { x: utilX('util_cards'),  y: 332, w: U_W, h: 72, laneBot: 586, type: 'utility' },
+      util_anki:   { x: utilX('util_anki'),   y: 332, w: U_W, h: 72, laneBot: 586, type: 'utility' },
+      util_ops:    { x: utilX('util_ops'),    y: 332, w: U_W, h: 72, laneBot: 586, type: 'utility' },
+      util_legacy: { x: utilX('util_legacy'), y: 332, w: U_W, h: 72, laneBot: 586, type: 'utility' },
 
-      // FLOOR 04: FEATURES (y = 478 — User-Facing Surfaces trickling out of Utilities)
-      feat_skip:     { x: 152, y: 478, w: 184, h: 64, type: 'feature' },
-      feat_arena:    { x: 354, y: 478, w: 188, h: 64, type: 'feature' },
-      feat_profile:  { x: 556, y: 478, w: 188, h: 64, type: 'feature' },
-      feat_games:    { x: 758, y: 478, w: 188, h: 64, type: 'feature' },
-      feat_autoheal: { x: 964, y: 478, w: 196, h: 64, type: 'feature' },
-      feat_studio:   { x: 1168, y: 478, w: 180, h: 64, type: 'feature' },
-
-      // FLOOR 05: DATABASES & PERSISTENT STORAGE (y = 638 — Foundation Cylinders)
-      db_media:    { x: 184, y: 638, w: 244, h: 92, type: 'db' },
-      db_dicts:    { x: 438, y: 638, w: 224, h: 88, type: 'db' },
-      db_user:     { x: 682, y: 638, w: 222, h: 88, type: 'db' },
-      db_yt_pipe:  { x: 916, y: 638, w: 202, h: 82, type: 'db' },
-      db_anki:     { x: 1138, y: 638, w: 202, h: 82, type: 'db' },
+      // FLOOR 05: REAL DATABASES & STORAGE CYLINDERS (y = 708)
+      db_media:    { x: 186, y: 708, w: 248, h: 90, type: 'db' },
+      db_dicts:    { x: 446, y: 708, w: 228, h: 86, type: 'db' },
+      db_user:     { x: 696, y: 708, w: 228, h: 86, type: 'db' },
+      db_yt_pipe:  { x: 938, y: 708, w: 210, h: 80, type: 'db' },
+      db_anki:     { x: 1168, y: 708, w: 210, h: 80, type: 'db' },
     };
 
     function l1Neighbors(id) {
@@ -352,9 +361,11 @@ const html = `<!DOCTYPE html>
       };
     }
 
-    function renderL1() {
-      const focus = hoverId;
-      const nb = focus ? l1Neighbors(focus) : null;
+    // Store precomputed edge label coordinates for lightweight hover overlay (NEVER rebuild SVG DOM on hover!)
+    const EDGE_META = [];
+
+    function buildL1Once() {
+      EDGE_META.length = 0;
 
       const defs = \`
         <defs>
@@ -364,153 +375,120 @@ const html = `<!DOCTYPE html>
           <marker id="m-call" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--warning)"/></marker>
         </defs>\`;
 
-      // OUTER BUILDING PERIMETER: SOFTWARE FACTORY WRAPPING EVERYTHING!
-      const facStats = (DATA.factory.loc / 1000).toFixed(1) + 'kL · ' + DATA.factory.rustFiles.length + ' scripts · ' + (DATA.corpusCues ? Math.round(DATA.corpusCues / 1000) + 'k JP cues' : '') + (DATA.evalGoldens ? ' · ' + DATA.evalGoldens + ' goldens' : '');
+      const facStats = (DATA.factory.loc / 1000).toFixed(1) + 'kL · ' + DATA.factory.rustFiles.length + ' scripts · ' + DATA.evalGoldens + ' goldens';
       const factoryFrame = \`
         <g>
-          <rect x="14" y="10" width="\${W - 28}" height="\${H - 20}" rx="16" fill="none" stroke="var(--success)" stroke-opacity="0.48" stroke-width="1.8" stroke-dasharray="8 6" />
+          <rect x="14" y="10" width="\${W - 28}" height="\${H - 20}" rx="16" fill="none" stroke="var(--success)" stroke-opacity="0.46" stroke-width="1.8" stroke-dasharray="8 6" />
           <g class="bp-node" data-l1="sys_factory" data-open="sys_factory">
-            <rect x="28" y="18" width="\${W - 56}" height="28" rx="8" fill="color-mix(in srgb, var(--success) 10%, var(--card))" stroke="var(--success)" stroke-opacity="0.55" stroke-width="1.2" />
-            <text x="42" y="36" font-size="11.5" font-weight="800" letter-spacing="0.06em" fill="var(--success)" font-family="ui-monospace, monospace">SOFTWARE FACTORY (ENVELOPE) — 94 Checks · tsc · clippy · Goldens · Sandbox · 354k-Cue JP Eval</text>
-            <text x="\${W - 42}" y="36" text-anchor="end" font-size="11" font-weight="700" fill="var(--muted-foreground)" font-family="ui-monospace, monospace">\${facStats} · click to inspect →</text>
+            <rect class="bp-card-bg" x="28" y="18" width="\${W - 56}" height="28" rx="8" fill="color-mix(in srgb, var(--success) 10%, var(--card))" stroke="var(--success)" stroke-opacity="0.55" stroke-width="1.2" />
+            <text x="42" y="36" font-size="11.5" font-weight="800" letter-spacing="0.06em" fill="var(--success)" font-family="ui-monospace, monospace">SOFTWARE FACTORY (ENVELOPE) — 93 Checks · tsc · clippy · Goldens · Sandbox · 354k-Cue JP Eval</text>
+            <text x="\${W - 42}" y="36" text-anchor="end" font-size="11" font-weight="700" fill="var(--muted-foreground)" font-family="ui-monospace, monospace">\${facStats} · click to open inside →</text>
           </g>
         </g>\`;
 
-      // Floor separator guides inside the building
       const bands = \`
-        <g opacity="0.62">
-          <text x="34" y="64" font-size="10.5" font-weight="800" letter-spacing="0.09em" fill="var(--muted-foreground)" font-family="ui-monospace, monospace">01 · ENTRY &amp; EXTERNAL BRIDGES</text>
-          <line x1="34" y1="132" x2="\${W - 34}" y2="132" stroke="var(--border)" stroke-dasharray="3 5" />
-          <text x="34" y="152" font-size="10.5" font-weight="800" letter-spacing="0.09em" fill="var(--warning)" font-family="ui-monospace, monospace">02 · BRAIN ENGINES (CORE MACHINERY — POWERING UTILITIES &amp; FEATURES)</text>
-          <line x1="34" y1="282" x2="\${W - 34}" y2="282" stroke="var(--border)" stroke-dasharray="3 5" />
-          <text x="34" y="302" font-size="10.5" font-weight="800" letter-spacing="0.09em" fill="var(--chart-1)" font-family="ui-monospace, monospace">03 · UTILITIES (REUSABLE APP PRIMITIVES)</text>
-          <line x1="34" y1="414" x2="\${W - 34}" y2="414" stroke="var(--border)" stroke-dasharray="3 5" />
-          <text x="34" y="434" font-size="10.5" font-weight="800" letter-spacing="0.09em" fill="var(--foreground)" font-family="ui-monospace, monospace">04 · FEATURES (TRICKLING DOWN TO USER-FACING SURFACES)</text>
-          <line x1="34" y1="534" x2="\${W - 34}" y2="534" stroke="var(--border)" stroke-dasharray="3 5" />
-          <text x="34" y="556" font-size="10.5" font-weight="800" letter-spacing="0.09em" fill="var(--success)" font-family="ui-monospace, monospace">05 · DATABASES &amp; PERSISTENT STORAGE (FOUNDATION)</text>
+        <g opacity="0.62" pointer-events="none">
+          <text x="34" y="60" font-size="10.5" font-weight="800" letter-spacing="0.09em" fill="var(--muted-foreground)" font-family="ui-monospace, monospace">01 · ENTRY &amp; EXTERNAL BRIDGES</text>
+          <line x1="34" y1="124" x2="\${W - 34}" y2="124" stroke="var(--border)" stroke-dasharray="3 5" />
+          <text x="34" y="144" font-size="10.5" font-weight="800" letter-spacing="0.09em" fill="var(--warning)" font-family="ui-monospace, monospace">02 · BRAIN ENGINES (CORE MACHINERY)</text>
+          <line x1="34" y1="266" x2="\${W - 34}" y2="266" stroke="var(--border)" stroke-dasharray="3 5" />
+          <text x="34" y="286" font-size="10.5" font-weight="800" letter-spacing="0.09em" fill="var(--chart-1)" font-family="ui-monospace, monospace">03 &amp; 04 · UTILITIES &amp; THEIR FEATURES (EVERY FEATURE GROUPED UNDER ITS PARENT UTILITY — CLICK ANY BOX OR FEATURE)</text>
+          <line x1="34" y1="612" x2="\${W - 34}" y2="612" stroke="var(--border)" stroke-dasharray="3 5" />
+          <text x="34" y="634" font-size="10.5" font-weight="800" letter-spacing="0.09em" fill="var(--success)" font-family="ui-monospace, monospace">05 · DATABASES &amp; PERSISTENT STORAGE (FOUNDATION)</text>
         </g>\`;
 
-      // Directional flow edges (paths behind nodes, active hover pills rendered on top with zero overlap!)
-      const edgePaths = [];
-      const placedPills = [];
-      const edgeLabels = [];
-      for (const fl of DATA.l1Flows) {
+      const edgesSvg = DATA.l1Flows.map((fl, idx) => {
         const a = L1_POS[fl.from], b = L1_POS[fl.to];
-        if (!a || !b) continue;
-        const hot = focus && (fl.from === focus || fl.to === focus);
-        const dim = focus && !hot;
+        if (!a || !b) return '';
         const col = FLOW_COL[fl.kind] || 'var(--chart-1)';
-
         const down = b.y >= a.y;
         const x1 = a.x, x2 = b.x;
-        const y1 = a.y + (down ? a.h / 2 : -a.h / 2);
+        // Utility -> DB arrows exit cleanly from the bottom of the Utility's feature column (laneBot)!
+        const y1 = (down && a.laneBot && b.type === 'db') ? a.laneBot : (a.y + (down ? a.h / 2 : -a.h / 2));
         const y2 = b.y + (down ? -b.h / 2 : b.h / 2);
         const mx = (x1 + x2) / 2;
         const my = (y1 + y2) / 2;
         const d = \`M \${x1} \${y1} Q \${mx} \${my} \${x2} \${y2}\`;
         const lx = 0.25 * x1 + 0.5 * mx + 0.25 * x2;
-        let ly = 0.25 * y1 + 0.5 * my + 0.25 * y2;
-
-        edgePaths.push(\`
-          <g class="bp-edge \${dim ? 'dim' : ''}">
-            <path d="\${d}" fill="none" stroke="\${col}" stroke-width="\${hot ? 2.5 : 1.3}"
-                  stroke-opacity="\${hot ? 0.95 : 0.28}"
-                  stroke-dasharray="\${hot ? '8 6' : (fl.kind === 'rpc' ? '5 4' : 'none')}"
-                  class="\${hot ? 'flow-anim' : ''}"
-                  marker-end="url(#m-\${fl.kind})" />
-          </g>\`);
-        if (hot) {
-          const pw = fl.label.length * 6.9 + 16;
-          for (const prev of placedPills) {
-            if (Math.abs(lx - prev.x) < (pw + prev.w) / 2 + 6 && Math.abs(ly - prev.y) < 22) {
-              ly = prev.y + 23;
-            }
-          }
-          placedPills.push({ x: lx, y: ly, w: pw });
-          edgeLabels.push(\`
-            <g pointer-events="none">
-              <rect x="\${lx - pw / 2}" y="\${ly - 10}" width="\${pw}" height="20" rx="5" fill="var(--card)" stroke="\${col}" stroke-width="1.3" />
-              <text x="\${lx}" y="\${ly + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="\${col}" font-family="ui-monospace, monospace">\${fl.label}</text>
-            </g>\`);
-        }
-      }
-      const edgesSvg = edgePaths.join('');
-      const labelsSvg = edgeLabels.join('');
-
-      // Floor 01: External Bridge pills
-      const extSvg = DATA.externals.map(e => {
-        const p = L1_POS[e.id];
-        const dim = nb && !nb.has(e.id);
+        const ly = 0.25 * y1 + 0.5 * my + 0.25 * y2;
+        EDGE_META.push({ idx, from: fl.from, to: fl.to, label: fl.label, col, lx, ly });
         return \`
-          <g class="bp-node \${dim ? 'dim' : ''}" data-l1="\${e.id}" transform="translate(\${p.x - p.w / 2}, \${p.y - p.h / 2})">
-            <rect width="\${p.w}" height="\${p.h}" rx="24" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
-            <text x="\${p.w / 2}" y="20" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--foreground)">\${e.name}</text>
-            <text x="\${p.w / 2}" y="36" text-anchor="middle" font-size="11" fill="var(--muted-foreground)" font-family="ui-monospace, monospace">\${e.sub}</text>
+          <g class="bp-edge" data-edge-idx="\${idx}" data-from="\${fl.from}" data-to="\${fl.to}">
+            <path d="\${d}" fill="none" stroke="\${col}" stroke-width="1.3"
+                  stroke-opacity="0.28"
+                  stroke-dasharray="\${fl.kind === 'rpc' ? '5 4' : 'none'}"
+                  marker-end="url(#m-\${fl.kind})" />
           </g>\`;
       }).join('');
 
-      // Floors 02 (Engines), 03 (Utilities), 04 (Features)
+      const extSvg = DATA.externals.map(e => {
+        const p = L1_POS[e.id];
+        return \`
+          <g class="bp-node" data-l1="\${e.id}" transform="translate(\${p.x - p.w / 2}, \${p.y - p.h / 2})">
+            <rect class="bp-card-bg" width="\${p.w}" height="\${p.h}" rx="23" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+            <text x="\${p.w / 2}" y="19" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--foreground)">\${e.name}</text>
+            <text x="\${p.w / 2}" y="35" text-anchor="middle" font-size="11" fill="var(--muted-foreground)" font-family="ui-monospace, monospace">\${e.sub}</text>
+          </g>\`;
+      }).join('');
+
       const sysSvg = DATA.systems.map(s => {
         const p = L1_POS[s.id];
         if (!p) return '';
         const col = HEALTH_COL[s.health];
-        const dim = (nb && !nb.has(s.id)) || (rotXray && s.health === 'healthy');
-        const fill = rotXray && s.health !== 'healthy'
-          ? \`color-mix(in srgb, \${col} 18%, var(--card))\`
-          : 'var(--card)';
         const rotLabel = s.health === 'rot' ? ('ROT ' + s.rotScore) : (s.health === 'pressure' ? ('PRESSURE ' + s.rotScore) : 'CLEAN');
         const filesCnt = s.uiFiles.length + s.rustFiles.length;
+        const locStr = (s.loc / 1000).toFixed(1) + 'kL';
 
         if (s.layer === 'engine') {
-          const locStr = (s.loc / 1000).toFixed(1) + 'kL';
           return \`
-            <g class="bp-node \${dim ? 'dim' : ''}" data-l1="\${s.id}" data-open="\${s.id}" transform="translate(\${p.x - p.w / 2}, \${p.y - p.h / 2})">
-              <rect width="\${p.w}" height="\${p.h}" rx="12" fill="\${fill}" stroke="\${col}" stroke-width="2.2" />
+            <g class="bp-node" data-l1="\${s.id}" data-open="\${s.id}" data-health="\${s.health}" transform="translate(\${p.x - p.w / 2}, \${p.y - p.h / 2})">
+              <rect class="bp-card-bg" width="\${p.w}" height="\${p.h}" rx="12" fill="var(--card)" stroke="\${col}" stroke-width="2.2" />
               <rect width="\${p.w}" height="5" rx="2.5" fill="\${col}" />
               <text x="14" y="28" font-size="15" font-weight="800" fill="var(--foreground)">\${s.name}</text>
               <text x="14" y="47" font-size="11" fill="var(--muted-foreground)">\${s.tagline.split('·').slice(0, 2).join('·').trim()}</text>
               <text x="14" y="63" font-size="11" fill="var(--muted-foreground)">\${s.tagline.split('·').slice(2).join('·').trim()}</text>
-              <text x="14" y="\${p.h - 11}" font-size="11" font-family="ui-monospace, monospace" fill="var(--muted-foreground)">\${locStr} · \${filesCnt} files</text>
-              <text x="\${p.w - 12}" y="\${p.h - 11}" text-anchor="end" font-size="11" font-weight="700" font-family="ui-monospace, monospace" fill="\${col}">\${rotLabel}</text>
+              <text x="14" y="\${p.h - 10}" font-size="11" font-family="ui-monospace, monospace" fill="var(--muted-foreground)">\${locStr} · \${filesCnt} files</text>
+              <text x="\${p.w - 12}" y="\${p.h - 10}" text-anchor="end" font-size="11" font-weight="700" font-family="ui-monospace, monospace" fill="\${col}">\${rotLabel}</text>
             </g>\`;
         }
 
-        if (s.layer === 'utility') {
-          const locStr = (s.loc / 1000).toFixed(1) + 'kL';
-          const shortTag = s.tagline.split('·').slice(0, 2).join('·').trim();
+        // Utility card + its own vertical stack of clickable Feature chips directly below it!
+        const topY = p.y - p.h / 2;
+        const leftX = p.x - p.w / 2;
+        const laneH = (p.laneBot || (p.y + p.h / 2)) - topY;
+        const feats = s.features || [];
+        const featChips = feats.map((ft, fi) => {
+          const fy = p.h + 10 + fi * 38;
           return \`
-            <g class="bp-node \${dim ? 'dim' : ''}" data-l1="\${s.id}" data-open="\${s.id}" transform="translate(\${p.x - p.w / 2}, \${p.y - p.h / 2})">
-              <rect width="\${p.w}" height="\${p.h}" rx="10" fill="\${fill}" stroke="\${col}" stroke-width="1.6" />
-              <rect width="\${p.w}" height="4" rx="2" fill="\${col}" />
-              <text x="12" y="26" font-size="13.5" font-weight="800" fill="var(--foreground)">\${s.name}</text>
-              <text x="12" y="44" font-size="10.5" fill="var(--muted-foreground)">\${shortTag}</text>
-              <text x="12" y="\${p.h - 10}" font-size="10.5" font-family="ui-monospace, monospace" fill="var(--muted-foreground)">\${locStr} · \${filesCnt}f</text>
-              <text x="\${p.w - 10}" y="\${p.h - 10}" text-anchor="end" font-size="10.5" font-weight="700" font-family="ui-monospace, monospace" fill="\${col}">\${rotLabel}</text>
+            <g class="bp-feat" data-l1="\${s.id}" data-open="\${s.id}" data-feat-idx="\${fi}" transform="translate(8, \${fy})">
+              <rect width="\${p.w - 16}" height="32" rx="7" fill="var(--background)" stroke="var(--border)" stroke-width="1.1" />
+              <rect width="3" height="32" rx="1.5" fill="\${col}" opacity="0.85" />
+              <text x="10" y="20" font-size="10.5" font-weight="600" fill="var(--foreground)">\${ft.name}</text>
             </g>\`;
-        }
+        }).join('');
 
-        // Feature pill (Floor 04)
-        const fSub = s.tagline.split('·').slice(0, 2).join('·').trim();
-        const via = s.poweredBy.length ? ('via ' + s.poweredBy.length + ' util/eng') : (filesCnt + ' dedicated');
         return \`
-          <g class="bp-node \${dim ? 'dim' : ''}" data-l1="\${s.id}" data-open="\${s.id}" transform="translate(\${p.x - p.w / 2}, \${p.y - p.h / 2})">
-            <rect width="\${p.w}" height="\${p.h}" rx="10" fill="\${fill}" stroke="var(--border)" stroke-width="1.4" />
-            <rect width="4" height="\${p.h}" rx="2" fill="\${col}" />
-            <text x="14" y="23" font-size="13" font-weight="700" fill="var(--foreground)">\${s.name}</text>
-            <text x="14" y="40" font-size="10.5" fill="var(--muted-foreground)">\${fSub}</text>
-            <text x="14" y="55" font-size="10" font-family="ui-monospace, monospace" fill="var(--muted-foreground)">\${via}</text>
+          <g class="bp-node" data-l1="\${s.id}" data-open="\${s.id}" data-health="\${s.health}" transform="translate(\${leftX}, \${topY})">
+            <!-- Outer per-utility feature container -->
+            <rect width="\${p.w}" height="\${laneH}" rx="11" fill="color-mix(in srgb, var(--card) 55%, var(--background))" stroke="var(--border)" stroke-width="1.1" />
+            <!-- Utility header box -->
+            <rect class="bp-card-bg" width="\${p.w}" height="\${p.h}" rx="10" fill="var(--card)" stroke="\${col}" stroke-width="1.7" />
+            <rect width="\${p.w}" height="4" rx="2" fill="\${col}" />
+            <text x="10" y="23" font-size="13" font-weight="800" fill="var(--foreground)">\${s.name}</text>
+            <text x="10" y="39" font-size="10" fill="var(--muted-foreground)">\${s.tagline.split('·').slice(0, 2).join('·').trim()}</text>
+            <text x="10" y="\${p.h - 9}" font-size="10" font-family="ui-monospace, monospace" fill="var(--muted-foreground)">\${locStr} · \${filesCnt}f</text>
+            <text x="\${p.w - 9}" y="\${p.h - 9}" text-anchor="end" font-size="10" font-weight="700" font-family="ui-monospace, monospace" fill="\${col}">\${rotLabel}</text>
+            \${featChips}
           </g>\`;
       }).join('');
 
-      // Floor 05: Real Database Cylinder nodes
       const dbSvg = DATA.databases.map(d => {
         const p = L1_POS[d.id];
-        const dim = nb && !nb.has(d.id);
         const cy = cylinderPath(p.x, p.y, p.w, p.h);
         const col = d.id === 'db_anki' ? 'var(--chart-2)' : 'var(--success)';
         return \`
-          <g class="bp-node \${dim ? 'dim' : ''}" data-l1="\${d.id}" data-open="\${d.id}">
-            <path d="\${cy.body}" fill="var(--card)" stroke="\${col}" stroke-width="1.8" />
+          <g class="bp-node" data-l1="\${d.id}" data-open="\${d.id}">
+            <path class="bp-card-bg" d="\${cy.body}" fill="var(--card)" stroke="\${col}" stroke-width="1.8" />
             <ellipse cx="\${cy.topCx}" cy="\${cy.topCy}" rx="\${cy.rx}" ry="\${cy.ry}" fill="color-mix(in srgb, \${col} 18%, var(--card))" stroke="\${col}" stroke-width="1.8" />
             <text x="\${p.x}" y="\${p.y}" text-anchor="middle" font-size="13" font-weight="800" fill="var(--foreground)">\${d.name}</text>
             <text x="\${p.x}" y="\${p.y + 18}" text-anchor="middle" font-size="11" font-family="ui-monospace, monospace" fill="\${col}" font-weight="700">\${d.sizeLabel}</text>
@@ -520,26 +498,89 @@ const html = `<!DOCTYPE html>
 
       svg.setAttribute('viewBox', \`0 0 \${W} \${H}\`);
       svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-      svg.innerHTML = defs + factoryFrame + bands + edgesSvg + extSvg + sysSvg + dbSvg + labelsSvg;
+      svg.innerHTML = defs + factoryFrame + bands + edgesSvg + extSvg + sysSvg + dbSvg + '<g id="l1-hot-labels" pointer-events="none"></g>';
+    }
 
-      svg.querySelectorAll('[data-l1]').forEach(el => {
+    // Lightweight class-only visual update on hover/X-Ray — NEVER destroys DOM nodes so clicks are 100% reliable!
+    function applyL1Highlights() {
+      const nb = hoverId ? l1Neighbors(hoverId) : null;
+      svg.querySelectorAll('.bp-node').forEach(el => {
         const id = el.dataset.l1;
-        el.addEventListener('mouseenter', () => { hoverId = id; renderL1(); updateL1Readout(id); });
-        el.addEventListener('mouseleave', () => { hoverId = null; renderL1(); updateL1Readout(null); });
-        if (el.dataset.open) {
-          el.addEventListener('click', () => openLevel2(el.dataset.open));
+        const health = el.dataset.health;
+        const dim = (nb && !nb.has(id)) || (rotXray && health === 'healthy');
+        el.classList.toggle('dim', !!dim);
+      });
+      const labelsLayer = document.getElementById('l1-hot-labels');
+      const placedPills = [];
+      const pills = [];
+      svg.querySelectorAll('.bp-edge').forEach(el => {
+        const from = el.dataset.from, to = el.dataset.to;
+        const hot = hoverId && (from === hoverId || to === hoverId);
+        const dim = hoverId && !hot;
+        el.classList.toggle('hot', !!hot);
+        el.classList.toggle('dim', !!dim);
+        if (hot) {
+          const m = EDGE_META[Number(el.dataset.edgeIdx)];
+          if (m) {
+            const pw = m.label.length * 6.9 + 16;
+            let ly = m.ly;
+            for (const prev of placedPills) {
+              if (Math.abs(m.lx - prev.x) < (pw + prev.w) / 2 + 6 && Math.abs(ly - prev.y) < 22) {
+                ly = prev.y + 23;
+              }
+            }
+            placedPills.push({ x: m.lx, y: ly, w: pw });
+            pills.push(\`<rect x="\${m.lx - pw / 2}" y="\${ly - 10}" width="\${pw}" height="20" rx="5" fill="var(--card)" stroke="\${m.col}" stroke-width="1.3" /><text x="\${m.lx}" y="\${ly + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="\${m.col}" font-family="ui-monospace, monospace">\${m.label}</text>\`);
+          }
         }
       });
+      if (labelsLayer) labelsLayer.innerHTML = pills.join('');
     }
+
+    // Single delegated click + hover listeners on SVG (zero DOM churn -> clicks ALWAYS work!)
+    svg.addEventListener('click', e => {
+      const featEl = e.target.closest('[data-feat-idx]');
+      if (featEl) {
+        openLevel2(featEl.dataset.open, Number(featEl.dataset.featIdx));
+        return;
+      }
+      const openEl = e.target.closest('[data-open]');
+      if (openEl) {
+        openLevel2(openEl.dataset.open, -1);
+      }
+    });
+    svg.addEventListener('pointerover', e => {
+      const featEl = e.target.closest('[data-feat-idx]');
+      const nodeEl = e.target.closest('[data-l1]');
+      const id = nodeEl ? nodeEl.dataset.l1 : null;
+      if (id !== hoverId) {
+        hoverId = id;
+        applyL1Highlights();
+      }
+      if (featEl && sysMap.has(featEl.dataset.open)) {
+        const s = sysMap.get(featEl.dataset.open);
+        const ft = s.features?.[Number(featEl.dataset.featIdx)];
+        if (ft) {
+          readout.innerHTML = \`<div class="flex flex-wrap items-center gap-x-3 gap-y-1"><span class="font-bold text-sm">\${s.name} › \${ft.name}</span><span class="text-[var(--foreground)]">\${ft.detail}</span><span class="text-[var(--primary)] font-semibold ml-auto">Click to open inside →</span></div>\`;
+          return;
+        }
+      }
+      updateL1Readout(id);
+    });
+    svg.addEventListener('pointerleave', () => {
+      hoverId = null;
+      applyL1Highlights();
+      updateL1Readout(null);
+    });
 
     function updateL1Readout(id) {
       if (!id) {
         readout.innerHTML = \`
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span class="font-semibold">Click Software Factory, any Engine / Utility / Feature, or Database to zoom inside</span>
+              <span class="font-semibold">Click Software Factory, any Engine, Utility, Feature chip, or Database cylinder to zoom inside</span>
               <span class="inline-flex items-center gap-1.5 font-mono text-[var(--muted-foreground)]"><span class="w-2 h-2 rounded-full" style="background:var(--chart-1)"></span>HTTP</span>
-              <span class="inline-flex items-center gap-1.5 font-mono text-[var(--muted-foreground)]"><span class="w-2 h-2 rounded-full" style="background:var(--warning)"></span>Engine → Util → Feature</span>
+              <span class="inline-flex items-center gap-1.5 font-mono text-[var(--muted-foreground)]"><span class="w-2 h-2 rounded-full" style="background:var(--warning)"></span>Engine → Utility</span>
               <span class="inline-flex items-center gap-1.5 font-mono text-[var(--muted-foreground)]"><span class="w-2 h-2 rounded-full" style="background:var(--success)"></span>DB Read/Write</span>
               <span class="inline-flex items-center gap-1.5 font-mono text-[var(--muted-foreground)]"><span class="w-2 h-2 rounded-full" style="background:var(--chart-2)"></span>RPC/Bridge</span>
             </div>
@@ -576,7 +617,7 @@ const html = `<!DOCTYPE html>
         </div>\`;
     }
 
-    function openLevel2(id) {
+    function openLevel2(id, focusFeatIdx = -1) {
       activeL2 = id;
       backBtn.classList.remove('hidden');
       stageL1.classList.add('hidden');
@@ -586,10 +627,10 @@ const html = `<!DOCTYPE html>
         const s = sysMap.get(id);
         const col = HEALTH_COL[s.health];
         const layerBadge = s.layer.toUpperCase();
-        hdrTitle.textContent = s.name + ' — ' + layerBadge + ' Blueprint';
+        const featFocus = (focusFeatIdx >= 0 && s.features?.[focusFeatIdx]) ? s.features[focusFeatIdx] : null;
+        hdrTitle.textContent = featFocus ? (s.name + ' › ' + featFocus.name) : (s.name + ' — ' + layerBadge + ' Blueprint');
         const linkedDbs = s.dbs.map(did => dbMap.get(did)).filter(Boolean);
         const relatedFlows = DATA.l1Flows.filter(fl => fl.from === id || fl.to === id);
-        const parents = (s.poweredBy || []).map(pid => sysMap.get(pid)).filter(Boolean);
 
         stageL2.innerHTML = \`
           <div class="max-w-[1260px] mx-auto space-y-5">
@@ -614,18 +655,18 @@ const html = `<!DOCTYPE html>
               </div>
             </div>
 
-            \${parents.length ? \`
+            \${s.features && s.features.length ? \`
               <div class="space-y-2">
-                <h3 class="text-xs font-bold uppercase tracking-wider font-mono text-[var(--warning)]">Powered By (Click to Inspect Upstream Engine / Utility)</h3>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  \${parents.map(p => \`
-                    <button type="button" data-jump-sys="\${p.id}" class="text-left p-3 rounded-lg bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] space-y-1">
+                <h3 class="text-xs font-bold uppercase tracking-wider font-mono text-[var(--chart-1)]">Features Powered by \${s.name} (\${s.features.length})</h3>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  \${s.features.map((ft, fi) => \`
+                    <div class="l2-feat-card p-3 rounded-lg border \${fi === focusFeatIdx ? 'hi border-[var(--primary)] ring-1 ring-[var(--primary)]' : 'bg-[var(--card)] border-[var(--border)]'} space-y-1" style="\${fi === focusFeatIdx ? 'background:color-mix(in srgb, var(--primary) 12%, var(--card))' : ''}">
                       <div class="flex items-center justify-between gap-2">
-                        <span class="text-xs font-bold">\${p.name}</span>
-                        <span class="text-xs font-mono" style="color:\${HEALTH_COL[p.health]}">\${(p.loc / 1000).toFixed(1)}kL · ROT \${p.rotScore}</span>
+                        <span class="text-xs font-bold text-[var(--foreground)]">\${ft.name}</span>
+                        \${fi === focusFeatIdx ? '<span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">SELECTED</span>' : ''}
                       </div>
-                      <div class="text-xs text-[var(--muted-foreground)]">\${p.tagline}</div>
-                    </button>
+                      <div class="text-xs text-[var(--muted-foreground)] leading-relaxed">\${ft.detail}</div>
+                    </div>
                   \`).join('')}
                 </div>
               </div>
@@ -637,7 +678,7 @@ const html = `<!DOCTYPE html>
                   <h3 class="text-xs font-bold uppercase tracking-wider font-mono" style="color:var(--chart-1)">1. What You See (Browser UI)</h3>
                   <span class="text-xs font-mono text-[var(--muted-foreground)]">\${s.uiFiles.length} files</span>
                 </div>
-                \${s.uiFiles.length ? s.uiFiles.map(renderFileCard).join('') : '<div class="p-4 rounded-lg border border-dashed border-[var(--border)] text-xs text-[var(--muted-foreground)]">' + (parents.length ? 'UI rendered via upstream Utilities listed above.' : 'Backend / CLI only — no dedicated browser UI files.') + '</div>'}
+                \${s.uiFiles.length ? s.uiFiles.map(renderFileCard).join('') : '<div class="p-4 rounded-lg border border-dashed border-[var(--border)] text-xs text-[var(--muted-foreground)]">Backend / CLI only — no dedicated browser UI files.</div>'}
               </section>
 
               <section class="space-y-2.5">
@@ -645,7 +686,7 @@ const html = `<!DOCTYPE html>
                   <h3 class="text-xs font-bold uppercase tracking-wider font-mono" style="color:var(--warning)">2. What Thinks (Rust / Logic)</h3>
                   <span class="text-xs font-mono text-[var(--muted-foreground)]">\${s.rustFiles.length} files</span>
                 </div>
-                \${s.rustFiles.length ? s.rustFiles.map(renderFileCard).join('') : '<div class="p-4 rounded-lg border border-dashed border-[var(--border)] text-xs text-[var(--muted-foreground)]">' + (parents.length ? 'Logic powered by upstream Engines listed above.' : 'Pure browser UI layer.') + '</div>'}
+                \${s.rustFiles.length ? s.rustFiles.map(renderFileCard).join('') : '<div class="p-4 rounded-lg border border-dashed border-[var(--border)] text-xs text-[var(--muted-foreground)]">Powered by upstream Brain Engines.</div>'}
               </section>
 
               <section class="space-y-2.5">
@@ -654,7 +695,7 @@ const html = `<!DOCTYPE html>
                   <span class="text-xs font-mono text-[var(--muted-foreground)]">\${linkedDbs.length} stores</span>
                 </div>
                 \${linkedDbs.length ? linkedDbs.map(d => \`
-                  <button type="button" data-jump-db="\${d.id}" class="w-full text-left p-3.5 rounded-lg bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] space-y-2" style="border-left:4px solid var(--success)">
+                  <button type="button" data-jump-db="\${d.id}" class="w-full text-left p-3.5 rounded-lg bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] space-y-2 cursor-pointer" style="border-left:4px solid var(--success)">
                     <div class="flex items-center justify-between gap-2">
                       <span class="text-xs font-bold">\${d.name}</span>
                       <span class="text-xs font-mono font-bold" style="color:var(--success)">\${d.sizeLabel}</span>
@@ -670,8 +711,7 @@ const html = `<!DOCTYPE html>
           </div>\`;
 
         stageL2.querySelectorAll('[data-jump-db]').forEach(b => { b.onclick = () => openLevel2(b.dataset.jumpDb); });
-        stageL2.querySelectorAll('[data-jump-sys]').forEach(b => { b.onclick = () => openLevel2(b.dataset.jumpSys); });
-        readout.innerHTML = '<div class="flex items-center justify-between text-xs"><span class="text-[var(--muted-foreground)]">Left bar shows per-file Structural Rot (LOC monoliths, .unwrap() density, dead_code, missing tests)</span><span class="font-mono text-[var(--muted-foreground)]">Press Esc to return</span></div>';
+        readout.innerHTML = '<div class="flex items-center justify-between text-xs"><span class="text-[var(--muted-foreground)]">Left bar shows per-file Structural Rot (oversized files, .unwrap() density, dead_code, missing tests)</span><span class="font-mono text-[var(--muted-foreground)]">Click ← Building Stack or press Esc</span></div>';
       } else if (dbMap.has(id)) {
         const d = dbMap.get(id);
         hdrTitle.textContent = d.name + ' — Storage Blueprint';
@@ -689,10 +729,10 @@ const html = `<!DOCTYPE html>
               </div>
             </div>
             <div class="space-y-2">
-              <h3 class="text-xs font-bold uppercase tracking-wider font-mono text-[var(--muted-foreground)]">Engines, Utilities &amp; Features Using This Store (\${writers.length})</h3>
+              <h3 class="text-xs font-bold uppercase tracking-wider font-mono text-[var(--muted-foreground)]">Engines &amp; Utilities Reading / Writing This Store (\${writers.length})</h3>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 \${writers.map(s => \`
-                  <button type="button" data-jump-sys="\${s.id}" class="text-left p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] space-y-1">
+                  <button type="button" data-jump-sys="\${s.id}" class="text-left p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] space-y-1 cursor-pointer">
                     <div class="flex items-center justify-between">
                       <span class="text-sm font-bold">\${s.name}</span>
                       <span class="text-xs font-mono" style="color:\${HEALTH_COL[s.health]}">\${s.layer.toUpperCase()} · ROT \${s.rotScore}</span>
@@ -711,10 +751,11 @@ const html = `<!DOCTYPE html>
     function closeLevel2() {
       activeL2 = null;
       backBtn.classList.add('hidden');
-      hdrTitle.textContent = 'Sango Building Stack';
+      hdrTitle.textContent = 'Sango Complete Atlas';
       stageL2.classList.add('hidden');
       stageL1.classList.remove('hidden');
-      renderL1();
+      hoverId = null;
+      applyL1Highlights();
       updateL1Readout(null);
     }
 
@@ -724,12 +765,12 @@ const html = `<!DOCTYPE html>
       rotXray = !rotXray;
       e.target.textContent = rotXray ? 'Rot X-Ray: On' : 'Rot X-Ray: Off';
       e.target.className = rotXray
-        ? 'px-2.5 py-1 rounded-md border border-[var(--error)] bg-[var(--error)] text-white font-semibold'
-        : 'px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] font-medium';
-      if (!activeL2) renderL1();
+        ? 'px-2.5 py-1 rounded-md border border-[var(--error)] bg-[var(--error)] text-white font-semibold cursor-pointer'
+        : 'px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] font-medium cursor-pointer';
+      if (!activeL2) applyL1Highlights();
     };
 
-    renderL1();
+    buildL1Once();
     updateL1Readout(null);
   </script>
 </body>
@@ -743,6 +784,6 @@ const outPath = (outIdx > 0 && process.argv[outIdx + 1])
 
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, html, 'utf8');
-console.log(`[sango-chart] Generated Building-Stack blueprint -> ${outPath}`);
-console.log(`  Files: ${allDiskFiles.length} | LOC: ${totalLoc} | Cues: ${corpusCues} | Rot Index: ${avgSystemRot}/100 | Monoliths: ${totalMonoliths} | dead_code: ${totalDeadCode} | Dead #ids: ${legacyIds.size} | Unmapped: ${unmappedFiles.length}`);
+console.log(`[sango-chart] Generated Complete Building-Stack Atlas -> ${outPath}`);
+console.log(`  Files: ${allDiskFiles.length} | LOC: ${totalLoc} | Features: ${totalFeatures} | Rot Index: ${avgSystemRot}/100 | Monoliths: ${totalMonoliths} | dead_code: ${totalDeadCode} | Dead #ids: ${legacyIds.size} | Unmapped: ${unmappedFiles.length}`);
 if (unmappedFiles.length) console.log('  Unmapped:', unmappedFiles.join(', '));

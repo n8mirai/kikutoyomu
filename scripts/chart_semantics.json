@@ -2,7 +2,7 @@
   "factory": {
     "id": "sys_factory",
     "name": "Software Factory",
-    "tagline": "94 Checks · tsc · clippy · proptest · Sandbox · Goldens · 354k-Cue JP Corpus Eval",
+    "tagline": "93 Checks · tsc · clippy · proptest · Sandbox · Goldens · 354k-Cue JP Corpus Eval",
     "what": "Outer governing frame wrapping all of Sango: enforces zero dead #ids, Terse Chrome, latency SLAs, sandbox write isolation, 3D FPS, pixel goldens & the 354k-cue Japanese Brain corpus eval harness.",
     "uiFiles": [],
     "rustFiles": [
@@ -17,7 +17,7 @@
       { "file": "scripts/verify/suites/01_static.mjs", "role": "Tier 1: Static + Clippy + Rust Tests" },
       { "file": "scripts/verify/suites/02_api_contracts.mjs", "role": "Tier 2: API & Linguistic Truth" },
       { "file": "scripts/verify/suites/03_perf_budgets.mjs", "role": "Tier 3: Latency & Wire-Size SLAs" },
-      { "file": "scripts/verify/suites/04_ui_flows.mjs", "role": "Tier 4: Live Chrome E2E & Chrome Drift" },
+      { "file": "scripts/verify/suites/04_ui_flows.mjs", "role": "Tier 4: Live Chrome E2E & Lookup Hold Ratchet" },
       { "file": "scripts/verify/suites/05_arena3d.mjs", "role": "Tier 5: WebGL2 Arena, Fuji & FPS" },
       { "file": "scripts/verify/suites/06_responsive.mjs", "role": "Tier 6: 1440/768/390 & Dark/Washi" },
       { "file": "scripts/verify/suites/07_visual.mjs", "role": "Tier 7: Deterministic Golden Screenshots" },
@@ -53,17 +53,17 @@
       "id": "eng_jp",
       "layer": "engine",
       "name": "Japanese Engine",
-      "tagline": "Sudachi Tokenizer · Deinflector · Dict Index · KnownWord SSoT",
+      "tagline": "Sudachi · Deinflector · Dict Index · KnownWord SSoT",
       "importance": 1.0,
-      "what": "Core linguistic brain: Vibrato/Sudachi tokenization, Yomitan deinflection, JMdict/monolingual lookup, 100%-truth scoring & Known/Purple/Sus/Flex SSoT.",
+      "what": "Core linguistic brain: Vibrato/Sudachi tokenization, mid-word ellipsis & stylized spelling normalization, Yomitan deinflection, JMdict/monolingual lookup, compound breakdown, 100%-truth scoring & Known/Purple/Flex SSoT.",
       "uiFiles": [
         { "file": "src/ui/js/01_core_vocab.js", "role": "Client Vocab Sets, Theme & API Core" }
       ],
       "rustFiles": [
-        { "file": "src/morph.rs", "role": "Vibrato / Sudachi JP Tokenizer" },
+        { "file": "src/morph.rs", "role": "Vibrato / Sudachi JP Tokenizer & Ellipsis/Slang" },
         { "file": "src/deinflect.rs", "role": "Yomitan Verb/Adj Deinflector" },
         { "file": "src/yomitan_rules.rs", "role": "Grammar Inflection Rule Tables" },
-        { "file": "src/dict.rs", "role": "JMdict, Pitch & Monolingual Index" },
+        { "file": "src/dict.rs", "role": "JMdict, Pitch, Freq, Compounds & Mono Index" },
         { "file": "src/ext_dict.rs", "role": "Yomitan ZIP & MDX Importer" },
         { "file": "src/server/scoring.rs", "role": "Monolingual 100%-Truth Scorer" },
         { "file": "src/vocab.rs", "role": "Atomic Disjoint Vocab Store" },
@@ -75,11 +75,12 @@
       "id": "eng_3d",
       "layer": "engine",
       "name": "3D WebGL Engine",
-      "tagline": "Three.js r170 · PBR Shaders · Oni SDF · 60fps Scene Loop",
+      "tagline": "Three.js r170 · PBR Shaders · Oni SDF · 60fps Loop",
       "importance": 0.90,
       "what": "Hardware-accelerated WebGL2 rendering engine powering Mt. Fuji, procedural Oni mask geometry, moon/eclipse shaders, pillars & orbit camera.",
       "uiFiles": [
-        { "file": "src/ui/js/08c_arena3d.js", "role": "Three.js r170 3D World & Shaders" }
+        { "file": "src/ui/js/08c_arena3d.js", "role": "Three.js r170 3D World & Shaders" },
+        { "file": "src/ui/css/05_arena.css", "role": "Arena HUD & NASDAQ Ticker CSS" }
       ],
       "rustFiles": [
         { "file": "tools/oni_sculpt.rs", "role": "Offline 3D Oni Mask SDF Sculptor" }
@@ -90,19 +91,17 @@
       "id": "eng_auto",
       "layer": "engine",
       "name": "Autonomous Engine",
-      "tagline": "9-Stage Ingest · Sub Matcher · Sync · aria2c · R2 Offload",
+      "tagline": "9-Stage Ingest · Sub Matcher · Sync · aria2c · R2",
       "importance": 0.95,
-      "what": "Self-healing media ingestion & curation engine: aria2c downloads, Anime/Live/Movie metadata, human JP sub matching, 2-pass/break-cut sync & R2 offload.",
-      "uiFiles": [
-        { "file": "src/ui/js/04_nav_routing_seeder.js", "role": "Router, Engine CLI Matrix & Terminal" }
-      ],
+      "what": "Self-healing media ingestion & curation engine: aria2c downloads, Anime/Live/Movie metadata, human JP sub matching, break-cut audio sync, auto-heal & R2 offload.",
+      "uiFiles": [],
       "rustFiles": [
         { "file": "src/server/pipeline_runner.rs", "role": "9-Stage Coordinator & Auto-Heal Loop" },
         { "file": "src/server/routes_seeder_oauth.rs", "role": "Pipeline, Seeder & Audit Endpoints" },
         { "file": "src/pipeline.rs", "role": "Job State, Triage & Stall Watchdog" },
         { "file": "src/seeder.rs", "role": "aria2c RPC & Streaming Disk Budget" },
         { "file": "src/kitsunekko.rs", "role": "Jimaku.cc & Kitsunekko Sub Matcher" },
-        { "file": "src/subs.rs", "role": "SRT/ASS/VTT Parser & Audio Sync" },
+        { "file": "src/subs.rs", "role": "SRT/ASS/VTT Parser & Break-Cut Audio Sync" },
         { "file": "src/media_db.rs", "role": "Unified Anime/Live/Movie Metadata DB" },
         { "file": "src/media_parser.rs", "role": "Episode / Season / OVA Parser" },
         { "file": "src/cloud_sync.rs", "role": "Cloudflare R2 Offload & Profile Merge" }
@@ -113,12 +112,13 @@
       "id": "eng_anki",
       "layer": "engine",
       "name": "Anki Engine",
-      "tagline": "sango2anki Tunnel · Live Scheduler · Mining Pipeline",
+      "tagline": "sango2anki Tunnel · Live Scheduler · Media Proxy",
       "importance": 0.84,
-      "what": "Reverse long-poll bridge connecting any user's local Anki Desktop (:8765) for live deck scheduling, card sync & zero-copy mining.",
+      "what": "Reverse long-poll bridge connecting any user's local Anki Desktop (:8765) for live deck scheduling, vocab maturity sync & zero-copy media proxying.",
       "uiFiles": [],
       "rustFiles": [
         { "file": "src/anki_tunnel.rs", "role": "Multi-User Reverse Long-Poll Broker" },
+        { "file": "src/server/routes_anki.rs", "role": "Anki Sync, Proxy, Tunnel & Media Routes" },
         { "file": "tools/sango2anki.mjs", "role": "Zero-Dep Node AnkiConnect Bridge" },
         { "file": "tools/sango2anki.py", "role": "Zero-Dep Python AnkiConnect Bridge" }
       ],
@@ -129,16 +129,23 @@
       "id": "util_dict",
       "layer": "utility",
       "name": "Dictionary",
-      "tagline": "Hover Popup · Compounds · ⚑ Flag · Books",
-      "importance": 0.85,
-      "what": "Interactive Japanese dictionary surface: hover token popups, compound breakdowns, 1-click parser flags & standalone lookup/books reader.",
+      "tagline": "Hover · Compounds · ⚑ Flag · Books",
+      "importance": 0.86,
+      "what": "Interactive Japanese dictionary surface powering hover lookups, subtitle hold-through, compound breakdowns, 100%-truth monolingual definitions, 1-click parser flags & Books/Dict Studio.",
       "uiFiles": [
-        { "file": "src/ui/js/02_subtitles_dict.js", "role": "Subtitle Harness & Hover Dictionary" },
-        { "file": "src/ui/js/06_books_feedback.js", "role": "Books Reader & Fullscreen HUD" },
+        { "file": "src/ui/js/02_subtitles_dict.js", "role": "Subtitle Harness, Hold-Through & Hover Dict" },
+        { "file": "src/ui/js/06_books_feedback.js", "role": "Books Reader, Dict Handlers & Fullscreen HUD" },
         { "file": "src/ui/css/02_subtitles_dict.css", "role": "Player & Dictionary Stylesheet" }
       ],
       "rustFiles": [
         { "file": "src/server/routes_dict_vocab.rs", "role": "Dict, Subtitles, Eval & Vocab Routes" }
+      ],
+      "features": [
+        { "name": "Hover Popup & Hold", "detail": "Shift+hover lookup freezes active stage cue even with pause-on-hover OFF and snaps live on close." },
+        { "name": "Compound Breakdown Pills", "detail": "Clickable sub-elements (取り→取る + 込む) drilling down with ← Back stack and zero Known collision." },
+        { "name": "Monolingual 100% Truth", "detail": "Nested Japanese-only definitions gated strictly by KnownWordEngine so unknown tokens never claim 100%." },
+        { "name": "Inline ⚑ Parser Flag", "detail": "1-click mid-episode bug capture (wrong word / bad split / slang / timing) to data/eval/jp_flags.jsonl." },
+        { "name": "Books & Dict Studio", "detail": "Standalone JP/EN dictionary search, vocab filter studio & Japanese text reader." }
       ],
       "dbs": ["db_dicts", "db_user"]
     },
@@ -146,81 +153,132 @@
       "id": "util_player",
       "layer": "utility",
       "name": "Media Player",
-      "tagline": "Anime/Live · ImmersionTube",
-      "importance": 0.85,
-      "what": "Unified streaming media player and catalogue shelves for local/R2 Anime, Live Action, Movies & YouTube HLS immersion.",
+      "tagline": "Anime/Live · YouTube · PiP · Skip",
+      "importance": 0.88,
+      "what": "Unified streaming player for Anime, Live Action, Movies & YouTube HLS—complete with floating Picture-in-Picture, automatic OP/ED skip, audio-only mode & fullscreen cinema HUD.",
       "uiFiles": [
         { "file": "src/ui/js/03_anime_media.js", "role": "Unified Media Library & Shelves" },
         { "file": "src/ui/js/05_youtube_ai.js", "role": "ImmersionTube Shelves & HLS Player" },
-        { "file": "src/ui/css/04_player_responsive.css", "role": "Responsive & Cinema Bar CSS" }
+        { "file": "src/ui/js/09_skip_idle_boot.js", "role": "OP/ED Skip Pill & Boot Sequence" },
+        { "file": "src/ui/css/04_player_responsive.css", "role": "Responsive, PiP & Cinema Bar CSS" }
       ],
       "rustFiles": [
         { "file": "src/server/media.rs", "role": "HTTP Range Video/Audio Streamer" },
         { "file": "src/library.rs", "role": "Local + R2 Media Library Scanner" },
+        { "file": "src/skip.rs", "role": "Audio Waveform OP/ED Skip Detector" },
         { "file": "src/server/routes_yt.rs", "role": "ImmersionTube API & HLS Proxy" },
         { "file": "src/youtube.rs", "role": "YT Curation Pool & Channel Cache" }
       ],
+      "features": [
+        { "name": "Anime / Live / Movies", "detail": "Unified catalogue with Continue Watching, comprehension meters & category pills." },
+        { "name": "ImmersionTube HLS", "detail": "Curated Japanese YouTube shelves, channel frequency pool & live HLS video proxy." },
+        { "name": "Picture-in-Picture (PiP)", "detail": "Floating draggable video + live tokenized subtitle drawer with dict lookups, compounds & flags." },
+        { "name": "OP/ED Skip Pill", "detail": "Cross-episode acoustic waveform fingerprinting with 1-tap intro/outro skip across multi-ep shows." },
+        { "name": "Cinema & Audio Mode", "detail": "Fullscreen subtitle overlay, mobile bottom sheet, subtitle timing offset & audio-only toggle." }
+      ],
       "dbs": ["db_media", "db_yt_pipe"]
-    },
-    {
-      "id": "util_cards",
-      "layer": "utility",
-      "name": "Card Creator",
-      "tagline": "Audio/Frame · Sentence Mine",
-      "importance": 0.78,
-      "what": "1-click sentence card mining with automatic ffmpeg audio/frame clipping, monolingual definition fill & peer compare.",
-      "uiFiles": [
-        { "file": "src/ui/js/07_cards_compare.js", "role": "Card Studio, Mining & Peer Compare UI" }
-      ],
-      "rustFiles": [],
-      "dbs": ["db_user"]
-    },
-    {
-      "id": "util_anki",
-      "layer": "utility",
-      "name": "Anki Reviewer",
-      "tagline": "Deck Hub · Native Card Iframe · Sync",
-      "importance": 0.78,
-      "what": "Scroll-locked 100dvh Anki deck hub, ignored-deck filtering & native-styled card reviewer backed directly by your desktop Anki.",
-      "uiFiles": [
-        { "file": "src/ui/js/08d_anki_rep.js", "role": "Deck Hub, Ignore Decks & Iframe Reviewer" },
-        { "file": "src/ui/css/06_anki_rep.css", "role": "100dvh Scroll-Locked Reviewer CSS" }
-      ],
-      "rustFiles": [],
-      "dbs": ["db_anki"]
     },
     {
       "id": "util_social",
       "layer": "utility",
       "name": "Social & Runtime",
-      "tagline": "HTTP Core · Auth · Multi-User DMs",
-      "importance": 0.85,
-      "what": "Single-binary HTTP hub, SPA shell, HMAC multi-user sessions, social graph, notifications & DM transport.",
+      "tagline": "Arena · Profile · DMs · Games · Auth",
+      "importance": 0.88,
+      "what": "Single-binary HTTP core, HMAC multi-user isolation, 3D Arena analytics, Profiles & Peer Flex, Watch Party, Notifications & multiplayer DM games.",
       "uiFiles": [
         { "file": "src/ui/body.html", "role": "SPA HTML Shell (709 Unique IDs)" },
         { "file": "src/ui/css/01_tokens_glass.css", "role": "Design Tokens, Glass & Washi Theme" },
         { "file": "src/ui/css/03_dock_yt_apps.css", "role": "Dock, Engine & App Shell CSS" },
-        { "file": "src/ui/js/08_anki_social_dms.js", "role": "Profile, Notifications, DMs & Games" }
+        { "file": "src/ui/js/08_anki_social_dms.js", "role": "Profile, Notifications, DMs & Games UI" }
       ],
       "rustFiles": [
         { "file": "src/main.rs", "role": "Single-Binary Boot Entrypoint" },
         { "file": "src/ui_loader.rs", "role": "Embedded / Dev-Hot SPA Assembler" },
         { "file": "src/server/mod.rs", "role": "SharedState Hub, Router & Static Assets" },
         { "file": "src/server/http.rs", "role": "HTTP Parser & Gzip Responder" },
-        { "file": "src/server/routes_cards_social.rs", "role": "Arena, DMs, Compare & Social API" },
+        { "file": "src/server/routes_social.rs", "role": "Presence, Watch Party, DMs, Games & Notifs" },
+        { "file": "src/server/routes_arena.rs", "role": "3D Arena, Public Profile & Peer Compare API" },
         { "file": "src/auth.rs", "role": "HMAC-SHA256 Sessions & Isolation" },
         { "file": "src/models.rs", "role": "Shared Rust Serde Domain Structs" },
         { "file": "src/timeutil.rs", "role": "UTC/Local Week & Day Math" }
       ],
+      "features": [
+        { "name": "3D Arena (Fuji & Oni)", "detail": "Competitive weekly leaderboard, Mt. Fuji horizon, Oni/Circus modes, week scrubber & NASDAQ ticker." },
+        { "name": "Profile & Peer Flex", "detail": "Known/Purple vocab frontiers, streak heatmaps & disjoint word-overlap comparison with friends." },
+        { "name": "DMs & Watch Party", "detail": "Direct messages, word/card/show sharing, live watching presence & synced Watch Party rooms." },
+        { "name": "Sus / Draw / Poker Games", "detail": "Word Check-Off Sus quiz, shared-vocab Draw & Guess Pictionary & Sango Poker inside DMs." },
+        { "name": "Notifs, Users & Washi", "detail": "Unified notification center, HMAC-isolated peer accounts & Dark/Washi light theme toggle." }
+      ],
       "dbs": ["db_user"]
+    },
+    {
+      "id": "util_cards",
+      "layer": "utility",
+      "name": "Card Creator",
+      "tagline": "Audio/Frame Mining · Card Studio",
+      "importance": 0.78,
+      "what": "1-click sentence card mining with sample-accurate ffmpeg audio/frame extraction, monolingual fill, optional translation & peer card cloning.",
+      "uiFiles": [
+        { "file": "src/ui/js/07_cards_compare.js", "role": "Card Studio, Mining & Peer Compare UI" }
+      ],
+      "rustFiles": [
+        { "file": "src/server/routes_cards.rs", "role": "Card Vault CRUD, Audio Clip & Clone Routes" }
+      ],
+      "features": [
+        { "name": "1-Click Audio/Frame Mine", "detail": "Sample-accurate ffmpeg audio clip & scene frame capture straight from Anime or YouTube." },
+        { "name": "Card Studio Editor", "detail": "Inspect mined cards, tweak definitions/clips & push directly to your Anki deck." },
+        { "name": "Sentence Translate Bar", "detail": "Optional on-demand cached English sentence translation inside Card Studio." },
+        { "name": "Peer Card Clone", "detail": "Clone any friend's shared mined card into your own vault with 1 click." }
+      ],
+      "dbs": ["db_user"]
+    },
+    {
+      "id": "util_anki",
+      "layer": "utility",
+      "name": "Anki Reviewer",
+      "tagline": "Deck Hub · Native Card Iframe",
+      "importance": 0.78,
+      "what": "Scroll-locked 100dvh Anki deck hub, ignored-deck filtering & native-styled card reviewer backed live by each user's real desktop Anki.",
+      "uiFiles": [
+        { "file": "src/ui/js/08d_anki_rep.js", "role": "Deck Hub, Ignore Decks & Iframe Reviewer" },
+        { "file": "src/ui/css/06_anki_rep.css", "role": "100dvh Scroll-Locked Reviewer CSS" }
+      ],
+      "rustFiles": [],
+      "features": [
+        { "name": "100dvh Deck Hub", "detail": "Zero-scroll full-height deck list inside the Anime | YT | Anki liquid glass pill." },
+        { "name": "Ignore Decks Filter", "detail": "Hide non-Japanese or archived decks cleanly from your daily review queue." },
+        { "name": "Native Card Iframe", "detail": "Renders your real Anki CSS, fonts, audio & rounded card styling verbatim." },
+        { "name": "sango2anki Live Sync", "detail": "Every review grades your real Anki desktop SQLite & syncs maturity back to Sango Vocab." }
+      ],
+      "dbs": ["db_anki"]
+    },
+    {
+      "id": "util_ops",
+      "layer": "utility",
+      "name": "Engine Console",
+      "tagline": "Mission Control · Eval CLI · Auto-Heal",
+      "importance": 0.80,
+      "what": "Terminal-first `/engine` control deck powering self-healing media ingestion, episode triage, and the Japanese Brain corpus eval CLI.",
+      "uiFiles": [
+        { "file": "src/ui/js/04_nav_routing_seeder.js", "role": "Router, Engine Core Matrix & True CLI" }
+      ],
+      "rustFiles": [],
+      "features": [
+        { "name": "All | Active | Attention", "detail": "Streamlined core matrix with modality filtering and per-episode retry/ignore/delete." },
+        { "name": "Auto-Heal Supervisor", "detail": "Silent background repair loop for transient failures + dup-hash quarantine escalation." },
+        { "name": "Break-Cut Audio Sync", "detail": "Dual-window VAD alignment across commercial breaks for Anime, Live Action & Movies." },
+        { "name": "Engine Eval CLI", "detail": "True CLI with ↑/↓ history: eval, eval golden, eval flags, eval test <jp>, eval rebake." },
+        { "name": "Cloudflare R2 Offload", "detail": "Streams ~401 GB of MP4s from R2 while keeping local disk lean." }
+      ],
+      "dbs": ["db_yt_pipe", "db_media"]
     },
     {
       "id": "util_legacy",
       "layer": "utility",
       "name": "Integrations",
-      "tagline": "Gemini Context · Synopses · OAuth · Toggl",
+      "tagline": "Quarantined Optional Add-Ons",
       "importance": 0.45,
-      "what": "Quarantined optional third-party integrations (src/integrations/): Gemini context helper, episode synopses, Google/YT OAuth & Toggl Track.",
+      "what": "Quarantined optional third-party integrations (src/integrations/): Gemini context helper, episode beat synopses, Google/YT OAuth & Toggl Track.",
       "uiFiles": [],
       "rustFiles": [
         { "file": "src/integrations/mod.rs", "role": "Quarantined Integrations Facade & Tests" },
@@ -229,85 +287,13 @@
         { "file": "src/integrations/oauth.rs", "role": "Google / YouTube OAuth Token Helper" },
         { "file": "src/integrations/toggl.rs", "role": "Toggl Track Completed-Entry Bridge" }
       ],
-      "dbs": ["db_user"]
-    },
-
-    {
-      "id": "feat_skip",
-      "layer": "feature",
-      "name": "OP/ED Skip",
-      "tagline": "Audio Fingerprint · Skip Pill",
-      "importance": 0.72,
-      "what": "Automatic cross-episode audio fingerprinting detecting anime OP/ED segments with a 1-tap skip pill across all multi-episode shows.",
-      "uiFiles": [
-        { "file": "src/ui/js/09_skip_idle_boot.js", "role": "OP/ED Skip Pill & Boot Sequence" }
+      "features": [
+        { "name": "Gemini Context Helper", "detail": "Optional AI sentence explanation inside hover dict & JP search localization." },
+        { "name": "Episode Beat Synopses", "detail": "Offline & AI-assisted spoiler-free scene beat markers during playback." },
+        { "name": "Google / YT OAuth", "detail": "Optional YouTube account sign-in for avatar & subscription sync." },
+        { "name": "Toggl Track Bridge", "detail": "Optional completed-session time logging to Toggl workspaces." }
       ],
-      "rustFiles": [
-        { "file": "src/skip.rs", "role": "Audio Waveform OP/ED Skip Detector" }
-      ],
-      "dbs": ["db_media"]
-    },
-    {
-      "id": "feat_arena",
-      "layer": "feature",
-      "name": "3D Arena",
-      "tagline": "Mt. Fuji · Oni Mask · NASDAQ Ticker",
-      "importance": 0.76,
-      "what": "Interactive 3D competitive leaderboard with Mt. Fuji, Oni Mask / Clown Circus modes, immersion pillars & drag-scrub ticker.",
-      "uiFiles": [
-        { "file": "src/ui/css/05_arena.css", "role": "Arena HUD & NASDAQ Ticker CSS" }
-      ],
-      "rustFiles": [],
-      "poweredBy": ["eng_3d", "util_social"],
       "dbs": ["db_user"]
-    },
-    {
-      "id": "feat_profile",
-      "layer": "feature",
-      "name": "Profile & Flex",
-      "tagline": "Known Vocab · Purple · Peer Compare",
-      "importance": 0.72,
-      "what": "Personal immersion stats, known/purple vocab frontiers, streak/grade heatmaps & word-overlap peer Flex comparison.",
-      "uiFiles": [],
-      "rustFiles": [],
-      "poweredBy": ["eng_jp", "util_social", "util_cards"],
-      "dbs": ["db_user"]
-    },
-    {
-      "id": "feat_games",
-      "layer": "feature",
-      "name": "DM Games",
-      "tagline": "Sus Quiz · Texas Hold'em · Live Chat",
-      "importance": 0.68,
-      "what": "Multiplayer Japanese Sus vocab challenges & Texas Hold'em poker embedded directly inside peer DM threads.",
-      "uiFiles": [],
-      "rustFiles": [],
-      "poweredBy": ["eng_jp", "util_social"],
-      "dbs": ["db_user"]
-    },
-    {
-      "id": "feat_autoheal",
-      "layer": "feature",
-      "name": "Auto-Heal & Eval CLI",
-      "tagline": "Silent Repair · Dup-Hash · Corpus Eval",
-      "importance": 0.74,
-      "what": "Autonomous background repair supervisor, duplicate-subtitle quarantine, and Engine CLI for 354k-cue Japanese Brain corpus evals.",
-      "uiFiles": [],
-      "rustFiles": [],
-      "poweredBy": ["eng_auto", "eng_jp"],
-      "dbs": ["db_yt_pipe", "db_media"]
-    },
-    {
-      "id": "feat_studio",
-      "layer": "feature",
-      "name": "Card Studio",
-      "tagline": "Card Editor · Anki Deck Sync",
-      "importance": 0.70,
-      "what": "In-app mined card gallery, definition/audio tweaks, and direct push or live review through your real Anki decks.",
-      "uiFiles": [],
-      "rustFiles": [],
-      "poweredBy": ["util_cards", "util_anki", "eng_anki"],
-      "dbs": ["db_anki", "db_user"]
     }
   ],
   "databases": [
@@ -370,27 +356,20 @@
     { "from": "eng_jp", "to": "util_dict", "kind": "call", "label": "Tokenize & Lookup" },
     { "from": "eng_jp", "to": "util_cards", "kind": "call", "label": "Gloss & Scoring" },
     { "from": "eng_jp", "to": "util_social", "kind": "call", "label": "KnownWord SSoT" },
-    { "from": "eng_3d", "to": "feat_arena", "kind": "call", "label": "Mt. Fuji & Oni" },
+    { "from": "eng_3d", "to": "util_social", "kind": "call", "label": "Mt. Fuji & Oni" },
     { "from": "eng_auto", "to": "util_player", "kind": "call", "label": "Ready Media & Subs" },
-    { "from": "eng_auto", "to": "feat_autoheal", "kind": "call", "label": "Auto-Heal & Eval" },
+    { "from": "eng_auto", "to": "util_ops", "kind": "call", "label": "Jobs & Auto-Heal" },
     { "from": "eng_anki", "to": "util_anki", "kind": "rpc", "label": "Live Deck Rep" },
     { "from": "eng_anki", "to": "util_cards", "kind": "rpc", "label": "Push Mined Note" },
 
-    { "from": "util_player", "to": "feat_skip", "kind": "call", "label": "Audio Fingerprint" },
-    { "from": "util_dict", "to": "feat_autoheal", "kind": "call", "label": "⚑ Parser Flags" },
-    { "from": "util_social", "to": "feat_arena", "kind": "call", "label": "Rank & Metrics" },
-    { "from": "util_social", "to": "feat_profile", "kind": "call", "label": "Stats & Flex" },
-    { "from": "util_social", "to": "feat_games", "kind": "call", "label": "Sus & Poker" },
-    { "from": "util_cards", "to": "feat_studio", "kind": "call", "label": "Mined Cards" },
-    { "from": "util_anki", "to": "feat_studio", "kind": "call", "label": "Anki Sync" },
-
+    { "from": "util_dict", "to": "db_dicts", "kind": "io", "label": "Dict RAM" },
     { "from": "util_player", "to": "db_media", "kind": "io", "label": "Stream & Skip" },
     { "from": "util_player", "to": "db_yt_pipe", "kind": "io", "label": "YT Pool & HLS" },
-    { "from": "eng_jp", "to": "db_dicts", "kind": "io", "label": "Dict RAM" },
-    { "from": "util_social", "to": "db_user", "kind": "io", "label": "Atomic JSON R/W" },
-    { "from": "util_legacy", "to": "db_user", "kind": "io", "label": "Synopses" },
-    { "from": "eng_auto", "to": "db_media", "kind": "io", "label": "R2 + .tokens/" },
-    { "from": "eng_auto", "to": "db_yt_pipe", "kind": "io", "label": "jobs.json" },
-    { "from": "eng_anki", "to": "db_anki", "kind": "rpc", "label": "SQLite (:8765)" }
+    { "from": "util_social", "to": "db_user", "kind": "io", "label": "Profiles, DMs, Games" },
+    { "from": "util_cards", "to": "db_user", "kind": "io", "label": "Mined Cards" },
+    { "from": "util_anki", "to": "db_anki", "kind": "rpc", "label": "SQLite (:8765)" },
+    { "from": "util_ops", "to": "db_yt_pipe", "kind": "io", "label": "jobs.json" },
+    { "from": "util_ops", "to": "db_media", "kind": "io", "label": "R2 + .tokens/" },
+    { "from": "util_legacy", "to": "db_user", "kind": "io", "label": "Synopses" }
   ]
 }

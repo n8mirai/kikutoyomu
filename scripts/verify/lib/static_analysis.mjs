@@ -242,9 +242,9 @@ export function checkArchitectureRules(root) {
   }
 
   // Rule C: Known-Word Single Source of Truth enforced in /api/compare
-  const socialRs = fs.readFileSync(path.join(root, 'src', 'server', 'routes_cards_social.rs'), 'utf8');
-  if (!socialRs.includes('compare_known_spaces') || !socialRs.includes('KnownWordEngine::new')) {
-    failures.push('known-word-ssot: routes_cards_social.rs must use KnownWordEngine + compare_known_spaces');
+  const arenaRs = fs.readFileSync(path.join(root, 'src', 'server', 'routes_arena.rs'), 'utf8');
+  if (!arenaRs.includes('compare_known_spaces') || !arenaRs.includes('KnownWordEngine::new')) {
+    failures.push('known-word-ssot: routes_arena.rs must use KnownWordEngine + compare_known_spaces');
   }
 
   // Rule D: Terse Chrome Law — prevent LLM tutorial prose drift in always-visible UI chrome & diagnostics
