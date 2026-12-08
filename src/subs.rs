@@ -2145,16 +2145,20 @@ fn commit_synced_subtitles(
     Ok((out_path, archived))
 }
 
-/// Finds the exact mid-episode eyecatch / ad-break boundary (largest inter-cue silent gap between 7m and 15m).
-/// When an anime release differs across the commercial break (e.g. Netflix cut the 8s eyecatch that Blu-Ray kept),
+/// Finds the exact mid-episode eyecatch / ad-break boundary (largest inter-cue silent gap in the middle 28%..72%
+/// of the episode — scales cleanly across 24m anime, 50m live-action, and 2h movies!).
+/// When a release differs across the commercial break (e.g. Netflix cut an 8s eyecatch that Blu-Ray kept),
 /// splitting right at this exact cue gap keeps BOTH halves aligned with zero mis-shifted cues around the break!
 pub fn find_eyecatch_split_time(cues: &[SubtitleCue]) -> f64 {
+    let dur = cues.last().map(|c| c.end).unwrap_or(1440.0).max(600.0);
+    let win_lo = (dur * 0.28).max(300.0);
+    let win_hi = (dur * 0.72).max(930.0);
     let mut best_gap = 0.0f64;
-    let mut best_mid = 660.0f64;
+    let mut best_mid = dur * 0.50;
     for win in cues.windows(2) {
         let end_a = win[0].end;
         let start_b = win[1].start;
-        if end_a < 420.0 || start_b > 930.0 {
+        if end_a < win_lo || start_b > win_hi {
             continue;
         }
         let gap = start_b - end_a;
@@ -2166,7 +2170,7 @@ pub fn find_eyecatch_split_time(cues: &[SubtitleCue]) -> f64 {
     if best_gap >= 3.5 {
         best_mid
     } else {
-        660.0
+        dur * 0.50
     }
 }
 
@@ -2460,15 +2464,19 @@ pub fn auto_sync_subtitles_detailed(
     let mut final_ov = ov1;
     let mut act2_res: Option<(f64, f32, f32, f32, f32)> = None;
 
-    if last_cue_t >= 840.0 {
-        let act2_start = 720.0;
-        if let Some(vad2) = extract_vad_window(media_input, jpn_audio_stream_idx, act2_start, 510.0) {
-            let sub2 = build_sub_bin_indices(&cues, act2_start, 510.0);
+    if last_cue_t >= 780.0 {
+        let exact_split = find_eyecatch_split_time(&cues);
+        // Anchor Act 2 strictly AFTER the detected eyecatch/break gap so Act 1 audio never contaminates Act 2 correlation!
+        let act2_start = (exact_split + 4.0)
+            .max(540.0)
+            .min((last_cue_t - 360.0).max(540.0));
+        let act2_len = (last_cue_t - act2_start).clamp(300.0, 540.0);
+        if let Some(vad2) = extract_vad_window(media_input, jpn_audio_stream_idx, act2_start, act2_len) {
+            let sub2 = build_sub_bin_indices(&cues, act2_start, act2_len);
             if let Some((d2, z2, b2, snr2, ov2)) = correlate_activity_window(&vad2, &sub2, 250) {
                 act2_res = Some((d2, z2, b2, snr2, ov2));
-                if snr1 >= 3.2 && snr2 >= 3.2 && ov1 >= 42.0 && ov2 >= 42.0 && (d2 - d1).abs() >= 0.7 && (d2 - d1).abs() <= 25.0 {
+                if snr1 >= 3.0 && snr2 >= 3.0 && ov1 >= 40.0 && ov2 >= 40.0 && (d2 - d1).abs() >= 0.45 && (d2 - d1).abs() <= 25.0 {
                     // Split right at the exact mid-episode eyecatch / commercial break silent gap!
-                    let exact_split = find_eyecatch_split_time(&cues);
                     split_info = Some((exact_split, d2));
                     final_snr = snr1.min(snr2);
                     final_ov = (ov1 + ov2) * 0.5;
@@ -2639,6 +2647,20 @@ mod tests {
         let cues = parse_ass(ass, true);
         assert_eq!(cues.len(), 1);
         assert_eq!(cues[0].text, "エル・プサイ・コングルゥ");
+    }
+
+    #[test]
+    fn test_eyecatch_split_scales_for_anime_and_live_action() {
+        // 50-minute live action (3000s) with a 28s mid-episode break at 1420s..1448s (well past the old hardcoded 930s limit!)
+        let cues = vec![
+            SubtitleCue { start: 10.0, end: 15.0, text: "a".into() },
+            SubtitleCue { start: 700.0, end: 705.0, text: "b".into() },
+            SubtitleCue { start: 1415.0, end: 1420.0, text: "c".into() },
+            SubtitleCue { start: 1448.0, end: 1453.0, text: "d".into() },
+            SubtitleCue { start: 2990.0, end: 3000.0, text: "e".into() },
+        ];
+        let sp = find_eyecatch_split_time(&cues);
+        assert!((sp - 1434.0).abs() < 0.1, "Expected 50m break-cut midpoint ~1434s, got {}", sp);
     }
 
     mod prop_tests {

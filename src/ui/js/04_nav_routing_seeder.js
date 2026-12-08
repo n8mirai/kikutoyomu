@@ -3705,9 +3705,17 @@ function renderLgHealthTab(listEl, h) {
   }
 }
 
+const engineCliHistory = [];
+let engineCliHistIdx = -1;
+
 async function runEngineCliCommand(rawCmd) {
   const cmdStr = (rawCmd || '').trim();
   if (!cmdStr) return;
+  if (!engineCliHistory.length || engineCliHistory[engineCliHistory.length - 1] !== cmdStr) {
+    engineCliHistory.push(cmdStr);
+    if (engineCliHistory.length > 60) engineCliHistory.shift();
+  }
+  engineCliHistIdx = engineCliHistory.length;
   pushEngineCliLine('info', 'cli', `$ ${cmdStr}`, engineSelectedCoreKey);
   const parts = cmdStr.split(/\s+/);
   const cmd = parts[0].toLowerCase();
@@ -3720,9 +3728,61 @@ async function runEngineCliCommand(rawCmd) {
   };
 
   if (cmd === 'help' || cmd === '?') {
-    pushEngineCliLine('info', 'cli', 'Commands: status | cores | select <slug|all> | split <slug> | edit <slug> | import | match [slug] | refetch [slug] | retry [acquire|subtitles|process|all] | repair [slug|all] | audit | health | logs [all|warn] | clear');
-  } else if (cmd === 'clear') {
+    pushEngineCliLine('info', 'cli', 'Commands: status | ls | select <slug|all> | eval [golden|flags|test <jp>|rebake [slug|all]] | match | refetch | resync | retry <stage> | repair <slug|all> | audit | health | import | clear');
+  } else if (cmd === 'clear' || cmd === 'cls') {
     engineCliOutput.length = 0;
+  } else if (cmd === 'ls') {
+    const list = cores.map(c => `${c.seriesId || c.key}[${c.status}]`).join('  ');
+    pushEngineCliLine('info', 'cli', list || '(no cores)');
+  } else if (cmd === 'eval') {
+    lgActiveTab = 'logs';
+    const sub = (parts[1] || 'report').toLowerCase();
+    const subArg = parts.slice(2).join(' ').trim();
+    try {
+      if (sub === 'golden' || sub === 'goldens' || sub === 'g') {
+        const res = await api('/api/eval/golden', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        pushEngineCliLine(res.failed ? 'error' : 'info', 'eval', `GOLDEN ${res.passed}/${res.total} passed (${res.failed} failed)`);
+        for (const f of (res.failures || []).slice(0, 8)) {
+          pushEngineCliLine('warn', 'eval', `FAIL ${f.id}: ${f.note} -> ${f.detail}`);
+        }
+      } else if (sub === 'flags' || sub === 'flag' || sub === 'f') {
+        if (subArg === 'clear') {
+          await api('/api/eval/flags', { method: 'DELETE' });
+          pushEngineCliLine('info', 'eval', 'Cleared all captured ⚑ parser flags.');
+        } else {
+          const res = await api('/api/eval/flags');
+          const fl = res.flags || [];
+          pushEngineCliLine('info', 'eval', `⚑ Flags inbox: ${fl.length} captured (run "eval flags clear" to reset)`);
+          for (const item of fl.slice(-8).reverse()) {
+            pushEngineCliLine('warn', 'eval', `[${item.category}] "${item.surface}" -> ${item.word || item.lemma} · ${item.sentence || '(no ctx)'}`);
+          }
+        }
+      } else if (sub === 'test' || sub === 't') {
+        if (!subArg) {
+          pushEngineCliLine('warn', 'eval', 'Usage: eval test <japanese sentence or word>');
+        } else {
+          const res = await api('/api/eval/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: subArg }) });
+          const tokStr = (res.tokens || []).map(t => `${t.surface}[${t.lemma}/${t.pos}]`).join('  ');
+          pushEngineCliLine('info', 'eval', `TOK:  ${tokStr}`);
+          if (res.dict_top?.word) {
+            pushEngineCliLine('info', 'eval', `DICT: ${res.dict_top.word} (${res.dict_top.reading || ''})`);
+          }
+          if (Array.isArray(res.components) && res.components.length >= 2) {
+            pushEngineCliLine('info', 'eval', `COMP: ${res.components.map(c => `${c.surface}->${c.lemma}`).join(' + ')}`);
+          }
+        }
+      } else if (sub === 'rebake') {
+        const target = subArg || (findCore('')?.seriesId || 'all');
+        const res = await api('/api/eval/rebake', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ series_id: target }) });
+        pushEngineCliLine('info', 'eval', `Rebake cleared ${res.files_removed} .tokens caches across ${res.shows_cleared} show(s) [${target}]`);
+      } else {
+        const res = await api('/api/eval/report');
+        pushEngineCliLine('info', 'eval', `CORPUS: ${res.shows} shows · ${res.episodes} eps · ${(res.cues || 0).toLocaleString()} cues · ${(res.tokens || 0).toLocaleString()} tokens`);
+        pushEngineCliLine('info', 'eval', `EVAL:   ${res.goldens_count} locked goldens · ${res.flags_count} ⚑ flags — try: eval golden | eval flags | eval test <jp> | eval rebake [slug|all]`);
+      }
+    } catch (e) {
+      pushEngineCliLine('error', 'eval', e.message || 'eval command failed');
+    }
   } else if (cmd === 'import' || cmd === 'add' || cmd === 'upload') {
     openEngineImportModal();
   } else if (cmd === 'status' || cmd === 'cores') {
@@ -3850,6 +3910,20 @@ if ($('#engine-cli-form')) {
     inp.value = '';
     runEngineCliCommand(val);
   };
+  const cliInp = $('#engine-cli-inp');
+  if (cliInp) {
+    cliInp.addEventListener('keydown', e => {
+      if (e.key === 'ArrowUp' && engineCliHistory.length) {
+        e.preventDefault();
+        engineCliHistIdx = Math.max(0, engineCliHistIdx - 1);
+        cliInp.value = engineCliHistory[engineCliHistIdx] || '';
+      } else if (e.key === 'ArrowDown' && engineCliHistory.length) {
+        e.preventDefault();
+        engineCliHistIdx = Math.min(engineCliHistory.length, engineCliHistIdx + 1);
+        cliInp.value = engineCliHistory[engineCliHistIdx] || '';
+      }
+    });
+  }
 }
 if ($('#engine-import-close')) $('#engine-import-close').onclick = () => closeEngineImportModal();
 if ($('#engine-import-modal')) {

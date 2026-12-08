@@ -5251,5 +5251,38 @@ button.btn-pill.pk-gold-btn:hover,
 :root[data-theme="washi"] .cs-trans-inp::placeholder{color:#78716C}
 :root[data-theme="washi"] .cs-trans-btn{background:rgba(225,29,72,.10);border-color:rgba(225,29,72,.35);color:#BE123C}
 
+/* Inline Parser Flag & Compound Breakdown Chips inside Hover Dictionary Popup */
+.dict-orb-flag.on{color:#f59e0b;border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.14)}
+.dict-orb-flag.sent{color:#22c55e;border-color:rgba(34,197,94,.55);background:rgba(34,197,94,.16);font-weight:800}
+.dict-flag-bar{
+  display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:6px 12px 2px;
+}
+.dict-flag-chip{
+  height:22px;padding:0 8px;border-radius:6px;cursor:pointer;
+  font-family:var(--mono,ui-monospace,monospace);font-size:10.5px;font-weight:700;
+  color:var(--muted,#a1a1aa);background:rgba(245,158,11,.08);
+  border:1px solid rgba(245,158,11,.32);transition:background .12s,color .12s;
+}
+.dict-flag-chip:hover{background:rgba(245,158,11,.22);color:#fef3c7}
+.dict-comp-bar{
+  display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:5px 12px 2px;
+}
+.dict-comp-plus{
+  font-family:var(--mono,ui-monospace,monospace);font-size:11px;font-weight:700;opacity:.45;
+}
+.dict-comp-chip{
+  display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:6px;cursor:pointer;
+  font-size:11.5px;font-weight:700;color:var(--ink,#eef1f6);
+  background:rgba(56,189,248,.10);border:1px solid rgba(56,189,248,.30);
+  transition:background .12s,border-color .12s;
+}
+.dict-comp-chip:hover{background:rgba(56,189,248,.22);border-color:rgba(56,189,248,.58)}
+.dict-comp-lem{font-size:10.5px;opacity:.7;font-weight:600}
+:root[data-theme="washi"] .dict-flag-chip{color:#92400e;background:rgba(245,158,11,.10);border-color:rgba(217,119,6,.32)}
+:root[data-theme="washi"] .dict-flag-chip:hover{background:rgba(245,158,11,.22);color:#78350f}
+:root[data-theme="washi"] .dict-comp-chip{color:#0c4a6e;background:rgba(2,132,199,.08);border-color:rgba(2,132,199,.28)}
+:root[data-theme="washi"] .dict-comp-chip:hover{background:rgba(2,132,199,.18)}
+
+
 
 

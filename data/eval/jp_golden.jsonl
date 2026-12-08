@@ -1,0 +1,17 @@
+{"id":"hira_naru","kind":"dict","query":"なる","expect_word":"成る","note":"Hiragana なる must rank 成る (to become) over 鳴る (to ring)"}
+{"id":"hira_ikeru","kind":"dict","query":"いける","expect_word":"行ける","forbid_word":"生ける","note":"Hiragana いける must rank 行ける over 生ける (flower arranging)"}
+{"id":"hira_mae","kind":"dict","query":"まえ","expect_word":"前","note":"Exact noun まえ (前) must beat speculative imperative deinflection 舞う"}
+{"id":"hira_wake","kind":"dict","query":"わけ","expect_word":"訳","note":"Exact noun わけ (訳) must beat speculative imperative deinflection 湧く"}
+{"id":"hira_uru","kind":"dict","query":"うる","expect_word":"売る","note":"Common verb うる (売る) must rank above literary 得る"}
+{"id":"stylized_chigee","kind":"tokenize","sentence":"おらぁ、ちげぇよ！","expect_lemma":"違う","forbid_lemma":"ちげ","note":"Colloquial ちげぇ must resolve to 違う, never Korean stew ちげ"}
+{"id":"stylized_yabee","kind":"tokenize","sentence":"まじでやべぇぇよな","expect_lemma":"やばい","note":"Elongated colloquial やべぇぇ must resolve cleanly to やばい"}
+{"id":"stylized_sugee","kind":"tokenize","sentence":"てめぇマジですげぇぇな！","expect_lemma":"凄い","forbid_lemma":"ぇ","note":"Elongated すげぇぇ must absorb trailing ぇ and resolve to 凄い"}
+{"id":"stylized_damee","kind":"tokenize","sentence":"だめぇ、ホントにヤバいって","expect_lemma":"だめ","forbid_lemma":"ぇ","note":"Elongated だめぇ must absorb trailing ぇ without orphan symbol"}
+{"id":"ellipsis_tasukete","kind":"tokenize","sentence":"たす…けて！","expect_lemma":"助ける","forbid_lemma":"足す","note":"Mid-word ellipsis たす…けて must bridge to 助ける, never 足す"}
+{"id":"ellipsis_wakatteru","kind":"tokenize","sentence":"わか…ってるよ","expect_lemma":"分かる","note":"Mid-word ellipsis わか…ってる must bridge to 分かる"}
+{"id":"ellipsis_daijoubu","kind":"tokenize","sentence":"だいじょ…うぶ","expect_lemma":"大丈夫","note":"Mid-word ellipsis だいじょ…うぶ must bridge to 大丈夫"}
+{"id":"ellipsis_arigatou","kind":"tokenize","sentence":"ありがと…う","expect_lemma":"ありがとう","note":"Mid-word ellipsis ありがと…う must bridge to ありがとう"}
+{"id":"compound_torikomu","kind":"dict","query":"取り込む","expect_word":"取り込む","expect_components":true,"note":"Compound verb 取り込む must return clickable sub-elements (取る + 込む)"}
+{"id":"compound_torimodosu","kind":"dict","query":"取り戻す","expect_word":"取り戻す","expect_components":true,"note":"Compound verb 取り戻す must return clickable sub-elements (取る + 戻す)"}
+{"id":"compound_makikomu","kind":"dict","query":"巻き込む","expect_word":"巻き込む","expect_components":true,"note":"Compound verb 巻き込む must return clickable sub-elements (巻く + 込む)"}
+{"id":"compound_omoidasu","kind":"dict","query":"思い出す","expect_word":"思い出す","expect_components":true,"note":"Compound verb 思い出す must return clickable sub-elements (思う + 出す)"}

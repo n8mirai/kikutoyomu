@@ -1597,6 +1597,45 @@ dictPopEl.addEventListener('click', e => {
   e.stopPropagation(); // Prevent detached re-rendered More/Tag buttons from bubbling to document and closing the popup!
   if (e.target.closest('[data-pop-close]')) { closeDictPop(true); return; }
   if (e.target.closest('[data-pop-back]')) { popBackDictPop(); return; }
+  const compChip = e.target.closest('[data-pop-comp-word]');
+  if (compChip) {
+    const cw = compChip.dataset.popCompWord || '';
+    const cr = compChip.dataset.popCompRead || '';
+    if (cw) drillIntoDictPop(cw, cr, popMeta?.ctxInfo?.sentence || '');
+    return;
+  }
+  if (e.target.closest('[data-pop-flag]')) {
+    if (popMeta) {
+      popMeta.flagOpen = !popMeta.flagOpen;
+      renderDictPop();
+      if (popAnchorEl && !popAnchorEl.closest('#pip-sub-tab')) positionDictPop(popAnchorEl);
+    }
+    return;
+  }
+  const flagCat = e.target.closest('[data-pop-flag-cat]');
+  if (flagCat && popMeta) {
+    const category = flagCat.dataset.popFlagCat || 'wrong_word';
+    const topE = (popData && popData[0]) || {};
+    const ctx = popMeta.ctxInfo || {};
+    popMeta.flagOpen = false;
+    popMeta.flagSent = true;
+    renderDictPop();
+    api('/api/dict/flag', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category,
+        surface: ctx.surf || ctx.word || popWord || '',
+        word: topE.word || popWord || '',
+        lemma: ctx.lemma || topE.word || '',
+        reading: topE.reading || ctx.read || '',
+        sentence: ctx.sentence || '',
+        anime_id: currentTrack?.anime?.id || '',
+        ep_id: currentTrack?.ep?.id || '',
+      }),
+    }).catch(() => {});
+    return;
+  }
   const monoTokClick = e.target.closest('.dict-mono-tok[data-word]:not(.ign)');
   if (monoTokClick) {
     openSubDictPop(monoTokClick, true);

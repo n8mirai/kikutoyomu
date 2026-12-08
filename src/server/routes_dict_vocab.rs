@@ -44,6 +44,7 @@ pub(super) fn matches(path_only: &str) -> bool {
         || path_only.starts_with("/api/dictionaries/")
         || path_only == "/api/dict"
         || path_only.starts_with("/api/dict/")
+        || path_only.starts_with("/api/eval/")
         || path_only == "/api/vocab"
         || path_only.starts_with("/api/vocab/")
 }
@@ -1020,12 +1021,27 @@ pub(super) fn handle(
             (list, dw, nw, jw, bw, pw, m_phrase, loc_hint, low_conf, needs_ai)
         };
         entries.truncate(6);
+        let components: Vec<serde_json::Value> = {
+            let top_word = entries
+                .first()
+                .map(|e| e.word.as_str())
+                .filter(|w| !w.is_empty())
+                .unwrap_or(q.as_str());
+            let jm_guard = jmdict_arc.lock().unwrap();
+            let fq_guard = freq_arc.lock().unwrap();
+            if let Some(ref jm) = *jm_guard {
+                jm.decompose_compound(top_word, fq_guard.as_ref())
+            } else {
+                Vec::new()
+            }
+        };
         respond_json(
             req,
             200,
             &serde_json::json!({
                 "query": q,
                 "entries": entries,
+                "components": components,
                 "local": true,
                 "dict_words": dict_words,
                 "name_words": name_words,
@@ -1041,6 +1057,312 @@ pub(super) fn handle(
             }),
         );
         return;
+    }
+
+    // POST /api/dict/flag — 1-click inline parser/dictionary discrepancy flag captured mid-episode
+    // Appends atomically to data/eval/jp_flags.jsonl for Engine CLI review & golden ratcheting.
+    if method == Method::Post && path_only == "/api/dict/flag" {
+        let body = read_body_string(&mut req).unwrap_or_default();
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+        let surface = v.get("surface").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let word = v.get("word").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let lemma = v.get("lemma").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let reading = v.get("reading").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let sentence = v.get("sentence").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let anime_id = v.get("anime_id").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let ep_id = v.get("ep_id").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let category = v.get("category").and_then(|x| x.as_str()).unwrap_or("wrong_word").trim().to_string();
+        let note = v.get("note").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        if surface.is_empty() && word.is_empty() && sentence.is_empty() {
+            return respond_err(req, 400, "Empty flag payload");
+        }
+        let data_dir = { state_arc.lock().unwrap().app_root.join("data") };
+        let eval_dir = data_dir.join("eval");
+        let _ = std::fs::create_dir_all(&eval_dir);
+        let flags_path = eval_dir.join("jp_flags.jsonl");
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let rec = serde_json::json!({
+            "ts": ts,
+            "user": caller_acct_id,
+            "category": category,
+            "surface": surface,
+            "word": word,
+            "lemma": lemma,
+            "reading": reading,
+            "sentence": sentence,
+            "anime_id": anime_id,
+            "ep_id": ep_id,
+            "note": note,
+        });
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&flags_path) {
+            let _ = std::io::Write::write_all(&mut f, format!("{}\n", rec).as_bytes());
+        }
+        let total = std::fs::read_to_string(&flags_path)
+            .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+            .unwrap_or(1);
+        return respond_json(req, 200, &serde_json::json!({ "ok": true, "total": total, "flag": rec }));
+    }
+
+    // GET /api/eval/flags — list captured inline ⚑ flags
+    if method == Method::Get && path_only == "/api/eval/flags" {
+        let data_dir = { state_arc.lock().unwrap().app_root.join("data") };
+        let flags_path = data_dir.join("eval").join("jp_flags.jsonl");
+        let mut flags: Vec<serde_json::Value> = Vec::new();
+        if let Ok(txt) = std::fs::read_to_string(&flags_path) {
+            for line in txt.lines() {
+                let l = line.trim();
+                if l.is_empty() { continue; }
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(l) {
+                    flags.push(val);
+                }
+            }
+        }
+        let total = flags.len();
+        return respond_json(req, 200, &serde_json::json!({ "ok": true, "total": total, "flags": flags }));
+    }
+
+    // DELETE /api/eval/flags — clear flags (or remove by ?ts=<u64>)
+    if method == Method::Delete && path_only == "/api/eval/flags" {
+        let data_dir = { state_arc.lock().unwrap().app_root.join("data") };
+        let flags_path = data_dir.join("eval").join("jp_flags.jsonl");
+        let target_ts: Option<u64> = query.split('&').find_map(|kv| {
+            let (k, v) = kv.split_once('=')?;
+            if k == "ts" { v.parse::<u64>().ok() } else { None }
+        });
+        if let Some(ts_rm) = target_ts {
+            let mut kept: Vec<String> = Vec::new();
+            if let Ok(txt) = std::fs::read_to_string(&flags_path) {
+                for line in txt.lines() {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
+                        if val.get("ts").and_then(|x| x.as_u64()) != Some(ts_rm) {
+                            kept.push(line.to_string());
+                        }
+                    }
+                }
+            }
+            let _ = std::fs::write(&flags_path, if kept.is_empty() { String::new() } else { format!("{}\n", kept.join("\n")) });
+            return respond_json(req, 200, &serde_json::json!({ "ok": true, "remaining": kept.len() }));
+        } else {
+            let _ = std::fs::write(&flags_path, "");
+            return respond_json(req, 200, &serde_json::json!({ "ok": true, "remaining": 0 }));
+        }
+    }
+
+    // POST /api/eval/test — live CLI diagnostic: tokenize sentence + lookup top dict + compound breakdown
+    if method == Method::Post && path_only == "/api/eval/test" {
+        let body = read_body_string(&mut req).unwrap_or_default();
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+        let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        if text.is_empty() {
+            return respond_err(req, 400, "Missing text");
+        }
+        let (jmdict_arc, jmnedict_arc, freq_arc, morph_arc) = {
+            let st = state_arc.lock().unwrap();
+            (
+                Arc::clone(&st.jmdict),
+                Arc::clone(&st.jmnedict),
+                Arc::clone(&st.freq),
+                Arc::clone(&st.morph),
+            )
+        };
+        let jm_guard = jmdict_arc.lock().unwrap();
+        let nm_guard = jmnedict_arc.lock().unwrap();
+        let fq_guard = freq_arc.lock().unwrap();
+        let mp_guard = morph_arc.lock().unwrap();
+        let tokens = if let Some(ref mp) = *mp_guard {
+            mp.tokenize_line_full(&text, jm_guard.as_ref(), nm_guard.as_ref(), None)
+        } else {
+            Vec::new()
+        };
+        let (top_word, top_reading, components) = if let Some(ref jm) = *jm_guard {
+            let lctx = crate::dict::LookupContext {
+                surface: &text,
+                ..Default::default()
+            };
+            let out = jm.lookup_contextual(&lctx, fq_guard.as_ref(), nm_guard.as_ref());
+            let tw = out.entries.first().map(|e| e.word.clone()).unwrap_or_default();
+            let tr = out.entries.first().map(|e| e.reading.clone()).unwrap_or_default();
+            let comps = jm.decompose_compound(if tw.is_empty() { &text } else { &tw }, fq_guard.as_ref());
+            (tw, tr, comps)
+        } else {
+            (String::new(), String::new(), Vec::new())
+        };
+        return respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "text": text,
+                "tokens": tokens,
+                "dict_top": { "word": top_word, "reading": top_reading },
+                "components": components,
+            }),
+        );
+    }
+
+    // POST /api/eval/golden — execute data/eval/jp_golden.jsonl in-memory in <10ms right from the Engine CLI!
+    if method == Method::Post && path_only == "/api/eval/golden" {
+        let (data_dir, jmdict_arc, jmnedict_arc, freq_arc, morph_arc) = {
+            let st = state_arc.lock().unwrap();
+            (
+                st.app_root.join("data"),
+                Arc::clone(&st.jmdict),
+                Arc::clone(&st.jmnedict),
+                Arc::clone(&st.freq),
+                Arc::clone(&st.morph),
+            )
+        };
+        let golden_path = data_dir.join("eval").join("jp_golden.jsonl");
+        let txt = std::fs::read_to_string(&golden_path).unwrap_or_default();
+        let jm_guard = jmdict_arc.lock().unwrap();
+        let nm_guard = jmnedict_arc.lock().unwrap();
+        let fq_guard = freq_arc.lock().unwrap();
+        let mp_guard = morph_arc.lock().unwrap();
+
+        let mut total = 0usize;
+        let mut passed = 0usize;
+        let mut failures: Vec<serde_json::Value> = Vec::new();
+        for line in txt.lines() {
+            let l = line.trim();
+            if l.is_empty() { continue; }
+            let Ok(g) = serde_json::from_str::<serde_json::Value>(l) else { continue };
+            total += 1;
+            let id = g.get("id").and_then(|x| x.as_str()).unwrap_or("?");
+            let kind = g.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+            let note = g.get("note").and_then(|x| x.as_str()).unwrap_or("");
+            let mut ok = false;
+            let mut detail = String::new();
+            if kind == "tokenize" {
+                let sent = g.get("sentence").and_then(|x| x.as_str()).unwrap_or("");
+                let toks = if let Some(ref mp) = *mp_guard {
+                    mp.tokenize_line_full(sent, jm_guard.as_ref(), nm_guard.as_ref(), None)
+                } else {
+                    Vec::new()
+                };
+                let exp_lm = g.get("expect_lemma").and_then(|x| x.as_str());
+                let forb_lm = g.get("forbid_lemma").and_then(|x| x.as_str());
+                let has_exp = exp_lm.map_or(true, |el| toks.iter().any(|t| t.lemma == el));
+                let no_forb = forb_lm.map_or(true, |fl| !toks.iter().any(|t| t.lemma == fl));
+                ok = has_exp && no_forb;
+                detail = toks.iter().map(|t| format!("{}->{}", t.surface, t.lemma)).collect::<Vec<_>>().join(" | ");
+            } else if kind == "dict" {
+                let q = g.get("query").and_then(|x| x.as_str()).unwrap_or("");
+                if let Some(ref jm) = *jm_guard {
+                    let lctx = crate::dict::LookupContext { surface: q, ..Default::default() };
+                    let out = jm.lookup_contextual(&lctx, fq_guard.as_ref(), nm_guard.as_ref());
+                    let top_w = out.entries.first().map(|e| e.word.as_str()).unwrap_or("");
+                    let comps = jm.decompose_compound(if top_w.is_empty() { q } else { top_w }, fq_guard.as_ref());
+                    let exp_w = g.get("expect_word").and_then(|x| x.as_str());
+                    let exp_c = g.get("expect_components").and_then(|x| x.as_bool()).unwrap_or(false);
+                    ok = exp_w.map_or(true, |ew| top_w == ew) && (!exp_c || comps.len() >= 2);
+                    detail = format!("top={} comps={}", top_w, comps.len());
+                }
+            }
+            if ok {
+                passed += 1;
+            } else {
+                failures.push(serde_json::json!({ "id": id, "note": note, "detail": detail }));
+            }
+        }
+        return respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": failures.is_empty(),
+                "total": total,
+                "passed": passed,
+                "failed": failures.len(),
+                "failures": failures,
+            }),
+        );
+    }
+
+    // GET /api/eval/report — fast live corpus summary (shows, episodes, cues, flags, goldens)
+    if method == Method::Get && path_only == "/api/eval/report" {
+        let (media_dir, data_dir) = {
+            let st = state_arc.lock().unwrap();
+            (st.media_root.clone(), st.app_root.join("data"))
+        };
+        let mut shows = 0usize;
+        let mut episodes = 0usize;
+        let mut cues = 0u64;
+        let mut tokens = 0u64;
+        if let Ok(rd) = std::fs::read_dir(&media_dir) {
+            for ent in rd.flatten() {
+                let tok_dir = ent.path().join(".tokens");
+                if !tok_dir.is_dir() { continue; }
+                shows += 1;
+                if let Ok(trd) = std::fs::read_dir(&tok_dir) {
+                    for f in trd.flatten() {
+                        if f.path().extension().and_then(|x| x.to_str()) != Some("json") { continue; }
+                        episodes += 1;
+                        if let Ok(raw) = std::fs::read_to_string(f.path()) {
+                            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                                cues += v.get("cue_count").and_then(|x| x.as_u64()).unwrap_or(0);
+                                tokens += v.get("token_count").and_then(|x| x.as_u64()).unwrap_or(0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let flags_count = std::fs::read_to_string(data_dir.join("eval").join("jp_flags.jsonl"))
+            .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+            .unwrap_or(0);
+        let goldens_count = std::fs::read_to_string(data_dir.join("eval").join("jp_golden.jsonl"))
+            .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+            .unwrap_or(0);
+        return respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "shows": shows,
+                "episodes": episodes,
+                "cues": cues,
+                "tokens": tokens,
+                "flags_count": flags_count,
+                "goldens_count": goldens_count,
+            }),
+        );
+    }
+
+    // POST /api/eval/rebake — invalidate cached .tokens/*.json for one slug or "all" so upgraded Japanese Engine re-bakes them
+    if method == Method::Post && path_only == "/api/eval/rebake" {
+        let body = read_body_string(&mut req).unwrap_or_default();
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+        let target = v.get("series_id").and_then(|x| x.as_str()).unwrap_or("all").trim().to_string();
+        let media_dir = { state_arc.lock().unwrap().media_root.clone() };
+        let mut removed = 0usize;
+        let mut cleared_shows = 0usize;
+        if let Ok(rd) = std::fs::read_dir(&media_dir) {
+            for ent in rd.flatten() {
+                let slug = ent.file_name().to_string_lossy().into_owned();
+                if target != "all" && slug != target { continue; }
+                let tok_dir = ent.path().join(".tokens");
+                if !tok_dir.is_dir() { continue; }
+                let mut hit = false;
+                if let Ok(trd) = std::fs::read_dir(&tok_dir) {
+                    for f in trd.flatten() {
+                        if f.path().extension().and_then(|x| x.to_str()) == Some("json") {
+                            if std::fs::remove_file(f.path()).is_ok() {
+                                removed += 1;
+                                hit = true;
+                            }
+                        }
+                    }
+                }
+                if hit { cleared_shows += 1; }
+            }
+        }
+        return respond_json(
+            req,
+            200,
+            &serde_json::json!({ "ok": true, "target": target, "shows_cleared": cleared_shows, "files_removed": removed }),
+        );
     }
 
     // GET /api/dict/search?q=<query>&filter=<all|learning|priority|known|unknown>&limit=36

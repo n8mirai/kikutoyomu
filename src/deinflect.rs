@@ -517,11 +517,12 @@ pub fn yomitan_lookup_with_len(
                     || func_token_phrase_promo
                     || !exact_surface_hit;
                 let exact_token_match = is_exact_span || is_suru_self_wrap || func_token_phrase_promo;
-                // Only boost imperative at boundary when token is a verb (or POS is unknown), NEVER letting
-                // an inflected verb imperative (`湧く`) override an exact noun (`わけ` -> `訳`)!
+                // Only boost imperative at boundary when token is explicitly tagged 動詞 OR has no exact uninflected
+                // dictionary entry (`読め` -> `読む`), NEVER letting a speculative imperative (`湧く`/`舞う`) hijack
+                // an exact noun (`わけ` -> `訳`, `まえ` -> `前`)!
                 let imperative_at_boundary = is_exact_span
                     && at_clause_boundary
-                    && (pos_hint.is_empty() || pos_hint == "動詞")
+                    && (pos_hint == "動詞" || (pos_hint.is_empty() && !exact_surface_hit))
                     && cand.reasons.iter().any(|r| *r == "imperative");
 
                 consider(RankedCandidate {

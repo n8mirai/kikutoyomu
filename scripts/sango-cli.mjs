@@ -824,6 +824,7 @@ Usage:
   node scripts/sango-cli.mjs verify [--quick] [--tier=static,api,perf,sandbox,ui,arena3d,responsive,visual] [--skip-rust] [--update-goldens] [--tunnel=off] [--json]
   node scripts/sango-cli.mjs map [--write]
   node scripts/sango-cli.mjs chart [--out /path/to/chart.html]
+  node scripts/sango-cli.mjs eval [--json] [--golden] [--live http://127.0.0.1:41937]
   node scripts/sango-cli.mjs deploy [--skip-tests]
   node scripts/sango-cli.mjs rollback
 
@@ -844,6 +845,10 @@ try {
   else if (cmd === 'map') ok = runMap(flags);
   else if (cmd === 'chart') {
     const r = spawnSync('node', [path.join(__dirname, 'sango-chart.mjs'), ...process.argv.slice(3)], { stdio: 'inherit', cwd: ROOT });
+    ok = r.status === 0;
+  }
+  else if (cmd === 'eval') {
+    const r = spawnSync('node', [path.join(__dirname, 'sango-eval.mjs'), ...process.argv.slice(3)], { stdio: 'inherit', cwd: ROOT });
     ok = r.status === 0;
   }
   else if (cmd === 'deploy') ok = await runDeploy(flags);

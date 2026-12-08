@@ -2031,6 +2031,7 @@ async function drillIntoDictPop(word, reading = '', sentence = '') {
       popData = Array.isArray(res?.entries) ? res.entries : [];
       if (popData.length && popData[0].word && !popData[0].is_expression) popWord = popData[0].word;
       popMeta.rawEntries = popData;
+      popMeta.components = Array.isArray(res?.components) ? res.components : [];
       renderDictPop();
       if (popAnchorEl && !popAnchorEl.closest('#pip-sub-tab')) positionDictPop(popAnchorEl);
     }
@@ -2074,14 +2075,25 @@ function renderDictPop() {
   const canAskAi = !!(popMeta?.aiAvailable && popMeta?.ctxInfo?.sentence && popMeta.ctxInfo.sentence.length >= 3);
 
   const IC_DICT_BOOK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><circle cx="12.5" cy="9.5" r="2.7"/><line x1="14.6" y1="11.6" x2="16.4" y2="13.4"/></svg>';
+  const IC_DICT_FLAG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>';
+  const flagSent = !!popMeta?.flagSent;
+  const flagOpen = !!popMeta?.flagOpen;
   const topActsHtml = `
     <div class="dict-top-acts">
       ${canAskAi ? `<button type="button" class="dict-orb dict-orb-ai${ctxOpen && ctxRes ? ' on' : ''}${ctxLoading ? ' loading' : ''}" data-pop-ctx="1" title="${ctxOpen && ctxRes ? 'Hide AI context' : 'Ask AI about this sentence'}" aria-label="Context explanation">${IC_DICT_CTX}</button>` : ''}
+      <button type="button" class="dict-orb dict-orb-flag${flagOpen ? ' on' : ''}${flagSent ? ' sent' : ''}" data-pop-flag="1" title="${flagSent ? 'Flagged for eval' : 'Flag parser/dict issue'}" aria-label="Flag issue">${flagSent ? '✓' : IC_DICT_FLAG}</button>
       <button type="button" class="dict-orb dict-orb-dict" data-pop-dict="1" title="Open in Dictionary" aria-label="Open in Dictionary">${IC_DICT_BOOK}</button>
       <button type="button" class="dict-orb dict-orb-dm" data-pop-dm="1" title="Send word in DMs" aria-label="Send word in DMs">${IC_DICT_SEND}</button>
       <button type="button" class="dict-orb dict-orb-mine" data-pop-mine="1" title="Create Anki Card (C)" aria-label="Create Anki Card">${IC_DICT_ADD}</button>
       <button type="button" class="dict-orb dict-orb-close" data-pop-close="1" title="Close" aria-label="Close">×</button>
     </div>`;
+  const flagBarHtml = flagOpen ? `
+    <div class="dict-flag-bar">
+      <button type="button" class="dict-flag-chip" data-pop-flag-cat="wrong_word">wrong word</button>
+      <button type="button" class="dict-flag-chip" data-pop-flag-cat="bad_split">bad split</button>
+      <button type="button" class="dict-flag-chip" data-pop-flag-cat="stylized">slang / …</button>
+      <button type="button" class="dict-flag-chip" data-pop-flag-cat="timing">timing</button>
+    </div>` : '';
 
   let bodyHtml = '';
   if (popData === null) {
@@ -2303,6 +2315,10 @@ function renderDictPop() {
     const backBtnHtml = popHistoryStack.length
       ? `<button type="button" class="dict-back-btn" data-pop-back="1">← Back to ${esc(popHistoryStack[popHistoryStack.length - 1].word)}</button>`
       : '';
+    const comps = Array.isArray(popMeta?.components) ? popMeta.components : [];
+    const compBarHtml = comps.length >= 2
+      ? `<div class="dict-comp-bar">${comps.map((c, ci) => `${ci > 0 ? '<span class="dict-comp-plus">+</span>' : ''}<button type="button" class="dict-comp-chip" data-pop-comp-word="${esc(c.lemma || c.surface)}" data-pop-comp-read="${esc(c.reading || '')}" title="${esc(c.gloss || '')}">${esc(c.surface)}${c.lemma && c.lemma !== c.surface ? `<span class="dict-comp-lem">→${esc(c.lemma)}</span>` : ''}</button>`).join('')}</div>`
+      : '';
 
     bodyHtml = `
       ${backBtnHtml}
@@ -2313,6 +2329,8 @@ function renderDictPop() {
         </div>
         ${topActsHtml}
       </div>
+      ${flagBarHtml}
+      ${compBarHtml}
       <div class="dict-body-stack">
         ${candBarHtml}
         ${aiTileHtml}
@@ -2496,6 +2514,7 @@ async function openDictPop(tokEl, evt = null) {
     popMeta = {
       ctxInfo,
       rawEntries: cachedPkg ? cachedPkg.entries : [],
+      components: cachedPkg ? (cachedPkg.components || []) : [],
       matchedPhrase: cachedPkg ? cachedPkg.matchedPhrase : '',
       localHint: cachedPkg ? cachedPkg.localHint : '',
       lowConfidence: cachedPkg ? cachedPkg.lowConfidence : false,
@@ -2548,6 +2567,7 @@ async function openDictPop(tokEl, evt = null) {
     }
     const pkg = {
       entries,
+      components: Array.isArray(res.components) ? res.components : [],
       matchedPhrase: res.matched_phrase || '',
       localHint: res.local_context_hint || '',
       lowConfidence: !!res.low_confidence,
@@ -2572,6 +2592,7 @@ async function openDictPop(tokEl, evt = null) {
     popMeta = {
       ctxInfo,
       rawEntries: entries,
+      components: pkg.components,
       matchedPhrase: pkg.matchedPhrase,
       localHint: pkg.localHint,
       lowConfidence: pkg.lowConfidence,
