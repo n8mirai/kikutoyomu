@@ -317,12 +317,7 @@ async function returnFromCardStudio() {
   }
 }
 
-function setCardSaveStatus(text, cls = '') {
-  const el = $('#cs-save-st');
-  if (!el) return;
-  el.textContent = text;
-  el.className = 'cs-save-pill' + (cls ? ' ' + cls : '');
-}
+function setCardSaveStatus(_text, _cls = '') {}
 
 function syncCardMonoToggle() {
   const btn = $('#cs-mono-toggle');
@@ -646,24 +641,18 @@ function syncCardTypeToggles(card) {
 function populateCardEditor(card) {
   const form = $('#cs-form');
   const empty = $('#cs-empty-state');
-  const delBtn = $('#cs-del-btn');
-  const saveBtn = $('#cs-save-btn');
   if (!form || !empty) return;
   if (curTab === 'cards' && card && typeof syncRouteUrl === 'function') syncRouteUrl('replace');
   syncCardTypeToggles(card);
   if (!card) {
     form.hidden = true;
     empty.hidden = false;
-    if (delBtn) delBtn.disabled = true;
-    if (saveBtn) saveBtn.disabled = true;
     setCardSaveStatus('');
     return;
   }
   cardPopulating = true;
   form.hidden = false;
   empty.hidden = true;
-  if (delBtn) delBtn.disabled = false;
-  if (saveBtn) saveBtn.disabled = false;
 
   if (typeof syncCardAnkiButtons === 'function') syncCardAnkiButtons(card);
   $('#cs-word').value = card.target_word || '';
@@ -880,8 +869,6 @@ function renderCardsStudio(forceRepopulate = false) {
     loadMingoCards();
     return;
   }
-  const banner = $('#cs-mining-banner');
-  if (banner) banner.hidden = cardMiningCount <= 0;
   const cur = getSelectedCard();
   renderCardDeckRail();
   const curFormId = $('#cs-editor')?.dataset.cardId || '';
@@ -2079,11 +2066,9 @@ function toggleCardAudio(cardId, url, btn) {
   const toggleSentEdit = (editing) => {
     const ta = $('#cs-sentence');
     const rb = $('#cs-sent-ruby');
-    const btn = $('#cs-sent-edit-btn');
     if (!ta || !rb) return;
     ta.hidden = !editing;
     rb.hidden = editing;
-    if (btn) btn.textContent = editing ? 'Done' : 'Edit';
     if (editing) {
       ta.focus();
       ta.setSelectionRange(ta.value.length, ta.value.length);
@@ -2091,9 +2076,6 @@ function toggleCardAudio(cardId, url, btn) {
       renderCardSentenceFurigana(true);
     }
   };
-  if ($('#cs-sent-edit-btn')) {
-    $('#cs-sent-edit-btn').onclick = () => toggleSentEdit($('#cs-sentence')?.hidden);
-  }
   if ($('#cs-sent-ruby')) {
     $('#cs-sent-ruby').addEventListener('click', e => {
       const tok = e.target.closest('.tok');
@@ -2147,30 +2129,6 @@ function toggleCardAudio(cardId, url, btn) {
       }
     });
   });
-  if ($('#cs-deck-sel')) {
-    $('#cs-deck-sel').onchange = async e => {
-      const val = (e.target.value || '').trim();
-      if (!val) return;
-      const nextCfg = { ...getAnkiConfig(), deck: val };
-      try {
-        const res = await api('/api/config', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ anki: nextCfg }),
-        });
-        if (res.config) state.config = res.config;
-        syncAnkiSettingsUI();
-        toast(`Deck set to "${val}"`);
-      } catch (err) { toast(err.message || 'Could not switch deck', true); }
-    };
-  }
-  if ($('#cs-furi-mode')) {
-    $('#cs-furi-mode').onclick = () => {
-      csSentFuriAll = !csSentFuriAll;
-      $('#cs-furi-mode').textContent = csSentFuriAll ? 'All' : 'Smart';
-      renderCardSentenceFurigana(false);
-    };
-  }
   $('#cs-defs-list').addEventListener('input', scheduleCardAutoSave);
   $('#cs-defs-list').addEventListener('click', async e => {
     const addBtn = e.target.closest('[data-df-add]');
@@ -2289,17 +2247,8 @@ function toggleCardAudio(cardId, url, btn) {
       return;
     }
   });
-  if ($('#cs-add-def')) {
-    $('#cs-add-def').onclick = () => {
-      const row = createCardDefRowEl({ word: $('#cs-word')?.value || '', reading: $('#cs-reading')?.value || '' });
-      $('#cs-defs-list').appendChild(row);
-      row.querySelector('[data-df="meaning"]')?.focus();
-    };
-  }
-  if ($('#cs-save-btn')) $('#cs-save-btn').onclick = () => saveActiveCard(true);
   if ($('#cs-back-btn')) $('#cs-back-btn').onclick = returnFromCardStudio;
   if ($('#cs-new-btn')) $('#cs-new-btn').onclick = createBlankCard;
-  if ($('#cs-del-btn')) $('#cs-del-btn').onclick = deleteActiveCard;
   if ($('#cs-mode-toggle')) {
     $('#cs-mode-toggle').addEventListener('click', async e => {
       const btn = e.target.closest('[data-cs-mode]');
@@ -2332,7 +2281,6 @@ function toggleCardAudio(cardId, url, btn) {
       if (card?.audio_url) toggleCardAudio(card.id, card.audio_url, $('#cs-aud-play'));
     };
   }
-  if ($('#cs-clr-aud')) $('#cs-clr-aud').onclick = () => saveActiveCard(true, { clear_audio: true });
   if ($('#cs-clr-img')) $('#cs-clr-img').onclick = () => saveActiveCard(true, { clear_image: true });
   if ($('#cs-up-img')) $('#cs-up-img').onclick = () => $('#cs-img-inp')?.click();
   $('#cs-img-inp').onchange = e => {
@@ -2923,8 +2871,8 @@ function renderCardArtifactHtml(c, opts = {}) {
 function renderCompareView(preserveScroll = false) {
   const shell = $('#cmp-shell');
   if (!shell || !compareData) return;
-  const cmpPane = $('#fr-cmp-pane');
-  const prevPaneY = cmpPane ? cmpPane.scrollTop : 0;
+  const cmpPane = null;
+  const prevPaneY = 0;
   const prevWinY = window.scrollY;
   const prevWordScrollY = shell.querySelector('.cmp-word-box')?.scrollTop || 0;
   const me = compareData.me;
@@ -3182,16 +3130,13 @@ function renderCompareView(preserveScroll = false) {
       : (syncPct >= 40 ? '#38BDF8'
         : (syncPct >= 20 ? '#A78BFA' : '#64748B')));
   const syncMix = `${Math.round(18 + (syncPct / 100) * 32)}%`;
-
-  const frShell = $('#fr-shell');
-  [frShell, cmpPane].forEach(el => {
-    if (!el) return;
-    el.classList.add('has-sync-bg');
-    el.style.setProperty('--l-col', meCol);
-    el.style.setProperty('--r-col', thCol);
-    el.style.setProperty('--sync-col', syncCol);
-    el.style.setProperty('--sync-mix', syncMix);
-  });
+  if (cmpPane) {
+    cmpPane.classList.add('has-sync-bg');
+    cmpPane.style.setProperty('--l-col', meCol);
+    cmpPane.style.setProperty('--r-col', thCol);
+    cmpPane.style.setProperty('--sync-col', syncCol);
+    cmpPane.style.setProperty('--sync-mix', syncMix);
+  }
 
   // Shared anime orbit strictly around the center Synced Immersion hero — excluded from personal PFP orbits (zero duplicates!)
   const sharedAnimeOrbs = animeShows.filter(s => s.thumb_url).slice(0, 8);

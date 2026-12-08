@@ -52,16 +52,12 @@ function setTab(t) {
   if (modeTransitioning) {
     modeAnimGen++;
     modeTransitioning = false;
-    const fl = $('#mode-flip-layer');
-    if (fl) fl.remove();
   }
   if (curTab === 'subs' && t !== 'subs') {
     const sc = $('#sub-scroll');
     if (sc) savedSubScrollTop = sc.scrollTop;
     cardReturnTab = 'subs';
   } else if (curTab === 'yt-play' && t !== 'yt-play') {
-    const ysc = $('#yt-waterfall-scroll');
-    if (ysc) savedYtScrollTop = ysc.scrollTop;
     cardReturnTab = 'yt-play';
     saveYtProgress(false, false);
   }
@@ -168,8 +164,6 @@ function setTab(t) {
     } else if (t === 'yt-play') {
       if (typeof activateSubModePrefs === 'function') activateSubModePrefs('yt', true);
       requestAnimationFrame(() => {
-        const ysc = $('#yt-waterfall-scroll');
-        if (ysc && savedYtScrollTop !== null) ysc.scrollTop = savedYtScrollTop;
         if (typeof syncYtSubtitles === 'function') syncYtSubtitles(false);
         if (typeof syncMobileFsRotation === 'function') syncMobileFsRotation();
       });
@@ -666,13 +660,8 @@ if ($('#anki-to-anime-btn')) {
 if ($('#anki-to-yt-btn')) $('#anki-to-yt-btn').onclick = () => setTab('yt');
 $('#t-books').onclick = () => setTab('books');
 $('#t-seed').onclick = () => setTab('seed');
-if ($('#t-ai')) $('#t-ai').onclick = () => setTab('ai');
-if ($('#t-vocab')) $('#t-vocab').onclick = () => setTab('vocab');
 if ($('#t-cards')) $('#t-cards').onclick = () => setTab('cards');
-if ($('#t-compare')) $('#t-compare').onclick = () => setTab('compare');
 if ($('#t-friends-mob')) $('#t-friends-mob').onclick = () => setTab('compare');
-if ($('#t-playlists')) $('#t-playlists').onclick = () => setTab('playlists');
-if ($('#t-history')) $('#t-history').onclick = () => setTab('history');
 
 /* ================= SCOPED NAV CUSTOMIZATION (PEERS ONLY BELOW USER PFP + BOTTOM MISC TOOLS ONLY ABOVE LOGO) ================= */
 const DEFAULT_MISC_NAV_ORDER = ['t-books', 't-cards', 't-seed', 'b-notifs', 'b-feedback', 'b-set'];
@@ -1599,18 +1588,9 @@ if ($('#local-sub-head')) {
 
 function syncLocalVideoMode() {
   const wrap = $('#local-vid-wrap');
-  const pill = $('#sub-audio-only');
-  const wbtn = $('#sub-whisper');
-  const fsbtn = $('#sub-fs-btn');
   const vsubs = $('#v-subs');
   const isVid = isVideoFilename(currentTrack?.ep?.filename);
   const inAudioOnly = !isVid || localAudioOnly;
-  if (wbtn) wbtn.hidden = true;
-  if (fsbtn) fsbtn.hidden = !isVid;
-  if (pill) {
-    pill.hidden = !isVid;
-    pill.classList.toggle('audio-on', localAudioOnly);
-  }
   if (vsubs) {
     vsubs.classList.remove('phase-sink');
     vsubs.classList.toggle('vid-mode', !inAudioOnly);
@@ -1681,25 +1661,17 @@ async function animateLocalModeTransition(toAudio) {
   const myGen = ++modeAnimGen;
   const stale = () => myGen !== modeAnimGen;
 
-  const oldLayer = $('#mode-flip-layer');
-  if (oldLayer) oldLayer.remove();
   const vsubs = $('#v-subs');
   const sc = $('#sub-scroll');
   const vidWrap = $('#local-vid-wrap');
   const traceWrap = $('#local-trace-wrap');
-  const traceDrawer = $('#local-trace-drawer');
   const dock = $('#dock');
-  if (traceDrawer) traceDrawer.classList.remove('open');
 
-  // Tactile pill update right away
   localAudioOnly = toAudio;
-  const pill = $('#sub-audio-only');
-  if (pill) { pill.classList.toggle('audio-on', toAudio); pill.classList.add('busy'); }
 
   const isVid = isVideoFilename(currentTrack?.ep?.filename);
   if (!vsubs || !sc || !vidWrap || !isVid || curTab !== 'subs' || window.innerWidth <= 680 || isTouchMobile()) {
     modeTransitioning = false;
-    if (pill) pill.classList.remove('busy');
     syncLocalVideoMode();
     syncSubEpisodePicker();
     renderDock();
@@ -1710,7 +1682,7 @@ async function animateLocalModeTransition(toAudio) {
   const EASE = 'cubic-bezier(.22,1,.36,1)';
   const DUR = 360;
   const mainCol = $('.sub-main-col');
-  const rail = $('#sub-ep-rail');
+  const rail = null;
 
   const clearInline = () => {
     vidWrap.classList.remove('flip-vid');
@@ -1746,7 +1718,6 @@ async function animateLocalModeTransition(toAudio) {
     sc.style.clipPath = '';
     sc.style.webkitClipPath = '';
     vsubs.classList.remove('rail-out', 'phase-sink');
-    if (pill) pill.classList.remove('busy');
   };
 
   try {
@@ -1900,21 +1871,7 @@ async function animateLocalModeTransition(toAudio) {
   }
 }
 
-if ($('#sub-audio-only')) {
-  $('#sub-audio-only').onclick = e => {
-    const opt = e.target.closest('[data-mode]');
-    const nextAudio = opt ? (opt.dataset.mode === 'audio') : !localAudioOnly;
-    if (modeTransitioning || nextAudio === localAudioOnly) return;
-    animateLocalModeTransition(nextAudio);
-  };
-}
-function syncEpStripFade() {
-  const strip = $('#sub-ep-strip');
-  if (!strip) return;
-  const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
-  strip.classList.toggle('fade-l', strip.scrollLeft > 4);
-  strip.classList.toggle('fade-r', maxScroll > 4 && strip.scrollLeft < maxScroll - 4);
-}
+function syncEpStripFade() {}
 window.addEventListener('resize', syncEpStripFade, { passive: true });
 
 let subEpPopExpandedId = null;
@@ -2308,13 +2265,7 @@ function fmtBytes(n) {
   return (v / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
 }
 
-function populateSeedSeriesSelect() {
-  const sel = $('#seed-series-sel');
-  if (!sel || !state?.library) return;
-  const cur = sel.value;
-  sel.innerHTML = state.library.map(a => `<option value="${esc(a.id)}">${esc(a.title)} (${(a.episodes || []).length} ep)</option>`).join('');
-  if (cur) sel.value = cur;
-}
+function populateSeedSeriesSelect() {}
 
 let lgActiveTab = 'logs'; // 'logs' | 'episodes' | 'edit' | 'audit' | 'health'
 let lgLastData = null;

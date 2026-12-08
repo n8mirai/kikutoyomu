@@ -1278,7 +1278,6 @@ function renderBooksView() {
   }
   renderDictStudioDetail();
 }
-if ($('#live-pill')) $('#live-pill').onclick = () => { if (currentTrack) { selectedAnimeId = currentTrack.anime.id; setTab('anime'); } };
 if ($('#seed-bulk-btn')) $('#seed-bulk-btn').onclick = () => openBulkModal(selectedAnimeId || 'auto');
 
 // Global safeguard: never let dragging/clicking any thumbnail or avatar start a native browser image ghost-drag!
@@ -1360,7 +1359,6 @@ $('#sub-back').onclick = () => {
   selectedAnimeId = null;
   setTab('anime');
 };
-if ($('#sub-wordmap')) $('#sub-wordmap').onclick = () => { if (currentTrack) openWordMap(currentTrack.anime.id, currentTrack.ep.id); };
 $('#sub-jump-bottom').onclick = () => scrollSubsToBottom(true);
 
 // Harness scroll model:
@@ -3768,7 +3766,7 @@ document.addEventListener('pointerout', e => {
 document.addEventListener('click', e => {
   if (e.target.closest('[data-cal-yes],[data-cal-no],[data-seek-cue],[data-mine-cue],[data-chain-cue],[data-pop-mine],[data-fs-mine],#pip-mine,#dict-pop,#dict-sub-pop,.cmp-word-box')) return;
   // Click-to-lookup is for token chips in Vocab and History (subtitles & Word Overlap use click=toggle Known, Shift=dictionary!)
-  const tok = e.target.closest('#v-ai .tok, #fr-profile-pane .tok, #home-profile-sec .tok, .h-word-chip.tok');
+  const tok = e.target.closest('#v-ai .tok, #home-profile-sec .tok, .h-word-chip.tok');
   if (tok) { openDictPop(tok); }
 });
 
@@ -4525,16 +4523,12 @@ function toggleFsTrace() {
   userPrefs.show_trace = fsTraceOn;
   $('#v-yt-play')?.classList.toggle('trace-off', !fsTraceOn);
   $('#v-subs')?.classList.toggle('trace-off', !fsTraceOn);
-  $('#yt-trace-toggle')?.classList.toggle('on', fsTraceOn);
-  $('#sub-trace-toggle')?.classList.toggle('on', fsTraceOn);
   $('#sg-trace-sw')?.classList.toggle('on', fsTraceOn);
   syncFullscreenOverlay();
   bumpFsHud();
   persistUserPrefs();
 }
 function toggleFsSubs() { fsSubsOn = !fsSubsOn; syncFullscreenOverlay(); bumpFsHud(); }
-if ($('#yt-trace-toggle')) $('#yt-trace-toggle').onclick = toggleFsTrace;
-if ($('#sub-trace-toggle')) $('#sub-trace-toggle').onclick = toggleFsTrace;
 
 function getActiveFsEl() {
   return document.fullscreenElement || document.webkitFullscreenElement || document.querySelector('.ipad-pseudo-fs');
@@ -4666,9 +4660,6 @@ function togglePlayerFullscreen(kind) {
 }
 
 window.addEventListener('orientationchange', () => setTimeout(syncMobileFsRotation, 80), { passive: true });
-
-if ($('#yt-fs-btn')) $('#yt-fs-btn').onclick = () => togglePlayerFullscreen('yt');
-if ($('#sub-fs-btn')) $('#sub-fs-btn').onclick = () => togglePlayerFullscreen('local');
 
 let fsHudWakeTimer = 0;
 function bumpFsHud(immediate = false) {

@@ -86,9 +86,7 @@ function updateLocalFoldUI() {
   if (!vsubs) return;
   vsubs.classList.toggle('subs-off', !localSubsOn && !localAudioOnly);
   vsubs.classList.toggle('rail-hidden', !localRailOn && !localAudioOnly);
-  if ($('#sub-subs-toggle')) $('#sub-subs-toggle').classList.toggle('on', localSubsOn || localAudioOnly);
   if ($('#lc-cc')) $('#lc-cc').classList.toggle('on', localSubsOn || localAudioOnly);
-  if ($('#sub-rail-toggle')) $('#sub-rail-toggle').classList.toggle('on', localRailOn);
   const thBtn = $('#lc-theatre');
   if (thBtn) {
     const inTheatre = !localRailOn;
@@ -240,9 +238,7 @@ async function toggleLocalRail() {
     modeTransitioning = false;
   }
 }
-if ($('#sub-subs-toggle')) $('#sub-subs-toggle').onclick = toggleLocalSubs;
 if ($('#lc-cc')) $('#lc-cc').onclick = e => { e.stopPropagation(); toggleLocalSubs(); };
-if ($('#sub-rail-toggle')) $('#sub-rail-toggle').onclick = toggleLocalRail;
 if ($('#lc-theatre')) $('#lc-theatre').onclick = e => { e.stopPropagation(); toggleLocalRail(); };
 
 function syncLocalCinemaBar() {
@@ -629,7 +625,6 @@ if ($('#lc-spd')) $('#lc-spd').onclick = e => {
   const next = YT_SPEEDS[(curIdx + 1) % YT_SPEEDS.length];
   audio.playbackRate = next;
   $('#lc-spd').textContent = next + '×';
-  if ($('#d-spd')) $('#d-spd').textContent = next + '×';
 };
 if ($('#lc-mute')) $('#lc-mute').onclick = e => {
   e.stopPropagation();

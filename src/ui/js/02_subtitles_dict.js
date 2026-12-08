@@ -229,42 +229,7 @@ function renderSynopsisScrollContent() {
 }
 
 let localSynScope = 'ep'; // 'ep' | 'series'
-function renderLocalTraceCard() {
-  const card = $('#local-trace-card');
-  if (!card || !currentTrack?.anime) return;
-  const anime = currentTrack.anime;
-  const isSer = localSynScope === 'series';
-  const cover = anime.has_cover ? coverUrl(anime) : '';
-  const body = isSer
-    ? (synData?.series_summary || 'Click ✦ to generate a series synopsis with Gemini.')
-    : (synData?.episode_summary || 'Click ✦ to generate an episode synopsis with Gemini.');
-  card.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px">
-      <span class="yt-trace-kicker" style="margin:0">${isSer ? 'Series' : 'Episode'}</span>
-      <button type="button" class="yt-ch-pill" id="local-syn-scope-btn" title="Click to switch between Episode and Series synopsis">
-        ${cover ? `<img src="${cover}" alt="" style="width:18px;height:18px;border-radius:50%;object-fit:cover">` : ''}
-        <span>${esc(anime.title)}</span>
-      </button>
-    </div>
-    <div class="yt-trace-copy">${esc(body)}</div>`;
-  const btn = $('#local-syn-scope-btn');
-  if (btn) btn.onclick = () => { localSynScope = (localSynScope === 'ep') ? 'series' : 'ep'; renderLocalTraceCard(); };
-}
-if ($('#local-trace-click')) {
-  $('#local-trace-click').onclick = () => {
-    const dr = $('#local-trace-drawer');
-    if (!dr) return;
-    const open = !dr.classList.contains('open');
-    dr.classList.toggle('open', open);
-    if (open) renderLocalTraceCard();
-  };
-}
-if ($('#local-ai-btn')) {
-  $('#local-ai-btn').onclick = e => {
-    e.stopPropagation();
-    $('#syn-gen-ai')?.click();
-  };
-}
+function renderLocalTraceCard() {}
 
 function updateEphemeralSynopsis() {
   const wrap = $('#local-trace-wrap');

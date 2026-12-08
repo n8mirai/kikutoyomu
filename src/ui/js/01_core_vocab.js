@@ -814,65 +814,7 @@ function getCalDictPool(excludeSet = null) {
   );
 }
 
-function renderCalDictRow(force = false) {
-  const row = $('#vp-cal-dict-row');
-  if (!row) return;
-  const md = typeof monoReadinessData !== 'undefined' ? monoReadinessData : null;
-  const pct = md && md.loaded ? Number(md.comprehension_pct || 0) : null;
-  const grid = row.querySelector('.vp-cal-dict-grid');
-
-  // If the grid is already mounted and NOT forced, keep currently displayed valid chips rock-steady!
-  // Never randomly re-shuffle or re-animate existing chips when background refreshes land.
-  if (!force && grid && !row.hidden && calDictRenderedWords.length > 0) {
-    if (pct !== null && pct !== calDictRenderedPct) {
-      const pctEl = row.querySelector('.vp-cal-dict-pct');
-      if (pctEl) pctEl.textContent = `国語 ${pct}%`;
-      calDictRenderedPct = pct;
-    }
-    // Only top-up empty slots if fewer than 6 valid chips remain
-    const liveChips = [...grid.querySelectorAll('.ai-cal-chip[data-dict-chip]:not(.sinking):not(.gone)')];
-    const liveSet = new Set(liveChips.map(el => el.dataset.dictChip));
-    if (liveChips.length < 6) {
-      const extras = getCalDictPool(liveSet).slice(0, 6 - liveChips.length);
-      extras.forEach(b => {
-        grid.insertAdjacentHTML('beforeend', buildCalDictChipHtml(b, 0));
-        liveSet.add(b.word);
-      });
-      calDictRenderedWords = [...grid.querySelectorAll('.ai-cal-chip[data-dict-chip]:not(.sinking):not(.gone)')].map(el => el.dataset.dictChip);
-    }
-    if (calDictRenderedWords.length === 0) {
-      row.hidden = true;
-      row.innerHTML = '';
-    }
-    return;
-  }
-
-  const blockers = getCalDictPool().slice(0, 6);
-  if (!blockers.length) {
-    row.hidden = true;
-    row.innerHTML = '';
-    calDictRenderedWords = [];
-    calDictRenderedPct = null;
-    return;
-  }
-  const nextWords = blockers.map(b => b.word);
-  if (!force && grid && !row.hidden && nextWords.length === calDictRenderedWords.length && nextWords.every((w, i) => w === calDictRenderedWords[i])) {
-    if (pct !== null && pct !== calDictRenderedPct) {
-      const pctEl = row.querySelector('.vp-cal-dict-pct');
-      if (pctEl) pctEl.textContent = `国語 ${pct}%`;
-      calDictRenderedPct = pct;
-    }
-    return;
-  }
-  calDictRenderedWords = nextWords;
-  calDictRenderedPct = pct;
-  row.hidden = false;
-  row.innerHTML = `
-    <div class="vp-cal-dict-lbl">Key Dictionary Words <b class="vp-cal-dict-pct">国語 ${pct ?? 0}%</b></div>
-    <div class="vp-cal-dict-grid">
-      ${blockers.map((b, i) => buildCalDictChipHtml(b, Math.min(i, 6) * 24)).join('')}
-    </div>`;
-}
+function renderCalDictRow(_force = false) {}
 
 function buildFriendKnownSeries(friend, dates) {
   const kc = Math.max(0, Number(friend.known_count) || 0);
@@ -1680,8 +1622,6 @@ function applyUserPrefs(rebuildFeeds = false) {
   fsTraceOn = userPrefs.show_trace !== false;
   $('#v-yt-play')?.classList.toggle('trace-off', !fsTraceOn);
   $('#v-subs')?.classList.toggle('trace-off', !fsTraceOn);
-  $('#yt-trace-toggle')?.classList.toggle('on', fsTraceOn);
-  $('#sub-trace-toggle')?.classList.toggle('on', fsTraceOn);
   $('#sg-trace-sw')?.classList.toggle('on', fsTraceOn);
   if (typeof syncFullscreenOverlay === 'function') syncFullscreenOverlay();
   subAutoPause = !!userPrefs.auto_pause_lookup;

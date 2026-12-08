@@ -1,0 +1,373 @@
+{
+  "root": {
+    "id": "kiku",
+    "name": "Sango Binary",
+    "files": ["src/main.rs"],
+    "what": "Single-binary Rust server (:41937) booting HTTP router, embedded SPA bundle, skip scanner & autonomous pipeline daemon.",
+    "inFlows": [
+      { "kind": "http", "label": "Browser / Cloudflare Tunnel (:41937)" },
+      { "kind": "rpc", "label": "CLI flags (--port, --data-dir, --sandbox)" }
+    ],
+    "outFlows": [
+      { "kind": "call", "label": "Spawns server/mod.rs HTTP threads + background daemons" }
+    ]
+  },
+  "divisions": [
+    {
+      "id": "srv_mod",
+      "name": "Rust HTTP Hub",
+      "files": ["src/server/mod.rs", "src/server/http.rs"],
+      "what": "Central SharedState mutex, static/gzip responder, SPA fallback, and top-level API dispatcher importing 23/27 Rust modules.",
+      "inFlows": [
+        { "kind": "http", "label": "All /api/*, /media/*, /assets/* requests" },
+        { "kind": "io", "label": "Loads profile.json, media/, secrets.json on boot" }
+      ],
+      "outFlows": [
+        { "kind": "call", "label": "Dispatches to 4 route modules + SharedState" },
+        { "kind": "http", "label": "Streams gzipped HTML, JSON & Range video/audio" }
+      ],
+      "depts": [
+        {
+          "id": "dept_nlp",
+          "deptName": "LINGUISTICS",
+          "name": "Dict & Vocab API",
+          "files": ["src/server/routes_dict_vocab.rs", "src/server/scoring.rs"],
+          "what": "Serves Shift+hover dictionary popups, JP/EN search, tokenized subtitles, vocab CRUD & 100%-truth monolingual scoring.",
+          "inFlows": [
+            { "kind": "http", "label": "GET /api/dict, /api/subtitles, POST /api/vocab" }
+          ],
+          "outFlows": [
+            { "kind": "call", "label": "Queries morph, dict, subs & KnownWordEngine" },
+            { "kind": "http", "label": "Gzipped token arrays & pitch/monolingual JSON" }
+          ],
+          "leaves": [
+            {
+              "id": "morph",
+              "name": "Japanese Tokenizer",
+              "files": ["src/morph.rs"],
+              "what": "Vibrato/Sudachi morphological analyzer splitting raw Japanese sentences into lemmas, readings & POS tags.",
+              "inFlows": [{ "kind": "call", "label": "Raw JP cue text from subs / dict / pipeline" }],
+              "outFlows": [{ "kind": "call", "label": "Canonical lemma + surface tokens" }]
+            },
+            {
+              "id": "deinflect",
+              "name": "Grammar Deinflector",
+              "files": ["src/deinflect.rs", "src/yomitan_rules.rs"],
+              "what": "Yomitan-grade verb & adjective deinflection chains mapping conjugated forms back to dictionary headwords.",
+              "inFlows": [{ "kind": "call", "label": "Surface text spans from dict lookup" }],
+              "outFlows": [{ "kind": "call", "label": "Candidate dictionary lemmas + rule tags" }]
+            },
+            {
+              "id": "dict",
+              "name": "Dictionary Engine",
+              "files": ["src/dict.rs", "src/ext_dict.rs"],
+              "what": "In-memory JMdict, JMnedict, pitch accent & Yomitan ZIP/MDX monolingual dictionary index.",
+              "inFlows": [{ "kind": "io", "label": "Loads compiled dicts & Yomitan zips from data/" }],
+              "outFlows": [{ "kind": "call", "label": "Definitions, pitch drops & monolingual glosses" }]
+            },
+            {
+              "id": "subs",
+              "name": "Subtitle Parser & Sync",
+              "files": ["src/subs.rs"],
+              "what": "SRT/ASS/VTT parser + 2-pass Act 1/Act 2 audio waveform cross-correlation auto-timer.",
+              "inFlows": [{ "kind": "io", "label": "Subtitle files + ffmpeg PCM audio windows" }],
+              "outFlows": [{ "kind": "io", "label": "Timed cues & synced .srt files on disk" }]
+            },
+            {
+              "id": "vocab",
+              "name": "Known-Word SSoT",
+              "files": ["src/vocab.rs", "src/knowledge.rs"],
+              "what": "Single Source of Truth vocab sets (known/learning/priority/ignored) + Empirical Bayes purple/Sus/Flex engine.",
+              "inFlows": [{ "kind": "call", "label": "Vocab mutations from /api/vocab & /api/compare" }],
+              "outFlows": [{ "kind": "io", "label": "Atomic profile.json + rolling .bak recovery" }]
+            }
+          ]
+        },
+        {
+          "id": "dept_engine",
+          "deptName": "MEDIA ENGINE",
+          "name": "Autonomous Pipeline",
+          "files": ["src/server/pipeline_runner.rs", "src/server/routes_seeder_oauth.rs"],
+          "what": "9-stage ingest coordinator, silent background auto-heal supervisor, SUB_DUP_HASH quarantine & /api/pipeline/* routes.",
+          "inFlows": [
+            { "kind": "http", "label": "POST /api/seeder/add-*, /api/pipeline/repair" },
+            { "kind": "rpc", "label": "Completed torrent windows from aria2c" }
+          ],
+          "outFlows": [
+            { "kind": "io", "label": "Remuxed MP4, .tokens/ caches & R2 uploads" },
+            { "kind": "call", "label": "Triggers skip scanner & library rescan" }
+          ],
+          "leaves": [
+            {
+              "id": "pipeline",
+              "name": "Job State & Triage",
+              "files": ["src/pipeline.rs"],
+              "what": "Persistent jobs.json store, Recoverable vs Dead-End classifier, stall watchdog & library auditor.",
+              "inFlows": [{ "kind": "call", "label": "Stage heartbeats & failure signatures" }],
+              "outFlows": [{ "kind": "io", "label": "Atomic data/seeder/jobs.json + .bak" }]
+            },
+            {
+              "id": "seeder",
+              "name": "Torrent & Disk Budget",
+              "files": ["src/seeder.rs"],
+              "what": "aria2c JSON-RPC controller, streaming episode windows & free-SSD throttle guard.",
+              "inFlows": [{ "kind": "call", "label": "Magnets & .torrent files from Engine" }],
+              "outFlows": [{ "kind": "rpc", "label": "JSON-RPC calls to aria2c :41938" }]
+            },
+            {
+              "id": "kitsunekko",
+              "name": "JP Subtitle Matcher",
+              "files": ["src/kitsunekko.rs"],
+              "what": "Searches Jimaku.cc (AniList ID) & Kitsunekko archives to match human JP subtitles per episode.",
+              "inFlows": [{ "kind": "call", "label": "Series title/JP title + episode list" }],
+              "outFlows": [{ "kind": "io", "label": "Downloads matched .srt/.ass into media/<slug>/" }]
+            },
+            {
+              "id": "media_db",
+              "name": "Unified Media DB",
+              "files": ["src/media_db.rs", "src/media_parser.rs", "src/library.rs", "src/server/media.rs"],
+              "what": "Zero-key Anime/Live/Movie metadata resolver (AniList/TVMaze/IMDb), filename parser, library scanner & Range streamer.",
+              "inFlows": [{ "kind": "io", "label": "Local media/ folders + R2 object inventory" }],
+              "outFlows": [{ "kind": "io", "label": "series_meta.json, covers/logos & MP4 byte streams" }]
+            },
+            {
+              "id": "skip",
+              "name": "OP/ED Skip Detector",
+              "files": ["src/skip.rs"],
+              "what": "Audio waveform fingerprinting across episodes detecting intro/outro skip segments for all 17 multi-ep shows.",
+              "inFlows": [{ "kind": "io", "label": "Local or R2 episode audio tracks via ffmpeg" }],
+              "outFlows": [{ "kind": "io", "label": "Writes media/<slug>/.skip_segments.json" }]
+            }
+          ]
+        },
+        {
+          "id": "dept_social",
+          "deptName": "SOCIAL & ANKI",
+          "name": "Social, Arena & Cards API",
+          "files": ["src/server/routes_cards_social.rs"],
+          "what": "Handles Anki card CRUD, peer compare, DMs, Sus/Poker games, Arena weekly rank history & /api/anki/tunnel/*.",
+          "inFlows": [
+            { "kind": "http", "label": "/api/cards, /api/dms, /api/compare, /api/arena" },
+            { "kind": "rpc", "label": "sango2anki tunnel poll/result requests" }
+          ],
+          "outFlows": [
+            { "kind": "io", "label": "Persists cards, DMs, immersion logs & audio clips" },
+            { "kind": "call", "label": "Calls KnownWordEngine & anki_tunnel broker" }
+          ],
+          "leaves": [
+            {
+              "id": "anki_tunnel",
+              "name": "sango2anki Broker",
+              "files": ["src/anki_tunnel.rs", "tools/sango2anki.mjs", "tools/sango2anki.py"],
+              "what": "Multi-user reverse long-poll AnkiConnect broker with per-account token auth & MIME-checked media proxy.",
+              "inFlows": [{ "kind": "http", "label": "Browser Anki reviewer RPC calls" }],
+              "outFlows": [{ "kind": "rpc", "label": "Long-poll bridge ↔ user's AnkiConnect :8765" }]
+            },
+            {
+              "id": "cloud_sync",
+              "name": "Cloudflare R2 Sync",
+              "files": ["src/cloud_sync.rs"],
+              "what": "Uploads/HEAD-verifies media on R2 (~401 GB) and merges multi-device profile snapshots monotonically.",
+              "inFlows": [{ "kind": "call", "label": "Offload requests & profile snapshots" }],
+              "outFlows": [{ "kind": "io", "label": "HTTPS PUT/HEAD/GET to Cloudflare R2 bucket" }]
+            },
+            {
+              "id": "auth",
+              "name": "Auth, Models & Time",
+              "files": ["src/auth.rs", "src/models.rs", "src/timeutil.rs"],
+              "what": "HMAC-SHA256 session cookies, gzip precompression cache, shared Rust serde structs & UTC/local time utils.",
+              "inFlows": [{ "kind": "call", "label": "Cookies & JSON payloads across all routes" }],
+              "outFlows": [{ "kind": "call", "label": "Verified account IDs & typed domain structs" }]
+            }
+          ]
+        },
+        {
+          "id": "dept_yt",
+          "deptName": "YOUTUBE",
+          "name": "ImmersionTube Backend",
+          "files": ["src/server/routes_yt.rs", "src/youtube.rs"],
+          "what": "Zero-Chrome YouTube channel curation pool, genre shelves, JP subtitle fetcher & HLS video stream proxy.",
+          "inFlows": [{ "kind": "http", "label": "GET /api/yt/* & /api/yt/hls/:id/master.m3u8" }],
+          "outFlows": [{ "kind": "io", "label": "data/yt_curation_pool.json + proxied HLS chunks" }]
+        },
+        {
+          "id": "dept_legacy",
+          "deptName": "LEGACY / OPTIONAL",
+          "name": "Legacy AI, OAuth & Toggl",
+          "files": ["src/agent.rs", "src/synopsis.rs", "src/oauth.rs", "src/toggl.rs"],
+          "what": "Older Gemini AI chat/synopsis backend (0 tests), Google OAuth helper & Toggl Track live-timer bridge.",
+          "inFlows": [{ "kind": "http", "label": "/api/ai/ask, /api/synopsis/*, /api/toggl/*" }],
+          "outFlows": [{ "kind": "rpc", "label": "External Gemini API, Google OAuth & Toggl API" }],
+          "forceStrata": "dusty"
+        }
+      ]
+    },
+    {
+      "id": "ui_loader",
+      "name": "Browser SPA Bundle",
+      "files": ["src/ui_loader.rs", "src/ui/body.html", "src/ui/css/01_tokens_glass.css"],
+      "what": "build.rs concatenates 6 CSS + 11 JS partials into one global-scope SPA (or 3ms hot-reloads via SANGO_DEV_UI=1).",
+      "inFlows": [{ "kind": "http", "label": "GET / serves gzipped 647 KB SPA shell" }],
+      "outFlows": [{ "kind": "call", "label": "Mounts all views & shared global JS state" }],
+      "depts": [
+        {
+          "id": "ui_dept_watch",
+          "deptName": "WATCH & READ",
+          "name": "Anime, Subs & Dict UI",
+          "files": ["src/ui/js/01_core_vocab.js", "src/ui/js/02_subtitles_dict.js", "src/ui/js/03_anime_media.js", "src/ui/css/02_subtitles_dict.css", "src/ui/css/04_player_responsive.css"],
+          "what": "Core vocab state, unified Anime/Live/Movie shelves, tokenized subtitle player & Shift+hover nested dictionary.",
+          "inFlows": [{ "kind": "http", "label": "/api/state, /api/subtitles/*, /api/dict" }],
+          "outFlows": [{ "kind": "http", "label": "POST /api/vocab, /api/progress, /api/cards" }],
+          "leaves": [
+            {
+              "id": "ui_core",
+              "name": "Vocab State & Tokens",
+              "files": ["src/ui/js/01_core_vocab.js"],
+              "what": "Client vocab Sets, theme/corner prefs, purple frontier rendering & shared API helper.",
+              "inFlows": [{ "kind": "http", "label": "GET /api/state bootstrap payload" }],
+              "outFlows": [{ "kind": "call", "label": "Shared state & helpers for all 10 JS modules" }]
+            },
+            {
+              "id": "ui_subs",
+              "name": "Player & Nested Dict",
+              "files": ["src/ui/js/02_subtitles_dict.js", "src/ui/css/02_subtitles_dict.css"],
+              "what": "Local video/audio player, harness-scroll tokenized subtitle feed & Shift+hover monolingual popup.",
+              "inFlows": [{ "kind": "http", "label": "/api/subtitles/* + /media/* stream" }],
+              "outFlows": [{ "kind": "http", "label": "Vocab clicks -> /api/vocab, mining -> Card Studio" }]
+            },
+            {
+              "id": "ui_anime",
+              "name": "Media Library Shelves",
+              "files": ["src/ui/js/03_anime_media.js"],
+              "what": "Hero showcase, Continue Watching & All/Anime/Live Action/Movies filtering.",
+              "inFlows": [{ "kind": "http", "label": "/api/state library + /api/anime/comprehension" }],
+              "outFlows": [{ "kind": "call", "label": "Launches episode into Player (02_subtitles_dict)" }]
+            },
+            {
+              "id": "ui_yt",
+              "name": "ImmersionTube & Books",
+              "files": ["src/ui/js/05_youtube_ai.js", "src/ui/js/06_books_feedback.js"],
+              "what": "YouTube immersion shelves, HLS player, fullscreen HUD, books reader & feedback modal.",
+              "inFlows": [{ "kind": "http", "label": "/api/yt/* + HLS proxy streams" }],
+              "outFlows": [{ "kind": "http", "label": "POST /api/yt/progress & immersion ticks" }]
+            }
+          ]
+        },
+        {
+          "id": "ui_dept_ops",
+          "deptName": "ENGINE & BOOT",
+          "name": "Router, Engine & Skip UI",
+          "files": ["src/ui/js/04_nav_routing_seeder.js", "src/ui/js/09_skip_idle_boot.js", "src/ui/css/03_dock_yt_apps.css"],
+          "what": "SPA tab router, simplified All/Active/Attention Engine workbench, terminal status strip, OP/ED skip pill & boot.",
+          "inFlows": [{ "kind": "http", "label": "Polls /api/pipeline/jobs & /api/skip/*" }],
+          "outFlows": [{ "kind": "http", "label": "POST /api/pipeline/*, /api/telemetry/error" }]
+        },
+        {
+          "id": "ui_dept_social",
+          "deptName": "SOCIAL / 3D / ANKI",
+          "name": "Profile, 3D Arena & Anki",
+          "files": ["src/ui/js/07_cards_compare.js", "src/ui/js/08_anki_social_dms.js", "src/ui/js/08c_arena3d.js", "src/ui/js/08d_anki_rep.js", "src/ui/css/05_arena.css", "src/ui/css/06_anki_rep.css"],
+          "what": "Anki Card Studio, peer compare/Flex, DMs & Poker, WebGL2 3D Arena & native sango2anki card reviewer.",
+          "inFlows": [{ "kind": "http", "label": "/api/arena, /api/dms, /api/compare, /api/anki/*" }],
+          "outFlows": [{ "kind": "http", "label": "POST /api/anki/tunnel/rpc, /api/dms/send, /api/cards" }],
+          "leaves": [
+            {
+              "id": "ui_cards",
+              "name": "Cards & Peer Compare",
+              "files": ["src/ui/js/07_cards_compare.js"],
+              "what": "Card artifact studio, Furigana/monolingual card builder & side-by-side peer word overlap / Flex.",
+              "inFlows": [{ "kind": "http", "label": "GET /api/cards & /api/compare" }],
+              "outFlows": [{ "kind": "http", "label": "POST /api/cards & in-place Flex updates" }]
+            },
+            {
+              "id": "ui_social",
+              "name": "Profile, DMs & Games",
+              "files": ["src/ui/js/08_anki_social_dms.js"],
+              "what": "Largest file in Sango (8.4kL): Profile dashboard, account switcher, notifications, DMs & Sus/Poker.",
+              "inFlows": [{ "kind": "http", "label": "GET /api/dms?if_ver=, /api/notifications" }],
+              "outFlows": [{ "kind": "http", "label": "POST /api/dms/send, game moves & Anki export" }]
+            },
+            {
+              "id": "ui_arena",
+              "name": "3D WebGL Arena",
+              "files": ["src/ui/js/08c_arena3d.js", "src/ui/css/05_arena.css"],
+              "what": "Three.js r170 Mt. Fuji horizon, 3D Oni Mask, Pillars, Moon/Eclipse, Comet & NASDAQ drag ticker.",
+              "inFlows": [{ "kind": "http", "label": "GET /api/arena?week_offset= + assets/oni_mask.bin" }],
+              "outFlows": [{ "kind": "call", "label": "60fps WebGL2 canvas + Look-Dev prefs persistence" }]
+            },
+            {
+              "id": "ui_ankirep",
+              "name": "Native Anki Reviewer",
+              "files": ["src/ui/js/08d_anki_rep.js", "src/ui/css/06_anki_rep.css"],
+              "what": "100dvh scroll-locked deck hub, ignore decks & native Anki-styled iframe reviewer with keyboard grading.",
+              "inFlows": [{ "kind": "http", "label": "GET /api/anki/tunnel/status & card media" }],
+              "outFlows": [{ "kind": "http", "label": "POST /api/anki/tunnel/rpc (answer, undo, sync)" }]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sango_cli",
+      "name": "Software Factory",
+      "files": ["scripts/sango-cli.mjs", "scripts/sango-chart.mjs"],
+      "what": "Zero-dep engineering CLI: lint, map, chart, AMFI-safe deploy, instant rollback & 8-tier verification.",
+      "inFlows": [{ "kind": "call", "label": "Invoked by human or agent (/fix, /sweep, /chart)" }],
+      "outFlows": [{ "kind": "io", "label": "Installs ./kiku (+ kiku.prev) & verify HTML reports" }],
+      "depts": [
+        {
+          "id": "fac_dept",
+          "deptName": "8-TIER VERIFY",
+          "name": "Deterministic Gates",
+          "files": [
+            "scripts/verify/runner.mjs",
+            "scripts/verify/lib/static_analysis.mjs",
+            "scripts/verify/lib/cdp.mjs",
+            "scripts/verify/lib/http.mjs",
+            "scripts/verify/lib/png_diff.mjs",
+            "scripts/verify/suites/01_static.mjs",
+            "scripts/verify/suites/02_api_contracts.mjs",
+            "scripts/verify/suites/03_perf_budgets.mjs",
+            "scripts/verify/suites/04_ui_flows.mjs",
+            "scripts/verify/suites/05_arena3d.mjs",
+            "scripts/verify/suites/06_responsive.mjs",
+            "scripts/verify/suites/07_visual.mjs",
+            "scripts/verify/suites/08_sandbox_writes.mjs"
+          ],
+          "what": "94 automated checks: tsc, CSS/DOM/Terse-Chrome ratchets, clippy, proptest, sandbox writes, live Chrome E2E & visual goldens.",
+          "inFlows": [{ "kind": "call", "label": "Audits src/ statically + drives live Chrome & ephemeral server" }],
+          "outFlows": [{ "kind": "io", "label": "data/verify/report.html & golden PNG diffs" }],
+          "leaves": [
+            {
+              "id": "oni_sculpt",
+              "name": "3D Oni Sculptor",
+              "files": ["tools/oni_sculpt.rs"],
+              "what": "Offline analytical SDF + Surface Nets sculptor compiling assets/oni_mask.bin (68k tris).",
+              "inFlows": [{ "kind": "call", "label": "Manual offline rustc run" }],
+              "outFlows": [{ "kind": "io", "label": "Writes assets/oni_mask.bin (801 KB)" }]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "flows": [
+    { "from": "ui_subs", "to": "dept_nlp", "kind": "http", "label": "GET /api/dict & /subtitles" },
+    { "from": "ui_anime", "to": "media_db", "kind": "http", "label": "GET /api/state & /media" },
+    { "from": "ui_dept_ops", "to": "dept_engine", "kind": "http", "label": "POST /api/pipeline/*" },
+    { "from": "ui_dept_ops", "to": "skip", "kind": "http", "label": "GET /api/skip/*" },
+    { "from": "ui_yt", "to": "dept_yt", "kind": "http", "label": "GET /api/yt/* & HLS" },
+    { "from": "ui_cards", "to": "dept_social", "kind": "http", "label": "/api/cards & /compare" },
+    { "from": "ui_social", "to": "dept_social", "kind": "http", "label": "/api/dms & /notifs" },
+    { "from": "ui_arena", "to": "dept_social", "kind": "http", "label": "GET /api/arena" },
+    { "from": "ui_ankirep", "to": "anki_tunnel", "kind": "rpc", "label": "POST /api/anki/tunnel/rpc" },
+    { "from": "dept_engine", "to": "subs", "kind": "call", "label": "2-pass audio sync" },
+    { "from": "dept_engine", "to": "morph", "kind": "call", "label": "Eager .tokens/ cache" },
+    { "from": "dept_engine", "to": "cloud_sync", "kind": "io", "label": "R2 offload + HEAD verify" },
+    { "from": "dept_social", "to": "vocab", "kind": "call", "label": "KnownWordEngine SSoT" },
+    { "from": "dept_social", "to": "dept_legacy", "kind": "call", "label": "Legacy AI/OAuth hook" },
+    { "from": "oni_sculpt", "to": "ui_arena", "kind": "io", "label": "assets/oni_mask.bin" },
+    { "from": "fac_dept", "to": "srv_mod", "kind": "rpc", "label": "Sandbox + API tests" },
+    { "from": "fac_dept", "to": "ui_loader", "kind": "rpc", "label": "Static + CDP E2E" }
+  ]
+}

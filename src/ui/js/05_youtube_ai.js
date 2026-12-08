@@ -155,63 +155,7 @@ async function loadSynopsisForYt(videoId) {
   } catch (e) {}
 }
 
-async function askYtInlineAi() {
-  const inp = $('#yt-ai-input');
-  const q = inp.value.trim();
-  if (!q || !ytCurrentVideo) return;
-  const ans = $('#yt-ai-ans');
-  ans.hidden = false;
-  ans.innerHTML = `<span style="color:var(--faint)">Thinking…</span>`;
-  const curT = ytAdapter.getTime() + ytOffset;
-  const ctxLines = ytCues
-    .filter(c => Math.abs(c.start - curT) <= 35)
-    .slice(0, 12)
-    .map(c => `[${fmtClock(c.start)}] ${c.text}`);
-  try {
-    const res = await api('/api/ai/ask', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        message: q,
-        title: ytCurrentVideo.title,
-        channel: ytCurrentVideo.channel,
-        timestamp: curT,
-        context_lines: ctxLines
-      })
-    });
-    if (res.vocab_changed && res.vocab) { loadVocabFromState(res.vocab, res.vocab_rev); refreshVocabHighlights(); }
-    const actHtml = (res.actions || []).map(a => `<span class="ai-act-tag">${esc(a.summary)}</span>`).join('');
-    ans.innerHTML = `<span class="yt-ai-ans-close" id="yt-ai-ans-x">×</span><div>${esc(res.reply || '')}</div>${actHtml ? `<div>${actHtml}</div>` : ''}`;
-    $('#yt-ai-ans-x').onclick = () => { ans.hidden = true; };
-    inp.value = '';
-  } catch (e) {
-    ans.innerHTML = `<span class="yt-ai-ans-close" id="yt-ai-ans-x">×</span><span style="color:var(--red)">${esc(e.message)}</span>`;
-    $('#yt-ai-ans-x').onclick = () => { ans.hidden = true; };
-  }
-}
-
-if ($('#yt-ai-btn')) {
-  $('#yt-ai-btn').onclick = () => {
-    const bar = $('#yt-trace-bar');
-    if (!bar) return;
-    const on = bar.classList.toggle('asking');
-    $('#yt-ai-btn').classList.toggle('on', on);
-    if (on) setTimeout(() => $('#yt-ai-input')?.focus(), 60);
-  };
-}
-if ($('#yt-ai-send')) $('#yt-ai-send').onclick = askYtInlineAi;
-if ($('#yt-ai-input')) {
-  $('#yt-ai-input').addEventListener('keydown', e => {
-    if (e.key === 'Enter') askYtInlineAi();
-    if (e.key === 'Escape') { $('#yt-trace-bar')?.classList.remove('asking'); $('#yt-ai-btn')?.classList.remove('on'); }
-  });
-}
-if ($('#yt-trace-click')) {
-  $('#yt-trace-click').onclick = () => {
-    ytTraceStage = ytTraceStage === 0 ? 1 : 0;
-    if (ytTraceStage === 0) ytChannelOpen = false;
-    updateYtTraceUI();
-  };
-}
+async function askYtInlineAi() {}
 
 /* ================= EPISODE SYNOPSIS POPOVER (? hover icon in Episode Lists) ================= */
 const epSynopsisCache = new Map();
@@ -297,12 +241,7 @@ async function loadAiCalibration(force = false) {
   } catch (e) {}
 }
 
-function renderAiCalibrationBar() {
-  const bar = $('#ai-cal-bar');
-  if (!bar) return;
-  if (!aiCalCandidates.length) { bar.innerHTML = ''; return; }
-  bar.innerHTML = aiCalCandidates.slice(0, 36).map((c, i) => renderCalChipHtml(c, `--stagger:${Math.min(i, 20) * 24}ms`)).join('');
-}
+function renderAiCalibrationBar() {}
 
 function renderMd(raw) {
   const safe = esc(raw || '');
@@ -390,52 +329,6 @@ function renderMonolingualReadinessCard() {
   if (typeof syncCardMonoToggle === 'function') syncCardMonoToggle();
 }
 
-if ($('#vp-cal-dict-row')) {
-  $('#vp-cal-dict-row').addEventListener('click', e => {
-    const actBtn = e.target.closest('[data-dict-act]');
-    if (actBtn) {
-      e.stopPropagation();
-      const w = actBtn.dataset.dictWord;
-      const act = actBtn.dataset.dictAct;
-      const chipEl = actBtn.closest('.ai-cal-chip');
-      if (!w || !chipEl || chipEl.classList.contains('sinking')) return;
-      if (popOpen && popAnchorEl && chipEl.contains(popAnchorEl)) closeDictPop(false);
-      chipEl.classList.add('sinking');
-
-      if (act === 'yes') {
-        // Optimistic, non-blocking Known update — zero await lag!
-        setWordStatus(w, 'known');
-      } else if (act === 'no') {
-        calDictSkipped.add(w);
-      }
-
-      // Smoothly swap out ONLY this 1 chip after its sink transition — never touch the other 5 chips!
-      setTimeout(() => {
-        const grid = $('#vp-cal-dict-row .vp-cal-dict-grid');
-        chipEl.remove();
-        if (!grid) return;
-        const liveChips = [...grid.querySelectorAll('.ai-cal-chip[data-dict-chip]:not(.sinking):not(.gone)')];
-        const liveSet = new Set(liveChips.map(el => el.dataset.dictChip));
-        const nextPool = getCalDictPool(liveSet);
-        if (nextPool.length && liveChips.length < 6) {
-          grid.insertAdjacentHTML('beforeend', buildCalDictChipHtml(nextPool[0], 0));
-          liveSet.add(nextPool[0].word);
-        }
-        calDictRenderedWords = [...grid.querySelectorAll('.ai-cal-chip[data-dict-chip]:not(.sinking):not(.gone)')].map(el => el.dataset.dictChip);
-        if (!calDictRenderedWords.length) {
-          const row = $('#vp-cal-dict-row');
-          if (row) { row.hidden = true; row.innerHTML = ''; }
-        } else if (nextPool.length <= 6) {
-          scheduleMonolingualReadinessRefresh(400);
-        }
-      }, 170);
-      return;
-    }
-    const chip = e.target.closest('[data-mono-blocker]');
-    if (chip) openDictPop(chip);
-  });
-}
-
 if ($('#vp-rank-card')) {
   $('#vp-rank-card').addEventListener('click', async e => {
     const mBtn = e.target.closest('[data-set-mono-mode]');
@@ -514,12 +407,6 @@ if ($('#vp-pills')) {
     if (b) { vpTab = b.dataset.vpTab; renderVocabPlayground(); }
   });
 }
-if ($('#vp-refresh')) {
-  $('#vp-refresh').onclick = () => {
-    calDictSkipped.clear();
-    loadMonolingualReadiness(true);
-  };
-}
 
 async function sendAiAppMsg() {
   const inp = $('#ai-input');
@@ -527,7 +414,7 @@ async function sendAiAppMsg() {
   if (!txt) return;
   inp.value = '';
   const prevHistory = aiChatHistory.slice(-10).map(m => ({ role: m.role, text: m.text }));
-  const visibleTokens = [...$('#ai-cal-bar').querySelectorAll('[data-cal-chip]:not(.sinking):not(.gone)')].map(el => el.dataset.calChip);
+  const visibleTokens = [];
   aiChatHistory.push({ role: 'user', text: txt });
   aiChatHistory.push({ role: 'model', text: 'Thinking…', pending: true });
   renderAiMessages(); // NEVER re-render top calibration tokens when chatting!
@@ -604,7 +491,6 @@ function dismissCalChipsForWord(w, status, explicitChip = null, showToast = fals
     if (chip.classList.contains('sinking')) return;
     if (popOpen && popAnchorEl && chip.contains(popAnchorEl)) closeDictPop(false);
     chip.classList.add('sinking');
-    const inBar = $('#ai-cal-bar') && $('#ai-cal-bar').contains(chip);
     const bubble = chip.closest('[data-cal-group]');
     if (bubble) {
       const gid = bubble.dataset.calGroup;
@@ -616,13 +502,6 @@ function dismissCalChipsForWord(w, status, explicitChip = null, showToast = fals
     }
     setTimeout(() => {
       chip.classList.add('gone');
-      if (inBar) {
-        const remaining = $('#ai-cal-bar').querySelectorAll('[data-cal-chip]:not(.sinking)');
-        if (remaining.length === 0) {
-          if (aiCalCandidates.length > 0) renderAiCalibrationBar();
-          else loadAiCalibration(true);
-        }
-      }
       if (bubble) {
         const rem = bubble.querySelectorAll('[data-cal-chip]:not(.sinking)');
         if (rem.length === 0) {
@@ -657,7 +536,6 @@ function handleCalChipClick(e) {
   setWordStatus(w, st);
 }
 $('#v-ai').addEventListener('click', handleCalChipClick);
-if ($('#fr-profile-pane')) $('#fr-profile-pane').addEventListener('click', handleCalChipClick);
 if ($('#home-profile-sec')) $('#home-profile-sec').addEventListener('click', handleCalChipClick);
 
 function ensureYtIframeApi(onReady) {
@@ -2284,10 +2162,6 @@ function updateYtHeadUI() {
     thBtn.setAttribute('aria-pressed', inTheatre ? 'true' : 'false');
     thBtn.title = inTheatre ? 'Default view · Show recommended (T)' : 'Theatre mode (T)';
   }
-  const modeBtn = $('#yt-mode-toggle');
-  if (modeBtn) {
-    modeBtn.classList.toggle('audio-on', ytAudioOnly);
-  }
   $('#yt-play-title').textContent = ytCurrentVideo ? ytCurrentVideo.title : '';
   syncYtTitleMarquee();
   if (curTab === 'yt-play' && $('#sg-off-val')) {
@@ -3135,26 +3009,19 @@ async function animateYtModeTransition(toAudio) {
   const myGen = ++modeAnimGen;
   const stale = () => myGen !== modeAnimGen;
 
-  const oldLayer = $('#mode-flip-layer');
-  if (oldLayer) oldLayer.remove();
   const vyt = $('#v-yt-play');
   const mainCol = $('#v-yt-play .yt-play-main');
   const sc = $('#yt-scroll');
   const feed = $('#yt-feed');
   const stageWrap = $('#v-yt-play .yt-stage-wrap');
   const traceWrap = $('#yt-trace-wrap');
-  const traceDrawer = $('#yt-trace-drawer');
   const dock = $('#dock');
-  if (traceDrawer) traceDrawer.classList.remove('open');
 
   ytAudioOnly = toAudio;
   if (ytAudioOnly) ytSubsOn = true;
-  const modeBtn = $('#yt-mode-toggle');
-  if (modeBtn) { modeBtn.classList.toggle('audio-on', ytAudioOnly); modeBtn.classList.add('busy'); }
 
   if (!vyt || !mainCol || !sc || !feed || !stageWrap || curTab !== 'yt-play' || window.innerWidth <= 680 || isTouchMobile()) {
     modeTransitioning = false;
-    if (modeBtn) modeBtn.classList.remove('busy');
     updateYtHeadUI();
     renderDock();
     return;
@@ -3197,7 +3064,6 @@ async function animateYtModeTransition(toAudio) {
     sc.style.clipPath = '';
     sc.style.webkitClipPath = '';
     vyt.classList.remove('rail-out');
-    if (modeBtn) modeBtn.classList.remove('busy');
   };
 
   try {
@@ -3341,14 +3207,6 @@ async function animateYtModeTransition(toAudio) {
   }
 }
 
-if ($('#yt-mode-toggle')) {
-  $('#yt-mode-toggle').onclick = e => {
-    const opt = e.target.closest('[data-mode]');
-    const nextAudio = opt ? (opt.dataset.mode === 'audio') : !ytAudioOnly;
-    if (modeTransitioning || nextAudio === ytAudioOnly) return;
-    setAppAudioMode(nextAudio);
-  };
-}
 async function toggleYtRail() {
   if (modeTransitioning) return;
   const vyt = $('#v-yt-play');

@@ -1580,59 +1580,6 @@ if ($('#cs-trans-chk')) {
     toast(next ? 'Sentence translation ON — auto-filled from English subs / AI' : 'Sentence translation OFF');
   };
 }
-if ($('#cs-mono-btn')) {
-  $('#cs-mono-btn').onclick = async () => {
-    const w = ($('#cs-word')?.value || '').trim();
-    if (!w) { toast('Enter a target word first', true); return; }
-    const btn = $('#cs-mono-btn');
-    const prevTxt = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = '…';
-    try {
-      const res = await api(`/api/dict?q=${encodeURIComponent(w)}&lemma=${encodeURIComponent(w)}`);
-      const hit = (res.entries || []).find(e => e.mono_defs && e.mono_defs.length) || (res.entries || [])[0];
-      if (!hit || !hit.mono_defs || !hit.mono_defs.length) {
-        toast(`No 国語辞典 entry found for 「${w}」`, true);
-        return;
-      }
-      const jpDef = hit.mono_defs.slice(0, 2).join(' ／ ');
-      const pct = typeof hit.mono_comp_pct === 'number' ? hit.mono_comp_pct : 0;
-      const enGloss = (hit.senses || []).slice(0, 3).map(s => (s.defs || []).slice(0, 3).join('; ')).filter(Boolean).join(' / ');
-      const list = $('#cs-defs-list');
-      const rows = list ? [...list.querySelectorAll('.cs-def-row')] : [];
-      const existingMono = rows.find(r => r.querySelector('[data-df="is_monolingual"]')?.value === '1');
-      const firstRow = rows[0] || null;
-      const prevEn = (!existingMono && firstRow && firstRow.querySelector('[data-df="is_monolingual"]')?.value !== '1')
-        ? (firstRow.querySelector('[data-df="meaning"]')?.value || '').trim()
-        : '';
-      const newRow = createCardDefRowEl({
-        word: hit.word || w,
-        reading: hit.reading || ($('#cs-reading')?.value || ''),
-        pitch: hit.pitch || [],
-        pos: '国語',
-        meaning: jpDef,
-        is_monolingual: true,
-        mono_comp_pct: pct,
-        english_fallback: enGloss || prevEn,
-      });
-      if (existingMono) {
-        existingMono.replaceWith(newRow);
-      } else if (firstRow && rows.length === 1) {
-        // Promote the single English row into primary Monolingual + click-to-reveal English fallback!
-        firstRow.replaceWith(newRow);
-      } else if (list) {
-        list.insertBefore(newRow, list.firstChild);
-      }
-      scheduleCardAutoSave();
-      toast(`Set primary 国語 definition (${pct}% understood · EN hidden on click) ✓`);
-    } catch (e) {
-      toast(e.message || 'Monolingual lookup failed', true);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = prevTxt;
-    }
-  };
-}
 if ($('#s-anki-auto')) {
   $('#s-anki-auto').onchange = () => persistAnkiConfigQuick();
 }
@@ -1731,21 +1678,6 @@ if ($('#cs-anki-push-btn')) {
   };
 }
 if ($('#cs-anki-sync-all')) $('#cs-anki-sync-all').onclick = syncAllPendingToAnki;
-if ($('#cs-stay-toggle')) {
-  $('#cs-stay-toggle').onclick = async () => {
-    const nextCfg = { ...getAnkiConfig(), stay_in_video: !getAnkiConfig().stay_in_video };
-    try {
-      const res = await api('/api/config', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ anki: nextCfg }),
-      });
-      if (res.config) state.config = res.config;
-      syncAnkiSettingsUI();
-      toast(nextCfg.stay_in_video ? 'Silent Instant Mine ON — stays in video' : 'Card Studio opens on new cards');
-    } catch (e) { toast(e.message || 'Could not update setting', true); }
-  };
-}
 
 /* ================= FRIENDS HUB: LIVE STATUS, RICH DMs (CARDS/CONTENT/WORDS) & COMPARE + SKIP INTRO ================= */
 let dmState = null;
@@ -1767,8 +1699,6 @@ let notifFilter = 'all'; // 'all' | 'unread' | 'social' | 'system'
 function updateDmUnreadBadge(cnt) {
   const n = Number(cnt) || 0;
   const txt = n > 99 ? '99+' : String(n);
-  const b = $('#dm-nav-badge');
-  if (b) { b.hidden = n <= 0; b.textContent = txt; }
   const homePip = $('#prof-dm-unread-pip');
   if (homePip) { homePip.hidden = n <= 0; homePip.textContent = txt; }
   updateNotifBadges(notifState.loaded ? notifState.unread_count : n);
@@ -2750,72 +2680,6 @@ function renderFriendsHub() {
 window.addEventListener('resize', () => {
   if (curTab === 'compare') renderFriendsHub();
 }, { passive: true });
-
-if (typeof registerAppFaultLine === 'function') {
-  registerAppFaultLine('friends', {
-    splitter: () => $('#fr-v-splitter'),
-    container: () => $('#fr-main'),
-    axis: 'v',
-    minViewport: 981,
-    minPrimary: 260,
-    minSecondary: 340,
-    snapStartPx: 155,
-    snapEndPx: 155,
-    unlockPullPx: 24,
-    startInset: (el) => parseFloat(getComputedStyle(el).paddingLeft) || 0,
-    labels: { primary: 'Chat', secondary: 'Compare' },
-    getLocked: () => {
-      if (friendsSubTab === 'compare') return 'start';
-      if (friendsSubTab === 'chat') return 'end';
-      return null;
-    },
-    onUnlock: () => {
-      if (friendsSubTab !== 'split') {
-        friendsSubTab = 'split';
-        const frMain = $('#fr-main');
-        if (frMain) frMain.classList.add('is-split');
-        if ($('#fr-chat-pane')) $('#fr-chat-pane').hidden = false;
-        if ($('#fr-cmp-pane')) $('#fr-cmp-pane').hidden = false;
-        syncFriendsLayoutBar();
-        if (dmActivePeerId) {
-          renderDmsView();
-          loadCompareView(dmActivePeerId, false);
-        }
-      }
-    },
-    onApply: ({ size, locked }) => {
-      const frMain = $('#fr-main');
-      if (!frMain) return;
-      if (!locked && typeof size === 'number' && isFinite(size) && size >= 260) {
-        frMain.classList.add('has-custom-split');
-        frMain.style.setProperty('--fr-chat-w', Math.round(size) + 'px');
-      } else {
-        frMain.classList.remove('has-custom-split');
-        frMain.style.removeProperty('--fr-chat-w');
-      }
-    },
-    onCommit: (st) => {
-      const nextTab = st.locked === 'start' ? 'compare' : (st.locked === 'end' ? 'chat' : 'split');
-      if (friendsSubTab !== nextTab) {
-        friendsSubTab = nextTab;
-        renderFriendsHub();
-        if (isFrCmpVisible() && dmActivePeerId) loadCompareView(dmActivePeerId, false);
-        if (isFrChatVisible() && dmActivePeerId) markDmRead(dmActivePeerId);
-      }
-    },
-    onReset: (st) => {
-      if (friendsSubTab !== 'split') {
-        friendsSubTab = 'split';
-        st.locked = null;
-        renderFriendsHub();
-        if (dmActivePeerId) {
-          loadCompareView(dmActivePeerId, false);
-          markDmRead(dmActivePeerId);
-        }
-      }
-    },
-  });
-}
 
 async function markDmRead(peerId) {
   if (!peerId) return;
@@ -5856,49 +5720,6 @@ const dismissNavPeerOrbitOutside = e => {
 document.addEventListener('pointerdown', dismissNavPeerOrbitOutside, { capture: true, passive: true });
 document.addEventListener('click', dismissNavPeerOrbitOutside);
 
-// Wire quick Share-to-Friend triggers in Card Studio, ImmersionTube, and Anime Player
-if ($('#cs-dm-btn')) {
-  $('#cs-dm-btn').onclick = async e => {
-    e.stopPropagation();
-    if (cardSaveTimer) await saveActiveCard(false);
-    const card = getSelectedCard();
-    if (!card) { toast('No card selected', true); return; }
-    openDmSharePop($('#cs-dm-btn'), { card_id: card.id }, `card 「${card.target_word || 'Card'}」`);
-  };
-}
-if ($('#yt-stage-dm-btn')) {
-  $('#yt-stage-dm-btn').onclick = e => {
-    e.stopPropagation();
-    if (!ytCurrentVideo) return;
-    openDmSharePop($('#yt-stage-dm-btn'), {
-      content: {
-        kind: 'youtube',
-        id: ytCurrentVideo.id,
-        title: ytCurrentVideo.title || 'YouTube Video',
-        subtitle: ytCurrentVideo.channel || 'ImmersionTube',
-        episode_id: '',
-        thumb_url: `https://i.ytimg.com/vi/${encodeURIComponent(ytCurrentVideo.id)}/hqdefault.jpg`,
-      }
-    }, 'video');
-  };
-}
-if ($('#sub-dm-btn')) {
-  $('#sub-dm-btn').onclick = e => {
-    e.stopPropagation();
-    if (!currentTrack) return;
-    openDmSharePop($('#sub-dm-btn'), {
-      content: {
-        kind: 'anime',
-        id: currentTrack.anime.id,
-        title: currentTrack.anime.title,
-        subtitle: `EP ${pad(currentTrack.ep.number)} · ${currentTrack.ep.title}`,
-        episode_id: currentTrack.ep.id,
-        thumb_url: `/api/thumb/${encodeURIComponent(currentTrack.anime.id)}/${encodeURIComponent(currentTrack.ep.id)}`,
-      }
-    }, `${currentTrack.anime.title} EP ${pad(currentTrack.ep.number)}`);
-  };
-}
-
 // Wire Friends Hub nav clicks, layout switcher, attachment pickers & message actions
 if ($('#main-nav')) {
   $('#main-nav').addEventListener('click', e => {
@@ -5932,20 +5753,6 @@ if ($('#main-nav')) {
       renderMyProfilePane();
       try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch {}
     }
-  });
-}
-if ($('#fr-shell')) {
-  $('#fr-shell').addEventListener('click', e => {
-    const t = e.target.closest('[data-fr-tab]');
-    if (!t) return;
-    friendsSubTab = t.dataset.frTab;
-    if (typeof syncAppFaultLineState === 'function') {
-      const nextLocked = friendsSubTab === 'compare' ? 'start' : (friendsSubTab === 'chat' ? 'end' : null);
-      syncAppFaultLineState('friends', { locked: nextLocked }, true);
-    }
-    renderFriendsHub();
-    if (isFrCmpVisible() && dmActivePeerId) loadCompareView(dmActivePeerId);
-    if (isFrChatVisible() && dmActivePeerId) markDmRead(dmActivePeerId);
   });
 }
 if ($('#dm-send-btn')) $('#dm-send-btn').onclick = () => sendDmPayload();
