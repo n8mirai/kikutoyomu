@@ -1,35 +1,61 @@
 /* ================= sango2anki NATIVE ANKI REP HUB (#v-anki) =================
  * Respects Sango's global Rounded Edges toggle:
- *   - Default (rounded_edges OFF, no [data-corners="rounded"]): flush edge-to-edge header,
- *     full-width edge-to-edge deck table, and full-width flush Show Answer / Rating footer!
+ *   - Default (rounded_edges OFF, no [data-corners="rounded"]):
+ *     100dvh locked viewport (ZERO dead-space page scroll), flush full-width header,
+ *     full-bleed edge-to-edge deck table filling 100% of remaining height, full-bleed
+ *     edge-to-edge card elements, and flush full-width Show Answer / Rating footer!
  *   - Rounded (:root[data-corners="rounded"]): floating rounded cards & pill docks.
  */
-body.anki-browse-mode .app-main,
-body.anki-browse-mode main {
-  min-height: 100vh;
+@media (min-width: 1121px) {
+  html.anki-locked,
+  body.anki-locked {
+    height: 100dvh !important;
+    overflow: hidden !important;
+  }
+  body.anki-browse-mode main {
+    height: 100dvh !important;
+    padding: 0 0 0 68px !important;
+    overflow: hidden !important;
+  }
 }
 
 #v-anki {
   position: relative;
-  min-height: calc(100vh - 24px);
+  height: 100dvh;
+  width: 100%;
   padding: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 #v-anki[hidden] { display: none !important; }
 
-/* Stationary 3-column header matching #v-anime & #v-yt (0px pill drift!) */
+/* Stationary 3-column header matching #v-anime & #v-yt (exact 0px pill drift!) */
 #v-anki .anki-top-row {
   position: relative;
+  flex: none;
   z-index: 30;
+  width: 100%;
+  margin-left: 0;
   display: grid !important;
   grid-template-columns: 1fr auto 1fr !important;
   align-items: center !important;
   gap: 12px !important;
-  padding: 14px 0 12px;
-  margin: 0;
+  padding: 14px 28px 12px;
+  background: rgba(14,13,22,.82);
+  border-bottom: 1px solid rgba(255,255,255,.10);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  pointer-events: auto;
+}
+:root[data-corners="rounded"] #v-anki .anki-top-row {
+  background: transparent;
+  border-bottom: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   pointer-events: none;
 }
+
 #v-anki .anki-top-left {
   grid-column: 1;
   justify-self: start;
@@ -54,7 +80,7 @@ body.anki-browse-mode main {
 }
 
 .s2a-pill-btn {
-  height: 40px;
+  height: 38px;
   padding: 0 14px;
   border-radius: 999px;
   display: inline-flex;
@@ -99,7 +125,7 @@ body.anki-browse-mode main {
 }
 
 .s2a-today-chip {
-  height: 40px;
+  height: 38px;
   padding: 0 13px;
   border-radius: 999px;
   display: inline-flex;
@@ -114,41 +140,42 @@ body.anki-browse-mode main {
 }
 .s2a-today-chip strong { color: var(--text); font-variant-numeric: tabular-nums; }
 
-/* Full-width hub body — fills all available width! */
+/* Full-viewport hub body — fills 100% remaining height cleanly with ZERO phantom scroll */
 #anki-hub-body {
   flex: 1;
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: none;
-  margin: 0;
+  margin-left: 0;
   min-height: 0;
+  overflow: hidden;
+}
+:root[data-corners="rounded"] #anki-hub-body {
+  padding: 0 28px;
+  box-sizing: border-box;
 }
 
-/* ==================== FULL-SPACE DECK BROWSER (ZERO TEXT BLOAT) ==================== */
+/* ==================== FULL-SPACE DECK BROWSER (ZERO SCROLL BLOAT) ==================== */
 .s2a-decks-stage {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  width: calc(100vw - 68px);
-  margin-left: -28px;
-  padding: 4px 0 36px;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
 }
 :root[data-corners="rounded"] .s2a-decks-stage {
-  width: 100%;
-  margin-left: 0;
-  padding: 8px 0 36px;
+  padding: 8px 0 20px;
 }
 
 .s2a-deck-card {
   width: 100%;
   flex: 1;
+  min-height: 0;
   border-radius: 0;
   background: rgba(14,16,26,.54);
-  border-top: 1px solid rgba(255,255,255,.09);
-  border-bottom: 1px solid rgba(255,255,255,.08);
-  border-left: none;
-  border-right: none;
+  border: none;
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   overflow: hidden;
@@ -162,6 +189,7 @@ body.anki-browse-mode main {
 }
 
 .s2a-deck-head {
+  flex: none;
   display: grid;
   grid-template-columns: minmax(0,1fr) 82px 82px 82px 44px;
   align-items: center;
@@ -175,6 +203,12 @@ body.anki-browse-mode main {
   background: rgba(255,255,255,.02);
 }
 .s2a-deck-head .col-num { text-align: right; }
+
+#s2a-deck-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
 
 .s2a-deck-row {
   display: grid;
@@ -253,6 +287,7 @@ body.anki-browse-mode main {
 }
 
 .s2a-hidden-bar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -288,7 +323,7 @@ body.anki-browse-mode main {
 /* Offline / Setup Empty State */
 .s2a-connect-card {
   max-width: 680px;
-  margin: 24px auto;
+  margin: 32px auto;
   padding: 28px 28px 24px;
   border-radius: 0;
   background: rgba(16,18,29,.72);
@@ -369,6 +404,7 @@ body.anki-browse-mode main {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 .s2a-review-stage[hidden] { display: none !important; }
 
@@ -412,38 +448,16 @@ body.anki-browse-mode main {
 .s2a-tool-btn:hover { background: rgba(255,255,255,.11); border-color: rgba(255,255,255,.24); }
 .s2a-tool-btn.on { border-color: rgba(52,211,153,.45); background: rgba(52,211,153,.14); color: #a7f3d0; }
 
-/* Lock viewport scroll while reviewing; card iframe itself scrolls ONLY if genuinely taller than viewport */
-body.anki-reviewing {
-  overflow: hidden !important;
-}
 body.anki-reviewing #s2a-status-btn,
 body.anki-reviewing #s2a-today-chip {
   display: none !important;
 }
 
-/* DEFAULT (Sharp / Rounded Edges OFF): Full-bleed flush header bar & flush full-width footer bar! */
-body.anki-reviewing #v-anki .anki-top-row {
-  position: fixed;
-  top: 0;
-  left: 68px;
-  right: 0;
-  height: 58px;
-  z-index: 45;
-  padding: 0 20px;
-  margin: 0;
-  pointer-events: auto;
-  background: rgba(14,13,22,.82);
-  border-bottom: 1px solid rgba(255,255,255,.10);
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-}
+/* DEFAULT (Rounded Edges OFF): Full-bleed edge-to-edge card stage between flush header & flush footer! */
 .s2a-frame-shell {
-  position: fixed;
-  top: 58px;
-  right: 0;
-  bottom: 56px;
-  left: 68px;
-  z-index: 15;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
   overflow: hidden;
   border: none;
   border-radius: 0;
@@ -460,12 +474,10 @@ body.anki-reviewing #v-anki .anki-top-row {
   background: transparent;
 }
 
-/* DEFAULT (Rounded Edges OFF): Flush full-width footer filling the entire bottom bar! */
+/* DEFAULT (Rounded Edges OFF): Flush full-width footer filling 100% of the bottom space! */
 .s2a-dock {
-  position: fixed;
-  left: 68px;
-  right: 0;
-  bottom: 0;
+  flex: none;
+  width: 100%;
   height: 56px;
   z-index: 45;
   display: flex;
@@ -547,20 +559,25 @@ body.anki-reviewing #v-anki .anki-top-row {
 
 /* ROUNDED EDGES ON (:root[data-corners="rounded"]): Floating Liquid Glass overlays over full-height card! */
 :root[data-corners="rounded"] body.anki-reviewing #v-anki .anki-top-row {
-  height: auto;
-  padding: 14px 28px 0;
-  background: transparent;
-  border-bottom: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  pointer-events: none;
-}
-:root[data-corners="rounded"] .s2a-frame-shell {
+  position: fixed;
   top: 0;
-  bottom: 0;
+  left: 68px;
+  right: 0;
+  width: auto;
+  margin-left: 0;
+  z-index: 45;
+}
+:root[data-corners="rounded"] body.anki-reviewing .s2a-frame-shell {
+  position: fixed;
+  inset: 0 0 0 68px;
+  z-index: 15;
 }
 :root[data-corners="rounded"] .s2a-dock {
+  position: fixed;
+  left: 68px;
+  right: 0;
   bottom: 18px;
+  width: auto;
   height: auto;
   padding: 0 20px;
   background: transparent;
@@ -656,10 +673,10 @@ body.anki-reviewing #v-anki .anki-top-row {
   color: #1f1b18;
   box-shadow: 0 6px 18px rgba(45,35,28,.08);
 }
+[data-theme="washi"] #v-anki .anki-top-row,
 [data-theme="washi"] .s2a-deck-card,
 [data-theme="washi"] .s2a-connect-card,
 [data-theme="washi"] .s2a-modal,
-[data-theme="washi"] body.anki-reviewing #v-anki .anki-top-row,
 [data-theme="washi"] .s2a-dock {
   background: rgba(250,243,238,.92);
   border-color: rgba(45,35,28,.12);
@@ -677,21 +694,21 @@ body.anki-reviewing #v-anki .anki-top-row {
 [data-theme="washi"] .s2a-cmd-code { color: #1d4ed8; }
 
 @media (max-width: 1120px) {
-  .s2a-decks-stage { width: 100vw; margin-left: -16px; }
-  body.anki-reviewing #v-anki .anki-top-row,
-  .s2a-frame-shell,
-  .s2a-dock { left: 0; }
-  .s2a-frame-shell { bottom: 120px; }
-  .s2a-dock { bottom: 64px; }
-  :root[data-corners="rounded"] .s2a-frame-shell { bottom: 64px; }
+  body.anki-browse-mode main { padding: 0 !important; }
+  #v-anki { height: calc(100dvh - 64px); }
+  #v-anki .anki-top-row,
+  #anki-hub-body { width: 100%; margin-left: 0; }
+  :root[data-corners="rounded"] body.anki-reviewing #v-anki .anki-top-row,
+  :root[data-corners="rounded"] body.anki-reviewing .s2a-frame-shell,
+  :root[data-corners="rounded"] .s2a-dock { left: 0; }
+  :root[data-corners="rounded"] body.anki-reviewing .s2a-frame-shell { bottom: 64px; }
   :root[data-corners="rounded"] .s2a-dock { bottom: 76px; }
 }
 @media (max-width: 780px) {
-  #v-anki { padding: 0 0 88px; }
   #v-anki .anki-top-row {
     grid-template-columns: auto 1fr auto !important;
     gap: 6px !important;
-    padding: 0 12px;
+    padding: 10px 12px 8px;
   }
   #v-anki .watch-hub-pills .fr-layout-btn { height: 34px; padding: 0 10px; }
   .s2a-pill-btn { height: 34px; padding: 0 10px; font-size: 11.5px; }

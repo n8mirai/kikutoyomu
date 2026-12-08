@@ -115,6 +115,8 @@ function setTab(t) {
     document.body.classList.toggle('yt-browse-mode', t === 'yt');
     document.body.classList.toggle('anime-browse-mode', t === 'anime');
     document.body.classList.toggle('anki-browse-mode', t === 'anki');
+    document.documentElement.classList.toggle('anki-locked', t === 'anki');
+    document.body.classList.toggle('anki-locked', t === 'anki');
     document.body.classList.toggle('anki-reviewing', t === 'anki' && typeof s2aState !== 'undefined' && !!s2aState.activeDeck);
     document.body.classList.toggle('profile-browse-mode', t === 'profile');
     const lockArena = t === 'profile' && typeof profFold !== 'undefined' && profFold === 'arena';
