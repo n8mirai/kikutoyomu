@@ -2323,13 +2323,36 @@ let lgAuditLoading = false;
 let lgEventFilter = 'all';
 let lgLastLibRev = 0;
 
-let engineCoreFilter = 'all'; // 'all' | 'active' | 'attention' | 'anime' | 'live_action' | 'movie'
+let engineCoreFilter = 'all'; // 'all' | 'active' | 'attention'
+let engineModalityFilter = 'all'; // 'all' | 'anime' | 'live_action' | 'movie'
 let engineCoreSearch = '';
 let engineSelectedCoreKey = ''; // '' = all cores
 let engineSelectedStage = ''; // '' | 'acquire' | 'subtitles' | 'process' | 'ready'
 let engineArmedKey = ''; // two-click delete confirmation
 let engineIgnoredWarnings = new Set(); // persistent ignored warning/error keys (OVA missing subs, diags, cores)
 const engineCliOutput = []; // local CLI command echoes (capped at 80)
+let engineStatusTimer = 0;
+
+function engineFeedback(msg, level = 'ok', stage = 'engine', item = '', logLine = true) {
+  const lvl = (typeof level === 'boolean') ? (level ? 'err' : 'ok') : (level || 'ok');
+  if (logLine && msg) {
+    const cliLvl = lvl === 'err' ? 'error' : (lvl === 'warn' ? 'warn' : 'info');
+    pushEngineCliLine(cliLvl, stage || 'engine', msg, item || '');
+  }
+  const bar = $('#engine-term-status');
+  if (!bar) return;
+  clearTimeout(engineStatusTimer);
+  const tagMap = { ok: '[OK]', run: '[RUN]', warn: '[WARN]', err: '[ERR]' };
+  const ts = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  bar.className = `engine-term-status st-${lvl}`;
+  bar.hidden = false;
+  bar.innerHTML = `${lvl === 'run' ? '<span class="cli-spin"></span>' : ''}<span class="engine-term-tag">${tagMap[lvl] || '[OK]'}</span><span class="engine-term-msg" title="${esc(msg)}">${esc(msg)}</span><span class="engine-term-ts">${ts}</span><button type="button" class="engine-term-x" aria-label="Dismiss">×</button>`;
+  const closeBtn = bar.querySelector('.engine-term-x');
+  if (closeBtn) closeBtn.onclick = () => { bar.hidden = true; clearTimeout(engineStatusTimer); };
+  if (lvl === 'ok') {
+    engineStatusTimer = setTimeout(() => { if (bar.classList.contains('st-ok')) bar.hidden = true; }, 7500);
+  }
+}
 
 function engineWarnKeyEp(seriesId, epId) { return `sub:${seriesId}:${epId}`; }
 function engineWarnKeyCore(coreKey) { return `core:${coreKey}`; }
@@ -2354,9 +2377,9 @@ async function setEngineIgnoreWarnings(keys, ignore = true, clearAll = false) {
       lgLastData.ignored_warnings = res.ignored_warnings || [];
       drawPipelineState(lgLastData);
     }
-    toast(clearAll ? 'Restored all ignored warnings' : (ignore ? 'Warning ignored' : 'Warning restored'));
+    engineFeedback(clearAll ? 'Restored all ignored warnings' : (ignore ? 'Warning ignored' : 'Warning restored'), 'ok', 'engine');
   } catch (e) {
-    toast(e.message || 'Could not update ignored warnings', true);
+    engineFeedback(e.message || 'Could not update ignored warnings', 'err', 'engine');
   }
 }
 
@@ -2382,14 +2405,18 @@ function startEngineBurstPoll(durationMs = 24000) {
 function beginEnginePendingOp(opKey, info) {
   enginePendingOps.set(opKey, { ...info, startedAt: Date.now() });
   pushEngineCliLine('info', info.stage || 'engine', `▶ ${info.label}`, info.item || '');
-  lgActiveTab = 'logs';
+  engineFeedback(info.label, 'run', info.stage || 'engine', info.item || '', false);
+  if (info.switchToLogs !== false) lgActiveTab = 'logs';
   if (lgLastData) drawPipelineState(lgLastData);
   startEngineBurstPoll(28000);
 }
 
 function endEnginePendingOp(opKey, ok, summary, stage = 'engine', item = '') {
   enginePendingOps.delete(opKey);
-  if (summary) pushEngineCliLine(ok ? 'info' : 'error', stage, `${ok ? '✓' : '✕'} ${summary}`, item);
+  if (summary) {
+    pushEngineCliLine(ok ? 'info' : 'error', stage, `${ok ? '✓' : '✕'} ${summary}`, item);
+    engineFeedback(summary, ok ? 'ok' : 'err', stage, item, false);
+  }
   if (lgLastData) drawPipelineState(lgLastData);
 }
 
@@ -2724,9 +2751,9 @@ function renderEngineCoreGrid(cores) {
     const mt = coreMediaTagInfo(c.mediaType);
     if (engineCoreFilter === 'active' && c.status !== 'active') return false;
     if (engineCoreFilter === 'attention' && c.status !== 'attention' && c.status !== 'failed') return false;
-    if (engineCoreFilter === 'anime' && c.mediaType !== 'anime' && c.mediaType !== 'anime_movie') return false;
-    if (engineCoreFilter === 'live_action' && c.mediaType !== 'live_action') return false;
-    if (engineCoreFilter === 'movie' && c.mediaType !== 'movie' && c.mediaType !== 'anime_movie') return false;
+    if (engineModalityFilter === 'anime' && c.mediaType !== 'anime' && c.mediaType !== 'anime_movie') return false;
+    if (engineModalityFilter === 'live_action' && c.mediaType !== 'live_action') return false;
+    if (engineModalityFilter === 'movie' && c.mediaType !== 'movie' && c.mediaType !== 'anime_movie') return false;
     if (q) {
       const hay = `${c.title} ${c.jpTitle} ${c.key} ${mt.label}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -2807,23 +2834,23 @@ async function runEngineStageAction(core, act, btn) {
     return;
   }
   if (act === 'folder' && sid) {
-    try { await api(`/api/anime/${encodeURIComponent(sid)}/open-folder`, { method: 'POST' }); toast('Opened folder'); }
-    catch (e) { toast(e.message || 'Could not open folder', true); }
+    try { await api(`/api/anime/${encodeURIComponent(sid)}/open-folder`, { method: 'POST' }); engineFeedback('Opened folder', 'ok', 'engine', sid); }
+    catch (e) { engineFeedback(e.message || 'Could not open folder', 'err', 'engine', sid); }
     return;
   }
   if (btn) btn.disabled = true;
   const opKey = `${sid || core.key}:${act}`;
   const labelMap = {
-    refetch: `Refreshing metadata & art from Unified DB for ${core.title}…`,
-    match: `Searching & matching JP subtitles for ${core.title}…`,
-    resync: `Running 2-pass audio sync for ${core.title}…`,
-    process: `Tokenizing & verifying media/R2 for ${core.title}…`,
-    seed: `Creating torrent & starting seeder for ${core.title}…`,
+    refetch: `Refreshing metadata · ${core.title}…`,
+    match: `Matching JP subs · ${core.title}…`,
+    resync: `2-pass sync · ${core.title}…`,
+    process: `Processing & R2 verify · ${core.title}…`,
+    seed: `Starting seeder · ${core.title}…`,
   };
   beginEnginePendingOp(opKey, {
     title: core.title,
     stage: act === 'match' || act === 'resync' ? 'subtitles' : (act === 'refetch' ? 'acquire' : 'process'),
-    label: labelMap[act] || `Running ${act} for ${core.title}…`,
+    label: labelMap[act] || `Running ${act} · ${core.title}…`,
     item: sid || core.key,
     jobId: job?.id || '',
   });
@@ -2836,26 +2863,22 @@ async function runEngineStageAction(core, act, btn) {
           body: JSON.stringify({ refresh_from_db: true }),
         });
         if (res.library) { state.library = res.library; renderAnimeView(); }
-        endEnginePendingOp(opKey, true, `Unified DB refreshed (${res.series?.media_type || 'anime'} · ${res.series?.title || core.title})`, 'acquire', sid);
-        toast(`Refreshed metadata for ${res.series?.title || core.title}`);
+        endEnginePendingOp(opKey, true, `Metadata refreshed (${res.series?.title || core.title})`, 'acquire', sid);
       } else if (job) {
         await api(`/api/pipeline/jobs/${encodeURIComponent(job.id)}/retry`, { method: 'POST', body: JSON.stringify({ stage: 'acquire' }) });
-        endEnginePendingOp(opKey, true, `Queued Stage 01 Acquire for ${core.title} — streaming live progress…`, 'acquire', core.key);
-        toast('Re-running Stage 01 Acquire');
+        endEnginePendingOp(opKey, true, `Queued Stage 01 Acquire · ${core.title}`, 'acquire', core.key);
       }
     } else if (act === 'match') {
       if (job && !sid) {
         await api(`/api/pipeline/jobs/${encodeURIComponent(job.id)}/retry`, { method: 'POST', body: JSON.stringify({ stage: 'subtitles', force_resub: true }) });
-        endEnginePendingOp(opKey, true, `Queued Stage 02 Subtitles re-match for ${core.title} — streaming live progress…`, 'subtitles', core.key);
-        toast('Re-running Stage 02 Subtitles');
+        endEnginePendingOp(opKey, true, `Queued subtitle re-match · ${core.title}`, 'subtitles', core.key);
       } else if (sid) {
         const res = await api('/api/subs/match-kitsunekko', { method: 'POST', body: JSON.stringify({ anime_id: sid }) });
         if (res.library) { state.library = res.library; renderAnimeView(); }
         const m = res.match || {};
         const dl = Number(m.downloaded || 0), sk = Number(m.skipped_existing || 0), unm = Number(m.unmatched || 0);
-        const msg = `Subtitle match done: downloaded=${dl}, verified=${sk}${unm ? `, unmatched=${unm}` : ''}`;
+        const msg = `Subs: ${dl} matched, ${sk} ready${unm ? `, ${unm} unmatched` : ''}`;
         endEnginePendingOp(opKey, true, msg, 'subtitles', sid);
-        toast(dl > 0 ? `Matched ${dl} JP sub(s)!` : `Verified subtitles (${sk} ready${unm ? `, ${unm} unmatched` : ''})`);
       }
     } else if (act === 'resync') {
       if (job) {
@@ -2863,32 +2886,27 @@ async function runEngineStageAction(core, act, btn) {
       } else if (sid) {
         await api('/api/pipeline/repair', { method: 'POST', body: JSON.stringify({ series_id: sid, force_resync: true }) });
       }
-      endEnginePendingOp(opKey, true, `Queued 2-pass audio sync for ${core.title} — streaming live progress…`, 'subtitles', sid || core.key);
-      toast(`Started 2-pass sync for ${core.title}`);
+      endEnginePendingOp(opKey, true, `Queued 2-pass sync · ${core.title}`, 'subtitles', sid || core.key);
     } else if (act === 'process') {
       if (job) {
         await api(`/api/pipeline/jobs/${encodeURIComponent(job.id)}/retry`, { method: 'POST', body: JSON.stringify({ stage: 'process', force_retokenize: true }) });
       } else if (sid) {
         await api('/api/pipeline/repair', { method: 'POST', body: JSON.stringify({ series_id: sid }) });
       }
-      endEnginePendingOp(opKey, true, `Queued Stage 03 Process for ${core.title} — streaming live progress…`, 'process', sid || core.key);
-      toast(`Started Stage 03 Process for ${core.title}`);
+      endEnginePendingOp(opKey, true, `Queued Stage 03 Process · ${core.title}`, 'process', sid || core.key);
     } else if (act === 'seed' && sid) {
       const res = await api('/api/seeder/seed-series', { method: 'POST', body: JSON.stringify({ anime_id: sid }) });
       if (res.created?.magnet) {
         navigator.clipboard?.writeText(res.created.magnet).catch(() => {});
-        endEnginePendingOp(opKey, true, `Seeding ${res.created.name} — magnet copied to clipboard`, 'process', sid);
-        toast(`Seeding "${res.created.name}" — magnet copied!`);
+        endEnginePendingOp(opKey, true, `Seeding ${res.created.name} · magnet copied`, 'process', sid);
       } else {
-        endEnginePendingOp(opKey, true, `Seeding started for ${core.title}`, 'process', sid);
-        toast('Seeding started');
+        endEnginePendingOp(opKey, true, `Seeding started · ${core.title}`, 'process', sid);
       }
     }
     startEngineBurstPoll(24000);
     refreshSeedStatus();
   } catch (err) {
     endEnginePendingOp(opKey, false, err.message || 'Action failed', act, sid || core.key);
-    toast(err.message || 'Engine action failed', true);
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -2954,6 +2972,7 @@ function renderEngineCliPane(cores, data, health) {
   const targetJobs = selCore ? selCore.jobs : jobs;
 
   const diags = [];
+  const seenDiag = new Set();
   let activeJob = null;
   for (const j of targetJobs) {
     if (j.status === 'active' && !activeJob) activeJob = j;
@@ -2962,7 +2981,11 @@ function renderEngineCliPane(cores, data, health) {
     const cKey = j.resolved_series_id || `job:${j.id}`;
     for (const d of (j.diagnostics || [])) {
       const enriched = { ...d, jobId: j.id, jobTitle: j.anilist_title || psT || j.raw_name, coreKey: cKey };
-      if (!isEngineDiagIgnored(enriched, cKey)) diags.push(enriched);
+      const dedupKey = `${cKey}::${d.code || ''}`;
+      if (!isEngineDiagIgnored(enriched, cKey) && !seenDiag.has(dedupKey)) {
+        seenDiag.add(dedupKey);
+        diags.push(enriched);
+      }
     }
   }
 
@@ -3039,8 +3062,7 @@ function renderEngineCliPane(cores, data, health) {
     html += `<div class="cli-diags" style="padding:0;border:0;background:transparent">
       <div class="cli-diag sev-warn">
         <div class="cli-diag-txt">
-          <b>[SUB_MISSING]</b> ${selCore.missingSubEps.length} episode${selCore.missingSubEps.length === 1 ? '' : 's'} missing JP subs (${esc(epSample + moreN)})
-          <div class="cli-diag-hint">→ Specials / OVAs without JP subs? Click Ignore or per-episode ignore in Episodes tab.</div>
+          <b>[SUB_MISSING]</b> ${selCore.missingSubEps.length} ep missing JP subs (${esc(epSample + moreN)})
         </div>
         <div style="display:flex;gap:4px;flex-wrap:wrap;flex:none">
           <button type="button" class="seed-btn warn xs" data-cli-act="match">match subs</button>
@@ -3144,13 +3166,11 @@ function renderEngineCliPane(cores, data, health) {
         });
         try {
           await api(`/api/pipeline/jobs/${encodeURIComponent(selCore.job.id)}/retry`, { method: 'POST', body: JSON.stringify({ stage: 'all' }) });
-          endEnginePendingOp(opKey, true, `Queued full retry for ${selCore.title} — streaming live events…`, 'all', selCore.seriesId || selCore.key);
-          toast('Re-running all 4 stages');
+          endEnginePendingOp(opKey, true, `Queued full retry · ${selCore.title}`, 'all', selCore.seriesId || selCore.key);
           startEngineBurstPoll(28000);
           refreshSeedStatus();
         } catch (e) {
           endEnginePendingOp(opKey, false, e.message || 'Retry failed', 'all', selCore.seriesId || selCore.key);
-          toast(e.message || 'Retry failed', true);
         }
       }
     };
@@ -3166,8 +3186,8 @@ function renderEngineCliPane(cores, data, health) {
         title: selCore?.title || jid,
         stage,
         label: stage === 'subtitles'
-          ? `Re-matching JP subtitles for ${selCore?.title || jid}…`
-          : `Retrying ${stage} for ${selCore?.title || jid}…`,
+          ? `Re-matching JP subs · ${selCore?.title || jid}…`
+          : `Retrying ${stage} · ${selCore?.title || jid}…`,
         item: selCore?.seriesId || jid,
         jobId: jid,
       });
@@ -3179,16 +3199,14 @@ function renderEngineCliPane(cores, data, health) {
         endEnginePendingOp(
           opKey,
           true,
-          `Queued ${stage} retry for ${selCore?.title || jid} — streaming live progress…`,
+          `Queued ${stage} retry · ${selCore?.title || jid}`,
           stage,
           selCore?.seriesId || jid,
         );
-        toast(stage === 'subtitles' ? 'Re-matching JP subtitles…' : `Re-running ${stage}…`);
         startEngineBurstPoll(28000);
         refreshSeedStatus();
       } catch (e) {
         endEnginePendingOp(opKey, false, e.message || 'Retry failed', stage, selCore?.seriesId || jid);
-        toast(e.message || 'Retry failed', true);
         btn.disabled = false;
       }
     };
@@ -3238,6 +3256,7 @@ function renderEngineEpisodesTab(cliEl, selCore) {
             </td>
             <td>${subPill}</td>
             <td style="text-align:right;white-space:nowrap">
+              <button type="button" class="seed-btn sec xs" data-ep-retry="${esc(ep.id)}" data-ep-has-sub="${ep.has_subtitles ? '1' : '0'}" title="${ep.has_subtitles ? 'Re-process & verify episode' : 'Re-match JP subtitles'}">retry</button>
               ${ignBtn}
               ${ep.available ? `<button type="button" class="seed-btn danger xs" data-ep-del="${esc(ep.id)}">${armed ? 'confirm?' : 'del'}</button>` : ''}
             </td>
@@ -3266,6 +3285,43 @@ function renderEngineEpisodesTab(cliEl, selCore) {
 
   if ($('#ep-tab-match')) $('#ep-tab-match').onclick = () => runEngineStageAction(selCore, 'match', $('#ep-tab-match'));
   if ($('#ep-tab-upload')) $('#ep-tab-upload').onclick = () => openBulkModal(selCore.seriesId);
+  cliEl.querySelectorAll('[data-ep-retry]').forEach(btn => {
+    btn.onclick = async () => {
+      const eid = btn.dataset.epRetry;
+      const hasSub = btn.dataset.epHasSub === '1';
+      const epObj = eps.find(e => e.id === eid);
+      const epTag = epObj ? `S${epObj.season || 1}E${pad(epObj.number)}` : eid;
+      const opKey = `epretry:${selCore.seriesId}:${eid}`;
+      btn.disabled = true;
+      btn.textContent = '…';
+      beginEnginePendingOp(opKey, {
+        title: selCore.title,
+        stage: hasSub ? 'process' : 'subtitles',
+        label: hasSub ? `Re-processing ${epTag} · ${selCore.title}…` : `Retrying JP sub match ${epTag} · ${selCore.title}…`,
+        item: selCore.seriesId,
+        switchToLogs: false,
+      });
+      try {
+        if (!hasSub) {
+          const res = await api('/api/subs/match-kitsunekko', { method: 'POST', body: JSON.stringify({ anime_id: selCore.seriesId }) });
+          if (res.library) { state.library = res.library; renderAnimeView(); }
+          const m = res.match || {};
+          const dl = Number(m.downloaded || 0), unm = Number(m.unmatched || 0);
+          endEnginePendingOp(opKey, true, `${epTag}: ${dl > 0 ? `matched ${dl} sub(s)` : `0 new subs (${unm} unmatched)`}`, 'subtitles', selCore.seriesId);
+        } else {
+          await api('/api/pipeline/repair', { method: 'POST', body: JSON.stringify({ series_id: selCore.seriesId }) });
+          endEnginePendingOp(opKey, true, `${epTag}: queued repair & re-tokenize`, 'process', selCore.seriesId);
+        }
+        startEngineBurstPoll(20000);
+        refreshSeedStatus();
+      } catch (e) {
+        endEnginePendingOp(opKey, false, `${epTag}: ${e.message || 'retry failed'}`, hasSub ? 'process' : 'subtitles', selCore.seriesId);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'retry';
+      }
+    };
+  });
   cliEl.querySelectorAll('[data-ep-ign]').forEach(btn => {
     btn.onclick = () => setEngineIgnoreWarnings([btn.dataset.epIgn], true);
   });
@@ -3291,9 +3347,9 @@ function renderEngineEpisodesTab(cliEl, selCore) {
         if (res.library) state.library = res.library;
         if (res.progress) state.progress = res.progress;
         renderAll();
-        toast('Episode deleted');
+        engineFeedback(`Deleted episode ${eid}`, 'ok', 'engine', selCore.seriesId);
         refreshSeedStatus();
-      } catch (e) { toast(e.message || 'Delete failed', true); }
+      } catch (e) { engineFeedback(e.message || 'Delete failed', 'err', 'engine', selCore.seriesId); }
     };
   });
   cliEl.querySelectorAll('[data-inc-idx]').forEach(btn => {
@@ -3304,9 +3360,9 @@ function renderEngineEpisodesTab(cliEl, selCore) {
           method: 'POST',
           body: JSON.stringify({ aria2_idx: Number(btn.dataset.incIdx) }),
         });
-        toast('Included file in pipeline');
+        engineFeedback('Included file in pipeline', 'ok', 'acquire', selCore.key);
         refreshSeedStatus();
-      } catch (e) { toast(e.message || 'Include failed', true); }
+      } catch (e) { engineFeedback(e.message || 'Include failed', 'err', 'acquire', selCore.key); }
     };
   });
 }
@@ -3423,9 +3479,9 @@ function renderEngineEditTab(cliEl, selCore) {
         if (selectedAnimeId === selCore.seriesId) selectedAnimeId = null;
         engineSelectedCoreKey = '';
         renderAll();
-        toast('Deleted media from server');
+        engineFeedback('Deleted media from server', 'ok', 'engine');
         refreshSeedStatus();
-      } catch (e) { toast(e.message || 'Delete failed', true); }
+      } catch (e) { engineFeedback(e.message || 'Delete failed', 'err', 'engine'); }
     };
   }
 
@@ -3441,19 +3497,17 @@ function renderEngineEditTab(cliEl, selCore) {
     const yr = parseInt($('#ed-year')?.value || '', 10);
     if (yr > 1900) payload.year = yr;
     try {
-      pushEngineCliLine('info', 'acquire', `${refreshFromDb ? 'Saving & refetching' : 'Saving'} metadata for ${selCore.seriesId} (${payload.media_type})…`, selCore.seriesId);
+      engineFeedback(`${refreshFromDb ? 'Refetching' : 'Saving'} metadata · ${selCore.seriesId}…`, 'run', 'acquire', selCore.seriesId);
       const res = await api(`/api/anime/${encodeURIComponent(selCore.seriesId)}/meta`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
       if (res.library) { state.library = res.library; renderAnimeView(); }
-      pushEngineCliLine('info', 'acquire', `Updated ${res.series?.title || payload.title} [${res.series?.media_type || payload.media_type}]`, selCore.seriesId);
-      toast(refreshFromDb ? 'Metadata & artwork refreshed ✓' : 'Metadata saved ✓');
+      engineFeedback(`${refreshFromDb ? 'Metadata refreshed' : 'Metadata saved'} · ${res.series?.title || payload.title}`, 'ok', 'acquire', selCore.seriesId);
       refreshSeedStatus();
     } catch (e) {
-      pushEngineCliLine('error', 'acquire', e.message || 'Save failed', selCore.seriesId);
-      toast(e.message || 'Save failed', true);
+      engineFeedback(e.message || 'Save failed', 'err', 'acquire', selCore.seriesId);
     }
   };
   if ($('#ed-save-btn')) $('#ed-save-btn').onclick = () => doSaveMeta(false);
@@ -3465,52 +3519,55 @@ function renderEngineEditTab(cliEl, selCore) {
   if ($('#ed-subq-btn') && j) {
     $('#ed-subq-btn').onclick = async () => {
       const q = ($('#ed-subq')?.value || '').trim();
-      if (!q) return toast('Enter a subtitle search query', true);
+      if (!q) return engineFeedback('Enter a subtitle search query', 'warn', 'subtitles');
       try {
         await api(`/api/pipeline/jobs/${encodeURIComponent(j.id)}/retry`, {
           method: 'POST',
           body: JSON.stringify({ stage: 'subtitles', query_override: q, force_resub: true }),
         });
-        toast(`Searching subtitles for "${q}"`);
+        engineFeedback(`Searching subs: "${q}"`, 'run', 'subtitles', selCore.seriesId || j.id);
         lgActiveTab = 'logs';
+        startEngineBurstPoll(24000);
         refreshSeedStatus();
-      } catch (e) { toast(e.message || 'Search failed', true); }
+      } catch (e) { engineFeedback(e.message || 'Search failed', 'err', 'subtitles'); }
     };
   }
   if ($('#ed-remap-btn') && j) {
     $('#ed-remap-btn').onclick = async () => {
       const sid = ($('#ed-remap')?.value || '').trim();
-      if (!sid) return toast('Enter target folder slug', true);
+      if (!sid) return engineFeedback('Enter target folder slug', 'warn', 'acquire');
       try {
         await api(`/api/pipeline/jobs/${encodeURIComponent(j.id)}/remap`, {
           method: 'POST',
           body: JSON.stringify({ series_id: sid }),
         });
-        toast(`Remapped to media/${sid}`);
+        engineFeedback(`Remapped → media/${sid}`, 'ok', 'acquire', sid);
         lgActiveTab = 'logs';
         refreshSeedStatus();
-      } catch (e) { toast(e.message || 'Remap failed', true); }
+      } catch (e) { engineFeedback(e.message || 'Remap failed', 'err', 'acquire'); }
     };
   }
   if ($('#ed-copy-mag') && j) {
-    $('#ed-copy-mag').onclick = () => { navigator.clipboard?.writeText(j.magnet).catch(() => {}); toast('Magnet copied'); };
+    $('#ed-copy-mag').onclick = () => { navigator.clipboard?.writeText(j.magnet).catch(() => {}); engineFeedback('Magnet copied', 'ok', 'engine'); };
   }
   if ($('#ed-pause-job') && j) {
     $('#ed-pause-job').onclick = async () => {
       await api('/api/seeder/action', { method: 'POST', body: JSON.stringify({ action: 'pause', gid: j.gid }) });
+      engineFeedback('Job paused', 'ok', 'acquire');
       refreshSeedStatus();
     };
   }
   if ($('#ed-resume-job') && j) {
     $('#ed-resume-job').onclick = async () => {
       await api('/api/seeder/action', { method: 'POST', body: JSON.stringify({ action: 'resume', gid: j.gid }) });
+      engineFeedback('Job resumed', 'ok', 'acquire');
       refreshSeedStatus();
     };
   }
   if ($('#ed-del-job') && j) {
     $('#ed-del-job').onclick = async () => {
       await api(`/api/pipeline/jobs/${encodeURIComponent(j.id)}`, { method: 'DELETE' });
-      toast('Removed pipeline job record');
+      engineFeedback('Removed pipeline job record', 'ok', 'engine');
       refreshSeedStatus();
     };
   }
@@ -3522,7 +3579,7 @@ async function runLgAudit() {
   try {
     lgAuditReport = await api('/api/pipeline/audit');
   } catch (e) {
-    toast(e.message || 'Library audit failed', true);
+    engineFeedback(e.message || 'Library audit failed', 'err', 'audit');
   } finally {
     lgAuditLoading = false;
     if (lgActiveTab === 'audit' && $('#seed-list')) renderLgAuditTab($('#seed-list'));
@@ -3588,10 +3645,11 @@ function renderLgAuditTab(listEl) {
     $('#lg-repair-all-btn').onclick = async () => {
       try {
         const res = await api('/api/pipeline/repair', { method: 'POST', body: JSON.stringify({ series_id: 'all' }) });
-        toast(`Started repair for ${res.started || 0} media`);
+        engineFeedback(`Queued repair · ${res.started || 0} media`, 'run', 'repair');
         lgActiveTab = 'logs';
+        startEngineBurstPoll(28000);
         refreshSeedStatus();
-      } catch (e) { toast(e.message || 'Repair failed', true); }
+      } catch (e) { engineFeedback(e.message || 'Repair failed', 'err', 'repair'); }
     };
   }
   listEl.querySelectorAll('[data-audit-ignore]').forEach(btn => {
@@ -3604,9 +3662,10 @@ function renderLgAuditTab(listEl) {
         await api('/api/pipeline/repair', { method: 'POST', body: JSON.stringify({ series_id: sid }) });
         engineSelectedCoreKey = sid;
         lgActiveTab = 'logs';
-        toast(`Started repair for ${sid}`);
+        engineFeedback(`Queued repair · ${sid}`, 'run', 'repair', sid);
+        startEngineBurstPoll(28000);
         refreshSeedStatus();
-      } catch (e) { toast(e.message || 'Repair failed', true); }
+      } catch (e) { engineFeedback(e.message || 'Repair failed', 'err', 'repair', sid); }
     };
   });
   listEl.querySelectorAll('[data-audit-focus]').forEach(btn => {
@@ -3661,14 +3720,14 @@ function renderLgHealthTab(listEl, h) {
   if ($('#lg-jimaku-save')) {
     $('#lg-jimaku-save').onclick = async () => {
       const val = ($('#lg-jimaku-inp')?.value || '').trim();
-      if (!val) return toast('Paste a Jimaku.cc API key first', true);
+      if (!val) return engineFeedback('Paste a Jimaku.cc API key first', 'warn', 'health');
       try {
         const res = await api('/api/config', { method: 'PUT', body: JSON.stringify({ jimaku_api_key: val }) });
         if (res.config) state.config = res.config;
         syncSettingsUI();
-        toast('Jimaku.cc API key saved ✓');
+        engineFeedback('Jimaku.cc API key saved', 'ok', 'health');
         refreshSeedStatus();
-      } catch (e) { toast(e.message || 'Save failed', true); }
+      } catch (e) { engineFeedback(e.message || 'Save failed', 'err', 'health'); }
     };
   }
   if ($('#lg-jimaku-clear')) {
@@ -3677,9 +3736,9 @@ function renderLgHealthTab(listEl, h) {
         const res = await api('/api/config', { method: 'PUT', body: JSON.stringify({ clear_jimaku_key: true }) });
         if (res.config) state.config = res.config;
         syncSettingsUI();
-        toast('Jimaku.cc API key cleared');
+        engineFeedback('Jimaku.cc API key cleared', 'ok', 'health');
         refreshSeedStatus();
-      } catch (e) { toast(e.message || 'Clear failed', true); }
+      } catch (e) { engineFeedback(e.message || 'Clear failed', 'err', 'health'); }
     };
   }
 }
@@ -3800,6 +3859,12 @@ $$('#engine-core-filters .lg-tab').forEach(btn => {
     if (lgLastData) drawPipelineState(lgLastData);
   };
 });
+if ($('#engine-modality-filter')) {
+  $('#engine-modality-filter').onchange = e => {
+    engineModalityFilter = e.target.value || 'all';
+    if (lgLastData) drawPipelineState(lgLastData);
+  };
+}
 if ($('#engine-core-q')) {
   $('#engine-core-q').oninput = e => {
     engineCoreSearch = e.target.value || '';
@@ -3852,9 +3917,9 @@ if ($('#lg-clear-done-btn')) {
   $('#lg-clear-done-btn').onclick = async () => {
     try {
       const res = await api('/api/pipeline/jobs/clear-completed', { method: 'POST' });
-      toast(`Cleared ${res.removed || 0} completed job(s)`);
+      engineFeedback(`Cleared ${res.removed || 0} completed job(s)`, 'ok', 'engine');
       refreshSeedStatus();
-    } catch (e) { toast(e.message || 'Clear failed', true); }
+    } catch (e) { engineFeedback(e.message || 'Clear failed', 'err', 'engine'); }
   };
 }
 if ($('#seed-refresh-btn')) {
@@ -3867,15 +3932,15 @@ if ($('#seed-start-btn')) {
   $('#seed-start-btn').onclick = async () => {
     try {
       await api('/api/seeder/start', { method: 'POST' });
-      toast('Seeder engine started');
+      engineFeedback('aria2c daemon started', 'ok', 'engine');
       refreshSeedStatus();
-    } catch (e) { toast(e.message || 'Failed to start engine', true); }
+    } catch (e) { engineFeedback(e.message || 'Failed to start engine', 'err', 'engine'); }
   };
 }
 
 async function importTorrentFiles(fileList) {
   const files = [...(fileList || [])].filter(f => f.name.toLowerCase().endsWith('.torrent'));
-  if (!files.length) return toast('Please choose a .torrent file', true);
+  if (!files.length) return engineFeedback('Choose a .torrent file', 'warn', 'acquire');
   const targetSeries = ($('#seed-target-series')?.value || '').trim();
   let added = 0;
   for (const f of files) {
@@ -3892,14 +3957,13 @@ async function importTorrentFiles(fileList) {
       if (!resp.ok) throw new Error(res.error || 'Import failed');
       added++;
     } catch (e) {
-      toast(`${f.name}: ${e.message || 'Import failed'}`, true);
+      engineFeedback(`${f.name}: ${e.message || 'Import failed'}`, 'err', 'acquire');
     }
   }
   if (added > 0) {
     closeEngineImportModal();
     lgActiveTab = 'logs';
-    pushEngineCliLine('info', 'acquire', `Imported ${added} .torrent file(s)${targetSeries ? ` -> ${targetSeries}` : ''}`);
-    toast(`Imported ${added} .torrent file${added > 1 ? 's' : ''}${targetSeries ? ` → ${targetSeries}` : ''}`);
+    engineFeedback(`Imported ${added} .torrent${targetSeries ? ` → ${targetSeries}` : ''}`, 'ok', 'acquire');
     refreshSeedStatus();
   }
 }
@@ -3921,7 +3985,7 @@ if (seedDrop && seedFileInp) {
 if ($('#seed-magnet-btn')) {
   $('#seed-magnet-btn').onclick = async () => {
     const m = $('#seed-magnet-inp').value.trim();
-    if (!m) return toast('Paste a magnet:? URL');
+    if (!m) return engineFeedback('Paste a magnet:? URL', 'warn', 'acquire');
     const targetSeries = ($('#seed-target-series')?.value || '').trim();
     const btn = $('#seed-magnet-btn');
     btn.disabled = true; btn.textContent = 'Adding…';
@@ -3931,10 +3995,9 @@ if ($('#seed-magnet-btn')) {
       $('#seed-magnet-inp').value = '';
       closeEngineImportModal();
       lgActiveTab = 'logs';
-      pushEngineCliLine('info', 'acquire', `Added magnet${targetSeries ? ` -> ${targetSeries}` : ''}`);
-      toast(targetSeries ? `Magnet added → ${targetSeries}` : 'Magnet added');
+      engineFeedback(targetSeries ? `Magnet added → ${targetSeries}` : 'Magnet added', 'ok', 'acquire');
       refreshSeedStatus();
-    } catch (e) { toast(e.message || 'Failed adding magnet', true); }
+    } catch (e) { engineFeedback(e.message || 'Failed adding magnet', 'err', 'acquire'); }
     finally { btn.disabled = false; btn.textContent = '+ Add Magnet'; }
   };
 }

@@ -1134,11 +1134,16 @@
               <button type="button" class="lg-tab on" data-core-filter="all">All <span class="lg-tab-cnt" id="ec-cnt-all">0</span></button>
               <button type="button" class="lg-tab" data-core-filter="active">Active <span class="lg-tab-cnt act" id="lg-cnt-active">0</span></button>
               <button type="button" class="lg-tab" data-core-filter="attention">Attention <span class="lg-tab-cnt warn" id="lg-cnt-attention">0</span></button>
-              <button type="button" class="lg-tab" data-core-filter="anime">Anime</button>
-              <button type="button" class="lg-tab" data-core-filter="live_action">Live Action</button>
-              <button type="button" class="lg-tab" data-core-filter="movie">Movies</button>
             </div>
-            <input class="seed-input engine-core-search" id="engine-core-q" type="text" placeholder="Filter cores…" autocomplete="off">
+            <div class="engine-filter-ctl">
+              <select class="seed-input engine-modality-sel" id="engine-modality-filter" aria-label="Filter modality">
+                <option value="all">All types</option>
+                <option value="anime">Anime</option>
+                <option value="live_action">Live Action</option>
+                <option value="movie">Movies</option>
+              </select>
+              <input class="seed-input engine-core-search" id="engine-core-q" type="text" placeholder="Filter…" autocomplete="off">
+            </div>
           </div>
           <div class="cpu-die-grid" id="engine-core-grid">
             <div class="seed-empty" style="grid-column:1/-1">Connecting to pipeline daemon…</div>
@@ -1163,6 +1168,7 @@
           <div class="engine-cli-body" id="seed-list" data-cli-scroll="cli-main">
             <div class="seed-empty">Connecting to pipeline daemon…</div>
           </div>
+          <div class="engine-term-status" id="engine-term-status" hidden></div>
           <form class="engine-cli-cmdbar" id="engine-cli-form" autocomplete="off">
             <span class="cli-prompt" style="font-size:11.5px">$</span>
             <input class="engine-cli-inp" id="engine-cli-inp" type="text" placeholder="help | status | select <slug> | match | retry <stage> | audit | import | clear">

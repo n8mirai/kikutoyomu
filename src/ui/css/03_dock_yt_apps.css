@@ -3271,6 +3271,44 @@ body.seed-mode main{
   font-family:var(--cli-mono);font-size:11.5px;outline:none;
 }
 .engine-cli-inp::placeholder{color:rgba(255,255,255,.32)}
+.engine-filter-ctl{
+  display:flex;align-items:center;gap:6px;flex:none;
+}
+.engine-modality-sel{
+  width:auto;min-width:96px;height:28px;padding:0 8px;
+  font-family:var(--cli-mono);font-size:11px;
+  background:#07090D;color:rgba(241,245,249,.86);
+  border:1px solid rgba(255,255,255,.12);border-radius:6px;
+  cursor:pointer;
+}
+.engine-modality-sel:focus{border-color:rgba(56,189,248,.5);outline:none}
+.engine-term-status{
+  display:flex;align-items:center;gap:8px;
+  padding:6px 10px;flex:none;
+  font-family:var(--cli-mono);font-size:11px;line-height:1.3;
+  background:#070A0F;border-top:1px solid rgba(255,255,255,.1);
+  border-left:2px solid rgba(74,222,128,.75);
+  color:#E2E8F0;
+}
+.engine-term-status[hidden]{display:none!important}
+.engine-term-status.st-ok{border-left-color:#4ADE80;background:rgba(12,26,18,.94)}
+.engine-term-status.st-run{border-left-color:#38BDF8;background:rgba(10,22,34,.96)}
+.engine-term-status.st-warn{border-left-color:#FBBF24;background:rgba(28,21,8,.96)}
+.engine-term-status.st-err{border-left-color:#FB7185;background:rgba(32,10,16,.96)}
+.engine-term-tag{
+  font-weight:800;font-size:10px;letter-spacing:.04em;flex:none;
+}
+.engine-term-status.st-ok .engine-term-tag{color:#4ADE80}
+.engine-term-status.st-run .engine-term-tag{color:#38BDF8}
+.engine-term-status.st-warn .engine-term-tag{color:#FBBF24}
+.engine-term-status.st-err .engine-term-tag{color:#FB7185}
+.engine-term-msg{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.engine-term-ts{font-size:10px;color:rgba(255,255,255,.38);font-variant-numeric:tabular-nums;flex:none}
+.engine-term-x{
+  border:0;background:transparent;color:rgba(255,255,255,.45);cursor:pointer;
+  font-family:var(--cli-mono);font-size:12px;padding:0 3px;line-height:1;flex:none;
+}
+.engine-term-x:hover{color:#fff}
 
 /* Engine Import Popup Modal */
 .engine-import-modal-bg{
