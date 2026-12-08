@@ -302,16 +302,6 @@ function updateEphemeralSynopsis() {
     lineEl.textContent = text;
     lineEl.classList.add('fresh');
   }
-  return;
-
-  anchor.hidden = false;
-  if (nextIdx !== synBeatIdx || lineEl.textContent !== text) {
-    synBeatIdx = nextIdx;
-    lineEl.classList.remove('fresh');
-    void lineEl.offsetWidth;
-    lineEl.textContent = text;
-    lineEl.classList.add('fresh');
-  }
 }
 
 async function generateAiSynopsisForCurrent() {

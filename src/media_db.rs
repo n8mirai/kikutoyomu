@@ -468,7 +468,7 @@ pub fn fetch_wikipedia_ja_info(title: &str, media_type: &str) -> (String, String
     let Some(pages) = dv.pointer("/query/pages").and_then(|v| v.as_object()) else {
         return (String::new(), String::new());
     };
-    for (_, page) in pages {
+    if let Some((_, page)) = pages.iter().next() {
         let jp_raw = page
             .get("langlinks")
             .and_then(|v| v.as_array())
@@ -963,5 +963,35 @@ mod tests {
     fn test_strip_helpers() {
         assert_eq!(strip_html_tags("<p>Hello <b>world</b> &amp; friends</p>"), "Hello world & friends");
         assert_eq!(strip_wiki_disambig("今際の国のアリス (テレビドラマ)"), "今際の国のアリス");
+    }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_media_type_and_title_matching_invariants(
+                raw_type in "\\PC{0,64}",
+                t1 in "[A-Za-z0-9 :;-]{1,48}",
+                t2 in "\\PC{0,48}",
+            ) {
+                let mt = normalize_media_type(&raw_type);
+                prop_assert!(
+                    mt == MEDIA_TYPE_ANIME
+                        || mt == MEDIA_TYPE_LIVE_ACTION
+                        || mt == MEDIA_TYPE_MOVIE
+                        || mt == MEDIA_TYPE_ANIME_MOVIE
+                );
+                let (_ok, sim) = strict_title_match(&t1, &t2);
+                prop_assert!(sim.is_finite() && (0.0..=1.0001).contains(&sim));
+
+                // Reflexivity on non-empty alphanumeric titles
+                if t1.chars().any(|c| c.is_ascii_alphanumeric()) {
+                    let (same, same_sim) = strict_title_match(&t1, &t1);
+                    prop_assert!(same && same_sim >= 0.99);
+                }
+            }
+        }
     }
 }

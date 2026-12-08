@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -296,6 +296,7 @@ pub struct EpLemmaCount {
 
 pub struct SharedState {
     pub app_root: PathBuf,
+    pub sandbox_mode: bool,
     pub accounts_file: PathBuf,
     pub accounts: AccountsStore,
     pub session_signer: auth::SessionSigner,
@@ -401,7 +402,12 @@ fn load_profile_from_disk_safe(
 }
 
 impl SharedState {
+    #[allow(dead_code)]
     pub fn load(app_root: &Path) -> Self {
+        Self::load_with_opts(app_root, false)
+    }
+
+    pub fn load_with_opts(app_root: &Path, sandbox_mode: bool) -> Self {
         let data_dir = app_root.join("data");
         let profile_dir = app_root.join("profile");
         let _ = fs::create_dir_all(&data_dir);
@@ -565,7 +571,13 @@ impl SharedState {
         let pitch: Arc<SharedStore<PitchStore>> = Arc::new(SharedStore::new(None));
         let monolingual: Arc<SharedStore<crate::ext_dict::MultiMonoDict>> = Arc::new(SharedStore::new(None));
         let mono_bench: Arc<Mutex<Vec<(String, Vec<String>)>>> = Arc::new(Mutex::new(Vec::new()));
-        {
+        let has_any_dict_asset = sudachi_file.exists()
+            || jmdict_file.exists()
+            || jmnedict_file.exists()
+            || freq_dir.exists()
+            || pitch_file.exists()
+            || mono_file.exists();
+        if !sandbox_mode || has_any_dict_asset {
             let data_dir_bg = data_dir.clone();
             let slot_mp = Arc::clone(&morph);
             let slot_jm = Arc::clone(&jmdict);
@@ -670,7 +682,7 @@ impl SharedState {
             });
         }
         // Background backfill AniList character casts + series descriptions into series_meta.json
-        {
+        if !sandbox_mode {
             let mr_clone = media_root.clone();
             let lib_clone = library.clone();
             thread::spawn(move || {
@@ -718,6 +730,7 @@ impl SharedState {
         );
         let mut state = Self {
             app_root: app_root.to_path_buf(),
+            sandbox_mode,
             accounts_file,
             accounts,
             session_signer,
@@ -1937,10 +1950,210 @@ struct OAuthStartReq {
 }
 
 
+#[derive(Clone, Serialize)]
+struct ClientErrorEntry {
+    kind: String,
+    message: String,
+    source: String,
+    line: u32,
+    col: u32,
+    stack: String,
+    tab: String,
+    url: String,
+    count: u64,
+    first_seen: String,
+    last_seen: String,
+}
+
+#[derive(Default)]
+struct RouteLatencyRing {
+    count: u64,
+    max_ms: f64,
+    last_ms: f64,
+    samples: VecDeque<f64>,
+}
+
+impl RouteLatencyRing {
+    fn record(&mut self, ms: f64) {
+        self.count = self.count.saturating_add(1);
+        self.last_ms = ms;
+        if ms > self.max_ms {
+            self.max_ms = ms;
+        }
+        if self.samples.len() >= 128 {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(ms);
+    }
+
+    fn summary(&self) -> serde_json::Value {
+        let mut sorted: Vec<f64> = self.samples.iter().copied().collect();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let pct = |p: f64| -> f64 {
+            if sorted.is_empty() {
+                return 0.0;
+            }
+            let idx = (((sorted.len() - 1) as f64) * p).round() as usize;
+            (sorted[idx.min(sorted.len() - 1)] * 100.0).round() / 100.0
+        };
+        serde_json::json!({
+            "count": self.count,
+            "p50_ms": pct(0.50),
+            "p95_ms": pct(0.95),
+            "max_ms": (self.max_ms * 100.0).round() / 100.0,
+            "last_ms": (self.last_ms * 100.0).round() / 100.0,
+        })
+    }
+}
+
+struct TelemetryStore {
+    boot_unix_secs: i64,
+    total_requests: u64,
+    client_error_total: u64,
+    routes: BTreeMap<String, RouteLatencyRing>,
+    client_errors: VecDeque<ClientErrorEntry>,
+}
+
+impl TelemetryStore {
+    fn new() -> Self {
+        Self {
+            boot_unix_secs: timeutil::now_unix_secs(),
+            total_requests: 0,
+            client_error_total: 0,
+            routes: BTreeMap::new(),
+            client_errors: VecDeque::with_capacity(100),
+        }
+    }
+
+    fn record_request(&mut self, bucket: &str, elapsed_ms: f64) {
+        self.total_requests = self.total_requests.saturating_add(1);
+        self.routes
+            .entry(bucket.to_string())
+            .or_default()
+            .record(elapsed_ms);
+    }
+
+    fn record_client_error(
+        &mut self,
+        kind: String,
+        message: String,
+        source: String,
+        line: u32,
+        col: u32,
+        stack: String,
+        tab: String,
+        url: String,
+    ) {
+        let now = timeutil::now_utc_rfc3339();
+        self.client_error_total = self.client_error_total.saturating_add(1);
+        if let Some(existing) = self.client_errors.iter_mut().find(|e| {
+            e.kind == kind && e.message == message && e.source == source && e.line == line
+        }) {
+            existing.count = existing.count.saturating_add(1);
+            existing.last_seen = now;
+            if !tab.is_empty() {
+                existing.tab = tab;
+            }
+            return;
+        }
+        if self.client_errors.len() >= 100 {
+            self.client_errors.pop_front();
+        }
+        self.client_errors.push_back(ClientErrorEntry {
+            kind,
+            message,
+            source,
+            line,
+            col,
+            stack,
+            tab,
+            url,
+            count: 1,
+            first_seen: now.clone(),
+            last_seen: now,
+        });
+    }
+}
+
+fn telemetry_store() -> &'static Mutex<TelemetryStore> {
+    static STORE: OnceLock<Mutex<TelemetryStore>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(TelemetryStore::new()))
+}
+
+fn classify_telemetry_bucket(method: &Method, path: &str) -> String {
+    let m = method.as_str();
+    if is_spa_page_route(path) {
+        return format!("{} /", m);
+    }
+    let norm = if path == "/api/state"
+        || path == "/api/vocab"
+        || path == "/api/cards"
+        || path == "/api/dms"
+        || path == "/api/dms/send"
+        || path == "/api/compare"
+        || path == "/api/arena"
+        || path == "/api/dict"
+        || path == "/api/dict/search"
+        || path == "/api/tokenize"
+        || path == "/api/accounts"
+        || path == "/api/accounts/register"
+        || path == "/api/accounts/login"
+        || path == "/api/telemetry/error"
+        || path == "/api/debug/telemetry"
+    {
+        path
+    } else if path.starts_with("/api/cards/") {
+        "/api/cards/:id"
+    } else if path.starts_with("/api/dms/") {
+        "/api/dms/*"
+    } else if path.starts_with("/api/dict/") {
+        "/api/dict/*"
+    } else if path.starts_with("/api/anime/") {
+        "/api/anime/*"
+    } else if path.starts_with("/api/yt/") {
+        "/api/yt/*"
+    } else if path.starts_with("/api/accounts/") {
+        "/api/accounts/*"
+    } else if path.starts_with("/api/") {
+        "/api/*"
+    } else if path.starts_with("/stream") || path.starts_with("/hls/") || path.starts_with("/media/") {
+        "/media/*"
+    } else if path.starts_with("/cover/") || path.starts_with("/banner/") || path.starts_with("/logo/") {
+        "/assets/*"
+    } else {
+        "OTHER"
+    };
+    format!("{} {}", m, norm)
+}
+
+struct RouteTimer {
+    bucket: String,
+    started: std::time::Instant,
+}
+
+impl RouteTimer {
+    fn start(method: &Method, path: &str) -> Self {
+        Self {
+            bucket: classify_telemetry_bucket(method, path),
+            started: std::time::Instant::now(),
+        }
+    }
+}
+
+impl Drop for RouteTimer {
+    fn drop(&mut self) {
+        let ms = self.started.elapsed().as_secs_f64() * 1000.0;
+        if let Ok(mut store) = telemetry_store().lock() {
+            store.record_request(&self.bucket, ms);
+        }
+    }
+}
+
 fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
     let raw_url = req.url().to_string();
     let (path_only, query) = raw_url.split_once('?').unwrap_or((&raw_url, ""));
     let method = req.method().clone();
+    let _route_timer = RouteTimer::start(&method, path_only);
 
     // Static UI: In SANGO_DEV_UI=1 mode, hot-assemble src/ui/* straight from disk (~3ms, zero Cargo rebuild);
     // otherwise serve pre-compressed gzip (~265 KB vs 1.9 MB) + SHA-256 ETag + 304 Not Modified!
@@ -2116,6 +2329,7 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
         || path_only == "/api/accounts/register"
         || path_only == "/api/accounts/logout"
         || path_only == "/api/profiles/catalog"
+        || path_only == "/api/telemetry/error"
         || path_only == "/api/oauth/google/callback"
         || path_only == "/api/oauth/youtube/callback"
         || path_only.starts_with("/profile-media/");
@@ -2150,6 +2364,73 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
         .and_then(|tok| state_arc.lock().unwrap().session_signer.verify(&tok))
         .map(|sub| sub == auth::ENGINE_SESSION_SUBJECT)
         .unwrap_or(false);
+
+    // Runtime Observability: client JS error beacon + per-route latency telemetry
+    if method == Method::Post && path_only == "/api/telemetry/error" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        if body.len() > 8192 {
+            return respond_err(req, 413, "Telemetry payload too large");
+        }
+        let v: serde_json::Value = match serde_json::from_str(&body) {
+            Ok(p) => p,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        let clip = |key: &str, max_chars: usize| -> String {
+            v[key]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(max_chars)
+                .collect()
+        };
+        let kind = {
+            let k = clip("kind", 48);
+            if k.is_empty() { "error".to_string() } else { k }
+        };
+        let message = clip("message", 512);
+        if message.is_empty() {
+            return respond_err(req, 400, "Missing error message");
+        }
+        let source = clip("source", 256);
+        let line = v["line"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32;
+        let col = v["col"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32;
+        let stack = clip("stack", 1024);
+        let tab = clip("tab", 64);
+        let url = clip("url", 256);
+        if let Ok(mut store) = telemetry_store().lock() {
+            store.record_client_error(kind, message, source, line, col, stack, tab, url);
+        }
+        respond_json(req, 200, &serde_json::json!({ "ok": true }));
+        return;
+    }
+    if method == Method::Get && path_only == "/api/debug/telemetry" {
+        let sandbox_mode = state_arc.lock().unwrap().sandbox_mode;
+        let payload = if let Ok(store) = telemetry_store().lock() {
+            let uptime_secs = (timeutil::now_unix_secs() - store.boot_unix_secs).max(0);
+            let mut routes_map = serde_json::Map::new();
+            for (k, ring) in &store.routes {
+                routes_map.insert(k.clone(), ring.summary());
+            }
+            let errs: Vec<&ClientErrorEntry> = store.client_errors.iter().rev().collect();
+            serde_json::json!({
+                "ok": true,
+                "uptime_secs": uptime_secs,
+                "sandbox_mode": sandbox_mode,
+                "total_requests": store.total_requests,
+                "client_error_total": store.client_error_total,
+                "client_errors": errs,
+                "routes": routes_map,
+            })
+        } else {
+            serde_json::json!({ "ok": false, "error": "Telemetry lock poisoned" })
+        };
+        respond_json(req, 200, &payload);
+        return;
+    }
 
     // Engine PIN Lock endpoints (GET /api/engine/status, POST /api/engine/unlock, POST /api/engine/lock)
     if method == Method::Get && path_only == "/api/engine/status" {
@@ -6067,9 +6348,10 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
 }
 
 pub fn run_server(port: u16, state: Arc<Mutex<SharedState>>) -> Result<(u16, Server), String> {
+    let sandbox_mode = state.lock().unwrap().sandbox_mode;
     // One-shot startup canonicalization across ALL accounts once JMdict finishes loading
     // (ZERO nested locks: snapshot vocab -> canonicalize under jmdict lock -> re-apply under state lock!)
-    {
+    if !sandbox_mode {
         let st_clone = Arc::clone(&state);
         thread::spawn(move || {
             for _ in 0..80 {
@@ -6118,6 +6400,16 @@ pub fn run_server(port: u16, state: Arc<Mutex<SharedState>>) -> Result<(u16, Ser
             }
         });
     }
+    if port == 0 {
+        let server = Server::http("127.0.0.1:0")
+            .map_err(|e| format!("Could not bind ephemeral localhost port: {}", e))?;
+        let bound_port = server
+            .server_addr()
+            .to_ip()
+            .map(|a| a.port())
+            .ok_or_else(|| "Could not determine ephemeral bound port".to_string())?;
+        return Ok((bound_port, server));
+    }
     for p in port..port.saturating_add(25) {
         let addr = format!("127.0.0.1:{}", p);
         if let Ok(server) = Server::http(&addr) {
@@ -6129,69 +6421,72 @@ pub fn run_server(port: u16, state: Arc<Mutex<SharedState>>) -> Result<(u16, Ser
 
 
 pub fn serve_loop(server: Server, state: Arc<Mutex<SharedState>>) {
-    // Autonomous background torrent auto-catalogue + ingest + resumable Cloudflare R2 offload + SSD cleanup!
-    spawn_background_r2_offloader(&state);
-    spawn_background_library_skip_scanner(&state);
-    spawn_background_yt_curation_cycler(&state);
-    // Background startup cloud profile pull & lossless union-merge (if Cloudflare Worker URL is configured)
-    {
-        let st_boot = Arc::clone(&state);
-        thread::spawn(move || {
-            // Wait briefly for JMdict to finish loading so boot cloud merge canonicalizes cleanly in one pass
-            for _ in 0..50 {
-                let jm_arc = Arc::clone(&st_boot.lock().unwrap().jmdict);
-                if jm_arc.lock().unwrap().is_some() {
-                    break;
+    let sandbox_mode = state.lock().unwrap().sandbox_mode;
+    if !sandbox_mode {
+        // Autonomous background torrent auto-catalogue + ingest + resumable Cloudflare R2 offload + SSD cleanup!
+        spawn_background_r2_offloader(&state);
+        spawn_background_library_skip_scanner(&state);
+        spawn_background_yt_curation_cycler(&state);
+        // Background startup cloud profile pull & lossless union-merge (if Cloudflare Worker URL is configured)
+        {
+            let st_boot = Arc::clone(&state);
+            thread::spawn(move || {
+                // Wait briefly for JMdict to finish loading so boot cloud merge canonicalizes cleanly in one pass
+                for _ in 0..50 {
+                    let jm_arc = Arc::clone(&st_boot.lock().unwrap().jmdict);
+                    if jm_arc.lock().unwrap().is_some() {
+                        break;
+                    }
+                    thread::sleep(std::time::Duration::from_millis(150));
                 }
-                thread::sleep(std::time::Duration::from_millis(150));
-            }
-            let boot_acct_ids: Vec<String> = {
-                let st = st_boot.lock().unwrap();
-                st.accounts.accounts.iter().map(|a| a.id.clone()).collect()
-            };
-            for aid in boot_acct_ids {
-                let _ = sync_cloud_profile_internal(&st_boot, &aid, true);
-            }
-            // Auto-backfill missing anime cover thumbnails & AniList series metadata in the background
-            let (media_root, missing): (PathBuf, Vec<AnimeSeries>) = {
-                let st = st_boot.lock().unwrap();
-                let list = st
-                    .library
-                    .iter()
-                    .filter(|a| {
-                        a.id != "example-japanese-stories"
-                            && (!a.has_cover || !st.media_root.join(&a.id).join("series_meta.json").is_file())
-                    })
-                    .cloned()
-                    .collect();
-                (st.media_root.clone(), list)
-            };
-            let mut got_any = false;
-            for series in missing {
-                if let Ok(true) = crate::kitsunekko::fetch_anime_cover(&media_root, &series) {
-                    got_any = true;
+                let boot_acct_ids: Vec<String> = {
+                    let st = st_boot.lock().unwrap();
+                    st.accounts.accounts.iter().map(|a| a.id.clone()).collect()
+                };
+                for aid in boot_acct_ids {
+                    let _ = sync_cloud_profile_internal(&st_boot, &aid, true);
                 }
-                thread::sleep(std::time::Duration::from_millis(350));
-            }
-            if got_any {
-                st_boot.lock().unwrap().rescan();
-            }
-        });
-    }
-    // Airgapped Toggl + Cloud Profile periodic batch-sync thread (commits every 15 min)
-    {
-        let st_cycle = Arc::clone(&state);
-        thread::spawn(move || loop {
-            thread::sleep(std::time::Duration::from_secs(900));
-            let acct_ids: Vec<String> = {
-                let st = st_cycle.lock().unwrap();
-                st.accounts.accounts.iter().map(|a| a.id.clone()).collect()
-            };
-            for aid in acct_ids {
-                let _ = flush_pending_toggl(&st_cycle, Some(&aid));
-                let _ = sync_cloud_profile_internal(&st_cycle, &aid, false);
-            }
-        });
+                // Auto-backfill missing anime cover thumbnails & AniList series metadata in the background
+                let (media_root, missing): (PathBuf, Vec<AnimeSeries>) = {
+                    let st = st_boot.lock().unwrap();
+                    let list = st
+                        .library
+                        .iter()
+                        .filter(|a| {
+                            a.id != "example-japanese-stories"
+                                && (!a.has_cover || !st.media_root.join(&a.id).join("series_meta.json").is_file())
+                        })
+                        .cloned()
+                        .collect();
+                    (st.media_root.clone(), list)
+                };
+                let mut got_any = false;
+                for series in missing {
+                    if let Ok(true) = crate::kitsunekko::fetch_anime_cover(&media_root, &series) {
+                        got_any = true;
+                    }
+                    thread::sleep(std::time::Duration::from_millis(350));
+                }
+                if got_any {
+                    st_boot.lock().unwrap().rescan();
+                }
+            });
+        }
+        // Airgapped Toggl + Cloud Profile periodic batch-sync thread (commits every 15 min)
+        {
+            let st_cycle = Arc::clone(&state);
+            thread::spawn(move || loop {
+                thread::sleep(std::time::Duration::from_secs(900));
+                let acct_ids: Vec<String> = {
+                    let st = st_cycle.lock().unwrap();
+                    st.accounts.accounts.iter().map(|a| a.id.clone()).collect()
+                };
+                for aid in acct_ids {
+                    let _ = flush_pending_toggl(&st_cycle, Some(&aid));
+                    let _ = sync_cloud_profile_internal(&st_cycle, &aid, false);
+                }
+            });
+        }
     }
     // NOTE: Torrent auto-resume, streaming windows, and auto-cataloguing are handled exclusively
     // by the single unified coordinator `spawn_background_r2_offloader(&state)` above (zero racing pollers!).
@@ -6239,8 +6534,6 @@ pub fn serve_loop(server: Server, state: Arc<Mutex<SharedState>>) {
         }
     }
 }
-
-/// Samples two vibrant atmospheric hex colors from any image URL or local file using ffmpeg (zero CORS issues!).
 
 #[cfg(test)]
 mod vocab_truth_tests {
@@ -6568,6 +6861,8 @@ mod vocab_truth_tests {
             "/api/playlists",
             "/api/session/start",
             "/api/feedback",
+            "/api/telemetry/error",
+            "/api/debug/telemetry",
         ] {
             assert!(!routes_dict_vocab::matches(p), "dict_vocab must not steal {}", p);
             assert!(!routes_cards_social::matches(p), "cards_social must not steal {}", p);

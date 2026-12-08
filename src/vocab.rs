@@ -529,4 +529,50 @@ mod tests {
             assert!(!v.known.contains("うわさ"));
         }
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_set_status_preserves_disjoint_sets_and_json_roundtrip(
+                ops in prop::collection::vec((0u8..12, 0u8..5, any::<bool>()), 1..60)
+            ) {
+                const WORDS: [&str; 12] = [
+                    "食べる", "飲む", "見る", "猫", "犬", "雨", "風", "光", "音", "本", "車", "駅",
+                ];
+                const STATUSES: [&str; 5] = ["known", "learning", "priority", "ignore", "unknown"];
+                let mut store = VocabStore::default();
+                for (wi, si, mark_unignored) in ops {
+                    let w = WORDS[wi as usize % WORDS.len()];
+                    let st = STATUSES[si as usize % STATUSES.len()];
+                    store.set_status_with_override(w, st, mark_unignored);
+                }
+
+                // All 5 sets must be strictly pairwise disjoint
+                let sets = [
+                    &store.known,
+                    &store.learning,
+                    &store.priority,
+                    &store.ignored,
+                    &store.unignored,
+                ];
+                for i in 0..sets.len() {
+                    for j in (i + 1)..sets.len() {
+                        prop_assert!(sets[i].is_disjoint(sets[j]));
+                    }
+                }
+
+                // Lossless serde JSON round-trip
+                let raw = serde_json::to_string(&store).expect("serialize VocabStore");
+                let back: VocabStore = serde_json::from_str(&raw).expect("deserialize VocabStore");
+                prop_assert_eq!(back.known, store.known);
+                prop_assert_eq!(back.learning, store.learning);
+                prop_assert_eq!(back.priority, store.priority);
+                prop_assert_eq!(back.ignored, store.ignored);
+                prop_assert_eq!(back.unignored, store.unignored);
+            }
+        }
+    }
 }

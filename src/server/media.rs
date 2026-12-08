@@ -513,10 +513,6 @@ pub(super) fn handle_stream(req: Request, file_path: &Path) {
     let _ = req.respond(resp);
 }
 
-/// Resolves active AI auth:
-/// (1) Gemini API key (aistudio.google.com/apikey — fast, reliable, token-efficient),
-/// (2) Google OAuth 2.0 Bearer with automatic token refresh.
-
 pub(super) fn find_ffmpeg() -> Option<PathBuf> {
     for p in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"] {
         let pb = PathBuf::from(p);
@@ -655,9 +651,6 @@ pub(super) fn run_whisper_for_file(exe: &Path, model: &Path, media_path: &Path, 
         Err(e) => Err(format!("Failed to launch whisper-cli: {}", e)),
     }
 }
-
-/// Spawns background cover thumbnailing + Japanese subtitle matching (`kitsunekko-mirror` + Whisper fallback)
-/// whenever a series is added/uploaded or auto-catalogued from a magnet.
 
 pub(super) fn ensure_episode_thumb_from_input(
     series_dir: &Path,

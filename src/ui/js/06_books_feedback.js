@@ -2273,7 +2273,7 @@ if ($('#s-dict-import-btn') && $('#s-dict-file')) {
     try {
       const buf = await file.arrayBuffer();
       const headers = {};
-      const acct = getClientAccountId();
+      const acct = activeClientAccountId || '';
       if (acct) headers['X-Sango-Account'] = acct;
       const r = await fetch(`/api/dictionaries/import?name=${encodeURIComponent(file.name)}`, {
         method: 'POST',
@@ -3378,7 +3378,7 @@ async function runProfileYtSubsImport(channels) {
         : `Checked ${res.total_scanned || channels.length} channels — all matching Japanese channels already subscribed${skipped ? ` (${skipped} non-JP skipped)` : ''}.`;
     }
     toast(added > 0 ? `Imported ${added} YouTube channels ✓` : 'Subscriptions up to date');
-    if (curTab === 'yt' && ytActiveCat === 'subscriptions') loadYtSubscriptionsFeed();
+    if (curTab === 'yt' && ytCat === 'subs') loadYtSubsFeed(true);
   } catch (e) {
     if (stEl) { stEl.style.color = '#F87171'; stEl.textContent = e.message || 'Import failed'; }
     toast(e.message || 'YouTube import failed', true);
@@ -4053,7 +4053,7 @@ if ($('#yt-stage-ch-btn')) {
     } else if (ytCurrentVideo.channel) {
       setTab('yt');
       $('#yt-url').value = ytCurrentVideo.channel;
-      runYtSearch(ytCurrentVideo.channel);
+      addYtUrl();
     }
   };
 }

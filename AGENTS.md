@@ -1,6 +1,6 @@
 # Sango (珊瑚 / `kikutoyomu`) — Agent Handbook & Ground Truth
 
-Read [`FEATURE_MAP.md`](./FEATURE_MAP.md) for the live machine-generated route/module/LOC map, [`ROADMAP.md`](./ROADMAP.md) for the shelved must-do feature backlog, and [`.agent/skills/verify-sango/SKILL.md`](./.agent/skills/verify-sango/SKILL.md) for the 7-tier verification suite.
+Read [`FEATURE_MAP.md`](./FEATURE_MAP.md) for the live machine-generated route/module/LOC map, [`ROADMAP.md`](./ROADMAP.md) for the shelved must-do feature backlog, and [`.agent/skills/verify-sango/SKILL.md`](./.agent/skills/verify-sango/SKILL.md) for the 8-tier verification suite.
 
 ## 1. Runtime & Deployment Rules (CRITICAL)
 - **Repo root:** `/Users/n8kako/.gemini/antigravity/scratch/kikutoyomu`
@@ -14,11 +14,14 @@ Read [`FEATURE_MAP.md`](./FEATURE_MAP.md) for the live machine-generated route/m
 - **Standard CLI workflow (`scripts/sango-cli.mjs`):**
   - `node scripts/sango-cli.mjs lint` — fast (<1s) static guardrails (`</script>` safety, manifest registration, duplicate HTML IDs).
   - `node scripts/sango-cli.mjs map --write` — regenerates `FEATURE_MAP.md`.
-  - `node scripts/sango-cli.mjs deploy` — runs `lint`, `cargo test --release` (`55+` passing unit tests), builds release binary, and performs a **macOS AMFI-safe fresh-inode install** of `./kiku` (never overwrite `./kiku` in-place while running or macOS will `SIGKILL` it).
-  - `node scripts/sango-cli.mjs verify` — **Gold-Standard 7-Tier Verification Suite** (`scripts/verify/`): runs `static` (manifest/JS/CSS/HTML/secrets + Rust tests), `api` (linguistic/monolingual/Flex SSoT/Arena Mon–Sun clamp/YT/media/tunnel), `perf` (latency SLAs + gzip wire budgets + 6× dict burst), `ui` (live Chrome E2E flows & zero 4xx/5xx/exceptions), `arena3d` (WebGL2 FPS, Mt. Fuji, week scrubber, comet hover, off-tab GPU suspension), `responsive` (1440/768/390 + dark/washi), and `visual` (deterministic pixel-diff goldens + HTML dashboard at `data/verify/report.html`). Use `--quick` during iteration, `--update-goldens` after intentional design changes, and **always add a new regression check in the relevant `scripts/verify/suites/*.mjs` for every new feature or bug fix!**
+  - `node scripts/sango-cli.mjs deploy` — runs `lint`, `cargo test --release` (`60+` unit + `proptest` property-based tests), builds release binary, backs up previous working binary to `./kiku.prev`, and performs a **macOS AMFI-safe fresh-inode install** of `./kiku` (never overwrite `./kiku` in-place while running or macOS will `SIGKILL` it).
+  - `node scripts/sango-cli.mjs rollback` — instant AMFI-safe fresh-inode restore of `./kiku` from `./kiku.prev`.
+  - `node scripts/sango-cli.mjs verify` — **Gold-Standard 8-Tier Verification Suite** (`scripts/verify/`): runs `static` (manifest/JS/CSS/HTML/secrets + `tsc --noEmit` over `src/ui/js/*.js` + duplicate globals + CSS `var(--*)` integrity + DOM `#id` ratchet + Sango architecture rules + `cargo clippy` + Rust tests & `proptest`), `api` (linguistic/monolingual/Flex SSoT/Arena Mon–Sun clamp/YT/media/tunnel), `perf` (latency SLAs + gzip wire budgets + 6× dict burst), `sandbox` (ephemeral `./kiku --port 0 --data-dir <tmp> --sandbox` write-path E2E: vocab CRUD, `.bak` corruption self-healing, multi-account isolation, `/api/compare`, cards, DMs `?if_ver`, telemetry), `ui` (live Chrome E2E flows & zero 4xx/5xx/exceptions), `arena3d` (WebGL2 FPS, Mt. Fuji, week scrubber, comet hover, off-tab GPU suspension), `responsive` (1440/768/390 + dark/washi), and `visual` (deterministic pixel-diff goldens + HTML dashboard at `data/verify/report.html`). Use `--quick` during iteration, `--update-goldens` after intentional design changes, and **always add a new regression check in the relevant `scripts/verify/suites/*.mjs` for every new feature or bug fix!**
+  - **Runtime Observability:** Frontend JS error beacon (`window.onerror`/`unhandledrejection` → `POST /api/telemetry/error`) + `GET /api/debug/telemetry` (deduped client error ring buffer + per-route p50/p95 latency stats).
+  - **GitHub Actions CI (`.github/workflows/ci.yml`):** Automatically runs static analysis (`tsc`/CSS/DOM/Arch), `cargo clippy`, `cargo test --release` (`proptest`), and Tier 8 sandbox write E2E on every push/PR to `main`.
   - `node scripts/sango-cli.mjs check` — fast (~12s) smoke check (lint + local/tunnel health + chrome drift + Arena ticker).
   - `node scripts/sango-cli.mjs shot <view> --theme dark,washi` — targeted headless Chrome screenshots.
-- **Shipping standard:** Every new feature or bug fix must pass `node scripts/sango-cli.mjs verify` (all 7 tiers green) AND have its visual evidence inspected via `read_file` before declaring done.
+- **Shipping standard:** Every new feature or bug fix must pass `node scripts/sango-cli.mjs verify` (all 8 tiers green) AND have its visual evidence inspected via `read_file` before declaring done.
 
 ## 2. Architecture & Hard Invariants
 - **Pure-Rust single-binary backend + modular UI:**

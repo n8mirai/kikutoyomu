@@ -1,0 +1,274 @@
+/**
+ * Sango Deep Static Analysis Engine (`scripts/verify/lib/static_analysis.mjs`)
+ * Pushes agent judgment into deterministic compiler & architectural checks:
+ *   1. TypeScript (`tsc --noEmit`) fatal diagnostics across all 41k LOC of `src/ui/js/*.js`
+ *   2. Zero-dep duplicate top-level declaration detector across concatenated JS partials
+ *   3. CSS custom property (`var(--*)`) definition & reference integrity
+ *   4. Zero-regression DOM `#id` contract (ratcheted against `scripts/verify/legacy_ids.json`)
+ *   5. Sango architectural invariants promoted from `AGENTS.md` into executable code
+ *   6. Rust `cargo clippy --all-targets` correctness & suspicious gate
+ */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export function listFilesByExt(dir, ext) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter(f => f.endsWith(ext)).sort().map(f => path.join(dir, f));
+}
+
+export function stripCssCommentsAndStrings(src) {
+  let out = '';
+  let i = 0;
+  let inStr = null;
+  while (i < src.length) {
+    const c = src[i], n = src[i + 1];
+    if (inStr) {
+      if (c === '\\') { i += 2; continue; }
+      if (c === inStr) inStr = null;
+      i++; continue;
+    }
+    if (c === '/' && n === '*') {
+      const end = src.indexOf('*/', i + 2);
+      i = end === -1 ? src.length : end + 2;
+      continue;
+    }
+    if (c === '"' || c === "'") { inStr = c; i++; continue; }
+    out += c; i++;
+  }
+  return out;
+}
+
+/**
+ * 1. TypeScript (`tsc --noEmit`) Compiler Check over all `src/ui/js/*.js`
+ * Hard-fails on fatal bug classes (syntax, undefined vars/typos, duplicate globals,
+ * unreachable code, wrong arg count, impossible comparisons, switch fallthrough).
+ */
+export function runTscJsCheck(root) {
+  const localTsc = path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'tsc.cmd' : 'tsc');
+  const tscBin = fs.existsSync(localTsc) ? localTsc : 'tsc';
+  const probe = spawnSync(tscBin, ['--version'], { cwd: root, encoding: 'utf8' });
+  if (probe.status !== 0) {
+    return { available: false, ok: true, fatal: [], advisoryCount: 0, version: 'unavailable' };
+  }
+
+  const res = spawnSync(tscBin, ['--noEmit', '--pretty', 'false'], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  const lines = `${res.stdout || ''}\n${res.stderr || ''}`.split('\n').filter(Boolean);
+  const FATAL_RE = /error TS(1\d{3}|2300|2304|2367|2393|2451|2552|2554|2555|7027|7029):/;
+  const fatal = [];
+  let advisoryCount = 0;
+  for (const line of lines) {
+    if (FATAL_RE.test(line)) fatal.push(line.trim());
+    else if (/error TS\d+:/.test(line)) advisoryCount++;
+  }
+  return {
+    available: true,
+    ok: fatal.length === 0,
+    fatal,
+    advisoryCount,
+    version: (probe.stdout || '').trim(),
+  };
+}
+
+/**
+ * 2. Zero-Dependency Duplicate Top-Level `let`/`const`/`class`/`function` Detector
+ * Works even without `node_modules/` installed!
+ */
+export function checkDuplicateTopLevelGlobals(root, jsFiles) {
+  const seen = new Map();
+  const collisions = [];
+  for (const jf of jsFiles) {
+    const rel = path.relative(root, jf);
+    const lines = fs.readFileSync(jf, 'utf8').split('\n');
+    let braceDepth = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (braceDepth === 0) {
+        const m = line.match(/^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(|^(?:let|const|class)\s+([A-Za-z_$][\w$]*)\b/);
+        if (m) {
+          const name = m[1] || m[2];
+          if (seen.has(name)) {
+            collisions.push(`${name} (${seen.get(name)} & ${rel}:${i + 1})`);
+          } else {
+            seen.set(name, `${rel}:${i + 1}`);
+          }
+        }
+      }
+      // Lightweight brace balance tracker ignoring single-line comments & simple strings
+      let inStr = null;
+      for (let k = 0; k < line.length; k++) {
+        const c = line[k], n = line[k + 1];
+        if (inStr) {
+          if (c === '\\') { k++; continue; }
+          if (c === inStr) inStr = null;
+          continue;
+        }
+        if (c === '/' && n === '/') break;
+        if (c === '"' || c === "'" || c === '`') { inStr = c; continue; }
+        if (c === '{') braceDepth++;
+        else if (c === '}' && braceDepth > 0) braceDepth--;
+      }
+    }
+  }
+  return { ok: collisions.length === 0, count: seen.size, collisions };
+}
+
+/**
+ * 3. CSS Custom Property (`var(--*)`) Integrity Check
+ * Ensures every fallback-less `var(--foo)` in CSS is defined in CSS, body.html, or JS `setProperty`.
+ */
+export function checkCssCustomProperties(root, cssFiles, jsFiles, bodyHtml) {
+  const defined = new Set();
+  for (const cf of cssFiles) {
+    const src = stripCssCommentsAndStrings(fs.readFileSync(cf, 'utf8'));
+    for (const m of src.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)) defined.add(m[1]);
+  }
+  for (const jf of jsFiles) {
+    const src = fs.readFileSync(jf, 'utf8');
+    for (const m of src.matchAll(/setProperty\(\s*['"](--[a-zA-Z0-9_-]+)['"]/g)) defined.add(m[1]);
+    for (const m of src.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)) defined.add(m[1]);
+  }
+  for (const m of bodyHtml.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)) defined.add(m[1]);
+
+  const undefinedRefs = new Map();
+  for (const cf of cssFiles) {
+    const rel = path.relative(root, cf);
+    const src = stripCssCommentsAndStrings(fs.readFileSync(cf, 'utf8'));
+    // Match var(--name) WITHOUT a fallback comma (variables with explicit fallbacks are safe by design)
+    for (const m of src.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)\s*\)/g)) {
+      const name = m[1];
+      if (!defined.has(name) && !undefinedRefs.has(name)) {
+        undefinedRefs.set(name, rel);
+      }
+    }
+  }
+  return {
+    ok: undefinedRefs.size === 0,
+    definedCount: defined.size,
+    undefinedRefs: [...undefinedRefs.entries()].map(([v, f]) => `${v} (${f})`),
+  };
+}
+
+/**
+ * 4. Strict Zero-Regression DOM `#id` Contract
+ * Fails on ANY new orphaned `#id` lookup not in body.html/head.html/JS or scripts/verify/legacy_ids.json.
+ */
+export function checkDomIdContract(root, uiDir, jsFiles, updateLegacy = false) {
+  const bodyHtml = fs.readFileSync(path.join(uiDir, 'body.html'), 'utf8');
+  const headHtml = fs.readFileSync(path.join(uiDir, 'head.html'), 'utf8');
+  const bodyIds = new Map();
+  const dupIds = [];
+  const bodyLines = bodyHtml.split('\n');
+  for (let i = 0; i < bodyLines.length; i++) {
+    const re = /(?:^|[\s<])id="([^"]+)"/g;
+    let m;
+    while ((m = re.exec(bodyLines[i])) !== null) {
+      if (bodyIds.has(m[1])) dupIds.push(`#${m[1]} (L${bodyIds.get(m[1])},L${i + 1})`);
+      else bodyIds.set(m[1], i + 1);
+    }
+  }
+
+  const knownIds = new Set(bodyIds.keys());
+  for (const m of headHtml.matchAll(/(?:^|[\s<])id="([^"]+)"/g)) knownIds.add(m[1]);
+  const jsSources = jsFiles.map(f => ({ file: path.relative(root, f), src: fs.readFileSync(f, 'utf8') }));
+  for (const { src } of jsSources) {
+    for (const m of src.matchAll(/\bid\s*=\s*["'`]([a-zA-Z0-9_-]+)["'`]/g)) knownIds.add(m[1]);
+    for (const m of src.matchAll(/\.id\s*=\s*['"]([a-zA-Z0-9_-]+)['"]/g)) knownIds.add(m[1]);
+    for (const m of src.matchAll(/setAttribute\(\s*['"]id['"]\s*,\s*['"]([a-zA-Z0-9_-]+)['"]\s*\)/g)) knownIds.add(m[1]);
+  }
+
+  const unresolved = new Map();
+  for (const { file, src } of jsSources) {
+    const refRe = /(?:\$\(\s*['"]#([a-zA-Z][a-zA-Z0-9_-]*)['"]\s*\)|getElementById\(\s*['"]([a-zA-Z][a-zA-Z0-9_-]*)['"]\s*\))/g;
+    let m;
+    while ((m = refRe.exec(src)) !== null) {
+      const id = m[1] || m[2];
+      if (!knownIds.has(id) && !id.endsWith('-') && !id.startsWith('ag-')) {
+        if (!unresolved.has(id)) unresolved.set(id, file);
+      }
+    }
+  }
+
+  const legacyPath = path.join(root, 'scripts', 'verify', 'legacy_ids.json');
+  if (updateLegacy || !fs.existsSync(legacyPath)) {
+    fs.mkdirSync(path.dirname(legacyPath), { recursive: true });
+    fs.writeFileSync(legacyPath, JSON.stringify([...unresolved.keys()].sort(), null, 2) + '\n');
+  }
+  const legacySet = new Set(JSON.parse(fs.readFileSync(legacyPath, 'utf8')));
+  const newBroken = [...unresolved.entries()]
+    .filter(([id]) => !legacySet.has(id))
+    .map(([id, f]) => `#${id} (${f})`);
+
+  return {
+    ok: dupIds.length === 0 && newBroken.length === 0,
+    uniqueBodyIds: bodyIds.size,
+    dupIds,
+    newBroken,
+    legacyCount: unresolved.size,
+  };
+}
+
+/**
+ * 5. Sango Domain Architecture Rules (promoted from AGENTS.md prose into deterministic code!)
+ */
+export function checkArchitectureRules(root) {
+  const failures = [];
+
+  // Rule A: Never set `maskMat.needsUpdate = true` in 08c_arena3d.js (drops clearcoat lights!)
+  const arenaPath = path.join(root, 'src', 'ui', 'js', '08c_arena3d.js');
+  if (fs.existsSync(arenaPath)) {
+    const arenaSrc = fs.readFileSync(arenaPath, 'utf8');
+    if (/\bmaskMat\.needsUpdate\s*=\s*true\b/.test(arenaSrc)) {
+      failures.push('arena-no-maskmat-needs-update: maskMat.needsUpdate = true found in 08c_arena3d.js');
+    }
+    if (!arenaSrc.includes('mScale2')) {
+      failures.push('arena-shaft-inverse-transpose: inverse-transpose shaft normal (mScale2) missing in 08c_arena3d.js');
+    }
+  }
+
+  // Rule B: Windows GNU pure-Rust compatibility in Cargo.toml (no C-build-script crates!)
+  const cargoToml = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
+  for (const banned of ['openssl-sys', 'rusqlite', 'libsqlite3-sys', 'curl-sys']) {
+    if (new RegExp(`^\\s*${banned}\\s*=`, 'm').test(cargoToml)) {
+      failures.push(`windows-gnu-compat: C-linked crate "${banned}" in Cargo.toml breaks Windows GNU builds`);
+    }
+  }
+  if (/^\s*zip\s*=/m.test(cargoToml) && !/zip\s*=\s*\{[^}]*default-features\s*=\s*false/.test(cargoToml)) {
+    failures.push('windows-gnu-compat: `zip` crate must keep default-features = false (pure Rust)');
+  }
+
+  // Rule C: Known-Word Single Source of Truth enforced in /api/compare
+  const socialRs = fs.readFileSync(path.join(root, 'src', 'server', 'routes_cards_social.rs'), 'utf8');
+  if (!socialRs.includes('compare_known_spaces') || !socialRs.includes('KnownWordEngine::new')) {
+    failures.push('known-word-ssot: routes_cards_social.rs must use KnownWordEngine + compare_known_spaces');
+  }
+
+  return { ok: failures.length === 0, failures };
+}
+
+/**
+ * 6. Rust `cargo clippy --all-targets` Correctness & Suspicious Gate
+ */
+export function runCargoClippyCheck(root) {
+  const ver = spawnSync('cargo', ['clippy', '--version'], { cwd: root, encoding: 'utf8' });
+  if (ver.status !== 0) {
+    return { available: false, ok: true, output: 'clippy not installed' };
+  }
+  const t0 = Date.now();
+  const res = spawnSync(
+    'cargo',
+    ['clippy', '--all-targets', '--quiet', '--', '-A', 'clippy::all', '-D', 'clippy::correctness', '-D', 'clippy::suspicious'],
+    { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+  );
+  const dt = ((Date.now() - t0) / 1000).toFixed(1);
+  return {
+    available: true,
+    ok: res.status === 0,
+    dt,
+    output: `${res.stdout || ''}\n${res.stderr || ''}`.trim().slice(0, 800),
+  };
+}

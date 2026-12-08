@@ -4,9 +4,10 @@
  * Zero external npm dependencies.
  *
  * Tiers:
- *   static      — Manifest/JS/CSS/HTML lint, secret hygiene, Rust `cargo test --release`
+ *   static      — Manifest/JS/CSS/HTML lint, tsc --noEmit, CSS var(--*), DOM #id ratchet, Arch rules, clippy, Rust tests + proptest
  *   api         — Backend contracts, linguistic/mono truth, Flex SSoT, Arena Mon-Sun clamp, YT pool, Tunnel
  *   perf        — Warm latency SLAs, 6x concurrent dict burst, gzip wire-size budgets & trend log
+ *   sandbox     — Ephemeral `--port 0 --data-dir <tmp> --sandbox` write-path E2E (vocab CRUD, .bak recovery, multi-acct, cards, DMs, telemetry)
  *   ui          — Live Chrome E2E flows (chrome drift, Anime filters, Subs+Dict+Nested lookup, YT, Engine, Nathan Dev icon)
  *   arena3d     — WebGL2 Arena, SangoWorldEngine, Mt. Fuji locked composition, GPU FPS, off-tab suspend, week scrubber, comet hover
  *   responsive  — 1440 / 768 / 390 multi-viewport & Dark/Washi dual-theme overflow & layout audit
@@ -28,13 +29,14 @@ import { runUiFlowsSuite } from './suites/04_ui_flows.mjs';
 import { runArena3dSuite } from './suites/05_arena3d.mjs';
 import { runResponsiveSuite } from './suites/06_responsive.mjs';
 import { runVisualSuite } from './suites/07_visual.mjs';
+import { runSandboxWritesSuite } from './suites/08_sandbox_writes.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..', '..');
 
-const ALL_TIERS = ['static', 'api', 'perf', 'ui', 'arena3d', 'responsive', 'visual'];
-const QUICK_TIERS = ['static', 'api', 'perf', 'ui', 'arena3d'];
+const ALL_TIERS = ['static', 'api', 'perf', 'sandbox', 'ui', 'arena3d', 'responsive', 'visual'];
+const QUICK_TIERS = ['static', 'api', 'perf', 'sandbox', 'ui', 'arena3d'];
 const BROWSER_TIERS = new Set(['ui', 'arena3d', 'responsive', 'visual']);
 
 function parseFlags(argv) {
@@ -223,6 +225,7 @@ export async function runVerificationSuite(rawArgs = process.argv.slice(2)) {
     if (selected.includes('static')) await runStaticSuite(ctx);
     if (selected.includes('api')) await runApiContractsSuite(ctx);
     if (selected.includes('perf')) await runPerfBudgetsSuite(ctx);
+    if (selected.includes('sandbox')) await runSandboxWritesSuite(ctx);
 
     if (needsBrowser) {
       cdp = new ChromeDriver({ baseUrl });

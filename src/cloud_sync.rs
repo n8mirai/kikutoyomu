@@ -272,12 +272,16 @@ pub fn merge_profiles(local: &mut UserProfile, remote: UserProfile) {
     }
     for w in remote.vocab.priority {
         if !local.vocab.known.contains(&w) && !local.vocab.ignored.contains(&w) {
+            local.vocab.learning.remove(&w);
             local.vocab.unignored.remove(&w);
             local.vocab.priority.insert(w);
         }
     }
     for w in remote.vocab.learning {
-        if !local.vocab.known.contains(&w) && !local.vocab.ignored.contains(&w) {
+        if !local.vocab.known.contains(&w)
+            && !local.vocab.ignored.contains(&w)
+            && !local.vocab.priority.contains(&w)
+        {
             local.vocab.unignored.remove(&w);
             local.vocab.learning.insert(w);
         }
@@ -285,6 +289,7 @@ pub fn merge_profiles(local: &mut UserProfile, remote: UserProfile) {
     for w in remote.vocab.ignored {
         if !local.vocab.known.contains(&w) && !local.vocab.unignored.contains(&w) {
             local.vocab.learning.remove(&w);
+            local.vocab.priority.remove(&w);
             local.vocab.ignored.insert(w);
         }
     }
@@ -901,4 +906,109 @@ pub fn upload_media_file(
         return Err(format!("R2 upload HTTP {}", status));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+    use proptest::prelude::*;
+
+    fn vocab_ops_strategy() -> impl Strategy<Value = Vec<(u8, u8)>> {
+        prop::collection::vec((0u8..14, 0u8..5), 0..40)
+    }
+
+    fn build_profile(ops: &[(u8, u8)]) -> UserProfile {
+        const WORDS: [&str; 14] = [
+            "猫", "犬", "鳥", "魚", "山", "川", "海", "空", "食べる", "飲む", "走る", "書く", "読む", "見る",
+        ];
+        const STATUSES: [&str; 5] = ["known", "learning", "priority", "ignore", "unknown"];
+        let mut p = UserProfile::default();
+        for &(wi, si) in ops {
+            let w = WORDS[wi as usize % WORDS.len()];
+            let s = STATUSES[si as usize % STATUSES.len()];
+            p.vocab.set_status_with_override(w, s, s == "unknown");
+        }
+        p
+    }
+
+    fn assert_vocab_pairwise_disjoint(v: &crate::vocab::VocabStore) {
+        let sets = [
+            ("known", &v.known),
+            ("priority", &v.priority),
+            ("learning", &v.learning),
+            ("ignored", &v.ignored),
+            ("unignored", &v.unignored),
+        ];
+        for i in 0..sets.len() {
+            for j in (i + 1)..sets.len() {
+                let overlap: Vec<&String> = sets[i].1.intersection(sets[j].1).collect();
+                assert!(
+                    overlap.is_empty(),
+                    "VocabStore sets `{}` and `{}` overlapped on {:?}",
+                    sets[i].0,
+                    sets[j].0,
+                    overlap
+                );
+            }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn prop_merge_profiles_disjoint_monotonic_and_idempotent(
+            local_ops in vocab_ops_strategy(),
+            remote_ops in vocab_ops_strategy(),
+            deleted_id in "[a-z0-9_-]{3,12}",
+        ) {
+            let mut local = build_profile(&local_ops);
+            let mut remote = build_profile(&remote_ops);
+
+            // Seed tombstone invariant check
+            local.deleted_history_ids.insert(deleted_id.clone());
+            remote.history.push(HistoryEntry {
+                id: deleted_id.clone(),
+                anime_id: "test".to_string(),
+                anime_title: "Test".to_string(),
+                episode_id: "ep1".to_string(),
+                episode_title: "Ep 1".to_string(),
+                playlist_id: None,
+                playlist_name: None,
+                started_at: "2026-01-01T00:00:00Z".to_string(),
+                ended_at: "2026-01-01T00:10:00Z".to_string(),
+                duration_secs: 600,
+                toggl_entry_id: None,
+                toggl_synced: false,
+                toggl_error: None,
+                words_looked_up: 0,
+                words_marked_known: 0,
+                looked_up_words: Vec::new(),
+                learning_words: Vec::new(),
+                known_words: Vec::new(),
+            });
+
+            let expected_known: BTreeSet<String> =
+                local.vocab.known.union(&remote.vocab.known).cloned().collect();
+
+            merge_profiles(&mut local, remote);
+
+            // 1. All 5 vocab sets remain strictly pairwise disjoint
+            assert_vocab_pairwise_disjoint(&local.vocab);
+
+            // 2. Known set is strictly monotonic (union of both sides)
+            prop_assert_eq!(&local.vocab.known, &expected_known);
+
+            // 3. Tombstoned history entry never resurrects
+            prop_assert!(!local.history.iter().any(|h| h.id == deleted_id));
+
+            // 4. Idempotency: merging a profile with itself preserves all vocab sets identically
+            let snap = local.clone();
+            merge_profiles(&mut local, snap.clone());
+            prop_assert_eq!(local.vocab.known, snap.vocab.known);
+            prop_assert_eq!(local.vocab.priority, snap.vocab.priority);
+            prop_assert_eq!(local.vocab.learning, snap.vocab.learning);
+            prop_assert_eq!(local.vocab.ignored, snap.vocab.ignored);
+            prop_assert_eq!(local.vocab.unignored, snap.vocab.unignored);
+        }
+    }
 }

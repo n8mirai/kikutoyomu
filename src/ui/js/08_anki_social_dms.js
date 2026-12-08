@@ -1454,7 +1454,7 @@ if ($('#s-pref-furi')) {
   $('#s-pref-furi').onchange = e => {
     userPrefs.show_furigana = !!e.target.checked;
     applyUserPrefs(false);
-    saveUserPrefs();
+    persistUserPrefs();
   };
 }
 if ($('#s-pref-hide-annot')) {

@@ -1,7 +1,10 @@
 ﻿# Build outputs & binaries
 target/
+node_modules/
 kiku
+kiku.prev
 kiku.exe
+kiku.prev.exe
 *.torrent
 *.aria2
 .DS_Store

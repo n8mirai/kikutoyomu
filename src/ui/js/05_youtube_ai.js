@@ -1664,7 +1664,7 @@ function getYtContinueWatchingItems() {
       channel: meta.channel || '',
       channel_id: meta.channel_id || '',
       channel_pfp: meta.channel_pfp || '',
-      duration: meta.duration || (p.duration_secs ? fmtTime(p.duration_secs) : ''),
+      duration: meta.duration || (p.duration_secs ? fmtClock(p.duration_secs) : ''),
       duration_secs: Math.round(p.duration_secs || meta.duration_secs || 0),
       known_pct: meta.known_pct || 0,
       has_cc: !!(meta.has_cc || meta.has_subs),

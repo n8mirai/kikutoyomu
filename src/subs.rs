@@ -2640,4 +2640,31 @@ mod tests {
         assert_eq!(cues.len(), 1);
         assert_eq!(cues[0].text, "エル・プサイ・コングルゥ");
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn prop_subtitle_parsers_never_panic_and_emit_valid_timestamps(
+                input in "\\PC{0,600}",
+                vtt_mode in any::<bool>(),
+                ass_keep_all in any::<bool>(),
+            ) {
+                let srt_cues = parse_srt_or_vtt(&input, vtt_mode);
+                for c in &srt_cues {
+                    prop_assert!(c.start.is_finite() && c.end.is_finite());
+                    prop_assert!(c.start >= 0.0 && c.end >= c.start);
+                }
+                let ass_cues = parse_ass(&input, ass_keep_all);
+                for c in &ass_cues {
+                    prop_assert!(c.start.is_finite() && c.end.is_finite());
+                    prop_assert!(c.start >= 0.0 && c.end >= c.start);
+                }
+                let _ = strip_html_tags(&input);
+                let _ = strip_ass_overrides(&input);
+            }
+        }
+    }
 }

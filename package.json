@@ -1,0 +1,16 @@
+{
+  "name": "sango-dev-tooling",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Local dev-only static analysis & verification tooling for Sango (zero runtime npm dependencies)",
+  "scripts": {
+    "lint": "node scripts/sango-cli.mjs lint",
+    "typecheck": "tsc --noEmit",
+    "verify": "node scripts/sango-cli.mjs verify",
+    "verify:quick": "node scripts/sango-cli.mjs verify --quick --tunnel=off",
+    "deploy": "node scripts/sango-cli.mjs deploy"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}

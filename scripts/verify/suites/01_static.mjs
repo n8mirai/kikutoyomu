@@ -1,41 +1,24 @@
 /**
- * Tier 1: Static Hygiene, Security Scan & Rust Release Test Gate
+ * Tier 1: Deep Static Analysis, Architecture Rules, Security Hygiene, Clippy & Rust Test Gate
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-
-function listExt(dir, ext) {
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter(f => f.endsWith(ext)).sort().map(f => path.join(dir, f));
-}
-
-function stripCssCommentsAndStrings(src) {
-  let out = '';
-  let i = 0;
-  let inStr = null;
-  while (i < src.length) {
-    const c = src[i], n = src[i + 1];
-    if (inStr) {
-      if (c === '\\') { i += 2; continue; }
-      if (c === inStr) inStr = null;
-      i++; continue;
-    }
-    if (c === '/' && n === '*') {
-      const end = src.indexOf('*/', i + 2);
-      i = end === -1 ? src.length : end + 2;
-      continue;
-    }
-    if (c === '"' || c === "'") { inStr = c; i++; continue; }
-    out += c; i++;
-  }
-  return out;
-}
+import {
+  checkArchitectureRules,
+  checkCssCustomProperties,
+  checkDomIdContract,
+  checkDuplicateTopLevelGlobals,
+  listFilesByExt,
+  runCargoClippyCheck,
+  runTscJsCheck,
+  stripCssCommentsAndStrings,
+} from '../lib/static_analysis.mjs';
 
 export async function runStaticSuite(ctx) {
   const { root, reporter, flags } = ctx;
   const uiDir = path.join(root, 'src', 'ui');
-  reporter.beginTier('static', 'Static Guardrails, Security Hygiene & Rust Unit Tests');
+  reporter.beginTier('static', 'Static Analysis (tsc, CSS vars, DOM IDs, Arch Rules, Clippy & Rust Tests)');
 
   // 1. Manifest <-> Disk 1:1 registration
   const manifestPath = path.join(uiDir, 'manifest.txt');
@@ -43,8 +26,8 @@ export async function runStaticSuite(ctx) {
     .split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
   const manifestSet = new Set(manifestLines);
   const missingInDisk = manifestLines.filter(rel => !fs.existsSync(path.join(uiDir, rel)));
-  const cssFiles = listExt(path.join(uiDir, 'css'), '.css');
-  const jsFiles = listExt(path.join(uiDir, 'js'), '.js');
+  const cssFiles = listFilesByExt(path.join(uiDir, 'css'), '.css');
+  const jsFiles = listFilesByExt(path.join(uiDir, 'js'), '.js');
   const unregistered = [...cssFiles, ...jsFiles]
     .map(f => path.relative(uiDir, f).replace(/\\/g, '/'))
     .filter(rel => !manifestSet.has(rel));
@@ -57,7 +40,7 @@ export async function runStaticSuite(ctx) {
       : `${cssFiles.length} CSS + ${jsFiles.length} JS registered`,
   );
 
-  // 2. JS syntax validation (`node --check`), zero literal `</script>`, zero top-level ES import/export
+  // 2. JS syntax (`node --check`), zero literal `</script>`, zero top-level ES import/export
   const jsIssues = [];
   for (const jf of jsFiles) {
     const rel = path.relative(root, jf);
@@ -71,7 +54,6 @@ export async function runStaticSuite(ctx) {
       jsIssues.push(`${rel}: syntax error — ${(syn.stderr || syn.stdout || '').trim().split('\n')[0]}`);
     }
   }
-  // Also syntax-check all tooling .mjs files under scripts/
   const scriptFiles = [];
   const walkMjs = dir => {
     if (!fs.existsSync(dir)) return;
@@ -94,7 +76,29 @@ export async function runStaticSuite(ctx) {
     jsIssues.length ? jsIssues.slice(0, 3).join(' | ') : `${jsFiles.length} UI JS + ${scriptFiles.length} CLI scripts clean`,
   );
 
-  // 3. CSS brace balance
+  // 3. Zero duplicate top-level globals across concatenated JS partials
+  const dupGlobals = checkDuplicateTopLevelGlobals(root, jsFiles);
+  reporter.check(
+    'Zero duplicate top-level JS declarations across concatenated partials',
+    dupGlobals.ok,
+    dupGlobals.ok ? `${dupGlobals.count} top-level symbols unique` : dupGlobals.collisions.slice(0, 3).join(' | '),
+  );
+
+  // 4. TypeScript (`tsc --noEmit`) compiler-grade static check over all 41k LOC of UI JS
+  const tscRes = runTscJsCheck(root);
+  if (!tscRes.available) {
+    reporter.warn('TypeScript JS static check (`tsc --noEmit`)', 'tsc not installed — run `npm install` to enable full AST/symbol checking');
+  } else {
+    reporter.check(
+      `TypeScript JS static check (${tscRes.version}) — 0 undefined vars, typos, duplicate globals, unreachable code`,
+      tscRes.ok,
+      tscRes.ok
+        ? `0 fatal errors (${tscRes.advisoryCount} soft DOM-narrowing advisories)`
+        : tscRes.fatal.slice(0, 3).join(' | '),
+    );
+  }
+
+  // 5. CSS brace balance + CSS custom property (`var(--*)`) integrity
   const cssIssues = [];
   for (const cf of cssFiles) {
     const rel = path.relative(root, cf);
@@ -115,29 +119,39 @@ export async function runStaticSuite(ctx) {
     cssIssues.length ? cssIssues.join('; ') : `${cssFiles.length} stylesheets balanced`,
   );
 
-  // 4. Zero duplicate HTML IDs in body.html
-  const bodyLines = fs.readFileSync(path.join(uiDir, 'body.html'), 'utf8').split('\n');
-  const seenIds = new Map();
-  const dupIds = [];
-  for (let i = 0; i < bodyLines.length; i++) {
-    const re = /(?:^|[\s<])id="([^"]+)"/g;
-    let m;
-    while ((m = re.exec(bodyLines[i])) !== null) {
-      if (seenIds.has(m[1])) dupIds.push(`#${m[1]} (L${seenIds.get(m[1])},L${i + 1})`);
-      else seenIds.set(m[1], i + 1);
-    }
-  }
+  const bodyHtml = fs.readFileSync(path.join(uiDir, 'body.html'), 'utf8');
+  const cssVars = checkCssCustomProperties(root, cssFiles, jsFiles, bodyHtml);
   reporter.check(
-    'Zero duplicate id="..." in src/ui/body.html',
-    dupIds.length === 0,
-    dupIds.length ? dupIds.slice(0, 5).join(', ') : `${seenIds.size} unique IDs`,
+    'CSS custom properties (`var(--*)` without fallback all defined)',
+    cssVars.ok,
+    cssVars.ok
+      ? `${cssVars.definedCount} tokens defined, 0 undefined refs`
+      : `undefined: ${cssVars.undefinedRefs.slice(0, 6).join(', ')}`,
   );
 
-  // 5. Public repo secret-hygiene guardrail
+  // 6. Strict zero-regression DOM `#id` contract
+  const domIds = checkDomIdContract(root, uiDir, jsFiles, !!flags['update-legacy-ids']);
+  reporter.check(
+    'DOM #id contract: 0 duplicate body IDs & 0 new orphaned JS #id lookups',
+    domIds.ok,
+    domIds.ok
+      ? `${domIds.uniqueBodyIds} unique body IDs (${domIds.legacyCount} tracked legacy optional IDs)`
+      : `dups=[${domIds.dupIds.join(',')}] newOrphans=[${domIds.newBroken.slice(0, 5).join(', ')}]`,
+  );
+
+  // 7. Sango Domain Architecture Rules (promoted from AGENTS.md into deterministic checks)
+  const arch = checkArchitectureRules(root);
+  reporter.check(
+    'Sango architecture guardrails (Arena PBR/normals, Windows GNU pure-Rust, Known-Word SSoT)',
+    arch.ok,
+    arch.ok ? 'all architectural invariants enforced' : arch.failures.join(' | '),
+  );
+
+  // 8. Public repo secret-hygiene guardrail
   const gitignore = fs.existsSync(path.join(root, '.gitignore'))
     ? fs.readFileSync(path.join(root, '.gitignore'), 'utf8')
     : '';
-  const mustIgnore = ['data/secrets.json', 'data/session_secret.key', 'data/verify/'];
+  const mustIgnore = ['data/secrets.json', 'data/session_secret.key', 'data/verify/', 'start-sango-tunnel.sh', 'node_modules/'];
   const missingIgnore = mustIgnore.filter(entry => !gitignore.includes(entry));
   const secretPatterns = [
     { name: 'Google API key', re: /AIza[0-9A-Za-z_-]{35}/ },
@@ -151,7 +165,7 @@ export async function runStaticSuite(ctx) {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, ent.name);
       if (ent.isDirectory()) scanDir(full);
-      else if (/\.(rs|js|mjs|css|html|toml|json|md)$/.test(ent.name)) {
+      else if (/\.(rs|js|mjs|css|html|toml|json|md|yml|yaml)$/.test(ent.name)) {
         const txt = fs.readFileSync(full, 'utf8');
         for (const sp of secretPatterns) {
           if (sp.re.test(txt)) leaked.push(`${path.relative(root, full)} (${sp.name})`);
@@ -161,6 +175,7 @@ export async function runStaticSuite(ctx) {
   };
   scanDir(path.join(root, 'src'));
   scanDir(path.join(root, 'scripts'));
+  scanDir(path.join(root, '.github'));
   reporter.check(
     'Public repo secret hygiene & .gitignore rules',
     missingIgnore.length === 0 && leaked.length === 0,
@@ -169,7 +184,7 @@ export async function runStaticSuite(ctx) {
       : '0 secrets detected, sensitive paths gitignored',
   );
 
-  // 6. Embedded binary assets present
+  // 9. Embedded binary assets present
   const requiredAssets = ['assets/oni_mask.bin', 'assets/moon_lro.jpg', 'assets/vendor/three.module.min.js'];
   const missingAssets = requiredAssets.filter(a => !fs.existsSync(path.join(root, a)));
   reporter.check(
@@ -178,10 +193,21 @@ export async function runStaticSuite(ctx) {
     missingAssets.length ? `missing: ${missingAssets.join(', ')}` : `${requiredAssets.length} assets verified`,
   );
 
-  // 7. Rust unit test suite (`cargo test --release`)
+  // 10. Rust `cargo clippy` correctness & suspicious gate + release unit tests
   if (flags['skip-rust']) {
-    reporter.skip('Rust release unit tests (`cargo test --release`)', 'skipped via --skip-rust');
+    reporter.skip('Rust clippy & release unit tests', 'skipped via --skip-rust');
   } else {
+    const clip = runCargoClippyCheck(root);
+    if (!clip.available) {
+      reporter.warn('Rust clippy gate', 'clippy not installed (run `rustup component add clippy`)');
+    } else {
+      reporter.check(
+        'Rust `cargo clippy --all-targets` (correctness & suspicious = deny)',
+        clip.ok,
+        clip.ok ? `0 errors (${clip.dt}s)` : clip.output.split('\n').slice(0, 3).join(' | '),
+      );
+    }
+
     const t0 = Date.now();
     const res = spawnSync('cargo', ['test', '--release', '--quiet'], {
       cwd: root,

@@ -710,8 +710,10 @@ function buildFeatureMap() {
 - **Static Guardrails (<1s):** \`node scripts/sango-cli.mjs lint\`
 - **Targeted Screenshots:** \`node scripts/sango-cli.mjs shot <view> --theme dark,washi [--metric grade,larp_count] [--user schoenin] [--viewport 1440x900]\`
 - **Fast Smoke Check:** \`node scripts/sango-cli.mjs check\`
-- **Full 7-Tier Verification Suite (required before shipping):** \`node scripts/sango-cli.mjs verify\` (\`--quick\`, \`--tier=...\`, \`--update-goldens\`)
-- **Release Deploy (macOS AMFI-safe):** \`node scripts/sango-cli.mjs deploy\` (never kills \`cloudflared\`)
+- **Full 8-Tier Verification Suite (required before shipping):** \`node scripts/sango-cli.mjs verify\` (\`--quick\`, \`--tier=...\`, \`--update-goldens\`)
+- **Release Deploy (macOS AMFI-safe + \`kiku.prev\` backup):** \`node scripts/sango-cli.mjs deploy\` (never kills \`cloudflared\`)
+- **Instant Binary Rollback:** \`node scripts/sango-cli.mjs rollback\` (AMFI-safe fresh-inode restore from \`./kiku.prev\`)
+- **Runtime Observability:** \`GET /api/debug/telemetry\` (live per-route p50/p95 latencies + client JS error ring buffer)
 
 ## 2. Views, Routes, Selectors & Owners
 
@@ -775,14 +777,40 @@ async function runDeploy(flags) {
 
   console.log('\n[sango deploy] Installing fresh inode binary (macOS AMFI-safe)...');
   const kikuPath = path.join(ROOT, 'kiku');
+  const prevPath = path.join(ROOT, 'kiku.prev');
   const builtPath = path.join(ROOT, 'target', 'release', 'kiku');
+  if (fs.existsSync(kikuPath)) {
+    try { fs.unlinkSync(prevPath); } catch {}
+    fs.copyFileSync(kikuPath, prevPath);
+    fs.chmodSync(prevPath, 0o755);
+    console.log(`  Backed up previous binary to ${prevPath}`);
+  }
   try { fs.unlinkSync(kikuPath); } catch {}
   fs.copyFileSync(builtPath, kikuPath);
   fs.chmodSync(kikuPath, 0o755);
   const st = fs.statSync(kikuPath);
   console.log(`  Installed ${kikuPath} (${(st.size / (1024 * 1024)).toFixed(1)} MB)`);
   console.log('  NOTE: Restart ONLY the ./kiku daemon (NEVER kill cloudflared / start-sango-tunnel.sh).');
+  console.log('  ROLLBACK: Run `node scripts/sango-cli.mjs rollback` to restore ./kiku.prev at any time.');
   console.log('  TIP:  Launch with `SANGO_DEV_UI=1 exec ./kiku --no-open` during active UI work for ~3ms hot reload.');
+  return true;
+}
+
+function runRollback() {
+  const kikuPath = path.join(ROOT, 'kiku');
+  const prevPath = path.join(ROOT, 'kiku.prev');
+  if (!fs.existsSync(prevPath)) {
+    console.error(`[sango rollback] No backup binary found at ${prevPath}`);
+    return false;
+  }
+  const tmpPath = path.join(ROOT, 'kiku.rollback.tmp');
+  fs.copyFileSync(prevPath, tmpPath);
+  fs.chmodSync(tmpPath, 0o755);
+  try { fs.unlinkSync(kikuPath); } catch {}
+  fs.renameSync(tmpPath, kikuPath);
+  const st = fs.statSync(kikuPath);
+  console.log(`[sango rollback] Restored ${kikuPath} from ${prevPath} (${(st.size / (1024 * 1024)).toFixed(1)} MB, fresh inode).`);
+  console.log('  NOTE: Restart ONLY the ./kiku daemon (NEVER kill cloudflared / start-sango-tunnel.sh).');
   return true;
 }
 
@@ -793,9 +821,10 @@ Usage:
   node scripts/sango-cli.mjs lint
   node scripts/sango-cli.mjs shot <view> [--theme dark,washi] [--metric grade,larp_count] [--user schoenin] [--viewport 1440x900] [--scroll 0] [--out /tmp/sango-shots]
   node scripts/sango-cli.mjs check [--url http://127.0.0.1:41937] [--tunnel https://sango.n8kako-mingo.workers.dev|off]
-  node scripts/sango-cli.mjs verify [--quick] [--tier=static,api,perf,ui,arena3d,responsive,visual] [--skip-rust] [--update-goldens] [--tunnel=off] [--json]
+  node scripts/sango-cli.mjs verify [--quick] [--tier=static,api,perf,sandbox,ui,arena3d,responsive,visual] [--skip-rust] [--update-goldens] [--tunnel=off] [--json]
   node scripts/sango-cli.mjs map [--write]
   node scripts/sango-cli.mjs deploy [--skip-tests]
+  node scripts/sango-cli.mjs rollback
 
 Views: ${Object.keys(VIEW_SPECS).join(', ')}
 Arena metrics: ${ARENA_METRICS.join(', ')}`);
@@ -813,6 +842,7 @@ try {
   }
   else if (cmd === 'map') ok = runMap(flags);
   else if (cmd === 'deploy') ok = await runDeploy(flags);
+  else if (cmd === 'rollback') ok = runRollback();
   else printHelp();
 } catch (err) {
   console.error(`[sango ${cmd}] ERROR:`, err?.message || err);

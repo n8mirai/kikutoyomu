@@ -1,9 +1,9 @@
 :root{
-  --bg:#120A1C;--bg1:#180F24;--bg2:#211534;--bg3:#2B1B44;
+  --bg:#120A1C;--bg0:var(--bg);--bg1:#180F24;--bg2:#211534;--bg3:#2B1B44;
   --line:rgba(210,192,245,.12);--line2:rgba(210,192,245,.19);--line3:rgba(210,192,245,.30);
   --text:#F7F0FA;--muted:#D1C4E2;--faint:#A896C0;--onacc:#FFFFFF;
   --acc:#EE4766;--acc2:#FF788E;--accsoft:rgba(238,71,102,.15);
-  --cool2:#C4B0EE;--coolsoft:rgba(180,157,224,.17);
+  --cool:var(--cool2);--cool2:#C4B0EE;--coolsoft:rgba(180,157,224,.17);
   --g:#2ECC40;--g2:#6BF27A;--gsoft:rgba(46,204,64,.16);
   --red:#FF5A6E;--amber:#F6D47A;
   --split:linear-gradient(135deg,#B49DE0 0%,#6E5A9A 50%,#EE4766 50%,#F9A893 100%);
@@ -12,6 +12,7 @@
   --smooth:cubic-bezier(.16,1,.3,1);
   --font-display:"Plus Jakarta Sans","Zen Kaku Gothic New","Inter",system-ui,-apple-system,sans-serif;
   --font:"Inter","Zen Kaku Gothic New","Noto Sans JP","Segoe UI Variable Text",system-ui,-apple-system,sans-serif;
+  --font-ui:var(--font);
   --font-jp:"Zen Kaku Gothic New","Noto Sans JP","Yu Gothic UI",sans-serif;
   --svg-ink:#FFFFFF;
   --svg-muted:rgba(255,255,255,.54);

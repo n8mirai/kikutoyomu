@@ -55,8 +55,14 @@ fn is_kiku_already_running(port: u16) -> bool {
     false
 }
 
-fn resolve_app_root() -> PathBuf {
-    // 1. Explicit --root <dir> or KIKU_ROOT env var
+fn resolve_app_root(explicit_root: Option<&str>) -> PathBuf {
+    // 0. Explicit --root / --data-dir CLI flag
+    if let Some(r) = explicit_root {
+        let p = PathBuf::from(r);
+        let _ = std::fs::create_dir_all(&p);
+        return p;
+    }
+    // 1. KIKU_ROOT env var
     if let Ok(r) = env::var("KIKU_ROOT") {
         let p = PathBuf::from(r);
         if p.exists() {
@@ -128,11 +134,17 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     let mut port: u16 = 41937;
     let mut no_open = false;
+    let mut sandbox = false;
+    let mut explicit_root: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--no-open" => no_open = true,
+            "--sandbox" => {
+                sandbox = true;
+                no_open = true;
+            }
             "--port" => {
                 if let Some(val) = args.get(i + 1) {
                     if let Ok(p) = val.parse::<u16>() {
@@ -141,21 +153,27 @@ fn main() {
                     i += 1;
                 }
             }
+            "--root" | "--data-dir" => {
+                if let Some(val) = args.get(i + 1) {
+                    explicit_root = Some(val.clone());
+                    i += 1;
+                }
+            }
             _ => {}
         }
         i += 1;
     }
 
-    let app_root = resolve_app_root();
+    let app_root = resolve_app_root(explicit_root.as_deref());
 
     // If Kiku is already running on the default port, just reopen the desktop window.
-    if !no_open && is_kiku_already_running(port) {
+    if !no_open && !sandbox && port != 0 && is_kiku_already_running(port) {
         let url = format!("http://127.0.0.1:{}", port);
         launch_desktop_window(&url, &app_root);
         return;
     }
 
-    let state = Arc::new(Mutex::new(SharedState::load(&app_root)));
+    let state = Arc::new(Mutex::new(SharedState::load_with_opts(&app_root, sandbox)));
 
     let (bound_port, srv) = match server::run_server(port, Arc::clone(&state)) {
         Ok(res) => res,
@@ -169,6 +187,10 @@ fn main() {
     println!("Sango (珊瑚) — Japanese Immersion Desk");
     println!("  URL:   {}", url);
     println!("  Media: {}", app_root.join("media").display());
+    if sandbox {
+        println!("  Mode:  sandbox (isolated ephemeral data-dir)");
+    }
+    let _ = std::io::stdout().flush();
 
     if !no_open {
         launch_desktop_window(&url, &app_root);

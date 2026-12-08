@@ -4,6 +4,67 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(Math.floor(n)).padStart(2, '0');
 
+// Lightweight rate-limited runtime JS error beacon -> POST /api/telemetry/error
+(function initSangoErrorBeacon() {
+  if (typeof window === 'undefined' || window.__sangoTelemetryInit) return;
+  window.__sangoTelemetryInit = true;
+  /** @type {number[]} */
+  const sentTimes = [];
+  const seenKeys = new Set();
+  function sendTelemetryError(kind, message, source, line, col, stack) {
+    try {
+      const msg = String(message || '').trim().slice(0, 500);
+      if (!msg) return;
+      const now = Date.now();
+      while (sentTimes.length && now - sentTimes[0] > 60_000) sentTimes.shift();
+      if (sentTimes.length >= 10) return;
+      const key = `${kind}|${msg}|${source || ''}|${line || 0}`;
+      if (seenKeys.has(key)) return;
+      if (seenKeys.size > 40) seenKeys.clear();
+      seenKeys.add(key);
+      sentTimes.push(now);
+      const tab = (typeof curTab !== 'undefined' && curTab) ? String(curTab) : '';
+      const payload = JSON.stringify({
+        kind: String(kind || 'error').slice(0, 48),
+        message: msg,
+        source: String(source || '').slice(0, 250),
+        line: Number(line || 0) || 0,
+        col: Number(col || 0) || 0,
+        stack: String(stack || '').slice(0, 1000),
+        tab,
+        url: String(location.pathname || '/').slice(0, 250),
+      });
+      if (navigator.sendBeacon) {
+        const blob = new Blob([payload], { type: 'application/json' });
+        if (navigator.sendBeacon('/api/telemetry/error', blob)) return;
+      }
+      fetch('/api/telemetry/error', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        keepalive: true,
+      }).catch(() => {});
+    } catch {}
+  }
+  window.addEventListener('error', (ev) => {
+    const err = ev && ev.error;
+    sendTelemetryError(
+      'error',
+      (err && err.message) || (ev && ev.message) || 'Unknown runtime error',
+      (ev && ev.filename) || '',
+      (ev && ev.lineno) || 0,
+      (ev && ev.colno) || 0,
+      (err && err.stack) || '',
+    );
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    const r = ev && ev.reason;
+    const msg = (r && typeof r === 'object' && r.message) ? r.message : String(r || 'Unhandled promise rejection');
+    const stack = (r && typeof r === 'object' && r.stack) ? r.stack : '';
+    sendTelemetryError('unhandledrejection', msg, '', 0, 0, stack);
+  });
+})();
+
 const IC_PLAY = `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="margin-left:2px"><polygon points="6,4 20,12 6,20"/></svg>`;
 const IC_PAUSE = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`;
 const IC_PLAY_LG = `<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" style="margin-left:3px"><polygon points="6,4 20,12 6,20"/></svg>`;

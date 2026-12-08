@@ -754,7 +754,7 @@ function renderIdleSubtitles(force = false) {
     subMaxSeen = showIdx;
   }
   const key = (useYt ? 'yt:' : 'loc:') + showIdx;
-  if (!force && key === idleRenderedIdx) return;
+  if (!force && key === String(idleRenderedIdx)) return;
   idleRenderedIdx = key;
   const stage = $('#idle-stage');
   if (showIdx < 0 || !cues[showIdx]) { stage.innerHTML = ''; return; }

@@ -16,9 +16,14 @@ const MASK_ARENA = [
   { x0: 0.0, y0: 0.0, x1: 0.055, y1: 0.09 },
   { x0: 0.05, y0: 0.80, x1: 1.0, y1: 1.0 },
 ];
-// Ignore dynamic recommendation thumbnails/hero on YouTube & Continue Watching rail
+// Ignore live daily timer + dynamic Continue Watching rail (reorders as user watches episodes)
 const MASK_ANIME = [
   { x0: 0.0, y0: 0.0, x1: 0.055, y1: 0.09 },
+  { x0: 0.055, y0: 0.56, x1: 1.0, y1: 0.77 },
+];
+const MASK_MOBILE_ANIME = [
+  { x0: 0.0, y0: 0.55, x1: 1.0, y1: 0.71 },
+  { x0: 0.40, y0: 0.92, x1: 0.60, y1: 1.0 },
 ];
 
 const SHOTS = [
@@ -118,7 +123,7 @@ const SHOTS = [
     waitMs: 550,
     maxDiffPct: 3.5,
     colorTol: 18,
-    ignoreRects: [],
+    ignoreRects: MASK_MOBILE_ANIME,
   },
 ];
 
