@@ -1,4 +1,11 @@
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static AUTO_HEALED_TOTAL: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) fn auto_healed_total() -> usize {
+    AUTO_HEALED_TOTAL.load(Ordering::Relaxed)
+}
 
 pub(super) fn set_ingest_job(state_arc: &Arc<Mutex<SharedState>>, anime_id: &str, stage: &str, label: &str, progress_pct: u8) {
     let mut st = state_arc.lock().unwrap();
@@ -1651,7 +1658,62 @@ pub(super) fn run_nine_stage_pipeline_inner(
             }
 
             // Detect any remaining duplicate subtitle hashes AFTER matching!
-            let dup_groups = crate::pipeline::find_duplicate_subtitle_groups(&series_dir);
+            // Autonomous self-heal: quarantine duplicate clones and escalate with an alternate title once!
+            let mut dup_groups = crate::pipeline::find_duplicate_subtitle_groups(&series_dir);
+            if !dup_groups.is_empty() && opts.query_override.is_none() {
+                let mut removed_dups = 0usize;
+                for grp in &dup_groups {
+                    // Keep the first file in each identical-hash group, quarantine identical duplicates
+                    for dup_name in grp.iter().skip(1) {
+                        let dp = series_dir.join(dup_name);
+                        if dp.is_file() && fs::remove_file(&dp).is_ok() {
+                            removed_dups += 1;
+                        }
+                    }
+                }
+                if removed_dups > 0 {
+                    state_arc.lock().unwrap().rescan();
+                    let alt_pair: Option<(crate::models::AnimeSeries, String)> = {
+                        let st = state_arc.lock().unwrap();
+                        st.library.iter().find(|a| a.id == anime_id).and_then(|s| {
+                            let alt = if !s.jp_title.trim().is_empty() && s.jp_title.trim() != s.title.trim() {
+                                s.jp_title.trim().to_string()
+                            } else {
+                                s.title.split(':').next().unwrap_or(&s.title).trim().to_string()
+                            };
+                            if alt.is_empty() { None } else { Some((s.clone(), alt)) }
+                        })
+                    };
+                    if let Some((s_retry, alt_q)) = alt_pair {
+                        let alt_log = alt_q.clone();
+                        upd_job(Box::new(move |j| {
+                            j.push_event(
+                                "info",
+                                "subtitles",
+                                None,
+                                format!("[AUTO-HEAL] Quarantined {} dup sub(s) -> re-matching \"{}\"", removed_dups, alt_log),
+                            );
+                        }));
+                        let _ = crate::kitsunekko::match_series_subtitles_detailed(
+                            &app_root,
+                            &media_root,
+                            &s_retry,
+                            Some(alt_q.as_str()),
+                            jimaku_key.as_deref(),
+                            |ep, _default_path| resolve_media_input(ep),
+                        );
+                        state_arc.lock().unwrap().rescan();
+                        dup_groups = crate::pipeline::find_duplicate_subtitle_groups(&series_dir);
+                        if dup_groups.is_empty() {
+                            AUTO_HEALED_TOTAL.fetch_add(1, Ordering::Relaxed);
+                            upd_job(Box::new(move |j| {
+                                j.auto_healed_count = j.auto_healed_count.saturating_add(1);
+                                j.push_event("info", "subtitles", None, "[AUTO-HEAL] Duplicate subtitle hashes resolved");
+                            }));
+                        }
+                    }
+                }
+            }
             let dup_count = dup_groups.len();
             if dup_count > 0 {
                 let dup_lines: Vec<String> = dup_groups
@@ -1665,7 +1727,7 @@ pub(super) fn run_nine_stage_pipeline_inner(
                             "warn",
                             "subtitles",
                             None,
-                            format!("[SUB_DUP_HASH] Identical subtitle files: {}", line),
+                            format!("[SUB_DUP_HASH] Identical subs: {}", line),
                         );
                     }
                 }));
@@ -1735,14 +1797,8 @@ pub(super) fn run_nine_stage_pipeline_inner(
                     j.set_stage(
                         "subtitles",
                         "warning",
-                        format!(
-                            "{}/{} JP subs · {} duplicate hash group(s)",
-                            ready_c, ready_c, dup_count
-                        ),
-                        Some(format!(
-                            "{} duplicate subtitle hash group(s) detected — likely wrong season matched; use Re-Match Subs with season title",
-                            dup_count
-                        )),
+                        format!("{}/{} JP subs · {} dup group(s)", ready_c, ready_c, dup_count),
+                        Some(format!("{} duplicate subtitle hash group(s)", dup_count)),
                     );
                 } else if ready_c > 0 {
                     let sample = missing_names.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
@@ -2548,6 +2604,62 @@ pub(super) fn spawn_background_r2_offloader(state_arc: &Arc<Mutex<SharedState>>)
                         ..Default::default()
                     };
                     spawn_pipeline_for_series(&st_clone, cat.series_id, opts);
+                }
+            }
+
+            // 4. Quiet Autonomous Self-Healing Supervisor (silently swoops recoverable technical failures!)
+            let now_ts = timeutil::now_unix_secs();
+            let heal_candidate: Option<(String, String, bool, bool)> = {
+                let all_jobs = crate::pipeline::load_jobs(&app_root);
+                let any_active = all_jobs.iter().any(|j| j.status == "active");
+                if any_active {
+                    None
+                } else {
+                    all_jobs.into_iter().find_map(|j| {
+                        if !j.is_recoverable_technical_failure() {
+                            return None;
+                        }
+                        let backoff = j.auto_heal_backoff_secs();
+                        let ref_ts = if j.last_auto_heal_at > 0 { j.last_auto_heal_at } else { j.updated_at };
+                        if now_ts.saturating_sub(ref_ts) < backoff {
+                            return None;
+                        }
+                        let force_resub = j.diagnostics.iter().any(|d| d.code == "SUB_DUP_HASH");
+                        let force_retok = j.diagnostics.iter().any(|d| d.code == "PROCESS_ERR");
+                        Some((j.id, j.resolved_series_id, force_resub, force_retok))
+                    })
+                }
+            };
+            if let Some((jid, sid, force_resub, force_retok)) = heal_candidate {
+                crate::pipeline::update_job(&app_root, &jid, |j| {
+                    j.auto_heal_attempts = j.auto_heal_attempts.saturating_add(1);
+                    j.last_auto_heal_at = now_ts;
+                    j.push_event(
+                        "info",
+                        "ready",
+                        None,
+                        format!("[AUTO-HEAL] Silent recovery attempt {}/3", j.auto_heal_attempts),
+                    );
+                });
+                let opts = PipelineRunOpts {
+                    job_id: Some(jid.clone()),
+                    force_resub,
+                    force_retokenize: force_retok,
+                    is_final_window: true,
+                    ..Default::default()
+                };
+                let _ = run_nine_stage_pipeline_sync(&st_clone, &sid, &opts);
+                // If auto-heal promoted the job out of technical failure, count it!
+                let healed_now = crate::pipeline::load_jobs(&app_root)
+                    .into_iter()
+                    .find(|j| j.id == jid)
+                    .map(|j| j.status == "complete" || j.dead_end)
+                    .unwrap_or(false);
+                if healed_now {
+                    AUTO_HEALED_TOTAL.fetch_add(1, Ordering::Relaxed);
+                    crate::pipeline::update_job(&app_root, &jid, |j| {
+                        j.auto_healed_count = j.auto_healed_count.saturating_add(1);
+                    });
                 }
             }
 

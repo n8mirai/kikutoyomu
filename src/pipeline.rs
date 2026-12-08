@@ -242,7 +242,17 @@ pub struct PipelineJob {
     /// Non-empty when the watchdog detected a repeat loop or stalled worker
     #[serde(default)]
     pub stuck_reason: Option<String>,
-    /// Deterministic structured diagnostics explaining exactly why a job needs attention or failed
+    /// Autonomous self-healing supervisor state (silent background recovery attempts)
+    #[serde(default)]
+    pub auto_heal_attempts: u32,
+    #[serde(default)]
+    pub last_auto_heal_at: i64,
+    #[serde(default)]
+    pub auto_healed_count: u32,
+    /// True when only irreducible dead-end issues remain (e.g. no human JP subs exist)
+    #[serde(default)]
+    pub dead_end: bool,
+    /// Deterministic structured diagnostics explaining why a job needs attention or failed
     #[serde(default)]
     pub diagnostics: Vec<JobDiagnostic>,
     #[serde(default)]
@@ -494,9 +504,9 @@ impl PipelineJob {
                 code: "MEDIA_CORRUPT".into(),
                 severity: "error".into(),
                 stage: "acquire".into(),
-                summary: format!("{} media file(s) failed ffprobe integrity verification", corrupt.len()),
+                summary: format!("{} corrupt media file(s)", corrupt.len()),
                 affected_items: corrupt.into_iter().take(12).collect(),
-                action_hint: "Re-download or replace the corrupt file(s); blocked from R2 upload for safety.".into(),
+                action_hint: String::new(),
             });
         }
 
@@ -509,7 +519,7 @@ impl PipelineJob {
                     stage: "acquire".into(),
                     summary: acq.error.clone().unwrap_or_else(|| acq.detail.clone()),
                     affected_items: vec![],
-                    action_hint: "Inspect CLI log below, verify torrent/source, or click Retry.".into(),
+                    action_hint: String::new(),
                 });
             } else if acq.status == "warning" {
                 let err_txt = acq.error.clone().unwrap_or_else(|| acq.detail.clone());
@@ -524,16 +534,12 @@ impl PipelineJob {
                     stage: "acquire".into(),
                     summary: err_txt,
                     affected_items: vec![],
-                    action_hint: if code == "INTERRUPTED" {
-                        "Server restarted mid-job — click Retry to resume.".into()
-                    } else {
-                        "AniList title match uncertain — use Remap Series if needed.".into()
-                    },
+                    action_hint: String::new(),
                 });
             }
         }
 
-        // 3. Missing Japanese subtitles (the #1 thing user wants clearly called out!)
+        // 3. Missing Japanese subtitles
         let missing_sub_items: Vec<String> = included_items
             .iter()
             .filter(|i| {
@@ -553,12 +559,9 @@ impl PipelineJob {
                 code: "SUB_MISSING".into(),
                 severity: "warn".into(),
                 stage: "subtitles".into(),
-                summary: format!(
-                    "{} episode(s) missing human Japanese subtitles (checked sidecar, embedded, Jimaku, Kitsunekko)",
-                    missing_sub_items.len()
-                ),
+                summary: format!("{} ep · no JP subs", missing_sub_items.len()),
                 affected_items: missing_sub_items.into_iter().take(15).collect(),
-                action_hint: "Try Re-Match Subs with a Japanese/Romaji title override, add a Jimaku.cc API key, or upload .srt/.ass files.".into(),
+                action_hint: String::new(),
             });
         } else if let Some(sub_st) = self.stages.iter().find(|s| s.key == "subtitles") {
             if matches!(sub_st.status.as_str(), "warning" | "failed") {
@@ -576,7 +579,7 @@ impl PipelineJob {
                     stage: "subtitles".into(),
                     summary: msg,
                     affected_items: vec![],
-                    action_hint: "Try Re-Match Subs with an alternate title or upload subtitles directly.".into(),
+                    action_hint: String::new(),
                 });
             }
         }
@@ -593,7 +596,7 @@ impl PipelineJob {
                         stage: "subtitles".into(),
                         summary: err.clone(),
                         affected_items: vec![],
-                        action_hint: "Identical subtitles mapped to multiple episodes — use Re-Match Subs with the exact season title.".into(),
+                        action_hint: String::new(),
                     });
                 }
             }
@@ -616,9 +619,9 @@ impl PipelineJob {
                 code: "R2_UPLOAD_ERR".into(),
                 severity: "error".into(),
                 stage: "process".into(),
-                summary: format!("{} file(s) failed Cloudflare R2 upload or HEAD verification (local copy kept safely)", r2_failed.len()),
+                summary: format!("{} R2 upload failed", r2_failed.len()),
                 affected_items: r2_failed.into_iter().take(12).collect(),
-                action_hint: "Check network/R2 status and click Retry Process.".into(),
+                action_hint: String::new(),
             });
         }
 
@@ -641,9 +644,9 @@ impl PipelineJob {
                 code: "PROCESS_ERR".into(),
                 severity: "error".into(),
                 stage: "process".into(),
-                summary: format!("{} file(s) failed media prep or tokenization", proc_failed.len()),
+                summary: format!("{} prep/tokenize failed", proc_failed.len()),
                 affected_items: proc_failed.into_iter().take(12).collect(),
-                action_hint: "Inspect the CLI error log below and click Retry Process.".into(),
+                action_hint: String::new(),
             });
         } else if let Some(proc_st) = self.stages.iter().find(|s| s.key == "process") {
             if matches!(proc_st.status.as_str(), "failed" | "warning")
@@ -663,7 +666,7 @@ impl PipelineJob {
                     stage: "process".into(),
                     summary: msg,
                     affected_items: vec![],
-                    action_hint: "Click Retry Process to re-run tokenization, thumbnails, and R2 sync.".into(),
+                    action_hint: String::new(),
                 });
             }
         }
@@ -690,11 +693,8 @@ impl PipelineJob {
                 let first_sum = diags
                     .first()
                     .map(|d| d.summary.clone())
-                    .unwrap_or_else(|| "Unresolved stage failure".into());
-                let stuck_msg = format!(
-                    "Stuck repeating the same issue ({}x in a row): {}",
-                    self.repeat_count, first_sum
-                );
+                    .unwrap_or_else(|| "Unresolved failure".into());
+                let stuck_msg = format!("{} ({}x)", first_sum, self.repeat_count);
                 self.stuck_reason = Some(stuck_msg.clone());
                 diags.insert(
                     0,
@@ -704,7 +704,7 @@ impl PipelineJob {
                         stage: diags.first().map(|d| d.stage.clone()).unwrap_or_else(|| "ready".into()),
                         summary: stuck_msg,
                         affected_items: vec![],
-                        action_hint: "Blindly retrying will keep failing — fix the root cause shown below (e.g. custom subtitle title, upload .srt, or check R2).".into(),
+                        action_hint: String::new(),
                     },
                 );
             } else {
@@ -713,6 +713,7 @@ impl PipelineJob {
         }
 
         self.diagnostics = diags;
+        self.dead_end = self.is_dead_end_only();
         self.active_step.clear();
 
         let has_error = self.diagnostics.iter().any(|d| d.severity == "error")
@@ -738,6 +739,44 @@ impl PipelineJob {
             self.status = "complete".into();
         } else {
             self.status = "active".into();
+        }
+    }
+
+    /// True when the job has a technical failure the autonomous supervisor can silently retry/heal.
+    pub fn is_recoverable_technical_failure(&self) -> bool {
+        if self.auto_heal_attempts >= 3 || self.resolved_series_id.is_empty() {
+            return false;
+        }
+        if !matches!(self.status.as_str(), "failed" | "needs_attention") {
+            return false;
+        }
+        self.diagnostics.iter().any(|d| {
+            matches!(
+                d.code.as_str(),
+                "R2_UPLOAD_ERR" | "PROCESS_ERR" | "INTERRUPTED" | "SUB_DUP_HASH" | "ACQUIRE_ERR"
+            )
+        })
+    }
+
+    /// True when every non-STUCK_LOOP diagnostic is an irreducible dead end (no subs or corrupt file).
+    pub fn is_dead_end_only(&self) -> bool {
+        let real: Vec<&JobDiagnostic> = self
+            .diagnostics
+            .iter()
+            .filter(|d| d.code != "STUCK_LOOP")
+            .collect();
+        !real.is_empty()
+            && real
+                .iter()
+                .all(|d| matches!(d.code.as_str(), "SUB_MISSING" | "MEDIA_CORRUPT"))
+    }
+
+    /// Exponential backoff (45s -> 300s -> 900s) for silent background auto-healing.
+    pub fn auto_heal_backoff_secs(&self) -> i64 {
+        match self.auto_heal_attempts {
+            0 => 45,
+            1 => 300,
+            _ => 900,
         }
     }
 
@@ -780,7 +819,7 @@ impl PipelineJob {
                         stage: "acquire".into(),
                         summary: reason,
                         affected_items: vec![],
-                        action_hint: "Check seeders/trackers or try a different release.".into(),
+                        action_hint: String::new(),
                     },
                 );
             }
@@ -811,7 +850,7 @@ impl PipelineJob {
                             .unwrap_or_else(|| "process".into()),
                         summary: reason,
                         affected_items: vec![],
-                        action_hint: "A long Whisper transcription or network request may be hung — inspect log or restart job.".into(),
+                        action_hint: String::new(),
                     },
                 );
             }
@@ -1737,5 +1776,33 @@ mod tests {
         job.evaluate_live_stall(1250);
         assert!(job.stuck_reason.is_some());
         assert!(job.diagnostics.iter().any(|d| d.code == "STUCK_STALLED"));
+    }
+
+    #[test]
+    fn test_autonomous_heal_classification_and_terse_diags() {
+        let mut r2_job = PipelineJob::new("job-r2".into(), "repair", "Test", "test-series");
+        r2_job.set_stage("acquire", "done", "ok", None);
+        r2_job.set_stage("subtitles", "done", "ok", None);
+        r2_job.set_stage("process", "failed", "r2 fail", Some("R2 503".into()));
+        r2_job.set_stage("ready", "warning", "r2 pending", None);
+        r2_job.recompute_overall_status();
+        assert!(r2_job.is_recoverable_technical_failure());
+        assert!(!r2_job.dead_end);
+        assert!(r2_job.diagnostics.iter().all(|d| d.action_hint.is_empty()));
+
+        // Exhausting 3 silent auto-heal attempts stops retrying automatically
+        r2_job.auto_heal_attempts = 3;
+        assert!(!r2_job.is_recoverable_technical_failure());
+
+        // Missing human JP subs alone is classified as an irreducible dead end (not auto-retried blindly)
+        let mut sub_job = PipelineJob::new("job-sub".into(), "repair", "Test", "test-series");
+        sub_job.set_stage("acquire", "done", "ok", None);
+        sub_job.set_stage("subtitles", "warning", "1/2", Some("1 missing".into()));
+        sub_job.set_stage("process", "done", "ok", None);
+        sub_job.set_stage("ready", "warning", "partial", None);
+        sub_job.recompute_overall_status();
+        assert!(!sub_job.is_recoverable_technical_failure());
+        assert!(sub_job.dead_end);
+        assert!(sub_job.diagnostics.iter().all(|d| d.action_hint.is_empty()));
     }
 }

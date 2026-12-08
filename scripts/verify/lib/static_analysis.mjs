@@ -247,6 +247,31 @@ export function checkArchitectureRules(root) {
     failures.push('known-word-ssot: routes_cards_social.rs must use KnownWordEngine + compare_known_spaces');
   }
 
+  // Rule D: Terse Chrome Law — prevent LLM tutorial prose drift in always-visible UI chrome & diagnostics
+  // (Content, dictionary glosses, modals, tooltips, <details>, and explicit [data-verbose-ok] remain unrestricted.)
+  const pipelineRs = fs.readFileSync(path.join(root, 'src', 'pipeline.rs'), 'utf8');
+  if (/action_hint:\s*"[^"]+/.test(pipelineRs)) {
+    failures.push('terse-chrome: non-empty action_hint tutorial prose found in src/pipeline.rs (keep diagnostics telegraphic)');
+  }
+  const chromeFiles = [
+    path.join(root, 'src', 'ui', 'body.html'),
+    path.join(root, 'src', 'ui', 'js', '04_nav_routing_seeder.js'),
+    path.join(root, 'src', 'ui', 'js', '08d_anki_rep.js'),
+  ];
+  const bannedChromeProse = [
+    { name: 'cli-diag-hint-prose', re: /class="cli-diag-hint"/ },
+    { name: 'tutorial-click-to-prose', re: /class="(?:seed-empty|s2a-decks-sub|s2a-sub|cli-diag-txt)"[^>]*>[^<]*(?:Click\s+\w+\s+to|Blindly retrying|Try Re-Match)/i },
+  ];
+  for (const cf of chromeFiles) {
+    if (!fs.existsSync(cf)) continue;
+    const src = fs.readFileSync(cf, 'utf8');
+    for (const rule of bannedChromeProse) {
+      if (rule.re.test(src) && !src.includes('data-verbose-ok')) {
+        failures.push(`terse-chrome(${rule.name}): over-explaining chrome prose in ${path.relative(root, cf)}`);
+      }
+    }
+  }
+
   return { ok: failures.length === 0, failures };
 }
 

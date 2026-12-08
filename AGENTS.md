@@ -31,6 +31,9 @@ Read [`FEATURE_MAP.md`](./FEATURE_MAP.md) for the live machine-generated route/m
   - Note: `src/ui/js/08c_arena3d.js` dynamically loads Three.js r170 via `import('/vendor/three.module.min.js')`.
 - **Public GitHub repo (`n8mirai/kikutoyomu`):** NEVER commit API keys, tokens, or `data/secrets.json` (gitignored).
 - **Windows GNU compatibility:** Keep pure-Rust deps (`vibrato` without default features, `ruzstd`, no C build scripts) if modifying `Cargo.toml`.
+- **Terse Chrome Law (enforced by `static_analysis.mjs` & `04_ui_flows.mjs`):**
+  - Always-visible UI chrome (headers, tabs, buttons, badges, status lines, diagnostic cards, empty states) must be **telegraphic**: state + verb, zero tutorial sentences, never explain what an adjacent button already says (`"Click X to Y"`, `"Try ..."`).
+  - Put nuance/explanations strictly in progressive disclosure (`title=""` tooltips, `<details>`, modals, CLI `help`) or domain content (dictionary glosses, subtitles, cards). Explicit chrome exceptions require `data-verbose-ok`.
 
 ## 3. Arena 3D (`/profile` → `[data-prof-fold="arena"]`) — Locked Production State
 Primary files: `src/ui/js/08c_arena3d.js` (~5.6k LOC), `src/ui/css/05_arena.css` (~590 LOC), `src/ui/body.html`, `assets/oni_mask.bin`, `assets/moon_lro.jpg`.

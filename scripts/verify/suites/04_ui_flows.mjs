@@ -231,13 +231,18 @@ export async function runUiFlowsSuite(ctx) {
       const m = document.getElementById('acct-modal');
       return !!m && !m.hidden && getComputedStyle(m).display !== 'none';
     })();
+    const filterTabs = [...document.querySelectorAll('#engine-core-filters .lg-tab')].map(b => b.dataset.coreFilter);
+    const hasModSel = !!document.getElementById('engine-modality-filter');
+    const hasTermStatus = !!document.getElementById('engine-term-status');
+    const diagHints = document.querySelectorAll('#v-seed .cli-diag-hint').length;
     if (typeof engineUnlocked !== 'undefined') engineUnlocked = false;
-    return { coreCount: cores.length, hasCNum, hasMtag, splitIntoFour, pinModalLeaked };
+    return { coreCount: cores.length, hasCNum, hasMtag, splitIntoFour, pinModalLeaked, filterTabs, hasModSel, hasTermStatus, diagHints };
   })()`);
+  const tabsOk = JSON.stringify(engCheck.filterTabs) === JSON.stringify(['all', 'active', 'attention']);
   reporter.check(
-    'Engine Mission Control: CPU cores show media tag (no C##) & never split into 4-core',
-    engCheck.coreCount > 0 && !engCheck.hasCNum && engCheck.hasMtag && !engCheck.splitIntoFour && !engCheck.pinModalLeaked,
-    `cores=${engCheck.coreCount}, hasC##=${engCheck.hasCNum}, hasMtag=${engCheck.hasMtag}, quadSplit=${engCheck.splitIntoFour}, modalLeak=${engCheck.pinModalLeaked}`,
+    'Engine Mission Control: simplified tabs, terminal feedback, gtg cores & terse chrome',
+    engCheck.coreCount > 0 && !engCheck.hasCNum && engCheck.hasMtag && !engCheck.splitIntoFour && !engCheck.pinModalLeaked && tabsOk && engCheck.hasModSel && engCheck.hasTermStatus && engCheck.diagHints === 0,
+    `cores=${engCheck.coreCount}, tabs=[${(engCheck.filterTabs || []).join(',')}], modSel=${engCheck.hasModSel}, termBar=${engCheck.hasTermStatus}, hints=${engCheck.diagHints}`,
   );
 
   // 8. DMs & Cards Studio render without errors or overflow

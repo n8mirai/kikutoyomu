@@ -1540,6 +1540,7 @@ pub(super) fn handle(
             "seeder": seeder_st,
             "library_rev": library_rev,
             "ignored_warnings": ignored_warnings,
+            "auto_healed": crate::server::pipeline_runner::auto_healed_total(),
             "r2_storage": {
                 "total_bytes": r2_total_bytes,
                 "gb": r2_gb,

@@ -2587,49 +2587,55 @@ function buildEngineCores(jobs, library) {
 
     const isCoreIgnored = !!c.coreIgnored || engineIgnoredWarnings.has(engineWarnKeyCore(c.key));
     const activeJobDiags = (j && Array.isArray(j.diagnostics))
-      ? j.diagnostics.filter(d => !isEngineDiagIgnored({ ...d, jobId: j.id }, c.key))
+      ? j.diagnostics.filter(d => d.code !== 'STUCK_LOOP' && !isEngineDiagIgnored({ ...d, jobId: j.id }, c.key))
       : [];
-    const hasUnignoredJobIssue = !isCoreIgnored && (
-      (j && (j.status === 'failed' || j.stuck_reason))
-      || (j && j.status === 'needs_attention' && (activeJobDiags.length > 0 || !(j.diagnostics && j.diagnostics.length)))
+    const hardTechDiags = activeJobDiags.filter(d => d.code !== 'SUB_MISSING');
+    const isSilentHealing = !!(j && (j.auto_heal_attempts || 0) < 3 && hardTechDiags.some(d =>
+      ['R2_UPLOAD_ERR', 'PROCESS_ERR', 'INTERRUPTED', 'SUB_DUP_HASH', 'ACQUIRE_ERR'].includes(d.code)));
+    const hasHardDeadEnd = !isCoreIgnored && !isSilentHealing && (
+      hardTechDiags.some(d => d.severity === 'error' || d.code === 'MEDIA_CORRUPT')
+      || (j && j.status === 'failed' && !j.dead_end && hardTechDiags.length > 0)
     );
+    // Direction 3 "gtg" triage: shows with working JP subs are Ready (green);
+    // only a complete brick wall (0 JP subs across the show, or unrecoverable technical error) raises Attention.
+    const hasNoSubsBrickWall = !isCoreIgnored && c.readyCount > 0 && c.subCount === 0 && c.missingSubs > 0;
 
     const s1 = jStages.get('acquire') || {
       key: 'acquire',
       label: 'Acquire',
       status: c.series ? 'done' : 'pending',
-      detail: c.series ? `${coreMediaTagInfo(c.mediaType).label}${c.series.imdb_id ? ` · ${c.series.imdb_id}` : ''}` : 'Waiting for ingest',
+      detail: c.series ? `${coreMediaTagInfo(c.mediaType).label}${c.series.imdb_id ? ` · ${c.series.imdb_id}` : ''}` : 'Waiting',
     };
     const rawS2 = jStages.get('subtitles');
     const s2 = rawS2
-      ? { ...rawS2, status: (rawS2.status === 'warning' && c.missingSubs === 0 && (isCoreIgnored || c.ignoredSubCount > 0)) ? 'done' : rawS2.status }
+      ? { ...rawS2, status: (rawS2.status === 'warning' && !hasNoSubsBrickWall && (c.subCount > 0 || isCoreIgnored || c.ignoredSubCount > 0)) ? 'done' : rawS2.status }
       : {
           key: 'subtitles',
           label: 'Subtitles',
-          status: c.readyCount === 0 ? 'pending' : (c.missingSubs > 0 ? 'warning' : 'done'),
-          detail: c.readyCount > 0 ? `${c.subCount}/${c.readyCount} JP subs` : 'No media files',
+          status: c.readyCount === 0 ? 'pending' : (hasNoSubsBrickWall ? 'warning' : 'done'),
+          detail: c.readyCount > 0 ? `${c.subCount}/${c.readyCount} JP subs` : 'No media',
         };
     const s3 = jStages.get('process') || {
       key: 'process',
       label: 'Process',
       status: c.readyCount > 0 ? 'done' : 'pending',
-      detail: c.readyCount > 0 ? 'Sudachi tokens & R2' : 'Awaiting media',
+      detail: c.readyCount > 0 ? 'Tokens & R2' : 'Pending',
     };
     const rawS4 = jStages.get('ready');
     const s4 = rawS4
-      ? { ...rawS4, status: (rawS4.status === 'warning' && c.missingSubs === 0 && (isCoreIgnored || c.ignoredSubCount > 0)) ? 'done' : rawS4.status }
+      ? { ...rawS4, status: (rawS4.status === 'warning' && !hasNoSubsBrickWall && !hasHardDeadEnd) ? 'done' : rawS4.status }
       : {
           key: 'ready',
           label: 'Ready',
-          status: c.readyCount > 0 ? (c.missingSubs > 0 ? 'warning' : 'done') : 'pending',
-          detail: c.readyCount > 0 ? `${c.readyCount} eps live` : 'Empty folder',
+          status: c.readyCount > 0 ? (hasNoSubsBrickWall ? 'warning' : 'done') : 'pending',
+          detail: c.readyCount > 0 ? `${c.readyCount} eps` : 'Empty',
         };
     c.stages = [s1, s2, s3, s4];
     c.coreIgnored = isCoreIgnored;
 
     if (j && j.status === 'active') c.status = 'active';
-    else if (!isCoreIgnored && j && (j.status === 'failed' || j.stuck_reason)) c.status = 'failed';
-    else if (hasUnignoredJobIssue || c.missingSubs > 0) c.status = 'attention';
+    else if (hasHardDeadEnd) c.status = 'failed';
+    else if (hasNoSubsBrickWall) c.status = 'attention';
     else if (c.readyCount > 0 || (j && j.status === 'complete')) c.status = 'ready';
     else c.status = 'pending';
 
@@ -2681,22 +2687,24 @@ function drawPipelineState(data) {
   const lbl = $('#seed-engine-lbl');
   const startBtn = $('#seed-start-btn');
   if (dot && lbl) {
-    const anyStuck = jobs.some(j => !!j.stuck_reason);
+    const healedN = Number(data.auto_healed || 0);
+    const healedBadge = healedN > 0 ? ` · <span style="color:#4ADE80">healed ${healedN}</span>` : '';
+    const hardFailCnt = cores.filter(c => c.status === 'failed').length;
     if (!st.aria2_available) {
       dot.className = 'seed-dot warn';
-      lbl.innerHTML = '<b>aria2c missing</b> · install with <code>brew install aria2</code>';
+      lbl.innerHTML = '<b>aria2c missing</b> · <code>brew install aria2</code>';
       if (startBtn) startBtn.hidden = true;
-    } else if (anyStuck) {
+    } else if (hardFailCnt > 0) {
       dot.className = 'seed-dot err';
-      lbl.innerHTML = `aria2 <b>${esc(st.version || 'ready')}</b> · <span style="color:#FB7185;font-weight:700">STUCK JOB DETECTED</span>`;
+      lbl.innerHTML = `aria2 <b>${esc(st.version || 'ready')}</b> · <span style="color:#FB7185;font-weight:700">${hardFailCnt} dead end</span>${healedBadge}`;
       if (startBtn) startBtn.hidden = true;
     } else if (st.daemon_running) {
       dot.className = 'seed-dot on';
-      lbl.innerHTML = `aria2 <b>${esc(st.version || 'ready')}</b> · 4-stage core engine`;
+      lbl.innerHTML = `aria2 <b>${esc(st.version || 'ready')}</b> · autonomous${healedBadge}`;
       if (startBtn) startBtn.hidden = true;
     } else {
       dot.className = 'seed-dot';
-      lbl.innerHTML = 'aria2 <b>standby</b> (auto-starts on import)';
+      lbl.innerHTML = `aria2 <b>standby</b>${healedBadge}`;
       if (startBtn) startBtn.hidden = false;
     }
   }
@@ -2980,6 +2988,10 @@ function renderEngineCliPane(cores, data, health) {
     const psT = typeof ps === 'string' ? ps : (ps && ps.title ? ps.title : '');
     const cKey = j.resolved_series_id || `job:${j.id}`;
     for (const d of (j.diagnostics || [])) {
+      if (d.code === 'STUCK_LOOP') continue;
+      // In overview mode, only surface dead ends for cores that actually need attention/failed (gtg cores stay quiet!)
+      const coreObj = cores.find(cc => cc.key === cKey);
+      if (!selCore && coreObj && coreObj.status === 'ready') continue;
       const enriched = { ...d, jobId: j.id, jobTitle: j.anilist_title || psT || j.raw_name, coreKey: cKey };
       const dedupKey = `${cKey}::${d.code || ''}`;
       if (!isEngineDiagIgnored(enriched, cKey) && !seenDiag.has(dedupKey)) {
@@ -3076,19 +3088,18 @@ function renderEngineCliPane(cores, data, health) {
     html += `<div class="cli-diags" style="padding:0;border:0;background:transparent">${diags.slice(0, 6).map(d => `
       <div class="cli-diag sev-${esc(d.severity || 'warn')}">
         <div class="cli-diag-txt">
-          <b>[${esc(d.code || 'DIAG')}]</b> ${esc(d.summary || '')}
-          ${d.action_hint ? `<div class="cli-diag-hint">→ ${esc(d.action_hint)}</div>` : ''}
+          <b>[${esc(d.code || 'DIAG')}]</b> ${!selCore && d.jobTitle ? `<span style="color:#fff">${esc(d.jobTitle)}</span> · ` : ''}${esc(d.summary || '')}
         </div>
         <div style="display:flex;gap:4px;flex-wrap:wrap;flex:none">
           ${(() => {
             const stg = d.code === 'SUB_MISSING' ? 'subtitles' : (d.stage || 'all');
             const isRunning = enginePendingOps.has(`diag:${d.jobId}:${stg}`) || (activeJob && activeJob.id === d.jobId);
             const lbl = d.code === 'SUB_MISSING'
-              ? (isRunning ? 're-matching…' : 're-match subs')
+              ? (isRunning ? 'matching…' : 'match subs')
               : (isRunning ? 'retrying…' : 'retry');
             return `<button type="button" class="seed-btn warn xs" data-diag-retry="${esc(d.jobId)}" data-diag-stage="${esc(stg)}" ${isRunning ? 'disabled' : ''}>${lbl}</button>`;
           })()}
-          <button type="button" class="seed-btn sec xs" data-diag-ignore="${esc(engineWarnKeyDiag(d))}" title="Dismiss &amp; ignore this warning">ignore</button>
+          <button type="button" class="seed-btn sec xs" data-diag-ignore="${esc(engineWarnKeyDiag(d))}" title="Ignore">ignore</button>
         </div>
       </div>`).join('')}</div>`;
   }
@@ -3105,7 +3116,7 @@ function renderEngineCliPane(cores, data, health) {
       </div>`).join('')}</div>`;
   } else {
     html += `<div class="seed-empty" style="margin-top:8px">
-      $ ${selCore ? `no log lines for ${esc(selCore.title)} yet — run an action above or a command below.` : 'daemon idle — click any core on the left to inspect, or click + to import.'}
+      $ ${selCore ? `${esc(selCore.title)} · idle` : 'daemon idle'}
     </div>`;
   }
 
@@ -3215,7 +3226,7 @@ function renderEngineCliPane(cores, data, health) {
 
 function renderEngineEpisodesTab(cliEl, selCore) {
   if (!selCore) {
-    const empty = '<div class="seed-empty">$ select a core square on the left to inspect its episodes &amp; per-file subtitle status.</div>';
+    const empty = '<div class="seed-empty">$ select a core</div>';
     if (cliEl._lastHtml !== empty) { cliEl._lastHtml = empty; cliEl.innerHTML = empty; }
     return;
   }
@@ -3276,7 +3287,7 @@ function renderEngineEpisodesTab(cliEl, selCore) {
         </tr>`).join('')}
       </tbody></table></div>`;
   } else {
-    html += '<div class="seed-empty">$ no episodes in this core yet — click upload to add files.</div>';
+    html += '<div class="seed-empty">$ no episodes</div>';
   }
 
   if (cliEl._lastHtml === html) return;
@@ -3369,7 +3380,7 @@ function renderEngineEpisodesTab(cliEl, selCore) {
 
 function renderEngineEditTab(cliEl, selCore) {
   if (!selCore) {
-    cliEl.innerHTML = '<div class="seed-empty">$ select a CPU core square on the left to edit its metadata, category (Anime / Live Action / Movie), or run pipeline stages.</div>';
+    cliEl.innerHTML = '<div class="seed-empty">$ select a core</div>';
     return;
   }
   const s = selCore.series;
