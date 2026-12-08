@@ -2556,7 +2556,7 @@ function syncYtSubtitles(force = false) {
   if (onYtTab) updateEphemeralSynopsis();
   if (!ytCues.length) return;
   const t = ytAdapter.getTime() + ytOffset;
-  const holdingStageLookup = popOpen && !!popAnchorEl?.closest('#yt-stage-sub, #fs-sub-yt');
+  const holdingStageLookup = popOpen && !!popAnchorEl?.closest('#yt-stage-sub, #fs-sub-yt, #pip-sub-tab');
   let active = -1;
   let latestPassed = -1;
   for (let i = 0; i < ytCues.length; i++) {
@@ -2570,6 +2570,10 @@ function syncYtSubtitles(force = false) {
     } else {
       break;
     }
+  }
+  // Hold the active YT stage cue frozen through incoming subtitles while a lookup is open
+  if (holdingStageLookup && ytCueIdx >= 0 && !force) {
+    active = ytCueIdx;
   }
   if (active === ytCueIdx && latestPassed === ytMaxSeen && !force) return;
   ytCueIdx = active;

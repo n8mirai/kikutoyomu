@@ -327,68 +327,6 @@ pub fn get_projects(token: &str, workspace_id: i64) -> Result<Vec<TogglProject>,
     serde_json::from_str(&body).map_err(|e| format!("Failed parsing projects: {}", e))
 }
 
-#[allow(dead_code)]
-pub fn start_running_entry(
-    token: &str,
-    workspace_id: i64,
-    project_id: Option<i64>,
-    description: &str,
-    tags: &[String],
-    start_rfc3339: &str,
-) -> Result<i64, String> {
-    let auth = auth_header(token);
-    let path = format!("/api/v9/workspaces/{}/time_entries", workspace_id);
-    let mut payload = serde_json::json!({
-        "workspace_id": workspace_id,
-        "description": description,
-        "start": start_rfc3339,
-        "stop": null,
-        "duration": -1,
-        "tags": tags,
-        "billable": false,
-        "created_with": "kiku-jp-immersion"
-    });
-    if let Some(pid) = project_id {
-        payload["project_id"] = serde_json::json!(pid);
-    }
-    let body_str = payload.to_string();
-    let (st, body) = https_request("POST", &path, &auth, Some(&body_str))?;
-    check_status(st, &body)?;
-    let created: CreatedEntry =
-        serde_json::from_str(&body).map_err(|e| format!("Failed parsing Toggl start: {}", e))?;
-    Ok(created.id)
-}
-
-#[allow(dead_code)]
-pub fn stop_running_entry(
-    token: &str,
-    workspace_id: i64,
-    entry_id: i64,
-) -> Result<(), String> {
-    let auth = auth_header(token);
-    let path = format!(
-        "/api/v9/workspaces/{}/time_entries/{}/stop",
-        workspace_id, entry_id
-    );
-    let (st, body) = https_request("PATCH", &path, &auth, None)?;
-    check_status(st, &body)
-}
-
-#[allow(dead_code)]
-pub fn delete_entry(
-    token: &str,
-    workspace_id: i64,
-    entry_id: i64,
-) -> Result<(), String> {
-    let auth = auth_header(token);
-    let path = format!(
-        "/api/v9/workspaces/{}/time_entries/{}",
-        workspace_id, entry_id
-    );
-    let (st, body) = https_request("DELETE", &path, &auth, None)?;
-    check_status(st, &body)
-}
-
 pub fn create_completed_entry(
     token: &str,
     workspace_id: i64,

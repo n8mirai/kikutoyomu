@@ -1736,6 +1736,44 @@ if (pipSubTabEl) {
   pipSubTabEl.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch' && !$('#pip-dict-body')?.hidden) scheduleCloseDictPop(); });
   pipSubTabEl.addEventListener('click', e => {
     if (e.target.closest('[data-pop-close]')) { e.stopPropagation(); closeDictPop(true); return; }
+    const pipCompChip = e.target.closest('[data-pop-comp-word]');
+    if (pipCompChip) {
+      e.stopPropagation();
+      const cw = pipCompChip.dataset.popCompWord || '';
+      const cr = pipCompChip.dataset.popCompRead || '';
+      if (cw) drillIntoDictPop(cw, cr, popMeta?.ctxInfo?.sentence || '');
+      return;
+    }
+    if (e.target.closest('[data-pop-flag]')) {
+      e.stopPropagation();
+      if (popMeta) { popMeta.flagOpen = !popMeta.flagOpen; renderDictPop(); }
+      return;
+    }
+    const pipFlagCat = e.target.closest('[data-pop-flag-cat]');
+    if (pipFlagCat && popMeta) {
+      e.stopPropagation();
+      const category = pipFlagCat.dataset.popFlagCat || 'wrong_word';
+      const topE = (popData && popData[0]) || {};
+      const ctx = popMeta.ctxInfo || {};
+      popMeta.flagOpen = false;
+      popMeta.flagSent = true;
+      renderDictPop();
+      api('/api/dict/flag', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          category,
+          surface: ctx.surf || ctx.word || popWord || '',
+          word: topE.word || popWord || '',
+          lemma: ctx.lemma || topE.word || '',
+          reading: topE.reading || ctx.read || '',
+          sentence: ctx.sentence || '',
+          anime_id: currentTrack?.anime?.id || '',
+          ep_id: currentTrack?.ep?.id || '',
+        }),
+      }).catch(() => {});
+      return;
+    }
     if (e.target.closest('[data-pop-dict]') && popWord && typeof openInDictStudio === 'function') {
       e.stopPropagation();
       const rd = (popData && popData[0] && popData[0].reading) || '';
@@ -4389,6 +4427,7 @@ function alignDockButtonsToBaseText(dock) {
 function syncStageSubDock(isYt = false, force = false) {
   const dock = $(isYt ? '#yt-stage-sub' : '#local-stage-sub');
   if (!dock) return;
+  if (!force && popOpen && popAnchorEl && dock.contains(popAnchorEl)) return;
   const curRow = $(isYt ? '#yt-feed .sub-row.cur' : '#sub-feed .sub-row.cur');
   const cues = isYt ? ytCues : subCues;
   if (!curRow) {
@@ -4494,7 +4533,7 @@ function syncFullscreenOverlay() {
     const txt = (srcTrace?.textContent || '').trim();
     if (trEl.textContent !== txt) trEl.textContent = txt;
   }
-  if (subEl) {
+  if (subEl && !(popOpen && popAnchorEl && subEl.contains(popAnchorEl))) {
     const curRow = $(isYt ? '#yt-feed .sub-row.cur' : '#sub-feed .sub-row.cur');
     const cues = isYt ? ytCues : subCues;
     const fsIdxNum = curRow ? Number(curRow.dataset.subIdx) : -1;

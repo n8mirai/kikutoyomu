@@ -217,17 +217,17 @@
     {
       "id": "util_legacy",
       "layer": "utility",
-      "name": "Legacy Attic",
-      "tagline": "Old Gemini AI · Synopses · OAuth · Toggl",
+      "name": "Integrations",
+      "tagline": "Gemini Context · Synopses · OAuth · Toggl",
       "importance": 0.45,
-      "forceRotFloor": 68,
-      "what": "Older optional integrations with 0 Rust unit tests and 4 allow(dead_code) markers. Prime candidate for pruning.",
+      "what": "Quarantined optional third-party integrations (src/integrations/): Gemini context helper, episode synopses, Google/YT OAuth & Toggl Track.",
       "uiFiles": [],
       "rustFiles": [
-        { "file": "src/agent.rs", "role": "Old Gemini AI Tutor Backend (0 tests)" },
-        { "file": "src/synopsis.rs", "role": "AI Episode Synopsis Generator (0 tests)" },
-        { "file": "src/oauth.rs", "role": "Google / YouTube OAuth Token Helper" },
-        { "file": "src/toggl.rs", "role": "Toggl Track Live-Timer Bridge (3 dead_code)" }
+        { "file": "src/integrations/mod.rs", "role": "Quarantined Integrations Facade & Tests" },
+        { "file": "src/integrations/agent.rs", "role": "Gemini Contextual Dict & Search Helper" },
+        { "file": "src/integrations/synopsis.rs", "role": "AI & Offline Episode Beat Synopses" },
+        { "file": "src/integrations/oauth.rs", "role": "Google / YouTube OAuth Token Helper" },
+        { "file": "src/integrations/toggl.rs", "role": "Toggl Track Completed-Entry Bridge" }
       ],
       "dbs": ["db_user"]
     },

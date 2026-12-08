@@ -1192,7 +1192,7 @@ function syncSubtitleToAudio(forceScroll = false) {
   if (!subCues.length || subGenerating) return;
   const t = audio.currentTime + subOffset;
   const isVid = $('#v-subs')?.classList.contains('vid-mode');
-  const holdingStageLookup = popOpen && !!popAnchorEl?.closest('#local-stage-sub, #fs-sub-local');
+  const holdingStageLookup = popOpen && !!popAnchorEl?.closest('#local-stage-sub, #fs-sub-local, #pip-sub-tab');
   let found = -1;
   let latestPassed = -1;
   for (let i = 0; i < subCues.length; i++) {
@@ -1208,6 +1208,11 @@ function syncSubtitleToAudio(forceScroll = false) {
     } else {
       break;
     }
+  }
+  // Hold the active stage cue frozen through incoming subtitles while a dictionary lookup is open
+  // (even when pause-on-hover is OFF) so new cues never rip the anchor out from under your lookup!
+  if (holdingStageLookup && subCueIdx >= 0 && !forceScroll) {
+    found = subCueIdx;
   }
 
   const cueChanged = found !== subCueIdx;
@@ -2632,6 +2637,8 @@ function closeDictPop(resumeIfPaused) {
   if (popCtxAbort) { try { popCtxAbort.abort(); } catch {} popCtxAbort = null; }
   popLookupSeq++;
   const wasPip = !!(popAnchorEl && popAnchorEl.closest('#pip-sub-tab'));
+  const wasLocalStageHold = !!(popAnchorEl && popAnchorEl.closest('#local-stage-sub, #fs-sub-local, #pip-sub-tab'));
+  const wasYtStageHold = !!(popAnchorEl && popAnchorEl.closest('#yt-stage-sub, #fs-sub-yt, #pip-sub-tab'));
   if (popAnchorEl) { popAnchorEl.classList.remove('active-lookup'); popAnchorEl = null; }
   $$('.tok.active-lookup').forEach(el => el.classList.remove('active-lookup'));
   popOpen = false; popWord = ''; popExpanded = false; popMonoIdx = -1; popMonoDictsOpen = false; popEnRevealed = false; popCharOff = 0; popMeta = null;
@@ -2650,6 +2657,13 @@ function closeDictPop(resumeIfPaused) {
   }
   if ($('#sub-scroll')?._syncInspect) $('#sub-scroll')._syncInspect(false);
   if ($('#yt-scroll')?._syncInspect) $('#yt-scroll')._syncInspect(false);
+  // Snap stage subtitles immediately back to live playback timestamp once a held lookup closes
+  if (wasLocalStageHold && typeof syncSubtitleToAudio === 'function' && subCues.length) {
+    syncSubtitleToAudio(true);
+  }
+  if (wasYtStageHold && typeof syncYtSubtitles === 'function' && typeof ytCues !== 'undefined' && ytCues.length) {
+    syncYtSubtitles(true);
+  }
 }
 
 /* ================= Per-Episode Audio Progress Caching & Play Counts ================= */

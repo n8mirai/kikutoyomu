@@ -32,3 +32,22 @@
 ## 2. Profile Overhaul — Multi-Stratum 3D World Engine (Sky / Municipal / Ground)
 
 - Expand `window.SangoWorldEngine` (`src/ui/js/08c_arena3d.js`, currently locked on the `sky` stratum with Mt. Fuji + clouds + marble pillars) to support seamless vertical strata transitions across **Sky → Municipal → Ground** for the upcoming Profile overhaul.
+
+---
+
+## 3. Building-Stack Architecture Migration (Zero-Downtime Strangler Fig)
+
+**Goal:** Align Sango's physical directory & module boundaries with the 5-floor Building Stack (`Software Factory` envelope → `01 Entry` → `02 Brain Engines` → `03 Utilities` → `04 Features` → `05 Databases`) with strictly downward dependency direction (`Features → Utilities → Engines`), while preserving Sango's zero-build `~3ms` `SANGO_DEV_UI=1` hot-reload and single-binary deployment.
+
+- **Phase 0 — Quarantine Optional Integrations (`DONE`):**
+  - Moved `agent.rs`, `synopsis.rs`, `oauth.rs`, `toggl.rs` into `src/integrations/`, purged 3 unused `allow(dead_code)` Toggl functions, and added integration unit tests.
+- **Phase 1 — Rust Engine & Route Floors (Next):**
+  - Split `src/server/routes_cards_social.rs` (`7.2kL`) → `routes_cards.rs`, `routes_social.rs`, `routes_arena.rs`, `routes_games.rs`.
+  - Split `src/server/mod.rs` (`6.9kL`) → `state.rs`, `router.rs`, `routes_auth.rs`.
+  - Group `morph.rs`, `deinflect.rs`, `yomitan_rules.rs`, `dict.rs` (`6.1kL`, split into `dict_index.rs`, `freq_pitch.rs`, `compound.rs`), `knowledge.rs` under `src/engines/jp/`.
+- **Phase 2 — Zero-Build UI Floors + Static Floor-Direction Ratchet:**
+  - Reorganize `src/ui/js/` via `src/ui/manifest.txt` into `engines/`, `utilities/`, and `features/` with clean namespaces (`Sango.Engine`, `Sango.Util`, `Sango.Feature`).
+  - Co-locate each utility's renderer and click handlers together (pull `#dict-pop` click listeners out of `06_books_feedback.js` into `utilities/dictionary.js`; slice `08_anki_social_dms.js` `8.4kL` into `utilities/social.js`, `features/profile.js`, `features/dms_games.js`).
+  - Add a downward-only dependency lint rule in `scripts/verify/lib/static_analysis.mjs` so `engines/*` and `utilities/*` can never backslide into calling `features/*`.
+- **Phase 3 — Self-Verifying `/chart` Blueprint:**
+  - Derive `/chart` nodes and cross-floor edges directly from the real `src/{engines,utilities,features}/` directory tree and call graph instead of manual `chart_semantics.json` mapping, flagging layer violations automatically.

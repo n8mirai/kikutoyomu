@@ -173,15 +173,67 @@ export async function runUiFlowsSuite(ctx) {
       }
     }
     if (typeof closeDictPop === 'function') closeDictPop(true);
+
+    // Ratchet A: Stage lookup hold-through when pause-on-hover is OFF — advancing playback past incoming cues
+    // must NOT overwrite #local-stage-sub or detach popAnchorEl until closeDictPop() runs (which then snaps live)!
+    let holdHeld = false, holdAnchorAttached = false, holdSnappedOnClose = false;
+    if (Array.isArray(subCues) && subCues.length >= 4 && typeof syncSubtitleToAudio === 'function') {
+      const c0 = subCues[0], cNext = subCues[3];
+      audio.currentTime = Math.max(0, (c0.start || 0) + 0.05);
+      syncSubtitleToAudio(true);
+      await new Promise(res => setTimeout(res, 120));
+      const stageTok = document.querySelector('#local-stage-sub .tok[data-word]');
+      if (stageTok) {
+        const heldIdx = subCueIdx;
+        popAnchorEl = stageTok;
+        popOpen = true;
+        popWord = stageTok.dataset.word || '';
+        audio.currentTime = (cNext.start || 0) + 0.1;
+        syncSubtitleToAudio(false);
+        holdHeld = (subCueIdx === heldIdx);
+        holdAnchorAttached = !!document.getElementById('local-stage-sub')?.contains(stageTok);
+        closeDictPop(false);
+        holdSnappedOnClose = (subCueIdx !== heldIdx);
+      } else {
+        holdHeld = true; holdAnchorAttached = true; holdSnappedOnClose = true;
+      }
+    } else {
+      holdHeld = true; holdAnchorAttached = true; holdSnappedOnClose = true;
+    }
+
+    // Ratchet B: Compound breakdown pills drill in cleanly without colliding with click-to-set-known!
+    let compCount = 0, compDrilledWord = '', compNoVocabCollision = false;
+    if (typeof drillIntoDictPop === 'function') {
+      const hadCompBefore = vocab.known.has('取り込む');
+      const hadPartBefore = vocab.known.has('取る');
+      popOpen = true;
+      await drillIntoDictPop('取り込む', 'とりこむ', '相手を取り込む');
+      await new Promise(res => setTimeout(res, 320));
+      const chips = [...document.querySelectorAll('#dict-pop [data-pop-comp-word]')];
+      compCount = chips.length;
+      if (chips[0]) {
+        chips[0].click();
+        await new Promise(res => setTimeout(res, 320));
+        compDrilledWord = popWord || '';
+      }
+      compNoVocabCollision = (vocab.known.has('取り込む') === hadCompBefore) && (vocab.known.has('取る') === hadPartBefore);
+      closeDictPop(false);
+    }
+
     // Cleanly stop video/audio playback so background media decoder doesn't steal GPU/CPU from later Arena 3D FPS check!
     if (typeof clearLocalMedia === 'function') clearLocalMedia();
     await new Promise(res => setTimeout(res, 120));
-    return { triedWord, popOpened, hasMono, nestedOpened, nestedAligned, mainBtnCount, nestedBtnCount };
+    return { triedWord, popOpened, hasMono, nestedOpened, nestedAligned, mainBtnCount, nestedBtnCount, holdHeld, holdAnchorAttached, holdSnappedOnClose, compCount, compDrilledWord, compNoVocabCollision };
   })()`);
   reporter.check(
     'Dictionary Lookup (Shift+Hover) & Nested Monolingual Lookup (click-to-open, aligned, full controls)',
     dictFlow.popOpened && (!dictFlow.hasMono || (dictFlow.nestedOpened && dictFlow.nestedAligned && dictFlow.nestedBtnCount >= 4)),
     `word="${dictFlow.triedWord}", pop=${dictFlow.popOpened}, mono=${dictFlow.hasMono}, nested=${dictFlow.nestedOpened}, aligned=${dictFlow.nestedAligned}, btns(main=${dictFlow.mainBtnCount}, nested=${dictFlow.nestedBtnCount})`,
+  );
+  reporter.check(
+    'Dictionary Stage Lookup holds frozen through incoming subtitles & compound pills never collide with Known',
+    dictFlow.holdHeld && dictFlow.holdAnchorAttached && dictFlow.holdSnappedOnClose && dictFlow.compCount >= 2 && dictFlow.compDrilledWord === '取る' && dictFlow.compNoVocabCollision,
+    `held=${dictFlow.holdHeld}, attached=${dictFlow.holdAnchorAttached}, snapped=${dictFlow.holdSnappedOnClose}, comps=${dictFlow.compCount}, drilled="${dictFlow.compDrilledWord}", noCollision=${dictFlow.compNoVocabCollision}`,
   );
 
   // 6. ImmersionTube (/youtube) shelves, chevron & search/PFP non-overlap
