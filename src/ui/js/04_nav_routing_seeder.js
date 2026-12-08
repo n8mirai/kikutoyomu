@@ -2358,6 +2358,39 @@ async function setEngineIgnoreWarnings(keys, ignore = true, clearAll = false) {
   }
 }
 
+const enginePendingOps = new Map(); // opKey -> { key, title, stage, label, startedAt, jobId }
+let engineBurstTimer = 0;
+let engineBurstUntil = 0;
+
+function startEngineBurstPoll(durationMs = 24000) {
+  engineBurstUntil = Math.max(engineBurstUntil, Date.now() + durationMs);
+  if (engineBurstTimer) return;
+  engineBurstTimer = setInterval(() => {
+    const hasActiveBackend = !!(lgLastData && (lgLastData.jobs || []).some(j => j.status === 'active'));
+    if (curTab !== 'seed' || (Date.now() > engineBurstUntil && enginePendingOps.size === 0 && !hasActiveBackend)) {
+      clearInterval(engineBurstTimer);
+      engineBurstTimer = 0;
+      return;
+    }
+    if (enginePendingOps.size > 0 && lgLastData) drawPipelineState(lgLastData);
+    refreshSeedStatus();
+  }, 1200);
+}
+
+function beginEnginePendingOp(opKey, info) {
+  enginePendingOps.set(opKey, { ...info, startedAt: Date.now() });
+  pushEngineCliLine('info', info.stage || 'engine', `▶ ${info.label}`, info.item || '');
+  lgActiveTab = 'logs';
+  if (lgLastData) drawPipelineState(lgLastData);
+  startEngineBurstPoll(28000);
+}
+
+function endEnginePendingOp(opKey, ok, summary, stage = 'engine', item = '') {
+  enginePendingOps.delete(opKey);
+  if (summary) pushEngineCliLine(ok ? 'info' : 'error', stage, `${ok ? '✓' : '✕'} ${summary}`, item);
+  if (lgLastData) drawPipelineState(lgLastData);
+}
+
 function pushEngineCliLine(level, stage, message, item = '') {
   engineCliOutput.push({
     ts: Math.floor(Date.now() / 1000),
@@ -2777,9 +2810,23 @@ async function runEngineStageAction(core, act, btn) {
     return;
   }
   if (btn) btn.disabled = true;
+  const opKey = `${sid || core.key}:${act}`;
+  const labelMap = {
+    refetch: `Refreshing metadata & art from Unified DB for ${core.title}…`,
+    match: `Searching & matching JP subtitles for ${core.title}…`,
+    resync: `Running 2-pass audio sync for ${core.title}…`,
+    process: `Tokenizing & verifying media/R2 for ${core.title}…`,
+    seed: `Creating torrent & starting seeder for ${core.title}…`,
+  };
+  beginEnginePendingOp(opKey, {
+    title: core.title,
+    stage: act === 'match' || act === 'resync' ? 'subtitles' : (act === 'refetch' ? 'acquire' : 'process'),
+    label: labelMap[act] || `Running ${act} for ${core.title}…`,
+    item: sid || core.key,
+    jobId: job?.id || '',
+  });
   try {
     if (act === 'refetch') {
-      pushEngineCliLine('info', 'acquire', `Refreshing metadata & art from Unified DB for ${core.title}…`, sid || core.key);
       if (sid) {
         const res = await api(`/api/anime/${encodeURIComponent(sid)}/meta`, {
           method: 'PUT',
@@ -2787,55 +2834,59 @@ async function runEngineStageAction(core, act, btn) {
           body: JSON.stringify({ refresh_from_db: true }),
         });
         if (res.library) { state.library = res.library; renderAnimeView(); }
-        pushEngineCliLine('info', 'acquire', `Unified DB refreshed (${res.series?.media_type || 'anime'} · ${res.series?.title || core.title})`, sid);
+        endEnginePendingOp(opKey, true, `Unified DB refreshed (${res.series?.media_type || 'anime'} · ${res.series?.title || core.title})`, 'acquire', sid);
         toast(`Refreshed metadata for ${res.series?.title || core.title}`);
       } else if (job) {
         await api(`/api/pipeline/jobs/${encodeURIComponent(job.id)}/retry`, { method: 'POST', body: JSON.stringify({ stage: 'acquire' }) });
+        endEnginePendingOp(opKey, true, `Queued Stage 01 Acquire for ${core.title} — streaming live progress…`, 'acquire', core.key);
         toast('Re-running Stage 01 Acquire');
       }
     } else if (act === 'match') {
-      pushEngineCliLine('info', 'subtitles', `Matching human JP subtitles for ${core.title}…`, sid || core.key);
       if (job && !sid) {
         await api(`/api/pipeline/jobs/${encodeURIComponent(job.id)}/retry`, { method: 'POST', body: JSON.stringify({ stage: 'subtitles', force_resub: true }) });
+        endEnginePendingOp(opKey, true, `Queued Stage 02 Subtitles re-match for ${core.title} — streaming live progress…`, 'subtitles', core.key);
         toast('Re-running Stage 02 Subtitles');
       } else if (sid) {
         const res = await api('/api/subs/match-kitsunekko', { method: 'POST', body: JSON.stringify({ anime_id: sid }) });
         if (res.library) { state.library = res.library; renderAnimeView(); }
         const m = res.match || {};
-        pushEngineCliLine('info', 'subtitles', `Subtitle match done: downloaded=${m.downloaded || 0}, verified=${m.skipped_existing || 0}`, sid);
-        toast(m.downloaded > 0 ? `Matched ${m.downloaded} JP sub(s)!` : `Verified subtitles (${m.skipped_existing || 0} ready)`);
+        const dl = Number(m.downloaded || 0), sk = Number(m.skipped_existing || 0), unm = Number(m.unmatched || 0);
+        const msg = `Subtitle match done: downloaded=${dl}, verified=${sk}${unm ? `, unmatched=${unm}` : ''}`;
+        endEnginePendingOp(opKey, true, msg, 'subtitles', sid);
+        toast(dl > 0 ? `Matched ${dl} JP sub(s)!` : `Verified subtitles (${sk} ready${unm ? `, ${unm} unmatched` : ''})`);
       }
     } else if (act === 'resync') {
-      pushEngineCliLine('info', 'subtitles', `Triggering 2-pass audio sync for ${core.title}…`, sid || core.key);
       if (job) {
         await api(`/api/pipeline/jobs/${encodeURIComponent(job.id)}/retry`, { method: 'POST', body: JSON.stringify({ stage: 'subtitles', force_resync: true }) });
       } else if (sid) {
         await api('/api/pipeline/repair', { method: 'POST', body: JSON.stringify({ series_id: sid, force_resync: true }) });
       }
+      endEnginePendingOp(opKey, true, `Queued 2-pass audio sync for ${core.title} — streaming live progress…`, 'subtitles', sid || core.key);
       toast(`Started 2-pass sync for ${core.title}`);
     } else if (act === 'process') {
-      pushEngineCliLine('info', 'process', `Running tokenization, media prep & R2 verification for ${core.title}…`, sid || core.key);
       if (job) {
         await api(`/api/pipeline/jobs/${encodeURIComponent(job.id)}/retry`, { method: 'POST', body: JSON.stringify({ stage: 'process', force_retokenize: true }) });
       } else if (sid) {
         await api('/api/pipeline/repair', { method: 'POST', body: JSON.stringify({ series_id: sid }) });
       }
+      endEnginePendingOp(opKey, true, `Queued Stage 03 Process for ${core.title} — streaming live progress…`, 'process', sid || core.key);
       toast(`Started Stage 03 Process for ${core.title}`);
     } else if (act === 'seed' && sid) {
       const res = await api('/api/seeder/seed-series', { method: 'POST', body: JSON.stringify({ anime_id: sid }) });
       if (res.created?.magnet) {
         navigator.clipboard?.writeText(res.created.magnet).catch(() => {});
-        pushEngineCliLine('info', 'process', `Seeding ${res.created.name} — magnet copied to clipboard`, sid);
+        endEnginePendingOp(opKey, true, `Seeding ${res.created.name} — magnet copied to clipboard`, 'process', sid);
         toast(`Seeding "${res.created.name}" — magnet copied!`);
       } else {
+        endEnginePendingOp(opKey, true, `Seeding started for ${core.title}`, 'process', sid);
         toast('Seeding started');
       }
     }
+    startEngineBurstPoll(24000);
     refreshSeedStatus();
   } catch (err) {
-    pushEngineCliLine('error', act, err.message || 'Action failed', sid || core.key);
+    endEnginePendingOp(opKey, false, err.message || 'Action failed', act, sid || core.key);
     toast(err.message || 'Engine action failed', true);
-    if (lgLastData) drawPipelineState(lgLastData);
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -2962,6 +3013,15 @@ function renderEngineCliPane(cores, data, health) {
     ${selCore && selCore.job ? `<button type="button" class="seed-btn sec xs" data-cli-quick="retry-all">retry all</button>` : ''}
   </div>`;
 
+  const pendingList = [...enginePendingOps.values()];
+  for (const op of pendingList) {
+    const elapsed = Math.max(0, Math.round((Date.now() - op.startedAt) / 1000));
+    html += `<div class="cli-live-step" style="border-radius:7px;border:1px solid rgba(56,189,248,.42);background:rgba(56,189,248,.12)">
+      <span class="cli-spin"></span>
+      <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>[${esc((op.stage || 'run').toUpperCase())}]</b> ${esc(op.label)}</span>
+      <span style="font-variant-numeric:tabular-nums;opacity:.85">${elapsed}s</span>
+    </div>`;
+  }
   if (activeJob) {
     const pct = activeJob.total_bytes > 0 ? Math.min(100, (activeJob.completed_bytes / activeJob.total_bytes) * 100) : 0;
     html += `<div class="cli-live-step" style="border-radius:7px;border:1px solid rgba(56,189,248,.28)">
@@ -2996,9 +3056,14 @@ function renderEngineCliPane(cores, data, health) {
           ${d.action_hint ? `<div class="cli-diag-hint">→ ${esc(d.action_hint)}</div>` : ''}
         </div>
         <div style="display:flex;gap:4px;flex-wrap:wrap;flex:none">
-          ${d.code === 'SUB_MISSING'
-            ? `<button type="button" class="seed-btn warn xs" data-diag-retry="${esc(d.jobId)}" data-diag-stage="subtitles">re-match subs</button>`
-            : `<button type="button" class="seed-btn warn xs" data-diag-retry="${esc(d.jobId)}" data-diag-stage="${esc(d.stage || 'all')}">retry</button>`}
+          ${(() => {
+            const stg = d.code === 'SUB_MISSING' ? 'subtitles' : (d.stage || 'all');
+            const isRunning = enginePendingOps.has(`diag:${d.jobId}:${stg}`) || (activeJob && activeJob.id === d.jobId);
+            const lbl = d.code === 'SUB_MISSING'
+              ? (isRunning ? 're-matching…' : 're-match subs')
+              : (isRunning ? 'retrying…' : 'retry');
+            return `<button type="button" class="seed-btn warn xs" data-diag-retry="${esc(d.jobId)}" data-diag-stage="${esc(stg)}" ${isRunning ? 'disabled' : ''}>${lbl}</button>`;
+          })()}
           <button type="button" class="seed-btn sec xs" data-diag-ignore="${esc(engineWarnKeyDiag(d))}" title="Dismiss &amp; ignore this warning">ignore</button>
         </div>
       </div>`).join('')}</div>`;
@@ -3067,11 +3132,24 @@ function renderEngineCliPane(cores, data, health) {
         lgActiveTab = 'edit';
         if (lgLastData) drawPipelineState(lgLastData);
       } else if (btn.dataset.cliQuick === 'retry-all' && selCore?.job) {
+        const opKey = `diag:${selCore.job.id}:all`;
+        beginEnginePendingOp(opKey, {
+          title: selCore.title,
+          stage: 'all',
+          label: `Retrying all stages for ${selCore.title}…`,
+          item: selCore.seriesId || selCore.key,
+          jobId: selCore.job.id,
+        });
         try {
           await api(`/api/pipeline/jobs/${encodeURIComponent(selCore.job.id)}/retry`, { method: 'POST', body: JSON.stringify({ stage: 'all' }) });
+          endEnginePendingOp(opKey, true, `Queued full retry for ${selCore.title} — streaming live events…`, 'all', selCore.seriesId || selCore.key);
           toast('Re-running all 4 stages');
+          startEngineBurstPoll(28000);
           refreshSeedStatus();
-        } catch (e) { toast(e.message || 'Retry failed', true); }
+        } catch (e) {
+          endEnginePendingOp(opKey, false, e.message || 'Retry failed', 'all', selCore.seriesId || selCore.key);
+          toast(e.message || 'Retry failed', true);
+        }
       }
     };
   });
@@ -3079,15 +3157,38 @@ function renderEngineCliPane(cores, data, health) {
     btn.onclick = async () => {
       const jid = btn.dataset.diagRetry;
       const stage = btn.dataset.diagStage || 'all';
+      const opKey = `diag:${jid}:${stage}`;
       btn.disabled = true;
+      btn.textContent = stage === 'subtitles' ? 're-matching…' : 'retrying…';
+      beginEnginePendingOp(opKey, {
+        title: selCore?.title || jid,
+        stage,
+        label: stage === 'subtitles'
+          ? `Re-matching JP subtitles for ${selCore?.title || jid}…`
+          : `Retrying ${stage} for ${selCore?.title || jid}…`,
+        item: selCore?.seriesId || jid,
+        jobId: jid,
+      });
       try {
         await api(`/api/pipeline/jobs/${encodeURIComponent(jid)}/retry`, {
           method: 'POST',
           body: JSON.stringify({ stage, force_resub: stage === 'subtitles' }),
         });
-        toast(`Re-running ${stage}`);
+        endEnginePendingOp(
+          opKey,
+          true,
+          `Queued ${stage} retry for ${selCore?.title || jid} — streaming live progress…`,
+          stage,
+          selCore?.seriesId || jid,
+        );
+        toast(stage === 'subtitles' ? 'Re-matching JP subtitles…' : `Re-running ${stage}…`);
+        startEngineBurstPoll(28000);
         refreshSeedStatus();
-      } catch (e) { toast(e.message || 'Retry failed', true); btn.disabled = false; }
+      } catch (e) {
+        endEnginePendingOp(opKey, false, e.message || 'Retry failed', stage, selCore?.seriesId || jid);
+        toast(e.message || 'Retry failed', true);
+        btn.disabled = false;
+      }
     };
   });
 }

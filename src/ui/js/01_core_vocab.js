@@ -1628,6 +1628,9 @@ function applyRoundedEdges(on) {
   if (enabled) document.documentElement.setAttribute('data-corners', 'rounded');
   else document.documentElement.removeAttribute('data-corners');
   try { localStorage.setItem('sango.roundedEdges', enabled ? '1' : '0'); } catch (e) {}
+  if (typeof curTab !== 'undefined' && curTab === 'anki' && typeof s2aState !== 'undefined' && s2aState.activeDeck && typeof s2aRenderActiveCard === 'function') {
+    s2aRenderActiveCard();
+  }
 }
 
 function applyVideoSubFilterToNodes(shadowStr) {

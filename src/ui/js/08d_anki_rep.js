@@ -10,6 +10,9 @@ const s2aState = {
   decks: [],
   deckStats: {},
   collapsedDecks: new Set(),
+  ignoredDecks: new Set(),
+  ignoredHydrated: false,
+  showHiddenDecks: false,
   activeDeck: null,
   currentCard: null,
   showAnswer: false,
@@ -111,8 +114,8 @@ function s2aExtractSoundsForSide(card, html, side) {
 function s2aSoundBtnHtml(fname) {
   const clean = String(fname || '').trim();
   const safeAttr = clean.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-  // Exact Anki Desktop DOM element (`a.replay-button.soundLink > svg.playImage`) so every Anki note template's native CSS matches 1:1!
-  return `<a class="replay-button soundLink" href="#" data-s2a-sound="${safeAttr}" title="Replay audio (R)" aria-label="Replay audio"><svg class="playImage" viewBox="0 0 64 64" version="1.1"><circle cx="32" cy="32" r="29"/><path d="M56.502,32.391l-37.502,21.651l0,-43.302l37.502,21.651Z"/></svg></a>`;
+  // Exact Anki Desktop DOM element (`a.replay-button.soundLink > svg.playImage`) without href="#" so no ugly link tooltip appears!
+  return `<a class="replay-button soundLink" role="button" tabindex="0" data-s2a-sound="${safeAttr}" title="Replay audio (R)" aria-label="Replay audio"><svg class="playImage" viewBox="0 0 64 64" version="1.1"><circle cx="32" cy="32" r="29"/><path d="M56.502,32.391l-37.502,21.651l0,-43.302l37.502,21.651Z"/></svg></a>`;
 }
 
 function s2aRewriteAnkiHtml(rawHtml, card) {
@@ -149,39 +152,42 @@ function s2aBuildCardIframeDoc(card, showAnswer) {
   const rawHtml = showAnswer ? (card.answer || card.question || '') : (card.question || '');
   const rewritten = s2aRewriteAnkiHtml(rawHtml, card);
   const isWashi = document.documentElement.dataset.theme === 'washi';
+  const isRounded = document.documentElement.getAttribute('data-corners') === 'rounded';
   const cardOrd = Number(card.ord || 0) + 1;
   const bodyCls = isWashi
     ? `card card${cardOrd}`
     : `card card${cardOrd} nightMode night_mode`;
 
-  // Exact Anki Desktop document structure (`<body class="card cardN nightMode"><div id="qa">...</div></body>`)
-  // Baseline default styles sit BEFORE the card's own `<style>` so card templates override everything cleanly!
+  // Exact Anki Desktop document structure (`<body class="card cardN nightMode"><div id="qa">...</div></body>`).
+  // Critical scroll fix: override `.card { min-height: 100vh !important }` combined with padding so short cards NEVER
+  // create phantom overflow scrollbars; only genuinely tall cards scroll!
+  const qaPad = isRounded ? 'padding: 64px 0 92px;' : 'padding: 0;';
   return `<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-  html, body { margin: 0; padding: 0; min-height: 100%; overflow-x: hidden; }
+  html { height: 100%; margin: 0; padding: 0; overflow-x: hidden; }
+  body { margin: 0; min-height: 100%; box-sizing: border-box; overflow-x: hidden; }
   body.nightMode { background: #1c1c1e; color: #f2f2f7; }
-  a.replay-button { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; margin: 3px; }
+  a.replay-button { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; margin: 3px; cursor: pointer; }
   a.replay-button svg.playImage { width: 34px; height: 34px; }
   a.replay-button svg.playImage circle { fill: #fff; stroke: #414141; stroke-width: 2; }
   a.replay-button svg.playImage path { fill: #414141; }
   body.nightMode a.replay-button svg.playImage circle { fill: #2c2c2e; stroke: #8e8e93; }
   body.nightMode a.replay-button svg.playImage path { fill: #f2f2f7; }
-  #qa {
-    padding-top: 56px;
-    padding-bottom: 92px;
-    box-sizing: border-box;
-    min-height: 100vh;
-  }
 </style>
 </head>
 <body class="${bodyCls}">
 <div id="qa">
 ${rewritten}
 </div>
+<style>
+  /* Post-template guard: keep border-box & prevent 100vh+padding phantom scrollbar on short cards */
+  html, body.card { min-height: 100% !important; height: auto !important; box-sizing: border-box !important; }
+  #qa { ${qaPad} box-sizing: border-box; }
+</style>
 <script>
   document.addEventListener('click', function(ev) {
     var btn = ev.target && ev.target.closest ? ev.target.closest('[data-s2a-sound]') : null;
@@ -329,11 +335,66 @@ function s2aSyncReviewOverlayState(reviewing) {
   if ($('#s2a-rev-overlay-right')) $('#s2a-rev-overlay-right').hidden = !on;
 }
 
+function s2aIgnoredStorageKey() {
+  const aid = state?.active_account?.id || activeClientAccountId || 'default';
+  return `sango.s2a.ignoredDecks.v1.${aid}`;
+}
+
+function s2aHydrateIgnoredDecks() {
+  const srv = state?.config?.prefs?.ignored_anki_decks;
+  if (Array.isArray(srv) && !s2aState.ignoredHydrated) {
+    s2aState.ignoredHydrated = true;
+    s2aState.ignoredDecks = new Set(srv.map(String));
+    try { localStorage.setItem(s2aIgnoredStorageKey(), JSON.stringify([...s2aState.ignoredDecks])); } catch {}
+    return;
+  }
+  if (!s2aState.ignoredDecks.size) {
+    try {
+      const raw = localStorage.getItem(s2aIgnoredStorageKey());
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) s2aState.ignoredDecks = new Set(arr.map(String));
+      }
+    } catch {}
+  }
+}
+
+function s2aPersistIgnoredDecks() {
+  const list = [...s2aState.ignoredDecks].sort();
+  try { localStorage.setItem(s2aIgnoredStorageKey(), JSON.stringify(list)); } catch {}
+  if (typeof userPrefs !== 'undefined' && userPrefs) {
+    userPrefs.ignored_anki_decks = list;
+    if (typeof persistUserPrefs === 'function') persistUserPrefs();
+  }
+}
+
+function s2aIsDeckIgnored(fullName) {
+  if (s2aState.ignoredDecks.has(fullName)) return true;
+  const parts = String(fullName || '').split('::');
+  for (let i = 1; i < parts.length; i++) {
+    if (s2aState.ignoredDecks.has(parts.slice(0, i).join('::'))) return true;
+  }
+  return false;
+}
+
+function s2aToggleIgnoreDeck(fullName, hide = true) {
+  if (hide) {
+    s2aState.ignoredDecks.add(fullName);
+    toast(`Hidden "${fullName}" on Sango`);
+  } else {
+    s2aState.ignoredDecks.delete(fullName);
+    toast(`Restored "${fullName}"`);
+  }
+  s2aPersistIgnoredDecks();
+  s2aRenderDecksView();
+}
+
 function s2aRenderDecksView() {
   const decksWrap = $('#s2a-decks-stage');
   const revWrap = $('#s2a-review-stage');
   if (!decksWrap || !revWrap) return;
 
+  s2aHydrateIgnoredDecks();
   s2aSyncReviewOverlayState(false);
   decksWrap.hidden = false;
   revWrap.hidden = true;
@@ -343,7 +404,7 @@ function s2aRenderDecksView() {
     decksWrap.innerHTML = `
       <div class="s2a-connect-card">
         <h2>Connect Anki with <code>sango2anki</code></h2>
-        <p>Rep your real Anki decks straight inside Sango with identical Anki card styling, custom fonts, audio, FSRS/SM-2 intervals, and full AnkiWeb sync — from any browser or phone.</p>
+        <p>Run this 1-line bridge on the computer where Anki Desktop is open to rep &amp; sync your decks inside Sango.</p>
         <div class="s2a-cmd-box">
           <div class="s2a-cmd-code" id="s2a-inline-cmd">${esc(s2aTunnelCmd('node'))}</div>
           <button type="button" class="s2a-study-btn" id="s2a-inline-copy">Copy</button>
@@ -368,18 +429,12 @@ function s2aRenderDecksView() {
   }
 
   const nodes = s2aBuildDeckTree(s2aState.decks, s2aState.deckStats);
-  // Top-level totals (sum only root decks so child counts aren't double-counted!)
-  let totNew = 0, totLrn = 0, totDue = 0;
-  for (const n of nodes) {
-    if (n.depth === 0) {
-      totNew += n.newCount;
-      totLrn += n.learnCount;
-      totDue += n.reviewCount;
-    }
-  }
+  const visibleNodes = nodes.filter(n => !s2aIsDeckIgnored(n.full));
+  const ignoredList = [...s2aState.ignoredDecks].filter(d => s2aState.decks.includes(d));
 
-  const rowsHtml = nodes.filter(n => {
-    // Hide descendants of collapsed parent decks
+  const eyeOffSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
+
+  const rowsHtml = visibleNodes.filter(n => {
     if (n.depth === 0) return true;
     const parts = n.full.split('::');
     for (let i = 1; i < parts.length; i++) {
@@ -387,12 +442,11 @@ function s2aRenderDecksView() {
     }
     return true;
   }).map(n => {
-    const dueTotal = n.newCount + n.learnCount + n.reviewCount;
     const collapsed = s2aState.collapsedDecks.has(n.full);
-    const padPx = n.depth * 22;
+    const padPx = n.depth * 24;
     const chevron = n.hasChildren
       ? `<button type="button" class="s2a-deck-toggle" data-s2a-toggle="${esc(n.full)}" aria-label="Toggle subdecks">${collapsed ? '▸' : '▾'}</button>`
-      : `<span style="width:22px;display:inline-block;flex:none"></span>`;
+      : `<span style="width:24px;display:inline-block;flex:none"></span>`;
     return `
       <div class="s2a-deck-row ${n.depth > 0 ? 'is-child' : ''}" data-s2a-deck="${esc(n.full)}">
         <div class="s2a-deck-name-wrap" style="padding-left:${padPx}px">
@@ -402,22 +456,22 @@ function s2aRenderDecksView() {
         <div class="s2a-deck-count new ${n.newCount ? '' : 'zero'}">${n.newCount}</div>
         <div class="s2a-deck-count lrn ${n.learnCount ? '' : 'zero'}">${n.learnCount}</div>
         <div class="s2a-deck-count due ${n.reviewCount ? '' : 'zero'}">${n.reviewCount}</div>
-        <button type="button" class="s2a-study-btn ${dueTotal > 0 ? '' : 'done'}" data-s2a-study="${esc(n.full)}">${dueTotal > 0 ? 'Study' : 'Done'}</button>
+        <button type="button" class="s2a-deck-hide-btn" data-s2a-hide="${esc(n.full)}" title="Ignore deck on Sango" aria-label="Ignore ${esc(n.leaf)} on Sango">${eyeOffSvg}</button>
       </div>`;
   }).join('');
 
+  const hiddenBarHtml = ignoredList.length ? `
+    <div class="s2a-hidden-bar">
+      <span>${ignoredList.length} ignored deck${ignoredList.length === 1 ? '' : 's'}</span>
+      <div class="s2a-hidden-chips">
+        ${s2aState.showHiddenDecks
+          ? ignoredList.map(d => `<button type="button" class="s2a-hidden-chip" data-s2a-unhide="${esc(d)}" title="Restore deck">${esc(d)} <span>+</span></button>`).join('') +
+            `<button type="button" class="s2a-tool-btn" id="s2a-toggle-hidden" style="height:26px;font-size:11px">Hide</button>`
+          : `<button type="button" class="s2a-tool-btn" id="s2a-toggle-hidden" style="height:26px;font-size:11px">Manage ignored</button>`}
+      </div>
+    </div>` : '';
+
   decksWrap.innerHTML = `
-    <div class="s2a-hero-strip">
-      <div>
-        <div class="s2a-hero-title">Anki Decks</div>
-        <div class="s2a-hero-sub">${s2aState.mode === 'tunnel' ? `Live via sango2anki (${esc(s2aState.agentName || 'tunnel')})` : 'Live via Host AnkiConnect'} · Native card styling &amp; AnkiWeb sync</div>
-      </div>
-      <div class="s2a-hero-totals">
-        <div class="s2a-tot-pill new"><span class="n">${totNew}</span><span class="l">New</span></div>
-        <div class="s2a-tot-pill lrn"><span class="n">${totLrn}</span><span class="l">Learn</span></div>
-        <div class="s2a-tot-pill due"><span class="n">${totDue}</span><span class="l">Due</span></div>
-      </div>
-    </div>
     <div class="s2a-deck-card">
       <div class="s2a-deck-head">
         <span>Deck</span>
@@ -426,7 +480,8 @@ function s2aRenderDecksView() {
         <span class="col-num">Due</span>
         <span></span>
       </div>
-      <div id="s2a-deck-rows">${rowsHtml || '<div style="padding:28px;text-align:center;color:var(--muted)">No Anki decks found.</div>'}</div>
+      <div id="s2a-deck-rows">${rowsHtml || '<div style="padding:36px;text-align:center;color:var(--muted)">No visible decks.</div>'}</div>
+      ${hiddenBarHtml}
     </div>`;
 
   decksWrap.querySelectorAll('[data-s2a-toggle]').forEach(btn => {
@@ -439,6 +494,24 @@ function s2aRenderDecksView() {
       s2aRenderDecksView();
     });
   });
+  decksWrap.querySelectorAll('[data-s2a-hide]').forEach(btn => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const d = btn.getAttribute('data-s2a-hide');
+      if (d) s2aToggleIgnoreDeck(d, true);
+    });
+  });
+  decksWrap.querySelectorAll('[data-s2a-unhide]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const d = btn.getAttribute('data-s2a-unhide');
+      if (d) s2aToggleIgnoreDeck(d, false);
+    });
+  });
+  const togHid = $('#s2a-toggle-hidden');
+  if (togHid) togHid.onclick = () => {
+    s2aState.showHiddenDecks = !s2aState.showHiddenDecks;
+    s2aRenderDecksView();
+  };
   decksWrap.querySelectorAll('[data-s2a-deck]').forEach(row => {
     row.addEventListener('click', () => {
       const d = row.getAttribute('data-s2a-deck');

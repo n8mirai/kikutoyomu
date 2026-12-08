@@ -208,6 +208,8 @@ pub struct UserPrefs {
     pub theme: String,
     #[serde(default)]
     pub arena_dev: Option<serde_json::Value>,
+    #[serde(default)]
+    pub ignored_anki_decks: Vec<String>,
 }
 
 impl Default for UserPrefs {
@@ -246,6 +248,7 @@ impl Default for UserPrefs {
             default_audio_only: false,
             theme: "washi".to_string(),
             arena_dev: None,
+            ignored_anki_decks: Vec::new(),
         }
     }
 }
