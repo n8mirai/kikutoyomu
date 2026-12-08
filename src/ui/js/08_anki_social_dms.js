@@ -774,17 +774,37 @@ async function ankiInvoke(action, params = {}, urlOverride = null, opts = {}) {
       data = await r2.json();
       ankiLiveState.viaProxy = true;
     } else {
-      const postPerm = (!IS_LOCAL_HOST && targetSpace) ? await queryAnkiLocalNetPermission(url) : 'unknown';
-      ankiLiveState.permState = postPerm;
-      let msg = 'Could not reach your local AnkiConnect (check Anki Desktop is open & webCorsOriginList includes "*")';
-      if (postPerm === 'denied') {
-        msg = 'Chrome is blocking "Apps on this device" (Local Network Access). Click the sliders icon left of the URL bar → allow "Apps on this device" / "Local network", reload, then click Connect.';
-      } else if (postPerm === 'prompt') {
-        msg = 'Click "Allow" on Chrome\'s top-left popup ("Apps on this device" / "Local network") to connect to Anki, and make sure Anki Desktop is open.';
+      // Seamless fallback to caller's personal sango2anki reverse tunnel (multi-user HTTPS / mobile!)
+      let tunnelOk = false;
+      try {
+        const tUrl = activeClientAccountId
+          ? `/api/anki/tunnel/rpc?acct=${encodeURIComponent(activeClientAccountId)}`
+          : '/api/anki/tunnel/rpc';
+        const rt = await fetch(tUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ action, params }),
+        });
+        if (rt.ok) {
+          data = await rt.json();
+          ankiLiveState.viaProxy = true;
+          tunnelOk = true;
+        }
+      } catch {}
+      if (!tunnelOk) {
+        const postPerm = (!IS_LOCAL_HOST && targetSpace) ? await queryAnkiLocalNetPermission(url) : 'unknown';
+        ankiLiveState.permState = postPerm;
+        let msg = 'Could not reach your Anki (open Anki Desktop or connect sango2anki in the Anki tab)';
+        if (postPerm === 'denied') {
+          msg = 'Chrome is blocking "Apps on this device" (Local Network Access). Connect sango2anki in the Anki tab, or allow Local Network access.';
+        } else if (postPerm === 'prompt') {
+          msg = 'Click "Allow" on Chrome\'s Local Network prompt, or connect sango2anki in the Anki tab.';
+        }
+        const netErr = new Error(msg);
+        netErr.isAnkiNetworkError = true;
+        throw netErr;
       }
-      const netErr = new Error(msg);
-      netErr.isAnkiNetworkError = true;
-      throw netErr;
     }
   }
   if (!data || typeof data !== 'object') {

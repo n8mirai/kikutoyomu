@@ -138,6 +138,8 @@ pub(super) fn matches(path_only: &str) -> bool {
         || path_only.starts_with("/api/notifications/")
         || path_only == "/api/anki/sync-vocab"
         || path_only == "/api/anki/proxy"
+        || path_only.starts_with("/api/anki/tunnel/")
+        || path_only.starts_with("/api/anki/media/")
         || path_only == "/api/compare"
         || path_only == "/api/arena"
         || path_only == "/api/profile/public"
@@ -4919,6 +4921,284 @@ pub(super) fn handle(
             Err(_) => {
                 respond_err(req, 502, "Could not reach AnkiConnect at 127.0.0.1 — make sure Anki desktop is open with AnkiConnect installed");
             }
+        }
+        return;
+    }
+
+    // ==================== sango2anki MULTI-USER TUNNEL & NATIVE ANKI MEDIA PROXY ====================
+    // 1. Standalone zero-dependency tunnel clients (Node.js & Python 3)
+    if method == Method::Get && path_only == "/api/anki/tunnel/client.mjs" {
+        let resp = Response::from_data(crate::anki_tunnel::SANGO2ANKI_CLIENT_MJS.as_bytes().to_vec())
+            .with_header(Header::from_bytes("Content-Type", "application/javascript; charset=utf-8").unwrap())
+            .with_header(Header::from_bytes("Cache-Control", "no-cache").unwrap());
+        let _ = req.respond(resp);
+        return;
+    }
+    if method == Method::Get && path_only == "/api/anki/tunnel/client.py" {
+        let resp = Response::from_data(crate::anki_tunnel::SANGO2ANKI_CLIENT_PY.as_bytes().to_vec())
+            .with_header(Header::from_bytes("Content-Type", "text/x-python; charset=utf-8").unwrap())
+            .with_header(Header::from_bytes("Cache-Control", "no-cache").unwrap());
+        let _ = req.respond(resp);
+        return;
+    }
+
+    // Helper: authenticate bearer token for sango2anki tunnel poll/reply
+    let resolve_bearer_account = |req_ref: &Request| -> Option<String> {
+        let auth_hdr = req_ref
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv("Authorization"))
+            .map(|h| h.value.as_str().trim())?;
+        let tok = auth_hdr.strip_prefix("Bearer ").map(|s| s.trim())?;
+        if tok.is_empty() {
+            return None;
+        }
+        let st = state_arc.lock().unwrap();
+        for (aid, saved_tok) in &st.anki_tunnel_tokens {
+            if !saved_tok.is_empty() && saved_tok == tok {
+                return Some(aid.clone());
+            }
+        }
+        None
+    };
+
+    // 2. GET /api/anki/tunnel/poll — Long-poll endpoint for remote sango2anki CLI agent
+    if method == Method::Get && path_only == "/api/anki/tunnel/poll" {
+        let Some(acct_id) = resolve_bearer_account(&req) else {
+            return respond_err(req, 401, "Invalid or missing sango2anki Bearer token");
+        };
+        let mut agent_name = String::new();
+        let mut anki_ver = String::new();
+        for kv in query.split('&') {
+            if let Some((k, v)) = kv.split_once('=') {
+                if let Ok(dec) = percent_decode_str(v).decode_utf8() {
+                    if k == "agent" {
+                        agent_name = dec.to_string();
+                    } else if k == "ver" {
+                        anki_ver = dec.to_string();
+                    }
+                }
+            }
+        }
+        let job_opt = crate::anki_tunnel::global_hub().poll_next(
+            &acct_id,
+            &agent_name,
+            &anki_ver,
+            std::time::Duration::from_secs(24),
+        );
+        match job_opt {
+            Some(job) => respond_json(req, 200, &job),
+            None => respond_json(req, 200, &serde_json::json!({ "keepalive": true })),
+        }
+        return;
+    }
+
+    // 3. POST /api/anki/tunnel/reply — Remote sango2anki CLI agent posts AnkiConnect JSON result
+    if method == Method::Post && path_only == "/api/anki/tunnel/reply" {
+        let Some(acct_id) = resolve_bearer_account(&req) else {
+            return respond_err(req, 401, "Invalid or missing sango2anki Bearer token");
+        };
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let v: serde_json::Value = match serde_json::from_str(&body) {
+            Ok(p) => p,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        let req_id = v["req_id"].as_str().unwrap_or("").trim();
+        if req_id.is_empty() {
+            return respond_err(req, 400, "Missing req_id");
+        }
+        let resp_val = v.get("response").cloned().unwrap_or(serde_json::Value::Null);
+        let delivered = crate::anki_tunnel::global_hub().submit_reply(&acct_id, req_id, resp_val);
+        respond_json(req, 200, &serde_json::json!({ "ok": true, "delivered": delivered }));
+        return;
+    }
+
+    // 4. GET /api/anki/tunnel/status — Connection state (tunnel / host-local / offline) + user token
+    if method == Method::Get && path_only == "/api/anki/tunnel/status" {
+        let (has_token, token_val, local_url) = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            let tok = st.anki_tunnel_tokens.get(&caller_acct_id).cloned().unwrap_or_default();
+            let url = st.user_ref(&caller_acct_id).data.config.anki.url.clone();
+            (!tok.is_empty(), tok, url)
+        };
+        let hub = crate::anki_tunnel::global_hub();
+        let (tunnel_live, agent_name, tunnel_ver, last_seen_secs) = hub.tunnel_snapshot(&caller_acct_id);
+        let mut mode = if tunnel_live { "tunnel" } else { "offline" };
+        let mut connected = tunnel_live;
+        let mut version = tunnel_ver;
+
+        // Owner (`default`) seamlessly uses local host AnkiConnect when no remote tunnel is attached
+        if !tunnel_live && caller_acct_id == "default" {
+            let probe_url = if local_url.trim().is_empty() {
+                "http://127.0.0.1:8765"
+            } else {
+                local_url.as_str()
+            };
+            if let Ok(r) = crate::anki_tunnel::invoke_local_ankiconnect(
+                probe_url,
+                "version",
+                &serde_json::json!({}),
+                std::time::Duration::from_millis(1200),
+            ) {
+                if let Some(vnum) = r.get("result").and_then(|x| x.as_u64()) {
+                    connected = true;
+                    mode = "host-local";
+                    version = format!("v{}", vnum);
+                }
+            }
+        }
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "connected": connected,
+                "mode": mode,
+                "account_id": caller_acct_id,
+                "agent_name": agent_name,
+                "version": version,
+                "last_seen_secs": last_seen_secs,
+                "has_token": has_token,
+                "token": token_val,
+            }),
+        );
+        return;
+    }
+
+    // 5. POST /api/anki/tunnel/token — Generate or rotate caller's personal sango2anki token
+    if method == Method::Post && path_only == "/api/anki/tunnel/token" {
+        let new_tok = crate::anki_tunnel::generate_tunnel_token(&caller_acct_id);
+        {
+            let mut st = state_arc.lock().unwrap();
+            st.anki_tunnel_tokens.insert(caller_acct_id.clone(), new_tok.clone());
+            st.save_secrets_only();
+        }
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "token": new_tok,
+                "account_id": caller_acct_id,
+            }),
+        );
+        return;
+    }
+
+    // 6. POST /api/anki/tunnel/rpc — Authenticated AnkiConnect RPC routed strictly to caller's tunnel (or owner local)
+    if method == Method::Post && path_only == "/api/anki/tunnel/rpc" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let v: serde_json::Value = match serde_json::from_str(&body) {
+            Ok(p) => p,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        let action = v["action"].as_str().unwrap_or("").trim();
+        if action.is_empty() {
+            return respond_err(req, 400, "Missing AnkiConnect action");
+        }
+        // Whitelist safe Anki review, deck, media, sync & mining actions
+        let allowed = matches!(
+            action,
+            "version"
+                | "deckNames"
+                | "deckNamesAndIds"
+                | "getDeckStats"
+                | "getDeckConfig"
+                | "getNumCardsReviewedToday"
+                | "getNumCardsReviewedByDay"
+                | "findCards"
+                | "cardsInfo"
+                | "notesInfo"
+                | "modelNames"
+                | "modelFieldNames"
+                | "modelTemplates"
+                | "modelStyling"
+                | "guiDeckReview"
+                | "guiDeckOverview"
+                | "guiDeckBrowser"
+                | "guiCurrentCard"
+                | "guiShowQuestion"
+                | "guiShowAnswer"
+                | "guiAnswerCard"
+                | "guiStartCardTimer"
+                | "guiUndo"
+                | "guiPlayAudio"
+                | "guiReviewActive"
+                | "answerCards"
+                | "suspend"
+                | "unsuspend"
+                | "areSuspended"
+                | "retrieveMediaFile"
+                | "storeMediaFile"
+                | "sync"
+                | "addNote"
+                | "createDeck"
+                | "createModel"
+                | "updateNoteFields"
+                | "updateModelTemplates"
+                | "updateModelStyling"
+                | "modelFieldAdd"
+                | "multi"
+        );
+        if !allowed {
+            return respond_err(req, 403, &format!("Anki action `{}` is not permitted via sango2anki", action));
+        }
+        let params = v.get("params").cloned().unwrap_or_else(|| serde_json::json!({}));
+        let local_url = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            let u = st.user_ref(&caller_acct_id).data.config.anki.url.clone();
+            if u.trim().is_empty() { "http://127.0.0.1:8765".to_string() } else { u }
+        };
+        let timeout = if action == "sync" {
+            std::time::Duration::from_secs(30)
+        } else {
+            std::time::Duration::from_secs(15)
+        };
+        match crate::anki_tunnel::global_hub().invoke_for_account(
+            &caller_acct_id,
+            action,
+            params,
+            Some(&local_url),
+            timeout,
+        ) {
+            Ok(resp) => respond_json(req, 200, &resp),
+            Err(e) => respond_err(req, 502, &e),
+        }
+        return;
+    }
+
+    // 7. GET /api/anki/media/<filename> — Cached raw Anki collection.media bridge (images, MP3/OGG, @font-face TTF/TTC)
+    if method == Method::Get && path_only.starts_with("/api/anki/media/") {
+        let raw_name = path_only.trim_start_matches("/api/anki/media/");
+        let filename = percent_decode_str(raw_name)
+            .decode_utf8()
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if filename.is_empty() || filename.contains('/') || filename.contains('\\') || filename.contains("..") {
+            return respond_err(req, 400, "Invalid Anki media filename");
+        }
+        let local_url = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            let u = st.user_ref(&caller_acct_id).data.config.anki.url.clone();
+            if u.trim().is_empty() { "http://127.0.0.1:8765".to_string() } else { u }
+        };
+        match crate::anki_tunnel::global_hub().fetch_media_cached(&caller_acct_id, &filename, Some(&local_url)) {
+            Ok((bytes, mime)) => {
+                let resp = Response::from_data(bytes)
+                    .with_header(Header::from_bytes("Content-Type", mime).unwrap())
+                    .with_header(Header::from_bytes("Cache-Control", "private, max-age=86400").unwrap());
+                let _ = req.respond(resp);
+            }
+            Err(e) => respond_err(req, 404, &e),
         }
         return;
     }

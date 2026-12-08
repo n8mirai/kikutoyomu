@@ -1,7 +1,7 @@
 # Sango Feature Map (Machine-Generated)
 
 > Auto-generated via `node scripts/sango-cli.mjs map --write`. Do not add prose speculation — keep facts verified from code.
-> Codebase snapshot: **66,180 LOC Rust** + **58,505 LOC UI** (`src/ui/manifest.txt`).
+> Codebase snapshot: **67,000 LOC Rust** + **59,993 LOC UI** (`src/ui/manifest.txt`).
 
 ## 1. Fast Inner Loop (Zero-Rebuild UI Iteration)
 - **Instant UI Hot-Reload (~3ms, no Cargo build):** Run server with `SANGO_DEV_UI=1 ./kiku --no-open`. Verify header `X-Sango-Ui: dev-hot`.
@@ -37,8 +37,8 @@
   - `larp_count` toggles `#arena-hero.is-circus-mode`.
 
 ## 4. Backend Domain Map (Top Rust Modules)
-- `src/server/routes_cards_social.rs` (6,958 LOC)
-- `src/server/mod.rs` (6,874 LOC)
+- `src/server/routes_cards_social.rs` (7,238 LOC)
+- `src/server/mod.rs` (6,886 LOC)
 - `src/dict.rs` (5,911 LOC)
 - `src/morph.rs` (4,148 LOC)
 - `src/seeder.rs` (4,050 LOC)
@@ -51,5 +51,5 @@
 - `src/server/routes_seeder_oauth.rs` (1,943 LOC)
 
 ## 5. UI Bundle Manifest Order (`src/ui/manifest.txt`)
-- **CSS:** `01_tokens_glass.css` (2057), `02_subtitles_dict.css` (5256), `03_dock_yt_apps.css` (3337), `04_player_responsive.css` (4599), `05_arena.css` (656)
-- **JS:** `01_core_vocab.js` (1908), `02_subtitles_dict.js` (3335), `03_anime_media.js` (2522), `04_nav_routing_seeder.js` (3820), `05_youtube_ai.js` (3825), `06_books_feedback.js` (4848), `07_cards_compare.js` (3812), `08_anki_social_dms.js` (8524), `08c_arena3d.js` (7073), `09_skip_idle_boot.js` (880)
+- **CSS:** `01_tokens_glass.css` (2057), `02_subtitles_dict.css` (5256), `03_dock_yt_apps.css` (3337), `04_player_responsive.css` (4599), `05_arena.css` (656), `06_anki_rep.css` (587)
+- **JS:** `01_core_vocab.js` (1908), `02_subtitles_dict.js` (3335), `03_anime_media.js` (2522), `04_nav_routing_seeder.js` (3837), `05_youtube_ai.js` (3825), `06_books_feedback.js` (4848), `07_cards_compare.js` (3812), `08_anki_social_dms.js` (8544), `08c_arena3d.js` (7063), `08d_anki_rep.js` (785), `09_skip_idle_boot.js` (880)

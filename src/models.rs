@@ -989,6 +989,8 @@ pub struct LocalSecrets {
     pub google_oauth: GoogleOAuthSecrets,
     #[serde(default)]
     pub profile_yt_oauth: std::collections::HashMap<String, YouTubeOAuthTokens>,
+    #[serde(default)]
+    pub anki_tunnel_tokens: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

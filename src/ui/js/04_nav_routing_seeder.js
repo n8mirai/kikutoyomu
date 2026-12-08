@@ -85,10 +85,11 @@ function setTab(t) {
   if (typeof closeDmSharePop === 'function') closeDmSharePop(false);
   if (typeof closeNavPeerOrbit === 'function') closeNavPeerOrbit(false);
   const prevTab = curTab;
-  const doUkabuShizumu = (prevTab === 'anime' && t === 'yt') || (prevTab === 'yt' && t === 'anime');
+  const watchHubs = new Set(['anime', 'yt', 'anki']);
+  const doUkabuShizumu = prevTab !== t && watchHubs.has(prevTab) && watchHubs.has(t);
   const myUkabuGen = (window._ukabuTabGen = (window._ukabuTabGen || 0) + 1);
-  // Cancel any in-flight animations on #v-anime / #v-yt & their hub bodies immediately
-  ['#v-anime', '#v-yt', '#anime-hub-body', '#yt-hub-body'].forEach(sel => {
+  // Cancel any in-flight animations on #v-anime / #v-yt / #v-anki & their hub bodies immediately
+  ['#v-anime', '#v-yt', '#v-anki', '#anime-hub-body', '#yt-hub-body', '#anki-hub-body'].forEach(sel => {
     const el = $(sel);
     if (!el) return;
     el.getAnimations().forEach(a => a.cancel());
@@ -96,7 +97,7 @@ function setTab(t) {
     el.style.transform = '';
     el.style.filter = '';
   });
-  ['#v-anime', '#v-yt'].forEach(sel => {
+  ['#v-anime', '#v-yt', '#v-anki'].forEach(sel => {
     const el = $(sel);
     if (el) el.classList.remove('no-pane-anim');
   });
@@ -105,6 +106,7 @@ function setTab(t) {
     curTab = t;
     if (t === 'anime' || t === 'subs') window.lastWatchHub = 'anime';
     else if (t === 'yt' || t === 'yt-play') window.lastWatchHub = 'yt';
+    else if (t === 'anki') window.lastWatchHub = 'anki';
     document.body.classList.toggle('ai-mode', t === 'ai');
     document.body.classList.toggle('friends-mode', t === 'compare');
     document.body.classList.toggle('cards-mode', t === 'cards');
@@ -112,6 +114,7 @@ function setTab(t) {
     document.body.classList.toggle('seed-mode', t === 'seed');
     document.body.classList.toggle('yt-browse-mode', t === 'yt');
     document.body.classList.toggle('anime-browse-mode', t === 'anime');
+    document.body.classList.toggle('anki-browse-mode', t === 'anki');
     document.body.classList.toggle('profile-browse-mode', t === 'profile');
     const lockArena = t === 'profile' && typeof profFold !== 'undefined' && profFold === 'arena';
     const lockDms = t === 'profile' && typeof profFold !== 'undefined' && profFold === 'dms';
@@ -124,7 +127,7 @@ function setTab(t) {
     if (t !== 'profile' && typeof stopArenaAtmosphere === 'function') stopArenaAtmosphere();
     document.body.classList.toggle('mobile-player-open', t === 'subs' || t === 'yt-play' || t === 'wordmap');
     if (typeof syncCardsNavBadge === 'function') syncCardsNavBadge(false);
-    ['anime', 'profile', 'yt', 'yt-play', 'books', 'seed', 'ai', 'cards', 'compare', 'playlists', 'history', 'subs', 'wordmap', 'settings'].forEach(k => {
+    ['anime', 'profile', 'yt', 'yt-play', 'anki', 'books', 'seed', 'ai', 'cards', 'compare', 'playlists', 'history', 'subs', 'wordmap', 'settings'].forEach(k => {
       const v = $('#v-' + k);
       if (!v) return;
       if (k === 'yt-play') {
@@ -138,7 +141,7 @@ function setTab(t) {
       if (tb) tb.setAttribute('aria-selected', String(k === t || (k === 'yt' && t === 'yt-play') || (k === 'anime' && t === 'subs')));
     });
     if ($('#brand-home')) {
-      $('#brand-home').setAttribute('aria-selected', String(t === 'anime' || t === 'yt' || t === 'subs' || t === 'yt-play'));
+      $('#brand-home').setAttribute('aria-selected', String(t === 'anime' || t === 'yt' || t === 'anki' || t === 'subs' || t === 'yt-play'));
     }
     if ($('#b-notifs')) {
       const onNotifs = t === 'profile' && typeof profFold !== 'undefined' && profFold === 'notifs';
@@ -188,7 +191,7 @@ function setTab(t) {
     const inBody = inEl ? inEl.querySelector('.watch-hub-body') : null;
     if (outEl && !outEl.hidden && inEl && outBody && inBody) {
       // Update merged logo & top-bar toggle pill highlight immediately while keeping top bar 100% stationary!
-      if ($('#brand-home')) $('#brand-home').setAttribute('aria-selected', String(t === 'anime' || t === 'yt'));
+      if ($('#brand-home')) $('#brand-home').setAttribute('aria-selected', String(t === 'anime' || t === 'yt' || t === 'anki'));
       outEl.querySelectorAll('.watch-hub-pills [data-watch-hub]').forEach(btn => {
         const on = btn.dataset.watchHub === t;
         btn.classList.toggle('on', on);
@@ -263,6 +266,7 @@ function renderAll() {
     if (typeof syncProfileYtOAuthUi === 'function') syncProfileYtOAuthUi();
     renderYtGrid();
   }
+  if (curTab === 'anki' && typeof renderAnkiRepView === 'function') renderAnkiRepView();
   if (curTab === 'books') renderBooksView();
   if (curTab === 'seed') renderSeedView();
   if (curTab === 'ai') renderAiApp();
@@ -301,6 +305,8 @@ function buildCurrentRouteUrl() {
       return '/anime';
     case 'yt':
       return '/youtube';
+    case 'anki':
+      return '/anki';
     case 'yt-play':
       if (ytCurrentVideo?.id) {
         const t = Math.floor(safeFinitePos(typeof ytAdapter !== 'undefined' && ytAdapter ? ytAdapter.getTime() : 0));
@@ -456,6 +462,8 @@ async function applyRouteFromUrl(pathname, search = '', isInitialReload = false)
       } else {
         setTab('yt');
       }
+    } else if (head === 'anki') {
+      setTab('anki');
     } else if (head === 'dict' || head === 'books') {
       const word = parts[1] || '';
       const rd = params.get('r') || '';
@@ -644,6 +652,15 @@ if ($('#yt-to-anime-btn')) {
     setTab('anime');
   };
 }
+if ($('#anime-to-anki-btn')) $('#anime-to-anki-btn').onclick = () => setTab('anki');
+if ($('#yt-to-anki-btn')) $('#yt-to-anki-btn').onclick = () => setTab('anki');
+if ($('#anki-to-anime-btn')) {
+  $('#anki-to-anime-btn').onclick = () => {
+    selectedAnimeId = null;
+    setTab('anime');
+  };
+}
+if ($('#anki-to-yt-btn')) $('#anki-to-yt-btn').onclick = () => setTab('yt');
 $('#t-books').onclick = () => setTab('books');
 $('#t-seed').onclick = () => setTab('seed');
 if ($('#t-ai')) $('#t-ai').onclick = () => setTab('ai');

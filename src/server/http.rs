@@ -310,6 +310,7 @@ pub(super) fn is_spa_page_route(path: &str) -> bool {
         "anime"
             | "watch"
             | "youtube"
+            | "anki"
             | "dict"
             | "books"
             | "cards"

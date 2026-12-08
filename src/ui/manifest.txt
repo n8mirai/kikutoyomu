@@ -4,6 +4,7 @@ css/02_subtitles_dict.css
 css/03_dock_yt_apps.css
 css/04_player_responsive.css
 css/05_arena.css
+css/06_anki_rep.css
 body.html
 js/01_core_vocab.js
 js/02_subtitles_dict.js
@@ -14,5 +15,6 @@ js/06_books_feedback.js
 js/07_cards_compare.js
 js/08_anki_social_dms.js
 js/08c_arena3d.js
+js/08d_anki_rep.js
 js/09_skip_idle_boot.js
 tail.html

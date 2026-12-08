@@ -345,9 +345,10 @@
   background:linear-gradient(155deg, rgba(255,255,255,.30) 0%, rgba(255,255,255,.10) 100%);
   border-color:rgba(255,255,255,.60);color:#fff;
 }
-/* Full-Width Edge-to-Edge Layout Shared by Anime, ImmersionTube & Profile + Flush Hero */
+/* Full-Width Edge-to-Edge Layout Shared by Anime, ImmersionTube, Anki & Profile + Flush Hero */
 body.yt-browse-mode main,
 body.anime-browse-mode main,
+body.anki-browse-mode main,
 body.profile-browse-mode main{
   max-width:none!important;width:100%!important;
   padding:0 28px calc(36px + var(--dock-h)) 96px!important;

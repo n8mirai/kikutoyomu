@@ -261,5 +261,25 @@ export async function runApiContractsSuite(ctx) {
     `jobs=${pipeRes.json?.jobs?.length ?? 0}, dm_ver=${dmVer} (unchanged=${dmFast.json?.unchanged}), cards=${(cardsRes.json?.cards || []).length}`,
   );
 
+  // 10. sango2anki Multi-User Tunnel Contracts & Strict Isolation
+  const [s2aOwner, s2aClientJs, s2aClientPy, s2aUnauthPoll] = await Promise.all([
+    httpRaw(`${baseUrl}/api/anki/tunnel/status`),
+    httpRaw(`${baseUrl}/api/anki/tunnel/client.mjs`),
+    httpRaw(`${baseUrl}/api/anki/tunnel/client.py`),
+    httpRaw(`${baseUrl}/api/anki/tunnel/poll`),
+  ]);
+  const s2aPeer = peer
+    ? await httpRaw(`${baseUrl}/api/anki/tunnel/status?acct=${encodeURIComponent(peer.id)}`)
+    : null;
+  const s2aPeerIsolated = !s2aPeer || (s2aPeer.status === 200 && s2aPeer.json?.mode !== 'host-local');
+  reporter.check(
+    'sango2anki tunnel contracts: status, standalone JS/Py clients, 401 unauth poll & peer isolation',
+    s2aOwner.status === 200 && s2aOwner.json?.ok === true &&
+    s2aClientJs.status === 200 && s2aClientJs.text.includes('/api/anki/tunnel/poll') &&
+    s2aClientPy.status === 200 && s2aClientPy.text.includes('/api/anki/tunnel/poll') &&
+    s2aUnauthPoll.status === 401 && s2aPeerIsolated,
+    `owner_mode=${s2aOwner.json?.mode}, peer_mode=${s2aPeer?.json?.mode ?? 'n/a'}, unauth_poll=${s2aUnauthPoll.status}`,
+  );
+
   reporter.endTier();
 }

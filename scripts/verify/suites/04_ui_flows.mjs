@@ -251,6 +251,42 @@ export async function runUiFlowsSuite(ctx) {
     `cardsOverflow=${cardsOverflow}px, dmsOk=${dmsOk}`,
   );
 
+  // 8b. 3-Way Liquid Glass Toggle Pill (Anime | YT | Anki) & sango2anki Native Reviewer
+  await cdp.gotoView('anime', null);
+  await sleep(250);
+  const pillBefore = await cdp.eval(`(() => {
+    const p = document.querySelector('#v-anime .watch-hub-pills');
+    const r = p ? p.getBoundingClientRect() : null;
+    const btns = [...document.querySelectorAll('#v-anime .watch-hub-pills [data-watch-hub]')].map(b => b.dataset.watchHub);
+    return { btns, x: r ? Math.round(r.x) : -1, y: r ? Math.round(r.y) : -1 };
+  })()`);
+  await cdp.eval(`document.getElementById('anime-to-anki-btn')?.click()`);
+  await cdp.waitFor(`!document.getElementById('v-anki').hidden && document.querySelector('#s2a-decks-stage').children.length > 0`, 6000);
+  await sleep(300);
+  const ankiHub = await cdp.eval(`(() => {
+    const p = document.querySelector('#v-anki .watch-hub-pills');
+    const r = p ? p.getBoundingClientRect() : null;
+    const deckRows = document.querySelectorAll('#s2a-deck-rows .s2a-deck-row').length;
+    const hasConnectCard = !!document.querySelector('.s2a-connect-card');
+    const overflow = document.documentElement.scrollWidth - window.innerWidth;
+    return {
+      visible: !document.getElementById('v-anki').hidden,
+      x: r ? Math.round(r.x) : -1,
+      y: r ? Math.round(r.y) : -1,
+      connected: typeof s2aState !== 'undefined' && !!s2aState.connected,
+      deckRows,
+      hasConnectCard,
+      overflow,
+    };
+  })()`);
+  const pillDrift = Math.max(Math.abs(ankiHub.x - pillBefore.x), Math.abs(ankiHub.y - pillBefore.y));
+  reporter.check(
+    'Liquid glass 3-way pill (Anime | YT | Anki) switches to sango2anki hub with <= 2px drift & 0 overflow',
+    pillBefore.btns.join(',') === 'anime,yt,anki' && ankiHub.visible && pillDrift <= 2 &&
+    ankiHub.overflow <= 2 && (ankiHub.connected ? ankiHub.deckRows >= 1 : ankiHub.hasConnectCard),
+    `pills=[${pillBefore.btns.join(',')}], drift=${pillDrift}px, connected=${ankiHub.connected}, decks=${ankiHub.deckRows}, overflow=${ankiHub.overflow}px`,
+  );
+
   // 9. Zero runtime JS exceptions, console errors, or unexpected 4xx/5xx API failures across all flows!
   reporter.check(
     'Zero uncaught JS exceptions across all E2E flows',

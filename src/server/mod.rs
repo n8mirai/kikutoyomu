@@ -331,6 +331,7 @@ pub struct SharedState {
     pub google_oauth: GoogleOAuthSecrets,
     pub pending_oauth: Option<PendingOAuth>,
     pub profile_yt_oauth: HashMap<String, crate::models::YouTubeOAuthTokens>,
+    pub anki_tunnel_tokens: HashMap<String, String>,
     pub pending_yt_oauth: HashMap<String, PendingOAuth>,
     pub cloud_sync_secret: String,
     pub jimaku_api_key: String,
@@ -544,6 +545,7 @@ impl SharedState {
             }
         }
         let profile_yt_oauth = loaded_secrets.profile_yt_oauth;
+        let anki_tunnel_tokens = loaded_secrets.anki_tunnel_tokens;
         let cloud_sync_secret = loaded_secrets.cloud_sync_secret;
         let jimaku_api_key = if !loaded_secrets.jimaku_api_key.trim().is_empty() {
             loaded_secrets.jimaku_api_key
@@ -765,6 +767,7 @@ impl SharedState {
             google_oauth,
             pending_oauth: None,
             profile_yt_oauth,
+            anki_tunnel_tokens,
             pending_yt_oauth: HashMap::new(),
             cloud_sync_secret,
             jimaku_api_key,
@@ -1183,6 +1186,7 @@ impl SharedState {
             gemini_api_key: gem_key,
             google_oauth: self.google_oauth.clone(),
             profile_yt_oauth: self.profile_yt_oauth.clone(),
+            anki_tunnel_tokens: self.anki_tunnel_tokens.clone(),
             cloud_sync_secret: self.cloud_sync_secret.clone(),
             jimaku_api_key: self.jimaku_api_key.clone(),
         };
@@ -2330,6 +2334,10 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
         || path_only == "/api/accounts/logout"
         || path_only == "/api/profiles/catalog"
         || path_only == "/api/telemetry/error"
+        || path_only == "/api/anki/tunnel/poll"
+        || path_only == "/api/anki/tunnel/reply"
+        || path_only == "/api/anki/tunnel/client.mjs"
+        || path_only == "/api/anki/tunnel/client.py"
         || path_only == "/api/oauth/google/callback"
         || path_only == "/api/oauth/youtube/callback"
         || path_only.starts_with("/profile-media/");
@@ -6520,6 +6528,7 @@ pub fn serve_loop(server: Server, state: Arc<Mutex<SharedState>>) {
             || u.starts_with("/api/clip")
             || u.starts_with("/api/transcode")
             || u.starts_with("/api/yt/stream")
+            || u.starts_with("/api/anki/tunnel/poll")
             || u.starts_with("/api/dictionaries/import");
         if is_long_stream {
             let st = Arc::clone(&state);
@@ -6804,6 +6813,9 @@ mod vocab_truth_tests {
             "/api/notifications/read",
             "/api/anki/sync-vocab",
             "/api/anki/proxy",
+            "/api/anki/tunnel/status",
+            "/api/anki/tunnel/rpc",
+            "/api/anki/media/test.mp3",
             "/api/compare",
             "/api/arena",
             "/api/profile/public",

@@ -1145,7 +1145,7 @@ function arenaRegaliaHtml(place, isCircus, grade = 'D') {
 const LOCKED_FUJI_COMPOSITION = Object.freeze({
   fujiVisible: true,
   fujiScale: 1.79,
-  fujiPosX: -60.0,
+  fujiPosX: 0.0,
   fujiPosY: -30.0,
   fujiPosZ: -143.0,
   fujiSnowLine: 0.69,
@@ -4344,19 +4344,9 @@ function syncArenaTimeAndTheme(isCircus) {
       fU.uSkyBlend.value = arenaDev.fujiSkyBlend;
       fU.uRelief.value = arenaDev.fujiRelief;
       const fSc = arenaDev.fujiScale;
-      // Analytic wide-angle FOV rectilinear de-distortion:
-      // Keeps foreground pillars at 64° dramatic vertigo while straightening Mt. Fuji's off-center vertical axis
-      // (zero summit lean!) and removing horizontal wide-angle edge stretching!
-      const cp = arena3d.lockedCamPos, ct = arena3d.lockedCamTarget;
-      const dxCam = arenaDev.fujiPosX - cp.x;
-      const dzCam = Math.max(10, cp.z - arenaDev.fujiPosZ);
-      const angX = Math.atan2(dxCam, dzCam);
-      const camPitch = Math.atan2(ct.y - cp.y, Math.hypot(ct.x - cp.x, cp.z - ct.z));
-      const horizComp = Math.cos(angX);
-      // Note: downward camera pitch (camPitch < 0) makes off-center left verticals (angX < 0) lean clockwise (-Z),
-      // so `+sin(angX)*sin(camPitch)` applies positive counter-clockwise (+Z) correction to straighten the crater dead-level!
-      arena3d.fujiMesh.rotation.set(0, 0, Math.sin(angX) * Math.sin(camPitch) * 0.90);
-      arena3d.fujiMesh.scale.set(fSc * horizComp, fSc, fSc);
+      // Keep Mt. Fuji true-scale & geometrically level (no off-axis FOV squash/tilt distortion)
+      arena3d.fujiMesh.rotation.set(0, 0, 0);
+      arena3d.fujiMesh.scale.set(fSc, fSc, fSc);
       arena3d.fujiMesh.position.set(arenaDev.fujiPosX, arenaDev.fujiPosY, arenaDev.fujiPosZ);
     }
   }

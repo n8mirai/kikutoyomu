@@ -453,6 +453,9 @@
         <button type="button" class="fr-layout-btn" id="anime-to-yt-btn" data-watch-hub="yt" title="ImmersionTube (Alt+2)" aria-label="ImmersionTube" aria-selected="false">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
         </button>
+        <button type="button" class="fr-layout-btn" id="anime-to-anki-btn" data-watch-hub="anki" title="Anki Rep (sango2anki · Alt+3)" aria-label="Anki Rep" aria-selected="false">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4.5"/><path d="M12 6.8l1.55 3.15 3.45.5-2.5 2.44.59 3.44L12 14.7l-3.09 1.63.59-3.44-2.5-2.44 3.45-.5L12 6.8z" fill="currentColor" stroke="none"/></svg>
+        </button>
       </div>
     </div>
     <div class="watch-hub-body" id="anime-hub-body">
@@ -703,6 +706,9 @@
         <button type="button" class="fr-layout-btn on" data-watch-hub="yt" title="ImmersionTube (Alt+2)" aria-label="ImmersionTube" aria-selected="true">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
         </button>
+        <button type="button" class="fr-layout-btn" id="yt-to-anki-btn" data-watch-hub="anki" title="Anki Rep (sango2anki · Alt+3)" aria-label="Anki Rep" aria-selected="false">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4.5"/><path d="M12 6.8l1.55 3.15 3.45.5-2.5 2.44.59 3.44L12 14.7l-3.09 1.63.59-3.44-2.5-2.44 3.45-.5L12 6.8z" fill="currentColor" stroke="none"/></svg>
+        </button>
       </div>
 
       <div class="yt-auth-wrap" id="yt-auth-wrap">
@@ -780,6 +786,89 @@
       <div class="yt-home-stage" id="yt-home-stage" hidden></div>
       <div class="yt-grid" id="yt-grid"></div>
       <div class="yt-sentinel" id="yt-sentinel"></div>
+    </div>
+  </section>
+
+  <!-- APP: ANKI REP (sango2anki native card reviewer & live sync hub) -->
+  <section id="v-anki" class="view-pane" hidden>
+    <div class="anki-top-row">
+      <div class="anki-top-left">
+        <button type="button" class="s2a-pill-btn" id="s2a-status-btn" title="sango2anki Tunnel Status &amp; Setup">
+          <span class="s2a-dot" id="s2a-status-dot"></span>
+          <span id="s2a-status-label">Connect sango2anki</span>
+        </button>
+      </div>
+      <div class="fr-layout-pills watch-hub-pills" role="tablist" aria-label="Watch mode">
+        <button type="button" class="fr-layout-btn" id="anki-to-anime-btn" data-watch-hub="anime" title="Japanese Media Library (Alt+1)" aria-label="Japanese Media Library" aria-selected="false">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20.3 5.4L17.4 8.2C15.5 7.0 13.2 6.6 11.1 7.4C9.0 8.2 7.4 10.1 6.0 12.7L3.4 18.2L13.5 18.5C17.2 18.5 19.6 16.0 19.5 13.0C19.4 10.3 17.1 8.9 14.3 9.1C11.6 9.3 10.1 11.2 10.4 13.3C10.7 15.1 12.4 16.0 14.1 15.6C15.5 15.2 16.2 13.9 15.7 12.7C15.4 12.0 14.7 11.8 14.2 12.2"/>
+            <path d="M7.7 10.3C7.2 13.4 8.3 16.8 11.2 18.4"/>
+          </svg>
+        </button>
+        <button type="button" class="fr-layout-btn" id="anki-to-yt-btn" data-watch-hub="yt" title="ImmersionTube (Alt+2)" aria-label="ImmersionTube" aria-selected="false">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button type="button" class="fr-layout-btn on" data-watch-hub="anki" title="Anki Rep (sango2anki · Alt+3)" aria-label="Anki Rep" aria-selected="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4.5"/><path d="M12 6.8l1.55 3.15 3.45.5-2.5 2.44.59 3.44L12 14.7l-3.09 1.63.59-3.44-2.5-2.44 3.45-.5L12 6.8z" fill="currentColor" stroke="none"/></svg>
+        </button>
+      </div>
+      <div class="anki-top-right">
+        <div class="s2a-today-chip" title="Cards reviewed today in Anki">Today <strong id="s2a-today-num">0</strong></div>
+        <button type="button" class="s2a-pill-btn" id="s2a-sync-btn" title="Sync Anki Desktop with AnkiWeb">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15.3 6.36L3 16"/><path d="M3 12a9 9 0 0 1 15.3-6.36L21 8"/><polyline points="21 3 21 8 16 8"/><polyline points="3 21 3 16 8 16"/></svg>
+          <span>Sync</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="watch-hub-body" id="anki-hub-body">
+      <div class="s2a-decks-stage" id="s2a-decks-stage"></div>
+
+      <div class="s2a-review-stage" id="s2a-review-stage" hidden>
+        <div class="s2a-review-bar">
+          <div class="s2a-review-bar-left">
+            <button type="button" class="s2a-tool-btn" id="s2a-back-decks" title="Back to Decks (Esc)">← Decks</button>
+            <span class="s2a-deck-crumb" id="s2a-review-deck-name"></span>
+            <span class="s2a-mini-counts" id="s2a-review-counts"></span>
+          </div>
+          <div class="s2a-review-bar-right">
+            <button type="button" class="s2a-tool-btn" id="s2a-replay-btn" title="Replay Audio (R)">Audio</button>
+            <button type="button" class="s2a-tool-btn" id="s2a-undo-btn" title="Undo Last Answer (Z)">Undo</button>
+            <button type="button" class="s2a-tool-btn" id="s2a-suspend-btn" title="Suspend Card in Anki">Suspend</button>
+            <button type="button" class="s2a-tool-btn on" id="s2a-autosync-btn" title="Automatically sync AnkiWeb when finishing a deck">Auto-Sync: On</button>
+          </div>
+        </div>
+        <div class="s2a-frame-shell" id="s2a-frame-shell">
+          <iframe id="s2a-card-frame" class="s2a-card-frame" sandbox="allow-scripts allow-same-origin" title="Anki Card"></iframe>
+        </div>
+        <div class="s2a-dock" id="s2a-dock"></div>
+      </div>
+    </div>
+
+    <!-- sango2anki Tunnel Setup Modal -->
+    <div class="s2a-modal-backdrop" id="s2a-tunnel-modal" hidden>
+      <div class="s2a-modal" role="dialog" aria-modal="true" aria-label="sango2anki Tunnel Setup">
+        <div class="s2a-modal-head">
+          <h3>sango2anki Tunnel</h3>
+          <button type="button" class="s2a-tool-btn" id="s2a-modal-close">Close</button>
+        </div>
+        <div id="s2a-modal-status" style="display:flex;align-items:center;gap:8px;font-size:13px"></div>
+        <p style="margin:0;font-size:13px;color:var(--muted);line-height:1.55">
+          Keep Anki Desktop open with <strong>AnkiConnect</strong> (add-on code <code>2055492159</code>) and run this zero-dependency bridge on your computer. Your decks, exact card templates, media, and FSRS/SM-2 reviews will stream &amp; sync securely to your Sango account on any device.
+        </p>
+        <div id="s2a-modal-tabs" style="display:flex;gap:8px">
+          <button type="button" class="s2a-tool-btn on" data-s2a-tab="node">Node.js (Recommended)</button>
+          <button type="button" class="s2a-tool-btn" data-s2a-tab="python">Python 3</button>
+        </div>
+        <div class="s2a-cmd-box">
+          <div class="s2a-cmd-code" id="s2a-modal-cmd"></div>
+          <button type="button" class="s2a-study-btn" id="s2a-modal-copy">Copy</button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <button type="button" class="s2a-tool-btn" id="s2a-modal-rotate">Rotate Token</button>
+          <button type="button" class="s2a-pill-btn" id="s2a-modal-ping">Test Connection</button>
+        </div>
+      </div>
     </div>
   </section>
 
