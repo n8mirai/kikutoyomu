@@ -159,19 +159,9 @@ function s2aBuildCardIframeDoc(card, showAnswer) {
     : `card card${cardOrd} nightMode night_mode`;
 
   // Exact Anki Desktop document structure (`<body class="card cardN nightMode"><div id="qa">...</div></body>`).
-  // When Rounded Edges is OFF (default), let card containers (.sg-wrap / .sg-hero / .sg-answer) fill the full viewport
-  // edge-to-edge with zero box borders or wasted padding, and fit cleanly in 1 viewport without phantom scrolling!
-  const sharpCardCss = isRounded
-    ? `#qa { padding: 64px 0 92px; box-sizing: border-box; }`
-    : `body.card { padding: 0 !important; }
-  #qa { padding: 0; margin: 0; box-sizing: border-box; min-height: 100%; display: flex; flex-direction: column; }
-  .sg-wrap { max-width: none !important; width: 100% !important; margin: 0 !important; padding: 0 !important; gap: 0 !important; flex: 1; display: flex; flex-direction: column; }
-  .sg-hero, .sg-answer { width: 100% !important; max-width: none !important; border-radius: 0 !important; border-left: none !important; border-right: none !important; margin: 0 !important; box-shadow: none !important; }
-  .sg-hero { border-top: none !important; }
-  .sg-pic { border-radius: 0 !important; max-height: min(38vh, 360px); background: rgba(0,0,0,.38); overflow: hidden; display: flex; align-items: center; justify-content: center; }
-  .sg-pic img { width: auto !important; max-width: 100% !important; height: auto !important; max-height: min(38vh, 360px) !important; object-fit: contain !important; border-radius: 0 !important; display: block; }
-  .sg-answer { flex: 1; padding: 18px 28px !important; }
-  .sg-src { padding: 8px 28px 10px !important; margin: 0 !important; }`;
+  // Critical scroll fix: override `.card { min-height: 100vh !important }` combined with padding so short cards NEVER
+  // create phantom overflow scrollbars; only genuinely tall cards scroll!
+  const qaPad = isRounded ? 'padding: 64px 0 92px;' : 'padding: 0;';
   return `<!doctype html>
 <html lang="ja">
 <head>
@@ -194,9 +184,9 @@ function s2aBuildCardIframeDoc(card, showAnswer) {
 ${rewritten}
 </div>
 <style>
-  /* Post-template guard: prevent 100vh+padding phantom scrollbar & honor sharp full-bleed layout */
+  /* Post-template guard: keep border-box & prevent 100vh+padding phantom scrollbar on short cards */
   html, body.card { min-height: 100% !important; height: auto !important; box-sizing: border-box !important; }
-  ${sharpCardCss}
+  #qa { ${qaPad} box-sizing: border-box; }
 </style>
 <script>
   document.addEventListener('click', function(ev) {
