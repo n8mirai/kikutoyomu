@@ -37,7 +37,7 @@ export async function runArena3dSuite(ctx) {
   reporter.check(
     'Unified SangoWorldEngine & locked opaque Mt. Fuji horizon composition',
     worldState.hasWorldEngine && worldState.hasSkyStratum && worldState.fujiVisible && worldState.fujiOpaque &&
-    Math.abs(worldState.fujiScale - 1.79) < 0.01 && worldState.fujiPos[0] === 0 && worldState.fujiPos[1] === -30 && worldState.fujiPos[2] === -143,
+    Math.abs(worldState.fujiScale - 1.79) < 0.01 && worldState.fujiPos[0] === -60 && worldState.fujiPos[1] === -30 && worldState.fujiPos[2] === -143,
     `scale=${worldState.fujiScale}, pos=[${worldState.fujiPos.join(',')}], opaque=${worldState.fujiOpaque}`,
   );
 

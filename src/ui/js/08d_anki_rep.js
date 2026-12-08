@@ -111,7 +111,8 @@ function s2aExtractSoundsForSide(card, html, side) {
 function s2aSoundBtnHtml(fname) {
   const clean = String(fname || '').trim();
   const safeAttr = clean.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-  return `<button type="button" class="s2a-snd-btn replay-button" data-s2a-sound="${safeAttr}" title="Replay audio (R)" aria-label="Replay audio"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><polygon points="8,5 19,12 8,19"/></svg></button>`;
+  // Exact Anki Desktop DOM element (`a.replay-button.soundLink > svg.playImage`) so every Anki note template's native CSS matches 1:1!
+  return `<a class="replay-button soundLink" href="#" data-s2a-sound="${safeAttr}" title="Replay audio (R)" aria-label="Replay audio"><svg class="playImage" viewBox="0 0 64 64" version="1.1"><circle cx="32" cy="32" r="29"/><path d="M56.502,32.391l-37.502,21.651l0,-43.302l37.502,21.651Z"/></svg></a>`;
 }
 
 function s2aRewriteAnkiHtml(rawHtml, card) {
@@ -153,7 +154,8 @@ function s2aBuildCardIframeDoc(card, showAnswer) {
     ? `card card${cardOrd}`
     : `card card${cardOrd} nightMode night_mode`;
 
-  // Inject Anki-compatible replay button styles & keyboard bridge back to Sango parent
+  // Exact Anki Desktop document structure (`<body class="card cardN nightMode"><div id="qa">...</div></body>`)
+  // Baseline default styles sit BEFORE the card's own `<style>` so card templates override everything cleanly!
   return `<!doctype html>
 <html lang="ja">
 <head>
@@ -161,23 +163,25 @@ function s2aBuildCardIframeDoc(card, showAnswer) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   html, body { margin: 0; padding: 0; min-height: 100%; overflow-x: hidden; }
-  body { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 20px 18px 28px; box-sizing: border-box; }
-  body > * { max-width: 100%; }
-  img { max-width: 100%; height: auto; }
-  .s2a-snd-btn {
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 34px; height: 34px; border-radius: 50%; margin: 2px 4px;
-    border: 1px solid rgba(148,163,184,.35);
-    background: rgba(148,163,184,.16);
-    color: inherit; cursor: pointer; vertical-align: middle;
-    transition: transform .12s ease, background .12s ease;
+  body.nightMode { background: #1c1c1e; color: #f2f2f7; }
+  a.replay-button { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; margin: 3px; }
+  a.replay-button svg.playImage { width: 34px; height: 34px; }
+  a.replay-button svg.playImage circle { fill: #fff; stroke: #414141; stroke-width: 2; }
+  a.replay-button svg.playImage path { fill: #414141; }
+  body.nightMode a.replay-button svg.playImage circle { fill: #2c2c2e; stroke: #8e8e93; }
+  body.nightMode a.replay-button svg.playImage path { fill: #f2f2f7; }
+  #qa {
+    padding-top: 56px;
+    padding-bottom: 92px;
+    box-sizing: border-box;
+    min-height: 100vh;
   }
-  .s2a-snd-btn:hover { transform: scale(1.08); background: rgba(96,165,250,.28); }
-  .s2a-snd-btn:active { transform: scale(.94); }
 </style>
 </head>
 <body class="${bodyCls}">
+<div id="qa">
 ${rewritten}
+</div>
 <script>
   document.addEventListener('click', function(ev) {
     var btn = ev.target && ev.target.closest ? ev.target.closest('[data-s2a-sound]') : null;
@@ -318,11 +322,19 @@ function s2aBuildDeckTree(deckNames, statsMap) {
   return nodes;
 }
 
+function s2aSyncReviewOverlayState(reviewing) {
+  const on = !!reviewing && curTab === 'anki';
+  document.body.classList.toggle('anki-reviewing', on);
+  if ($('#s2a-rev-overlay-left')) $('#s2a-rev-overlay-left').hidden = !on;
+  if ($('#s2a-rev-overlay-right')) $('#s2a-rev-overlay-right').hidden = !on;
+}
+
 function s2aRenderDecksView() {
   const decksWrap = $('#s2a-decks-stage');
   const revWrap = $('#s2a-review-stage');
   if (!decksWrap || !revWrap) return;
 
+  s2aSyncReviewOverlayState(false);
   decksWrap.hidden = false;
   revWrap.hidden = true;
   s2aUpdateTopBarUI();
@@ -446,6 +458,7 @@ function s2aRenderActiveCard() {
 
   decksWrap.hidden = true;
   revWrap.hidden = false;
+  s2aSyncReviewOverlayState(true);
   s2aUpdateTopBarUI();
 
   if (crumb) crumb.textContent = s2aState.currentCard?.deckName || s2aState.activeDeck || 'Anki';
@@ -460,7 +473,7 @@ function s2aRenderActiveCard() {
   const autoBtn = $('#s2a-autosync-btn');
   if (autoBtn) {
     autoBtn.classList.toggle('on', !!s2aState.autoSync);
-    autoBtn.textContent = s2aState.autoSync ? 'Auto-Sync: On' : 'Auto-Sync: Off';
+    autoBtn.textContent = s2aState.autoSync ? 'Auto-Sync' : 'Sync: Manual';
   }
 
   const card = s2aState.currentCard;

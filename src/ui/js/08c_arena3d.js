@@ -1145,7 +1145,7 @@ function arenaRegaliaHtml(place, isCircus, grade = 'D') {
 const LOCKED_FUJI_COMPOSITION = Object.freeze({
   fujiVisible: true,
   fujiScale: 1.79,
-  fujiPosX: 0.0,
+  fujiPosX: -60.0,
   fujiPosY: -30.0,
   fujiPosZ: -143.0,
   fujiSnowLine: 0.69,
@@ -1153,6 +1153,14 @@ const LOCKED_FUJI_COMPOSITION = Object.freeze({
   fujiSkyBlend: 1.00,
   fujiRelief: 1.50,
 });
+const ARENA_DEV_STORAGE_KEY = 'sango.arenaDev.v1';
+const ARENA_DEV_SAVE_KEYS = [
+  'auraIntensity', 'oniMetal', 'oniRough', 'oniCoat', 'oniEnv', 'oniPitchDeg', 'oniEye',
+  'fujiVisible', 'fujiScale', 'fujiPosX', 'fujiPosY', 'fujiPosZ',
+  'fujiSnowLine', 'fujiHaze', 'fujiSkyBlend', 'fujiRelief',
+];
+let arenaDevHydratedFromServer = false;
+let arenaDevDirty = false;
 const ARENA_ONI_PRESETS = {
   obsidian: { oniMetal: 0.92, oniRough: 0.33, oniCoat: 0.55, oniEnv: 0.20, oniPitchDeg: 11, oniEye: 1.50 },
 };
@@ -1219,6 +1227,101 @@ window.__setArenaDev = (opts = {}) => {
   if ('fujiRelief' in opts) arenaDev.fujiRelief = Math.max(0.0, Math.min(2.0, Number(opts.fujiRelief)));
   applyArenaDevState(needsRebuild);
 };
+
+function collectSaveableArenaDev() {
+  const snap = {};
+  for (const k of ARENA_DEV_SAVE_KEYS) snap[k] = arenaDev[k];
+  snap.hour = typeof window.__arenaTimeHour === 'number' ? window.__arenaTimeHour : null;
+  snap.rankOverride = arenaDev.rankOverride || '';
+  snap.rankScope = arenaDev.rankScope || 'all';
+  return snap;
+}
+
+function applySavedArenaDevObj(obj, triggerApply = false) {
+  if (!obj || typeof obj !== 'object') return false;
+  const opts = {};
+  for (const k of ARENA_DEV_SAVE_KEYS) {
+    if (k in obj) opts[k] = obj[k];
+  }
+  if ('hour' in obj) opts.hour = obj.hour === null ? 'live' : obj.hour;
+  if ('rankOverride' in obj) opts.rankOverride = obj.rankOverride;
+  if ('rankScope' in obj) opts.rankScope = obj.rankScope;
+  if (!Object.keys(opts).length) return false;
+  if (triggerApply) {
+    window.__setArenaDev(opts);
+  } else {
+    if ('hour' in opts) window.__arenaTimeHour = (opts.hour === null || opts.hour === 'live') ? null : Number(opts.hour);
+    if ('rankOverride' in opts) arenaDev.rankOverride = String(opts.rankOverride || '');
+    if ('rankScope' in opts) arenaDev.rankScope = String(opts.rankScope || 'all');
+    if ('auraIntensity' in opts) arenaDev.auraIntensity = Math.max(0, Math.min(2, Number(opts.auraIntensity)));
+    if ('oniMetal' in opts) arenaDev.oniMetal = Math.max(0, Math.min(1, Number(opts.oniMetal)));
+    if ('oniRough' in opts) arenaDev.oniRough = Math.max(0.05, Math.min(0.85, Number(opts.oniRough)));
+    if ('oniCoat' in opts) arenaDev.oniCoat = Math.max(0, Math.min(1, Number(opts.oniCoat)));
+    if ('oniEnv' in opts) arenaDev.oniEnv = Math.max(0.0, Math.min(3.2, Number(opts.oniEnv)));
+    if ('oniPitchDeg' in opts) arenaDev.oniPitchDeg = Math.max(-15, Math.min(25, Number(opts.oniPitchDeg)));
+    if ('oniEye' in opts) arenaDev.oniEye = Math.max(0, Math.min(1.5, Number(opts.oniEye)));
+    if ('fujiVisible' in opts) arenaDev.fujiVisible = !!opts.fujiVisible;
+    if ('fujiScale' in opts) arenaDev.fujiScale = Math.max(0.45, Math.min(2.40, Number(opts.fujiScale)));
+    if ('fujiPosX' in opts) arenaDev.fujiPosX = Math.max(-110, Math.min(110, Number(opts.fujiPosX)));
+    if ('fujiPosY' in opts) arenaDev.fujiPosY = Math.max(-50, Math.min(10, Number(opts.fujiPosY)));
+    if ('fujiPosZ' in opts) arenaDev.fujiPosZ = Math.max(-240, Math.min(-70, Number(opts.fujiPosZ)));
+    if ('fujiSnowLine' in opts) arenaDev.fujiSnowLine = Math.max(0.22, Math.min(0.88, Number(opts.fujiSnowLine)));
+    if ('fujiHaze' in opts) arenaDev.fujiHaze = Math.max(0.0, Math.min(1.25, Number(opts.fujiHaze)));
+    if ('fujiSkyBlend' in opts) arenaDev.fujiSkyBlend = Math.max(0.0, Math.min(1.25, Number(opts.fujiSkyBlend)));
+    if ('fujiRelief' in opts) arenaDev.fujiRelief = Math.max(0.0, Math.min(2.0, Number(opts.fujiRelief)));
+  }
+  return true;
+}
+
+function hydrateSavedArenaDev(fromServer = false) {
+  if (fromServer) {
+    if (arenaDevHydratedFromServer) return;
+    const srvSaved = state?.config?.prefs?.arena_dev;
+    if (srvSaved && typeof srvSaved === 'object') {
+      arenaDevHydratedFromServer = true;
+      try { localStorage.setItem(ARENA_DEV_STORAGE_KEY, JSON.stringify(srvSaved)); } catch {}
+      applySavedArenaDevObj(srvSaved, true);
+      arenaDevDirty = false;
+    }
+    return;
+  }
+  try {
+    const raw = localStorage.getItem(ARENA_DEV_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      applySavedArenaDevObj(parsed, false);
+    }
+  } catch {}
+}
+hydrateSavedArenaDev(false);
+
+function saveArenaDevSettings() {
+  const snap = collectSaveableArenaDev();
+  try { localStorage.setItem(ARENA_DEV_STORAGE_KEY, JSON.stringify(snap)); } catch {}
+  if (typeof userPrefs !== 'undefined' && userPrefs) {
+    userPrefs.arena_dev = snap;
+    if (typeof persistUserPrefs === 'function') persistUserPrefs();
+  }
+  arenaDevDirty = false;
+  if (typeof toast === 'function') toast('Saved Arena Look-Dev settings');
+  renderArenaDevPanel();
+}
+
+function resetArenaDevSettings() {
+  try { localStorage.removeItem(ARENA_DEV_STORAGE_KEY); } catch {}
+  if (typeof userPrefs !== 'undefined' && userPrefs) {
+    userPrefs.arena_dev = null;
+    if (typeof persistUserPrefs === 'function') persistUserPrefs();
+  }
+  window.__setArenaDev({
+    hour: 'live', rankOverride: '', rankScope: 'all', auraIntensity: 0.65,
+    oniMetal: 0.92, oniRough: 0.33, oniCoat: 0.55, oniEnv: 0.20, oniPitchDeg: 11, oniEye: 1.50,
+    ...LOCKED_FUJI_COMPOSITION,
+  });
+  arenaDevDirty = false;
+  if (typeof toast === 'function') toast('Reset Arena Look-Dev defaults');
+  renderArenaDevPanel();
+}
 
 /* ================= REAL TIME-OF-DAY CELESTIAL EPHEMERIS (TRUE LINEAR HDR) ================= */
 function srgbToLin3(rgb) {
@@ -6624,6 +6727,7 @@ function updateArenaAwardsTickerOnly() {
 }
 
 function renderArenaView() {
+  hydrateSavedArenaDev(true);
   updateArenaAwardsTickerOnly();
   startArena3DLoop();
   ensureArenaThree().then(() => {
@@ -6910,6 +7014,7 @@ function renderArenaDevPanel() {
     <div class="adev-hd">
       <span class="adev-title">Arena Look-Dev Lab</span>
       <div class="adev-hd-acts">
+        <button type="button" class="adev-btn${arenaDevDirty ? ' on' : ''}" id="adev-save">${arenaDevDirty ? 'Save*' : 'Save'}</button>
         <button type="button" class="adev-btn" id="adev-reset">Reset</button>
         <button type="button" class="adev-btn" id="adev-close" aria-label="Close">×</button>
       </div>
@@ -6979,28 +7084,27 @@ function renderArenaDevPanel() {
   `;
 
   $('#adev-close').onclick = () => { arenaDevPanelOpen = false; renderArenaDevPanel(); };
-  $('#adev-reset').onclick = () => {
-    window.__setArenaDev({
-      hour: 'live', rankOverride: '', rankScope: 'all', auraIntensity: 0.65,
-      oniMetal: 0.92, oniRough: 0.33, oniCoat: 0.55, oniEnv: 0.20, oniPitchDeg: 11, oniEye: 1.50,
-      ...LOCKED_FUJI_COMPOSITION,
-    });
-    renderArenaDevPanel();
-  };
+  $('#adev-save').onclick = () => saveArenaDevSettings();
+  $('#adev-reset').onclick = () => resetArenaDevSettings();
   $('#adev-tod-rng').oninput = e => {
     const h = Number(e.target.value);
     window.__arenaTimeHour = h;
+    arenaDevDirty = true;
+    const sv = $('#adev-save');
+    if (sv) { sv.classList.add('on'); sv.textContent = 'Save*'; }
     if ($('#adev-tod-val')) $('#adev-tod-val').textContent = formatDevHour(h);
     applyArenaDevState(false);
   };
   panel.querySelectorAll('[data-adev-tod]').forEach(b => {
     b.onclick = () => {
       const v = b.dataset.adevTod;
+      arenaDevDirty = true;
       window.__setArenaDev({ hour: v === 'live' ? 'live' : Number(v) });
       renderArenaDevPanel();
     };
   });
   $('#adev-fuji-vis').onclick = () => {
+    arenaDevDirty = true;
     window.__setArenaDev({ fujiVisible: !arenaDev.fujiVisible });
     renderArenaDevPanel();
   };
@@ -7010,6 +7114,9 @@ function renderArenaDevPanel() {
     el.oninput = e => {
       const v = Number(e.target.value);
       arenaDev[key] = v;
+      arenaDevDirty = true;
+      const sv = $('#adev-save');
+      if (sv) { sv.classList.add('on'); sv.textContent = 'Save*'; }
       if ($(valId)) $(valId).textContent = fmt(v);
       applyArenaDevState(false);
     };
@@ -7031,12 +7138,14 @@ function renderArenaDevPanel() {
 
   panel.querySelectorAll('[data-adev-scope]').forEach(b => {
     b.onclick = () => {
+      arenaDevDirty = true;
       window.__setArenaDev({ rankScope: b.dataset.adevScope });
       renderArenaDevPanel();
     };
   });
   panel.querySelectorAll('[data-adev-grade]').forEach(b => {
     b.onclick = () => {
+      arenaDevDirty = true;
       const nextScope = arenaDev.rankScope === 'ladder' ? 'all' : arenaDev.rankScope;
       window.__setArenaDev({ rankOverride: b.dataset.adevGrade, rankScope: nextScope });
       renderArenaDevPanel();

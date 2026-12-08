@@ -797,6 +797,13 @@
           <span class="s2a-dot" id="s2a-status-dot"></span>
           <span id="s2a-status-label">Connect sango2anki</span>
         </button>
+        <div class="s2a-rev-overlay-left" id="s2a-rev-overlay-left" hidden>
+          <button type="button" class="s2a-pill-btn s2a-glass-sm" id="s2a-back-decks" title="Back to Decks (Esc)">← Decks</button>
+          <div class="s2a-pill-btn s2a-glass-sm s2a-deck-pill">
+            <span class="s2a-deck-crumb" id="s2a-review-deck-name"></span>
+            <span class="s2a-mini-counts" id="s2a-review-counts"></span>
+          </div>
+        </div>
       </div>
       <div class="fr-layout-pills watch-hub-pills" role="tablist" aria-label="Watch mode">
         <button type="button" class="fr-layout-btn" id="anki-to-anime-btn" data-watch-hub="anime" title="Japanese Media Library (Alt+1)" aria-label="Japanese Media Library" aria-selected="false">
@@ -813,7 +820,13 @@
         </button>
       </div>
       <div class="anki-top-right">
-        <div class="s2a-today-chip" title="Cards reviewed today in Anki">Today <strong id="s2a-today-num">0</strong></div>
+        <div class="s2a-rev-overlay-right" id="s2a-rev-overlay-right" hidden>
+          <button type="button" class="s2a-pill-btn s2a-glass-sm" id="s2a-replay-btn" title="Replay Audio (R)">Audio</button>
+          <button type="button" class="s2a-pill-btn s2a-glass-sm" id="s2a-undo-btn" title="Undo Last Answer (Z)">Undo</button>
+          <button type="button" class="s2a-pill-btn s2a-glass-sm" id="s2a-suspend-btn" title="Suspend Card in Anki">Suspend</button>
+          <button type="button" class="s2a-pill-btn s2a-glass-sm on" id="s2a-autosync-btn" title="Automatically sync AnkiWeb when finishing a deck">Auto-Sync</button>
+        </div>
+        <div class="s2a-today-chip" id="s2a-today-chip" title="Cards reviewed today in Anki">Today <strong id="s2a-today-num">0</strong></div>
         <button type="button" class="s2a-pill-btn" id="s2a-sync-btn" title="Sync Anki Desktop with AnkiWeb">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15.3 6.36L3 16"/><path d="M3 12a9 9 0 0 1 15.3-6.36L21 8"/><polyline points="21 3 21 8 16 8"/><polyline points="3 21 3 16 8 16"/></svg>
           <span>Sync</span>
@@ -825,19 +838,6 @@
       <div class="s2a-decks-stage" id="s2a-decks-stage"></div>
 
       <div class="s2a-review-stage" id="s2a-review-stage" hidden>
-        <div class="s2a-review-bar">
-          <div class="s2a-review-bar-left">
-            <button type="button" class="s2a-tool-btn" id="s2a-back-decks" title="Back to Decks (Esc)">← Decks</button>
-            <span class="s2a-deck-crumb" id="s2a-review-deck-name"></span>
-            <span class="s2a-mini-counts" id="s2a-review-counts"></span>
-          </div>
-          <div class="s2a-review-bar-right">
-            <button type="button" class="s2a-tool-btn" id="s2a-replay-btn" title="Replay Audio (R)">Audio</button>
-            <button type="button" class="s2a-tool-btn" id="s2a-undo-btn" title="Undo Last Answer (Z)">Undo</button>
-            <button type="button" class="s2a-tool-btn" id="s2a-suspend-btn" title="Suspend Card in Anki">Suspend</button>
-            <button type="button" class="s2a-tool-btn on" id="s2a-autosync-btn" title="Automatically sync AnkiWeb when finishing a deck">Auto-Sync: On</button>
-          </div>
-        </div>
         <div class="s2a-frame-shell" id="s2a-frame-shell">
           <iframe id="s2a-card-frame" class="s2a-card-frame" sandbox="allow-scripts allow-same-origin" title="Anki Card"></iframe>
         </div>

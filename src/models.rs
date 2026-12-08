@@ -206,6 +206,8 @@ pub struct UserPrefs {
     pub sub_mode_prefs: std::collections::HashMap<String, serde_json::Value>,
     pub default_audio_only: bool,
     pub theme: String,
+    #[serde(default)]
+    pub arena_dev: Option<serde_json::Value>,
 }
 
 impl Default for UserPrefs {
@@ -243,6 +245,7 @@ impl Default for UserPrefs {
             sub_mode_prefs: std::collections::HashMap::new(),
             default_audio_only: false,
             theme: "washi".to_string(),
+            arena_dev: None,
         }
     }
 }

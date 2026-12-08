@@ -310,54 +310,58 @@ body.anki-browse-mode main {
   user-select: all;
 }
 
-/* ==================== NATIVE ANKI REVIEWER STAGE ==================== */
+/* ==================== FULL-BLEED NATIVE ANKI REVIEWER STAGE ==================== */
+.s2a-rev-overlay-left,
+.s2a-rev-overlay-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.s2a-rev-overlay-left[hidden],
+.s2a-rev-overlay-right[hidden] { display: none !important; }
+
+.s2a-glass-sm {
+  height: 36px;
+  padding: 0 12px;
+  font-size: 12px;
+  opacity: .88;
+}
+.s2a-glass-sm:hover { opacity: 1; }
+.s2a-glass-sm.on {
+  border-color: rgba(52,211,153,.45);
+  background: linear-gradient(155deg, rgba(52,211,153,.20) 0%, rgba(16,18,30,.66) 100%);
+  color: #a7f3d0;
+}
+.s2a-deck-pill {
+  cursor: default;
+  gap: 8px;
+}
+.s2a-deck-pill:hover { transform: none; }
+
 .s2a-review-stage {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  min-height: calc(100vh - 150px);
+  min-height: 0;
 }
 .s2a-review-stage[hidden] { display: none !important; }
 
-.s2a-review-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px 14px;
-  border-radius: 16px;
-  background: rgba(16,18,29,.62);
-  border: 1px solid rgba(255,255,255,.10);
-  backdrop-filter: blur(18px);
-}
-.s2a-review-bar-left,
-.s2a-review-bar-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
 .s2a-deck-crumb {
   font-weight: 720;
-  font-size: 13.5px;
+  font-size: 12.5px;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 340px;
+  max-width: 220px;
 }
 .s2a-mini-counts {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  padding: 4px 11px;
-  border-radius: 999px;
-  background: rgba(0,0,0,.24);
-  border: 1px solid rgba(255,255,255,.07);
-  font-size: 12.5px;
-  font-weight: 750;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 780;
   font-variant-numeric: tabular-nums;
 }
 .s2a-mini-counts .new { color: #60a5fa; }
@@ -382,47 +386,72 @@ body.anki-browse-mode main {
 .s2a-tool-btn:hover { background: rgba(255,255,255,.11); border-color: rgba(255,255,255,.24); }
 .s2a-tool-btn.on { border-color: rgba(52,211,153,.45); background: rgba(52,211,153,.14); color: #a7f3d0; }
 
-/* Card iframe container — seamless native Anki card canvas */
+/* Full-bleed edge-to-edge card canvas — fills 100% of screen space while controls float on top! */
+body.anki-reviewing {
+  overflow: hidden !important;
+}
+body.anki-reviewing #v-anki .anki-top-row {
+  position: fixed;
+  top: 0;
+  left: 68px;
+  right: 0;
+  z-index: 45;
+  padding: 14px 28px 0;
+  margin: 0;
+  pointer-events: none;
+}
+body.anki-reviewing #s2a-status-btn,
+body.anki-reviewing #s2a-today-chip {
+  display: none !important;
+}
 .s2a-frame-shell {
-  position: relative;
-  flex: 1;
-  min-height: max(520px, calc(100vh - 250px));
-  border-radius: 22px;
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 68px;
+  z-index: 15;
   overflow: hidden;
-  border: 1px solid rgba(255,255,255,.12);
+  border: none;
+  border-radius: 0;
   background: #110B1A;
-  box-shadow: 0 18px 48px rgba(0,0,0,.38);
   display: flex;
   flex-direction: column;
 }
 .s2a-card-frame {
   width: 100%;
+  height: 100%;
   flex: 1;
-  min-height: max(520px, calc(100vh - 250px));
   border: none;
   display: block;
   background: transparent;
 }
 
-/* Native Anki Rating Footer Dock */
+/* Floating Liquid Glass Anki Rating Dock overlaid at bottom */
 .s2a-dock {
+  position: fixed;
+  left: 68px;
+  right: 0;
+  bottom: 18px;
+  z-index: 45;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 12px 16px;
-  border-radius: 20px;
-  background: rgba(16,18,29,.72);
-  border: 1px solid rgba(255,255,255,.12);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  padding: 0 20px;
+  pointer-events: none;
+}
+.s2a-dock > * {
+  pointer-events: auto;
 }
 .s2a-show-btn {
-  width: min(360px, 100%);
+  width: min(340px, 100%);
   height: 48px;
-  border-radius: 14px;
-  border: 1px solid rgba(255,255,255,.24);
-  background: linear-gradient(155deg, rgba(96,165,250,.32) 0%, rgba(129,140,248,.22) 100%);
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.26);
+  background: linear-gradient(155deg, rgba(96,165,250,.36) 0%, rgba(16,18,32,.78) 100%);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
   color: #fff;
   font-size: 15px;
   font-weight: 750;
@@ -432,18 +461,24 @@ body.anki-browse-mode main {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.28), 0 8px 24px rgba(37,99,235,.22);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.32), 0 12px 32px rgba(0,0,0,.44);
   transition: transform .14s var(--spring), filter .14s ease;
 }
 .s2a-show-btn:hover { filter: brightness(1.1); transform: translateY(-1px); }
 .s2a-show-btn:active { transform: scale(.98); }
 
 .s2a-ease-grid {
-  display: grid;
+  display: inline-grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(96px, 152px);
-  gap: 10px;
-  width: 100%;
+  grid-auto-columns: minmax(96px, 148px);
+  gap: 8px;
+  padding: 6px;
+  border-radius: 20px;
+  background: rgba(14,16,28,.64);
+  border: 1px solid rgba(255,255,255,.16);
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 14px 36px rgba(0,0,0,.46);
   justify-content: center;
 }
 .s2a-ease-btn {
@@ -538,8 +573,7 @@ body.anki-browse-mode main {
   box-shadow: 0 6px 18px rgba(45,35,28,.08);
 }
 [data-theme="washi"] .s2a-deck-card,
-[data-theme="washi"] .s2a-review-bar,
-[data-theme="washi"] .s2a-dock,
+[data-theme="washi"] .s2a-ease-grid,
 [data-theme="washi"] .s2a-connect-card,
 [data-theme="washi"] .s2a-modal {
   background: rgba(255,250,245,.86);
@@ -562,25 +596,36 @@ body.anki-browse-mode main {
 [data-theme="washi"] .s2a-cmd-box { background: rgba(45,35,28,.06); border-color: rgba(45,35,28,.14); }
 [data-theme="washi"] .s2a-cmd-code { color: #1d4ed8; }
 
+@media (max-width: 1120px) {
+  body.anki-reviewing #v-anki .anki-top-row,
+  .s2a-frame-shell,
+  .s2a-dock {
+    left: 0;
+  }
+  .s2a-frame-shell { bottom: 64px; }
+  .s2a-dock { bottom: 76px; }
+}
 @media (max-width: 780px) {
   #v-anki { padding: 0 0 88px; }
   #v-anki .anki-top-row {
     grid-template-columns: auto 1fr auto !important;
     gap: 6px !important;
-    padding: 10px 0 8px;
+    padding: 10px 12px 8px;
   }
   #v-anki .watch-hub-pills .fr-layout-btn { height: 34px; padding: 0 10px; }
   .s2a-pill-btn { height: 34px; padding: 0 10px; font-size: 11.5px; }
-  .s2a-today-chip { display: none; }
+  .s2a-today-chip,
+  .s2a-deck-pill,
+  #s2a-suspend-btn,
+  #s2a-autosync-btn { display: none; }
   .s2a-deck-head,
   .s2a-deck-row {
     grid-template-columns: minmax(0,1fr) 44px 44px 44px 72px;
     padding: 11px 12px;
   }
   .s2a-study-btn { padding: 0 9px; font-size: 11px; }
-  .s2a-ease-grid { grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+  .s2a-ease-grid { width: 100%; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
   .s2a-ease-btn { height: 50px; padding: 4px 6px; }
   .s2a-ease-btn .lbl { font-size: 12.5px; }
   .s2a-kbd { display: none; }
-  .s2a-frame-shell, .s2a-card-frame { min-height: 360px; }
 }
