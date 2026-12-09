@@ -32,6 +32,25 @@ const TEACHER_PATH = path.join(EVAL_DIR, 'canary_teacher.jsonl');
 const REPORT_JSON_PATH = path.join(EVAL_DIR, 'canary_report.json');
 const REPORT_MD_PATH = path.join(EVAL_DIR, 'canary_report.md');
 
+function setPaths(setName = 'canary') {
+  if (setName === 'hard') {
+    return {
+      name: 'hard',
+      cuesPath: path.join(EVAL_DIR, 'hard_1k.jsonl'),
+      teacherPath: path.join(EVAL_DIR, 'hard_teacher.jsonl'),
+      reportJsonPath: path.join(EVAL_DIR, 'hard_report.json'),
+      reportMdPath: path.join(EVAL_DIR, 'hard_report.md'),
+    };
+  }
+  return {
+    name: 'canary',
+    cuesPath: CANARY_PATH,
+    teacherPath: TEACHER_PATH,
+    reportJsonPath: REPORT_JSON_PATH,
+    reportMdPath: REPORT_MD_PATH,
+  };
+}
+
 const DEFAULT_LIVE = 'http://127.0.0.1:41937';
 const DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite'];
 
@@ -363,28 +382,164 @@ async function callGeminiBatch(batch, apiKey, models) {
   throw new Error(`All Teacher models failed: ${lastErr}`);
 }
 
-async function runTeacher({ force = false, limit = 0, modelOverride = '' } = {}) {
-  if (!fs.existsSync(CANARY_PATH)) mineCanary();
-  let canary = readJsonl(CANARY_PATH);
+async function mineHardSet({ targetCount = 1000, liveUrl = DEFAULT_LIVE } = {}) {
+  const paths = setPaths('hard');
+  const existingCanaryTexts = new Set(readJsonl(CANARY_PATH).map(c => c.text));
+  const files = listAllSubtitleFiles();
+  const byShow = new Map();
+  for (const f of files) {
+    if (!byShow.has(f.slug)) byShow.set(f.slug, []);
+    byShow.get(f.slug).push(f);
+  }
+
+  // Gather diverse candidate pool (~4,500 interesting lines evenly across all 20 shows, zero overlap with Canary)
+  const pool = [];
+  const seenText = new Set(existingCanaryTexts);
+  for (const [slug, list] of byShow) {
+    const step = Math.max(1, Math.floor(list.length / 8));
+    const showCands = [];
+    for (let fi = 0; fi < list.length && showCands.length < 300; fi += step) {
+      const sf = list[fi];
+      const cues = parseSubtitleCues(sf.fullPath);
+      for (let idx = 0; idx < cues.length; idx++) {
+        const text = cues[idx].text;
+        if (text.length < 7 || text.length > 52) continue;
+        if (!/[\u3040-\u309F]/.test(text)) continue;
+        if (seenText.has(text)) continue;
+        const tags = classifyStrata(text);
+        const hasReadingTrap = /[何時方間大人上下手目気心声話日本]|一日|二人|一人|今日|明日|昨日|人気/.test(text);
+        const hasDialectOrColloq = /っしょ|やがる|ちまう|へん|ねん|やん|んね|てめ|すげ|やべ|あかん|じゃね|ってば|っつう|んだろ|だろ/.test(text);
+        if (!tags.length && !hasReadingTrap && !hasDialectOrColloq) continue;
+        seenText.add(text);
+        showCands.push({
+          anime_id: slug,
+          file: sf.file,
+          cue_idx: idx,
+          time: cues[idx].time,
+          prev_text: idx > 0 ? cues[idx - 1].text : '',
+          text,
+          next_text: idx + 1 < cues.length ? cues[idx + 1].text : '',
+          stratum: tags[0] || (hasDialectOrColloq ? 'colloquial_contraction' : 'reading_trap'),
+          preScore: tags.length + (hasReadingTrap ? 1 : 0) + (hasDialectOrColloq ? 2 : 0),
+        });
+      }
+    }
+    const picked = shuffleSeeded(showCands, 20261209 + slug.length * 37)
+      .sort((a, b) => b.preScore - a.preScore)
+      .slice(0, 220);
+    pool.push(...picked);
+  }
+
+  console.log(`Active-learning pre-scan: scoring ${pool.length} candidate cues through live Rust Student (${liveUrl})...`);
+  // Batch-tokenize 40 lines per request separated by newline for ultra-fast Student uncertainty scoring!
+  const CHUNK = 40;
+  for (let i = 0; i < pool.length; i += CHUNK) {
+    const chunk = pool.slice(i, i + CHUNK);
+    const joined = chunk.map(c => c.text.replace(/\n/g, ' ')).join('\n');
+    const allToks = await tokenizeWithStudent(liveUrl, joined);
+    // Split tokens back by newline token
+    const linesToks = [[]];
+    for (const t of allToks) {
+      if (t.surface === '\n') linesToks.push([]);
+      else linesToks[linesToks.length - 1].push(t);
+    }
+    for (let j = 0; j < chunk.length; j++) {
+      const c = chunk[j];
+      const toks = linesToks[j] || [];
+      let u = c.preScore;
+      const reasons = [];
+      for (let k = 0; k < toks.length; k++) {
+        const t = toks[k];
+        if (t.annotation) continue;
+        const surf = t.surface || '';
+        const lem = t.lemma || '';
+        // 1. Pure katakana mapped to kanji lemma (homophone hijack risk!)
+        if (/^[\u30A1-\u30F6ー]{2,}$/.test(surf) && hasKanji(lem)) {
+          u += 4; reasons.push('kata->kanji');
+        }
+        // 2. Pure hiragana (>=2ch) mapped to kanji lemma not in text (homophone risk!)
+        if (/^[\u3040-\u309F]{2,}$/.test(surf) && hasKanji(lem) && !c.text.includes(lem[0]) && !t.ignore) {
+          u += 3; reasons.push('hira->kanji');
+        }
+        // 3. 1-char kanji noun followed by 1-2ch hiragana interjection/particle/noun (shattered verb/shout!)
+        if (k + 1 < toks.length && surf.length === 1 && hasKanji(surf) && t.pos === '名詞') {
+          const n = toks[k + 1];
+          if (/^[\u3040-\u309Fー〜～]{1,3}$/.test(n.surface || '') && ['感動詞', 'フィラー', '名詞'].includes(n.pos)) {
+            u += 5; reasons.push('kanji+kana_frag');
+          }
+        }
+        // 4. Two adjacent 1-char hiragana non-particle tokens (fractured word!)
+        if (k + 1 < toks.length && surf.length === 1 && /^[\u3040-\u309F]$/.test(surf) && !['助詞', '助動詞'].includes(t.pos)) {
+          const n = toks[k + 1];
+          if ((n.surface || '').length === 1 && /^[\u3040-\u309F]$/.test(n.surface || '') && !['助詞', '助動詞'].includes(n.pos)) {
+            u += 3; reasons.push('1ch+1ch_frag');
+          }
+        }
+        // 5. Unbridged ellipsis between Japanese chars
+        if ((surf === '…' || surf === '..' || surf === '...') && k > 0 && k + 1 < toks.length) {
+          if (/[\u3040-\u309F\u4E00-\u9FFF]/.test(toks[k - 1].surface || '') && /[\u3040-\u309F\u4E00-\u9FFF]/.test(toks[k + 1].surface || '')) {
+            u += 3; reasons.push('ellipsis');
+          }
+        }
+        // 6. Elongation or small-kana tail
+        if (/[ー〜～ぁぃぅぇぉ]$/.test(surf) && /[\u3040-\u309F\u4E00-\u9FFF]/.test(surf)) {
+          u += 2; reasons.push('elong');
+        }
+      }
+      c.uncertainty = u;
+      c.signals = [...new Set(reasons)].slice(0, 4);
+    }
+  }
+
+  // Pick top targetCount balanced across shows (max 65 per show)
+  pool.sort((a, b) => b.uncertainty - a.uncertainty);
+  const perShowCount = new Map();
+  const selected = [];
+  let seq = 1;
+  for (const c of pool) {
+    if (selected.length >= targetCount) break;
+    const sc = perShowCount.get(c.anime_id) || 0;
+    if (sc >= Math.ceil((targetCount / Math.max(1, byShow.size)) * 1.35)) continue;
+    perShowCount.set(c.anime_id, sc + 1);
+    const { preScore, ...clean } = c;
+    selected.push({ id: `h${String(seq++).padStart(4, '0')}`, ...clean });
+  }
+
+  fs.mkdirSync(EVAL_DIR, { recursive: true });
+  fs.writeFileSync(paths.cuesPath, selected.map(c => JSON.stringify(c)).join('\n') + '\n', 'utf8');
+  const bySt = {};
+  for (const c of selected) bySt[c.stratum] = (bySt[c.stratum] || 0) + 1;
+  console.log(`Mined ${selected.length} high-uncertainty active-learning cues across ${perShowCount.size} shows -> ${path.relative(ROOT, paths.cuesPath)}`);
+  console.log('Strata:', bySt);
+  return selected;
+}
+
+async function runTeacher({ setName = 'canary', force = false, limit = 0, modelOverride = '' } = {}) {
+  const paths = setPaths(setName);
+  if (!fs.existsSync(paths.cuesPath)) {
+    if (setName === 'hard') await mineHardSet();
+    else mineCanary();
+  }
+  let canary = readJsonl(paths.cuesPath);
   if (limit > 0) canary = canary.slice(0, limit);
 
-  const existing = force ? new Map() : new Map(readJsonl(TEACHER_PATH).map(r => [r.id, r]));
+  const existing = force ? new Map() : new Map(readJsonl(paths.teacherPath).map(r => [r.id, r]));
   const todo = canary.filter(c => !existing.has(c.id));
   if (todo.length === 0) {
-    console.log(`Teacher cache already complete (${existing.size}/${canary.length} cues). Use --force to re-run.`);
+    console.log(`Teacher cache already complete for [${setName}] (${existing.size}/${canary.length} cues). Use --force to re-run.`);
     return [...existing.values()];
   }
 
   const apiKey = loadGeminiKey();
   const models = modelOverride ? [modelOverride, ...DEFAULT_MODELS.filter(m => m !== modelOverride)] : DEFAULT_MODELS;
-  const BATCH_SIZE = 10;
-  const CONCURRENCY = 3;
+  const BATCH_SIZE = setName === 'hard' ? 12 : 10;
+  const CONCURRENCY = setName === 'hard' ? 5 : 3;
   const batches = [];
   for (let i = 0; i < todo.length; i += BATCH_SIZE) {
     batches.push(todo.slice(i, i + BATCH_SIZE));
   }
 
-  console.log(`Running Gemini Teacher on ${todo.length} cues (${batches.length} batches, concurrency=${CONCURRENCY}, models=${models.join(' -> ')})...`);
+  console.log(`Running Gemini Teacher [${setName}] on ${todo.length} cues (${batches.length} batches, concurrency=${CONCURRENCY}, models=${models.join(' -> ')})...`);
   let doneCount = 0;
   let totalInTok = 0;
   let totalOutTok = 0;
@@ -414,8 +569,10 @@ async function runTeacher({ force = false, limit = 0, modelOverride = '' } = {})
         doneCount += batch.length;
         // Persist incrementally so crashes never lose work
         const ordered = canary.map(c => existing.get(c.id)).filter(Boolean);
-        fs.writeFileSync(TEACHER_PATH, ordered.map(r => JSON.stringify(r)).join('\n') + '\n', 'utf8');
-        process.stdout.write(`  [${Math.min(doneCount, todo.length)}/${todo.length}] batch ${myIdx + 1}/${batches.length} ok (${res.model})\n`);
+        fs.writeFileSync(paths.teacherPath, ordered.map(r => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+        if (doneCount % 60 < BATCH_SIZE || myIdx === batches.length - 1 || setName === 'canary') {
+          process.stdout.write(`  [${Math.min(doneCount, todo.length)}/${todo.length}] batch ${myIdx + 1}/${batches.length} ok (${res.model})\n`);
+        }
       } catch (e) {
         console.error(`  [ERR] batch ${myIdx + 1}: ${e.message}`);
       }
@@ -424,8 +581,8 @@ async function runTeacher({ force = false, limit = 0, modelOverride = '' } = {})
 
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, batches.length) }, () => worker()));
   const finalOrdered = canary.map(c => existing.get(c.id)).filter(Boolean);
-  fs.writeFileSync(TEACHER_PATH, finalOrdered.map(r => JSON.stringify(r)).join('\n') + '\n', 'utf8');
-  console.log(`Teacher complete: ${finalOrdered.length}/${canary.length} cues cached | tokens in=${totalInTok} out=${totalOutTok}`);
+  fs.writeFileSync(paths.teacherPath, finalOrdered.map(r => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+  console.log(`Teacher [${setName}] complete: ${finalOrdered.length}/${canary.length} cues cached | tokens in=${totalInTok} out=${totalOutTok}`);
   return finalOrdered;
 }
 
@@ -554,15 +711,16 @@ function scanCorpusFrequencyMap() {
   return { totalFiles: files.length, totalLines, allTexts, lemmaCounts, surfaceCounts };
 }
 
-async function runDiff({ liveUrl = DEFAULT_LIVE, limit = 0 } = {}) {
-  const canaryAll = readJsonl(CANARY_PATH);
-  const teacherMap = new Map(readJsonl(TEACHER_PATH).map(r => [r.id, r]));
+async function runDiff({ setName = 'canary', liveUrl = DEFAULT_LIVE, limit = 0 } = {}) {
+  const paths = setPaths(setName);
+  const canaryAll = readJsonl(paths.cuesPath);
+  const teacherMap = new Map(readJsonl(paths.teacherPath).map(r => [r.id, r]));
   const canary = (limit > 0 ? canaryAll.slice(0, limit) : canaryAll).filter(c => teacherMap.has(c.id));
   if (canary.length === 0) {
-    throw new Error('No Teacher-annotated Canary cues found. Run `run-teacher` first.');
+    throw new Error(`No Teacher-annotated [${setName}] cues found. Run \`run-teacher --set ${setName}\` first.`);
   }
 
-  console.log(`Diffing live Rust Student (${liveUrl}) vs. Gemini Teacher on ${canary.length} Canary cues...`);
+  console.log(`Diffing live Rust Student (${liveUrl}) vs. Gemini Teacher [${setName}] on ${canary.length} cues...`);
   const stratumStats = {};
   for (const st of STRATA) {
     stratumStats[st] = { cues: 0, tokens: 0, exactSpan: 0, lemmaOk: 0, readingOk: 0, readingTotal: 0, misses: 0 };
@@ -734,21 +892,21 @@ async function runDiff({ liveUrl = DEFAULT_LIVE, limit = 0 } = {}) {
     top_clusters: clusters.slice(0, 60),
   };
 
-  fs.writeFileSync(REPORT_JSON_PATH, JSON.stringify(report, null, 2), 'utf8');
+  fs.writeFileSync(paths.reportJsonPath, JSON.stringify(report, null, 2), 'utf8');
 
   // Render crisp Markdown report
   const md = [
-    `# Sango Golden Eval — Phase A Teacher–Student Baseline`,
+    `# Sango Golden Eval — [${setName.toUpperCase()}] Teacher–Student Report`,
     ``,
     `- **Generated:** ${report.generated_at}`,
     `- **Library Scope:** ${report.corpus_files} subtitle files · ${report.corpus_lines.toLocaleString()} dialogue lines`,
-    `- **Golden Canary:** ${report.canary_cues} stratified cues (${report.total_content_tokens} content tokens)`,
+    `- **Eval Set [${setName}]:** ${report.canary_cues} cues (${report.total_content_tokens} content tokens)`,
     ``,
     `## Overall Scorecard`,
     `| Metric | Score |`,
     `|---|---|`,
     `| **Unbiased Random Dialogue Lemma Accuracy** | **${report.overall.unbiased_random_lemma_pct}%** |`,
-    `| **Stress-Test (8 Hard Strata) Lemma Accuracy** | **${report.overall.lemma_accuracy_pct}%** |`,
+    `| **Overall Stress Lemma Accuracy** | **${report.overall.lemma_accuracy_pct}%** |`,
     `| **Word-Boundary Segmentation Agreement** | **${report.overall.segmentation_agreement_pct}%** |`,
     `| **Kanji Reading Accuracy** | **${report.overall.kanji_reading_accuracy_pct}%** |`,
     `| **Total Disagreements Surfaced** | ${report.overall.disagreement_count} |`,
@@ -762,23 +920,23 @@ async function runDiff({ liveUrl = DEFAULT_LIVE, limit = 0 } = {}) {
     `## Disagreement Breakdown by Class`,
     ...Object.entries(report.by_kind).sort((a, b) => b[1] - a[1]).map(([k, n]) => `- **${k}:** ${n}`),
     ``,
-    `## Top 30 Disagreement Clusters (Ranked by Corpus Blast Radius)`,
-    '| # | Class | Student (`surface → lemma`) | Teacher (`surface → lemma [read]`) | Canary | Corpus Lines | Sample |',
+    `## Top 40 Disagreement Clusters (Ranked by Corpus Blast Radius)`,
+    '| # | Class | Student (`surface → lemma`) | Teacher (`surface → lemma [read]`) | Count | Corpus Lines | Sample |',
     `|---:|---|---|---|---:|---:|---|`,
-    ...clusters.slice(0, 30).map((cl, i) =>
+    ...clusters.slice(0, 40).map((cl, i) =>
       `| ${i + 1} | \`${cl.kind}\` | \`${cl.student_surfaces.join('+')}\` → \`${cl.student_lemmas.join('+')}\` | \`${cl.teacher_surface}\` → \`${cl.teacher_lemma}\` [${cl.teacher_reading}] | ${cl.canary_count} | **${cl.corpus_line_hits}** | [${cl.examples[0]?.show}] ${String(cl.examples[0]?.text || '').replace(/\|/g, ' ').slice(0, 44)} |`),
     ``,
   ].join('\n');
-  fs.writeFileSync(REPORT_MD_PATH, md, 'utf8');
+  fs.writeFileSync(paths.reportMdPath, md, 'utf8');
 
   console.log('\n════════════════════════════════════════════════════════════');
-  console.log(`  SANGO GOLDEN EVAL SCORECARD (${report.canary_cues} cues / ${report.total_content_tokens} tokens)`);
+  console.log(`  SANGO GOLDEN EVAL [${setName.toUpperCase()}] SCORECARD (${report.canary_cues} cues / ${report.total_content_tokens} tokens)`);
   console.log(`  • Unbiased Random Accuracy : ${report.overall.unbiased_random_lemma_pct}%`);
-  console.log(`  • 8-Strata Stress Accuracy : ${report.overall.lemma_accuracy_pct}%`);
+  console.log(`  • Stress Lemma Accuracy    : ${report.overall.lemma_accuracy_pct}%`);
   console.log(`  • Segmentation Agreement   : ${report.overall.segmentation_agreement_pct}%`);
   console.log(`  • Kanji Reading Accuracy   : ${report.overall.kanji_reading_accuracy_pct}%`);
   console.log(`  • Disagreements by Kind    : ${JSON.stringify(report.by_kind)}`);
-  console.log(`  • Reports written          : data/eval/canary_report.{json,md}`);
+  console.log(`  • Reports written          : ${path.relative(ROOT, paths.reportJsonPath)} & .md`);
   console.log('════════════════════════════════════════════════════════════');
   return report;
 }
@@ -794,18 +952,26 @@ const modelIdx = args.indexOf('--model');
 const modelOverride = modelIdx >= 0 ? String(args[modelIdx + 1] || '') : '';
 const liveIdx = args.indexOf('--live');
 const liveUrl = liveIdx >= 0 ? String(args[liveIdx + 1] || DEFAULT_LIVE) : DEFAULT_LIVE;
+const setIdx = args.indexOf('--set');
+const setName = setIdx >= 0 ? String(args[setIdx + 1] || 'canary') : 'canary';
 
 if (cmd === 'mine-canary') {
   mineCanary(25);
+} else if (cmd === 'mine-hard') {
+  await mineHardSet({ targetCount: limit || 1000, liveUrl });
 } else if (cmd === 'run-teacher') {
-  await runTeacher({ force, limit, modelOverride });
+  await runTeacher({ setName, force, limit, modelOverride });
 } else if (cmd === 'diff') {
-  await runDiff({ liveUrl, limit });
+  await runDiff({ setName, liveUrl, limit });
 } else if (cmd === 'all') {
-  if (force || !fs.existsSync(CANARY_PATH)) mineCanary(25);
-  await runTeacher({ force, limit, modelOverride });
-  await runDiff({ liveUrl, limit });
+  const paths = setPaths(setName);
+  if (force || !fs.existsSync(paths.cuesPath)) {
+    if (setName === 'hard') await mineHardSet({ targetCount: limit || 1000, liveUrl });
+    else mineCanary(25);
+  }
+  await runTeacher({ setName, force, limit, modelOverride });
+  await runDiff({ setName, liveUrl, limit });
 } else {
-  console.error(`Unknown command: ${cmd}. Use mine-canary | run-teacher | diff | all`);
+  console.error(`Unknown command: ${cmd}. Use mine-canary | mine-hard | run-teacher | diff | all`);
   process.exit(1);
 }

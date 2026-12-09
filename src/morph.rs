@@ -1095,6 +1095,78 @@ impl MorphAnalyzer {
                     cur.ignore = false;
                     cur.content = !is_wordmap_stopword("今");
                 }
+                // Repair Sudachi mis-splitting `何 + と + かなった[叶う]` inside `何とかなった`/`何とかなる`
+                // (Sudachi steals `か` from `何とか` onto `なる`, turning it into `叶う`!)
+                if cur.surface == "何"
+                    && i + 2 < raw_tokens.len()
+                    && raw_tokens[i + 1].surface == "と"
+                    && matches!(raw_tokens[i + 2].lemma.as_str(), "叶う" | "かなう" | "適う")
+                    && raw_tokens[i + 2].surface.starts_with("かな")
+                {
+                    let tail_surf = raw_tokens[i + 2].surface.strip_prefix('か').unwrap_or(&raw_tokens[i + 2].surface).to_string();
+                    out.push(MorphToken {
+                        surface: "何とか".into(),
+                        lemma: "何とか".into(),
+                        pos: "副詞".into(),
+                        sub_pos: "一般".into(),
+                        reading: "なんとか".into(),
+                        ignore: false,
+                        content: false,
+                        annotation: false,
+                    });
+                    out.push(MorphToken {
+                        surface: tail_surf.clone(),
+                        lemma: "なる".into(),
+                        pos: "動詞".into(),
+                        sub_pos: "自立".into(),
+                        reading: tail_surf,
+                        ignore: true,
+                        content: false,
+                        annotation: false,
+                    });
+                    i += 3;
+                    continue;
+                }
+                // Repair Sudachi mis-merging `こと + し` (`事 + する`) into `ことし` (`今年` = "this year"!)
+                // right before verb auxiliaries (`ことしない`, `ことして`, `ことした`, `ことします`, `ことしよう`)!
+                if cur.surface == "ことし"
+                    && i + 1 < raw_tokens.len()
+                    && {
+                        let ns = raw_tokens[i + 1].surface.as_str();
+                        ns.starts_with("な")
+                            || ns.starts_with("て")
+                            || ns.starts_with("た")
+                            || ns.starts_with("ま")
+                            || ns.starts_with("よ")
+                            || ns == "ろ"
+                            || ns == "ず"
+                            || ns == "ぬ"
+                            || ns == "ん"
+                    }
+                {
+                    out.push(MorphToken {
+                        surface: "こと".into(),
+                        lemma: "こと".into(),
+                        pos: "名詞".into(),
+                        sub_pos: "非自立".into(),
+                        reading: "こと".into(),
+                        ignore: true,
+                        content: false,
+                        annotation: false,
+                    });
+                    out.push(MorphToken {
+                        surface: "し".into(),
+                        lemma: "する".into(),
+                        pos: "動詞".into(),
+                        sub_pos: "自立".into(),
+                        reading: "し".into(),
+                        ignore: true,
+                        content: false,
+                        annotation: false,
+                    });
+                    i += 1;
+                    continue;
+                }
                 // Fixed adverb `どう + し + て` -> `どうして` ("why", 796+ corpus lines; NEVER merges `どうした`!)
                 if cur.surface == "どう"
                     && i + 2 < raw_tokens.len()
@@ -1210,8 +1282,22 @@ impl MorphAnalyzer {
                             {
                                 continue;
                             }
-                            // NEVER over-merge `そう + です/だ` (steals `そう` from `いるそうです`, `おいしそうです`!)
-                            if matches!(span.as_str(), "そうです" | "そうだ" | "そうでした") {
+                            // NEVER over-merge `そう + です/だ` (steals `そう` from `いるそうです`, `おいしそうです`!),
+                            // NEVER over-merge `よう + に` into kanji `様に` (it is grammatical `ようになる`/`ようにする`!),
+                            // NEVER over-merge `と + いい` before a noun (`浜田といい勝負` steals `いい` from `いい勝負`!),
+                            // and NEVER over-merge `それ + に` before a verb/noun (`それに比例する` = "to that", not "moreover"!).
+                            if matches!(span.as_str(), "そうです" | "そうだ" | "そうでした" | "ように") {
+                                continue;
+                            }
+                            if span == "といい"
+                                && raw_tokens.get(i + k).map_or(false, |t| t.pos == "名詞")
+                            {
+                                continue;
+                            }
+                            if span == "それに"
+                                && i > 0
+                                && !matches!(raw_tokens[i - 1].pos.as_str(), "記号" | "補助記号")
+                            {
                                 continue;
                             }
                             if let Some((lemma, reading, pos)) = d.match_lexical_function_phrase(&span) {
@@ -1584,16 +1670,48 @@ impl MorphAnalyzer {
         t4 = self.bridge_midword_ellipses(t4, dict);
 
         // Final post-conjugation safety guard:
-        // Contextual reading fix for `何`: before `が/を/に/も/より/か/から/へ/まで`, `何` is ALWAYS read `なに` (not `なん`)!
+        // Colloquial negative copula `じゃ + ねえ/ねぇ` (`ガキじゃねえな`, `抜いてんじゃねえ`) is grammatical `じゃない` (ignore: true),
+        // NEVER a standalone content adjective `無い`!
+        for idx in 1..t4.len() {
+            if matches!(t4[idx].surface.as_str(), "ねえ" | "ねぇ" | "ね" | "ねー")
+                && t4[idx].lemma == "無い"
+                && matches!(t4[idx - 1].surface.as_str(), "じゃ" | "ちゃ" | "んじゃ" | "んちゃ")
+            {
+                t4[idx].ignore = true;
+                t4[idx].content = false;
+            }
+        }
+        // Complete Japanese phonological rule for `何`:
+        // `何` reads `なん` ONLY before dental/nasal grammar words (`だ/で/です/の/て/って/と/なら/だろ/じゃ/ら`)
+        // or counters (`人/個/回/日/月/年/時/分/秒/歳/円/番/枚/本/冊/匹/台/階/度/倍/種類/つ...`).
+        // Everywhere else (`何それ`, `何これ`, `何言って`, `何が`, `何を`, `何に`, `何も`, standalone `何？`), it MUST read `なに`!
         for idx in 0..t4.len() {
             if t4[idx].surface == "何" && t4[idx].reading == "なん" {
-                let next_is_nani = t4.get(idx + 1).map_or(true, |n| {
+                let next_takes_nan = t4.get(idx + 1).map_or(false, |n| {
                     let s = n.surface.as_str();
-                    matches!(s, "が" | "を" | "に" | "も" | "より" | "から" | "へ" | "まで" | "しろ" | "せよ" | "せ")
-                        || (s == "か" && t4.get(idx + 2).map_or(true, |n2| !matches!(n2.surface.as_str(), "月" | "日" | "回" | "人")))
-                        || n.pos == "記号"
+                    let is_nan_gram = s.starts_with("だ")
+                        || s.starts_with("で")
+                        || s.starts_with("の")
+                        || s.starts_with("て")
+                        || s.starts_with("って")
+                        || s.starts_with("と")
+                        || s.starts_with("なら")
+                        || s.starts_with("じゃ")
+                        || s == "ら"
+                        || (s == "か" && t4.get(idx + 2).map_or(false, |n2| {
+                            matches!(n2.surface.as_str(), "月" | "日" | "回" | "人" | "年" | "個" | "度")
+                        }));
+                    let is_counter = (n.pos == "名詞" && matches!(n.sub_pos.as_str(), "接尾" | "数"))
+                        || matches!(
+                            s,
+                            "人" | "個" | "回" | "日" | "月" | "年" | "時" | "分" | "秒" | "歳" | "才"
+                                | "円" | "番" | "枚" | "本" | "冊" | "匹" | "頭" | "羽" | "台" | "着"
+                                | "杯" | "足" | "階" | "度" | "倍" | "割" | "種類" | "名" | "軒" | "件"
+                                | "話" | "章" | "巻" | "週" | "つ" | "百" | "千" | "万" | "億"
+                        );
+                    is_nan_gram || is_counter
                 });
-                if next_is_nani {
+                if !next_takes_nan {
                     t4[idx].reading = "なに".into();
                 }
             }
@@ -1649,8 +1767,11 @@ impl MorphAnalyzer {
                 if left_chars.is_empty() || left_chars.len() > 5 {
                     continue;
                 }
-                // Don't cross explicit clause-ending particles unless left is a 2-token kana fragment like `だいじ + ょ`
-                if l_cnt == 1 && left_slice[0].pos == "助詞" && matches!(left_surf.as_str(), "は" | "が" | "を" | "に" | "で" | "と" | "も" | "の" | "か" | "よ" | "ね" | "な" | "ぞ" | "ぜ") {
+                // Don't cross explicit clause-ending particles or interjections (`おお…メシ` must NEVER merge into `大飯`!)
+                if l_cnt == 1
+                    && (matches!(left_slice[0].pos.as_str(), "感動詞" | "フィラー")
+                        || (left_slice[0].pos == "助詞" && matches!(left_surf.as_str(), "は" | "が" | "を" | "に" | "で" | "と" | "も" | "の" | "か" | "よ" | "ね" | "な" | "ぞ" | "ぜ")))
+                {
                     continue;
                 }
                 // Try absorbing 2 then 1 tokens on the right (e.g. `け + て` or `って + る` or `うぶ`)
@@ -1666,6 +1787,14 @@ impl MorphAnalyzer {
                     let right_surf: String = right_slice.iter().map(|t| t.surface.as_str()).collect();
                     let right_chars: Vec<char> = right_surf.chars().collect();
                     if right_chars.is_empty() || right_chars.len() > 5 {
+                        continue;
+                    }
+                    // NEVER bridge across a pure-hiragana <-> pure-katakana script switch (`おお…メシ` -> NEVER `大飯`!)
+                    let left_pure_hira = is_pure_hiragana(&left_surf);
+                    let right_pure_kata = right_surf.chars().all(|c| ('\u{30A0}'..='\u{30FF}').contains(&c) || c == 'ー');
+                    let left_pure_kata = left_surf.chars().all(|c| ('\u{30A0}'..='\u{30FF}').contains(&c) || c == 'ー');
+                    let right_pure_hira = is_pure_hiragana(&right_surf);
+                    if (left_pure_hira && right_pure_kata) || (left_pure_kata && right_pure_hira) {
                         continue;
                     }
                     // Skip stutter repeats (`ま…待って`, `ちょ…ちょっと`, `さ…さようなら`)
@@ -4867,5 +4996,42 @@ mod tests {
 
         let t_doukana = morph.tokenize_line_full("まねしてみたらどうかな", Some(&dict), None, None);
         assert!(!t_doukana.iter().any(|t| t.surface == "どうか"), "どうかな must not over-merge どうか: {:?}", t_doukana);
+
+        // 7. Golden Eval Phase B Pass #2 (924-cue active-learning sweep) distillations:
+        let t_nanisore = morph.tokenize_line_full("えっ？ 何それ 何言ってんだ", Some(&dict), None, None);
+        assert!(
+            t_nanisore.iter().filter(|t| t.surface == "何").all(|t| t.reading == "なに"),
+            "何それ / 何言って must all read なに: {:?}",
+            t_nanisore
+        );
+        let t_nanda = morph.tokenize_line_full("何だこれは 何人いる", Some(&dict), None, None);
+        assert!(
+            t_nanda.iter().filter(|t| t.surface == "何").all(|t| t.reading == "なん"),
+            "何だ / 何人 must still read なん: {:?}",
+            t_nanda
+        );
+
+        let t_kotoshi = morph.tokenize_line_full("ねえねえ 私と 楽しいことしな〜い？", Some(&dict), None, None);
+        assert!(!t_kotoshi.iter().any(|t| t.surface == "ことし" || t.lemma == "今年"), "ことしな〜い must NEVER become 今年: {:?}", t_kotoshi);
+
+        let t_nantoka = morph.tokenize_line_full("俺１人なら 何とかなったと思うんだよね～", Some(&dict), None, None);
+        assert!(t_nantoka.iter().any(|t| t.surface == "何とか"), "何とかなった must keep 何とか: {:?}", t_nantoka);
+        assert!(!t_nantoka.iter().any(|t| t.lemma == "叶う"), "何とかなった must NEVER become 叶う: {:?}", t_nantoka);
+
+        let t_oomeshi = morph.tokenize_line_full("おお…メシだー、休憩ー！", Some(&dict), None, None);
+        assert!(!t_oomeshi.iter().any(|t| t.lemma == "大飯"), "おお…メシ must NEVER bridge into 大飯: {:?}", t_oomeshi);
+
+        let t_toii = morph.tokenize_line_full("浜田といい勝負するなんて", Some(&dict), None, None);
+        assert!(!t_toii.iter().any(|t| t.surface == "といい"), "浜田といい勝負 must not steal いい into といい: {:?}", t_toii);
+
+        let t_youni = morph.tokenize_line_full("使いこなせるようにならないと！", Some(&dict), None, None);
+        assert!(!t_youni.iter().any(|t| t.lemma == "様に"), "ようになる must NEVER canonicalize to 様に: {:?}", t_youni);
+
+        let t_janee = morph.tokenize_line_full("お前ら ただのガキじゃねえな", Some(&dict), None, None);
+        assert!(
+            t_janee.iter().filter(|t| t.surface == "ねえ").all(|t| t.ignore),
+            "じゃねえ auxiliary ねえ must be ignored grammar, not content 無い: {:?}",
+            t_janee
+        );
     }
 }
