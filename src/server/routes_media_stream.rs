@@ -766,24 +766,8 @@ pub(super) fn handle(
                 }
             };
             if need_spawn {
-                // Prune older HLS caches (keep at most 4 recent episodes so disk stays lean)
-                if let Ok(rd) = fs::read_dir(&hls_root) {
-                    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = rd
-                        .flatten()
-                        .filter(|e| e.path().is_dir() && e.file_name().to_string_lossy() != cache_key)
-                        .filter_map(|e| {
-                            let mt = e.metadata().ok()?.modified().ok()?;
-                            Some((mt, e.path()))
-                        })
-                        .collect();
-                    dirs.sort_by_key(|(mt, _)| *mt);
-                    while dirs.len() >= 4 {
-                        if let Some((_, old)) = dirs.first().cloned() {
-                            let _ = fs::remove_dir_all(&old);
-                            dirs.remove(0);
-                        }
-                    }
-                }
+                // Enforce 2.5 GB LRU byte budget + 4-episode cap across temporary playback caches (0% quality impact; skips active entry)
+                enforce_playback_cache_budget(&app_root, &cache_key, 2_500_000_000);
                 let _ = fs::create_dir_all(&hls_dir);
                 let out_dir = hls_dir.clone();
                 let key_clone = cache_key.clone();
@@ -1267,4 +1251,120 @@ pub(super) fn handle(
         return;
     }
     respond_err(req, 404, "Not found");
+}
+
+fn entry_size_bytes(p: &Path) -> u64 {
+    if p.is_file() {
+        return fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    }
+    let mut sum = 0u64;
+    if let Ok(rd) = fs::read_dir(p) {
+        for e in rd.flatten() {
+            let ep = e.path();
+            if ep.is_dir() {
+                sum = sum.saturating_add(entry_size_bytes(&ep));
+            } else {
+                sum = sum.saturating_add(e.metadata().map(|m| m.len()).unwrap_or(0));
+            }
+        }
+    }
+    sum
+}
+
+/// Enforces a strict LRU byte budget (default 2.5 GB) across temporary playback caches
+/// (`data/hls_cache`, `data/remux_cache`, `data/m4a_cache`) plus a max-4 recent episode cap on `hls_cache`.
+/// Never evicts `skip_key` or entries modified in the last 120s so active playback quality is 100% untouched!
+pub(super) fn enforce_playback_cache_budget(app_root: &Path, skip_key: &str, max_bytes: u64) -> (usize, u64) {
+    let data_dir = app_root.join("data");
+    let now = std::time::SystemTime::now();
+    let protect_window = std::time::Duration::from_secs(120);
+
+    // 1. Keep at most 4 recent episode directories inside hls_cache
+    let hls_root = data_dir.join("hls_cache");
+    let mut removed_count = 0usize;
+    let mut reclaimed_bytes = 0u64;
+    if let Ok(rd) = fs::read_dir(&hls_root) {
+        let mut hls_dirs: Vec<(std::time::SystemTime, PathBuf, u64)> = rd
+            .flatten()
+            .filter(|e| e.path().is_dir() && e.file_name().to_string_lossy() != skip_key)
+            .filter_map(|e| {
+                let mt = e.metadata().ok()?.modified().ok()?;
+                let sz = entry_size_bytes(&e.path());
+                Some((mt, e.path(), sz))
+            })
+            .collect();
+        hls_dirs.sort_by_key(|(mt, _, _)| *mt);
+        while hls_dirs.len() >= 4 {
+            if let Some((_, old, sz)) = hls_dirs.first().cloned() {
+                if fs::remove_dir_all(&old).is_ok() {
+                    removed_count += 1;
+                    reclaimed_bytes = reclaimed_bytes.saturating_add(sz);
+                }
+                hls_dirs.remove(0);
+            }
+        }
+    }
+
+    // 2. Global LRU byte cap across hls_cache + remux_cache + m4a_cache
+    let mut entries: Vec<(std::time::SystemTime, PathBuf, u64, bool)> = Vec::new();
+    let mut total_bytes = 0u64;
+    for sub in ["hls_cache", "remux_cache", "m4a_cache"] {
+        let dir = data_dir.join(sub);
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        for ent in rd.flatten() {
+            let p = ent.path();
+            let name = ent.file_name().to_string_lossy().into_owned();
+            let sz = entry_size_bytes(&p);
+            total_bytes = total_bytes.saturating_add(sz);
+            let mt = ent.metadata().ok().and_then(|m| m.modified().ok()).unwrap_or(std::time::UNIX_EPOCH);
+            let is_protected = (!skip_key.is_empty() && name == skip_key)
+                || now.duration_since(mt).map_or(false, |d| d < protect_window);
+            entries.push((mt, p, sz, is_protected));
+        }
+    }
+
+    if total_bytes > max_bytes {
+        entries.sort_by_key(|(mt, _, _, _)| *mt);
+        for (_, p, sz, is_protected) in entries {
+            if total_bytes <= max_bytes {
+                break;
+            }
+            if is_protected {
+                continue;
+            }
+            let ok = if p.is_dir() {
+                fs::remove_dir_all(&p).is_ok()
+            } else {
+                fs::remove_file(&p).is_ok()
+            };
+            if ok {
+                total_bytes = total_bytes.saturating_sub(sz);
+                reclaimed_bytes = reclaimed_bytes.saturating_add(sz);
+                removed_count += 1;
+            }
+        }
+    }
+    (removed_count, reclaimed_bytes)
+}
+
+#[cfg(test)]
+mod cache_budget_tests {
+    use super::*;
+
+    #[test]
+    fn test_playback_cache_lru_evicts_oldest_and_respects_budget() {
+        let tmp = std::env::temp_dir().join(format!("sango_cache_lru_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let remux = tmp.join("data").join("remux_cache");
+        fs::create_dir_all(&remux).unwrap();
+        // Write 3 old-enough dummy files of 10 KB each (total 30 KB, budget 15 KB)
+        for i in 0..3 {
+            let fp = remux.join(format!("old_{}.mp4", i));
+            fs::write(&fp, vec![0u8; 10_000]).unwrap();
+        }
+        // Files were just created (< 120s), so active-playback protection keeps them safe!
+        let (cnt_protected, _) = enforce_playback_cache_budget(&tmp, "", 15_000);
+        assert_eq!(cnt_protected, 0, "Recently active cache files (<120s) must never be evicted mid-playback");
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

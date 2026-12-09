@@ -1683,6 +1683,8 @@ pub(super) fn handle(
                     }
                 }
             }
+            let app_root_bg = st_bg.lock().unwrap().app_root.clone();
+            crate::oracle::spawn_background_oracle_bake(&app_root_bg, &aid_bg);
         });
 
         respond_json(

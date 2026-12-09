@@ -1978,6 +1978,8 @@ pub(super) fn run_nine_stage_pipeline_inner(
             }
         }
         if !new_mem_entries.is_empty() {
+            // Automatically bake zero-latency `.oracle/` contextual sidecars for newly processed episodes!
+            crate::oracle::spawn_background_oracle_bake(&app_root, anime_id);
             let idx_arc = {
                 let mut st = state_arc.lock().unwrap();
                 for (k, v) in &new_mem_entries {

@@ -2324,7 +2324,16 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
 }
 
 pub fn run_server(port: u16, state: Arc<Mutex<SharedState>>) -> Result<(u16, Server), String> {
-    let sandbox_mode = state.lock().unwrap().sandbox_mode;
+    let (sandbox_mode, app_root_boot) = {
+        let st = state.lock().unwrap();
+        (st.sandbox_mode, st.app_root.clone())
+    };
+    if !sandbox_mode {
+        // Reclaim stale temporary playback caches (`hls_cache`, `remux_cache`, `m4a_cache`) above 2.5 GB LRU on boot
+        thread::spawn(move || {
+            let _ = routes_media_stream::enforce_playback_cache_budget(&app_root_boot, "", 2_500_000_000);
+        });
+    }
     // One-shot startup canonicalization across ALL accounts once JMdict finishes loading
     // (ZERO nested locks: snapshot vocab -> canonicalize under jmdict lock -> re-apply under state lock!)
     if !sandbox_mode {

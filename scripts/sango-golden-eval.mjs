@@ -983,15 +983,17 @@ function detectEyecatchMarkers(filePath) {
   return markers;
 }
 
-function writeEpisodeOracleFile(animeId, epId, overrides, timingMarkers, model) {
+function writeEpisodeOracleFile(animeId, epId, overrides, timingMarkers, model, episodeBaked = false) {
   const dir = path.join(MEDIA_DIR, animeId, '.oracle');
   fs.mkdirSync(dir, { recursive: true });
   const fp = path.join(dir, `${epId}.json`);
   let prevOv = [];
+  let prevBaked = false;
   if (fs.existsSync(fp)) {
     try {
       const existing = JSON.parse(fs.readFileSync(fp, 'utf8'));
       if (Array.isArray(existing.overrides)) prevOv = existing.overrides;
+      prevBaked = !!existing.episode_baked;
     } catch {}
   }
   // Merge overrides deduplicated by (cue_text, surface)
@@ -1001,11 +1003,13 @@ function writeEpisodeOracleFile(animeId, epId, overrides, timingMarkers, model) 
     ovMap.set(k, ov);
   }
   const finalOv = [...ovMap.values()];
-  if (!finalOv.length && !timingMarkers.length) return { written: false, overrides: 0, markers: 0 };
+  const isBaked = prevBaked || !!episodeBaked;
+  if (!finalOv.length && !timingMarkers.length && !isBaked) return { written: false, overrides: 0, markers: 0 };
   const doc = {
     version: 1,
     anime_id: animeId,
     episode_id: epId,
+    episode_baked: isBaked,
     model: model || 'gemini-3.5-flash-lite',
     generated_at: new Date().toISOString(),
     overrides: finalOv,
@@ -1087,7 +1091,7 @@ async function extractContextualOverridesFromPairs(liveUrl, pairs) {
   return byEp;
 }
 
-async function bakeOracle({ liveUrl = DEFAULT_LIVE, showFilter = '', limitEps = 0, fromCacheOnly = false, modelOverride = '' } = {}) {
+async function bakeOracle({ liveUrl = DEFAULT_LIVE, showFilter = '', allShows = false, onlyMissing = false, limitEps = 0, fromCacheOnly = false, modelOverride = '' } = {}) {
   const stRes = await fetch(`${liveUrl}/api/state`);
   if (!stRes.ok) throw new Error(`/api/state HTTP ${stRes.status}`);
   const st = await stRes.json();
@@ -1121,74 +1125,128 @@ async function bakeOracle({ liveUrl = DEFAULT_LIVE, showFilter = '', limitEps = 
       cachedPairs.push({ anime_id: c.anime_id, ep_id: epId, text: c.text, teacherTokens: t.tokens || [] });
     }
   }
-  console.log(`Harvesting context-only .oracle/ overrides from ${cachedPairs.length} cached Teacher annotations...`);
-  const ovByEp = await extractContextualOverridesFromPairs(liveUrl, cachedPairs);
+  const ovByEp = cachedPairs.length ? await extractContextualOverridesFromPairs(liveUrl, cachedPairs) : new Map();
 
-  // Step 2: If --show <slug> (and not --from-cache), also run targeted active-learning Teacher pass on episodes of that show!
-  if (showFilter && !fromCacheOnly) {
-    const series = library.find(a => a.id === showFilter);
-    if (!series) throw new Error(`Series not found in library: ${showFilter}`);
+  // Step 2: Targeted episode-level AI Oracle pass (resumable with --only-missing, concurrency 5 across episodes!)
+  if ((showFilter || allShows) && !fromCacheOnly) {
+    const targetSeries = allShows
+      ? library
+      : library.filter(a => a.id === showFilter);
+    if (!targetSeries.length) throw new Error(`Series not found in library: ${showFilter || 'all'}`);
+
     const apiKey = loadGeminiKey();
     const models = modelOverride ? [modelOverride, ...DEFAULT_MODELS.filter(m => m !== modelOverride)] : DEFAULT_MODELS;
-    const eps = (series.episodes || []).filter(e => e.subtitle_file).slice(0, limitEps || 3);
-    for (const ep of eps) {
-      const sp = path.join(MEDIA_DIR, series.id, ep.subtitle_file);
-      const cues = parseSubtitleCues(sp);
-      // Select only the top ~24 genuinely context-ambiguous lines in this episode (~$0.002/ep!)
-      const cands = [];
-      for (let idx = 0; idx < cues.length; idx++) {
-        const text = cues[idx].text;
-        if (text.length < 6 || text.length > 52 || !/[\u3040-\u309F]/.test(text)) continue;
-        if (/何か|好き|ひどい目|橋|箸|飴|雨|神|紙|髪|今日|明日|昨日|大人|上手|下手|人気|一人|二人|日本|何|方|時|間|[\u30A1-\u30F6]{3,}/.test(text)) {
-          cands.push({
-            id: `${ep.id}_${idx}`,
-            anime_id: series.id,
-            prev_text: idx > 0 ? cues[idx - 1].text : '',
-            text,
-            next_text: idx + 1 < cues.length ? cues[idx + 1].text : '',
-          });
-        }
-      }
-      const picked = cands.slice(0, 24);
-      if (!picked.length) continue;
-      console.log(`  Running targeted episode Oracle on ${series.id}/${ep.id} (${picked.length} ambiguous cues)...`);
-      const epPairs = [];
-      for (let i = 0; i < picked.length; i += 12) {
-        const batch = picked.slice(i, i + 12);
-        const byId = new Map(batch.map(x => [x.id, x]));
-        try {
-          const res = await callGeminiBatch(batch, apiKey, models);
-          for (const it of res.items) {
-            const src = byId.get(it.id);
-            if (!src) continue;
-            epPairs.push({ anime_id: series.id, ep_id: ep.id, text: src.text, teacherTokens: it.tokens || [] });
+
+    const epQueue = [];
+    for (const series of targetSeries) {
+      let eps = (series.episodes || []).filter(e => e.subtitle_file);
+      if (limitEps > 0) eps = eps.slice(0, limitEps);
+      for (const ep of eps) {
+        if (onlyMissing) {
+          const existingFp = path.join(MEDIA_DIR, series.id, '.oracle', `${ep.id}.json`);
+          if (fs.existsSync(existingFp)) {
+            try {
+              const ex = JSON.parse(fs.readFileSync(existingFp, 'utf8'));
+              if (ex && ex.episode_baked === true) continue;
+            } catch {}
           }
-        } catch (e) {
-          console.error(`  [ERR] ${series.id}/${ep.id}: ${e.message}`);
         }
-      }
-      const newOv = await extractContextualOverridesFromPairs(liveUrl, epPairs);
-      for (const [k, arr] of newOv) {
-        if (!ovByEp.has(k)) ovByEp.set(k, []);
-        ovByEp.get(k).push(...arr);
+        epQueue.push({ series, ep });
       }
     }
-  }
 
-  // Step 3: Write .oracle/<ep_id>.json combining contextual overrides + break-cut eyecatch timing markers!
-  for (const a of library) {
-    if (showFilter && a.id !== showFilter) continue;
-    for (const ep of (a.episodes || [])) {
-      if (!ep.subtitle_file) continue;
-      const sp = path.join(MEDIA_DIR, a.id, ep.subtitle_file);
-      const markers = detectEyecatchMarkers(sp);
-      const ovs = ovByEp.get(`${a.id}::${ep.id}`) || [];
-      if (!ovs.length && !markers.length) continue;
-      const r = writeEpisodeOracleFile(a.id, ep.id, ovs, markers, modelOverride || 'gemini-3.5-flash-lite');
-      if (r.written) {
-        filesWritten++;
-        totalOverrides += r.overrides;
-        totalMarkers += r.markers;
+    console.log(`Baking episode-level .oracle/ sidecars for ${epQueue.length} episode(s) across ${targetSeries.length} show(s) (concurrency=5)...`);
+    let cursor = 0;
+    let doneEps = 0;
+    let totalInTok = 0;
+    let totalOutTok = 0;
+
+    async function worker() {
+      while (true) {
+        const idx = cursor++;
+        if (idx >= epQueue.length) break;
+        const { series, ep } = epQueue[idx];
+        const sp = path.join(MEDIA_DIR, series.id, ep.subtitle_file);
+        const cues = parseSubtitleCues(sp);
+        const markers = detectEyecatchMarkers(sp);
+
+        // Select ONLY the top ~20 genuinely context-ambiguous lines in this episode (~$0.0018/ep!)
+        const cands = [];
+        for (let ci = 0; ci < cues.length; ci++) {
+          const text = cues[ci].text;
+          if (text.length < 6 || text.length > 52 || !/[\u3040-\u309F]/.test(text)) continue;
+          if (/何か|好き|ひどい目|橋|箸|飴|雨|神|紙|髪|今日|明日|昨日|大人|上手|下手|人気|一人|二人|日本|否|方|時|間|名乗|[\u30A1-\u30F6]{3,}/.test(text)) {
+            cands.push({
+              id: `${ep.id}_${ci}`,
+              anime_id: series.id,
+              prev_text: ci > 0 ? cues[ci - 1].text : '',
+              text,
+              next_text: ci + 1 < cues.length ? cues[ci + 1].text : '',
+            });
+          }
+        }
+        // Sample evenly across the episode so beginning/middle/end are all covered
+        const picked = cands.length <= 20
+          ? cands
+          : Array.from({ length: 20 }, (_, k) => cands[Math.floor((k * cands.length) / 20)]);
+
+        const epPairs = [];
+        let batchOk = picked.length === 0;
+        for (let i = 0; i < picked.length; i += 10) {
+          const batch = picked.slice(i, i + 10);
+          const byId = new Map(batch.map(x => [x.id, x]));
+          try {
+            const res = await callGeminiBatch(batch, apiKey, models);
+            batchOk = true;
+            if (res.usage) {
+              totalInTok += res.usage.promptTokenCount || 0;
+              totalOutTok += res.usage.candidatesTokenCount || 0;
+            }
+            for (const it of res.items) {
+              const src = byId.get(it.id);
+              if (!src) continue;
+              epPairs.push({ anime_id: series.id, ep_id: ep.id, text: src.text, teacherTokens: it.tokens || [] });
+            }
+          } catch (e) {
+            console.error(`  [ERR] ${series.id}/${ep.id}: ${e.message}`);
+          }
+        }
+        const newOvMap = epPairs.length ? await extractContextualOverridesFromPairs(liveUrl, epPairs) : new Map();
+        const combinedOv = [
+          ...(ovByEp.get(`${series.id}::${ep.id}`) || []),
+          ...(newOvMap.get(`${series.id}::${ep.id}`) || []),
+        ];
+        // Save incrementally after EVERY episode so interruptions never lose progress!
+        const r = writeEpisodeOracleFile(series.id, ep.id, combinedOv, markers, modelOverride || 'gemini-3.5-flash-lite', batchOk);
+        if (r.written) {
+          filesWritten++;
+          totalOverrides += r.overrides;
+          totalMarkers += r.markers;
+        }
+        doneEps++;
+        if (doneEps % 20 === 0 || doneEps === epQueue.length) {
+          process.stdout.write(`  [${doneEps}/${epQueue.length}] baked · overrides=${totalOverrides} · tokens in=${totalInTok} out=${totalOutTok}\n`);
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(5, Math.max(1, epQueue.length)) }, () => worker()));
+  } else {
+    // Cache-only mode: write from cached overrides + break-cut markers
+    for (const a of library) {
+      if (showFilter && a.id !== showFilter) continue;
+      for (const ep of (a.episodes || [])) {
+        if (!ep.subtitle_file) continue;
+        const sp = path.join(MEDIA_DIR, a.id, ep.subtitle_file);
+        const markers = detectEyecatchMarkers(sp);
+        const ovs = ovByEp.get(`${a.id}::${ep.id}`) || [];
+        if (!ovs.length && !markers.length) continue;
+        const r = writeEpisodeOracleFile(a.id, ep.id, ovs, markers, modelOverride || 'gemini-3.5-flash-lite', false);
+        if (r.written) {
+          filesWritten++;
+          totalOverrides += r.overrides;
+          totalMarkers += r.markers;
+        }
       }
     }
   }
@@ -1208,6 +1266,8 @@ const args = process.argv.slice(2);
 const cmd = args.find(a => !a.startsWith('-')) || 'all';
 const force = args.includes('--force');
 const fromCacheOnly = args.includes('--from-cache');
+const allShows = args.includes('--all');
+const onlyMissing = args.includes('--only-missing');
 const limitIdx = args.indexOf('--limit');
 const limit = limitIdx >= 0 ? Number(args[limitIdx + 1] || 0) : 0;
 const modelIdx = args.indexOf('--model');
@@ -1228,7 +1288,7 @@ if (cmd === 'mine-canary') {
 } else if (cmd === 'diff') {
   await runDiff({ setName, liveUrl, limit });
 } else if (cmd === 'bake-oracle') {
-  await bakeOracle({ liveUrl, showFilter, limitEps: limit, fromCacheOnly, modelOverride });
+  await bakeOracle({ liveUrl, showFilter, allShows, onlyMissing, limitEps: limit, fromCacheOnly, modelOverride });
 } else if (cmd === 'all') {
   const paths = setPaths(setName);
   if (force || !fs.existsSync(paths.cuesPath)) {

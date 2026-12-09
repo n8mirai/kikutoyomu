@@ -270,6 +270,45 @@ pub fn scan_library_oracle_stats(media_root: &Path) -> OracleLibrarySummary {
     }
 }
 
+/// Non-blocking background hook triggered automatically by the Engine pipeline whenever
+/// new episodes finish Stage 3 tokenization (or manual subtitle upload).
+/// Deduplicated per series so concurrent uploads never spawn duplicate Gemini batches.
+pub fn spawn_background_oracle_bake(app_root: &Path, anime_id: &str) {
+    let script = app_root.join("scripts").join("sango-golden-eval.mjs");
+    let secrets = app_root.join("data").join("secrets.json");
+    if !script.is_file() || !secrets.is_file() || anime_id.is_empty() {
+        return;
+    }
+    static IN_FLIGHT: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    let set = IN_FLIGHT.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    {
+        let mut g = set.lock().unwrap();
+        if !g.insert(anime_id.to_string()) {
+            return;
+        }
+    }
+    let root = app_root.to_path_buf();
+    let aid = anime_id.to_string();
+    std::thread::spawn(move || {
+        // Give the server 2s to settle state before querying localhost /api/state
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let _ = std::process::Command::new("node")
+            .arg(root.join("scripts").join("sango-golden-eval.mjs"))
+            .arg("bake-oracle")
+            .arg("--show")
+            .arg(&aid)
+            .arg("--only-missing")
+            .current_dir(&root)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        if let Some(s) = IN_FLIGHT.get() {
+            s.lock().unwrap().remove(&aid);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

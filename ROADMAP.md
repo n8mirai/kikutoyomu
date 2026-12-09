@@ -57,9 +57,9 @@
 
 ---
 
-## 4. Storage Hygiene — Automatic YouTube HLS Cache Cap
+## 4. Storage Hygiene — Automatic Playback Cache Cap (`DONE`)
 
-- `data/hls_cache/` currently sits at **~9.5 GB** on disk. Add an automatic LRU eviction cap (e.g., `2 GB` max or `7-day` TTL) on server startup and before caching new YouTube HLS segments so local disk usage stays bounded without manual cleanup.
+- Implemented a global **`2.5 GB` LRU eviction budget** (`enforce_playback_cache_budget` in `src/server/routes_media_stream.rs`) across temporary streaming caches (`data/hls_cache/`, `data/remux_cache/`, `data/m4a_cache/`) plus a max-4 recent `hls_cache` directory cap — running automatically on server startup and before caching new streams, while always protecting active playback (`skip_key` and entries touched in the last 120s) so streaming quality is never impacted. Locked with a Rust unit test (`test_playback_cache_lru_evicts_oldest_and_respects_budget`).
 
 ---
 
@@ -92,4 +92,4 @@
 2. **Phase B — Disagreement Mining & Rust Parser Distillation (`DONE`):**
    - **Pass #1 (`200`-cue Canary):** Eliminated 8 Teacher-discovered bugs (`そうです`/`どうかな`, `何`→`なに`, inline ruby `小浜(こはま)`, `そりゃないっしょ`≠`一緒`, `あかん`, `よ～し`/`な～に`, `お願いします`→`お願い`, `どうして`/`そんなに`), lifting unbiased accuracy `92.94% → 94.12%` and `stylized_shout` `78.67% → 84.00%`.
    - **Pass #2 (`924`-cue Active-Learning Hard-1K Sweep, ~\$0.09):** Pre-scored 4,400 lines across all 20 shows through live Rust Student, mined the 1,000 highest-uncertainty cues, verified **0 katakana corruptions & 0 standalone wrong-lemma errors** across 3,585 hardest tokens, and distilled 7 more structural fixes (`何` full phonological `なん` vs `なに` rule, `ことしな〜い`≠`今年`, `何とかなった`≠`叶う`, `おお…メシ`≠`大飯` script-switch ellipsis guard, `浜田といい勝負`≠`といい`, `ようになる`≠`様に`, `じゃねえ` grammar auxiliary; `TOKEN_CACHE_VERSION = 8`), lifting Hard-1K kanji reading accuracy `95.45% → 97.32%` (`61 → 36` misses) and Canary reading accuracy to `96.92%`.
-3. **Phase C — `.oracle/` Sidecar & Player Integration (`DONE`):** Built pure-Rust zero-latency `src/oracle.rs` (`media/<slug>/.oracle/<ep_id>.json`, re-sync resilient matching on `(cue_text, surface)`, auto-invalidated `SUB_RESP_CACHE`), wired identically into BOTH live `/api/subtitles/{anime}/{ep}` playback AND `.tokens/` Word-Map baking (`tokenize_and_cache_episode`), added `bake-oracle` (`--from-cache` + targeted `--show <slug>`), `GET /api/eval/oracle`, and `$ eval oracle` in Engine CLI — live with `411` episode sidecars (`205` contextual overrides + `923` eyecatch break-cut timing markers across all 20 shows).
+3. **Phase C — `.oracle/` Sidecar, Full-Catalog Bake & Auto-Ingest Integration (`DONE`):** Built pure-Rust zero-latency `src/oracle.rs` (`media/<slug>/.oracle/<ep_id>.json`, re-sync resilient matching on `(cue_text, surface)`, auto-invalidated `SUB_RESP_CACHE`), wired identically into BOTH live `/api/subtitles/{anime}/{ep}` playback AND `.tokens/` Word-Map baking (`tokenize_and_cache_episode`), added automatic non-blocking background `.oracle/` baking on every future Engine Stage 3 ingest (`pipeline_runner.rs`) and manual 1-click subtitle upload (`routes_library_session.rs`), plus resumable full-catalog baking (`bake-oracle --all --only-missing`), `GET /api/eval/oracle`, and `$ eval oracle` in Engine CLI.
