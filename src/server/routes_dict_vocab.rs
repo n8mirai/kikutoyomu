@@ -2045,10 +2045,21 @@ pub(super) fn handle(
         let mut picked: Vec<CandidateEx> = Vec::new();
         let mut seen_texts: HashSet<String> = HashSet::new();
         let mut hits_per_series: HashMap<String, usize> = HashMap::new();
-        let max_per_series = 2usize;
+        let max_per_series = 3usize;
+
+        // Incrementally sync any newly-baked `.tokens/*.json` files on disk into `lemma_index`
+        // (e.g. from background `eval rebake` or newly ingested Seeder episodes — zero restart needed!)
+        let needs_disk_sync = {
+            let idx_r = lemma_idx_arc.read().unwrap();
+            idx_r.has_unindexed_disk_caches(&media_root, &lib_snap)
+        };
+        if needs_disk_sync {
+            let mut idx_w = lemma_idx_arc.write().unwrap();
+            idx_w.sync_missing_from_disk(&media_root, &lib_snap);
+        }
 
         // O(1) inverted-index prefilter: when lemma_index is ready, ONLY inspect episodes that actually contain `word` or `target_canon`!
-        let (index_ready, indexed_ep_map): (bool, HashMap<String, HashSet<String>>) = {
+        let (index_ready, indexed_ep_map, indexed_series_set): (bool, HashMap<String, HashSet<String>>, HashSet<String>) = {
             let idx_g = lemma_idx_arc.read().unwrap();
             if idx_g.ready {
                 let mut m: HashMap<String, HashSet<String>> = HashMap::new();
@@ -2059,21 +2070,28 @@ pub(super) fn handle(
                         }
                     }
                 }
-                (true, m)
+                let series_set: HashSet<String> = idx_g.indexed_episodes.iter().map(|(a, _)| a.clone()).collect();
+                (true, m, series_set)
             } else {
-                (false, HashMap::new())
+                (false, HashMap::new(), HashSet::new())
             }
         };
 
         // Round-robin pass across ALL series so results come from the ENTIRE library (never stopping after 1–2 alphabetical shows!)
-        // Pass A (O(1) fast path): scan ONLY indexed matching `.tokens/<ep_id>.json` files (0 files read on miss!)
+        // Pass A (O(1) fast path): scan ALL indexed matching `.tokens/<ep_id>.json` files per series and keep the TOP `max_per_series` best-scoring lines!
         let mut fallback_series_idx: Vec<usize> = Vec::new();
         for (s_idx, anime) in lib_snap.iter().enumerate() {
+            let series_has_indexed_cache = indexed_series_set.contains(&anime.id);
             let matching_eps_opt = if index_ready {
-                let Some(set) = indexed_ep_map.get(&anime.id) else {
+                if let Some(set) = indexed_ep_map.get(&anime.id) {
+                    Some(set)
+                } else {
+                    // Never drop an unbaked show out of Pass B live fallback!
+                    if !series_has_indexed_cache {
+                        fallback_series_idx.push(s_idx);
+                    }
                     continue;
-                };
-                Some(set)
+                }
             } else {
                 None
             };
@@ -2089,14 +2107,12 @@ pub(super) fn handle(
                 .unwrap_or_default();
 
             let mut had_token_cache = false;
+            let mut series_cands: Vec<CandidateEx> = Vec::new();
             for ep in &anime.episodes {
                 if let Some(mset) = matching_eps_opt {
                     if !mset.contains(&ep.id) {
                         continue;
                     }
-                }
-                if *hits_per_series.get(&anime.id).unwrap_or(&0) >= max_per_series {
-                    break;
                 }
                 let Some(ref sf) = ep.subtitle_file else { continue };
                 let sub_path = Path::new(&anime.folder_path).join(sf);
@@ -2134,7 +2150,7 @@ pub(super) fn handle(
                     if txt.contains(&word) {
                         sc += 15;
                     }
-                    picked.push(CandidateEx {
+                    series_cands.push(CandidateEx {
                         score: sc,
                         anime_id: anime.id.clone(),
                         anime_title: anime.title.clone(),
@@ -2151,11 +2167,13 @@ pub(super) fn handle(
                             text: txt.to_string(),
                         },
                     });
-                    *hits_per_series.entry(anime.id.clone()).or_insert(0) += 1;
-                    if *hits_per_series.get(&anime.id).unwrap_or(&0) >= max_per_series {
-                        break;
-                    }
                 }
+            }
+            if !series_cands.is_empty() {
+                series_cands.sort_by(|a, b| b.score.cmp(&a.score));
+                series_cands.truncate(max_per_series);
+                *hits_per_series.entry(anime.id.clone()).or_insert(0) += series_cands.len();
+                picked.extend(series_cands);
             }
             if !had_token_cache {
                 fallback_series_idx.push(s_idx);

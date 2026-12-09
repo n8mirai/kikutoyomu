@@ -120,10 +120,14 @@ pub struct LemmaInvertedIndex {
     pub ready: bool,
     /// lemma -> (total_hits_across_library, deduplicated list of (anime_id, ep_id))
     pub entries: HashMap<String, (u32, Vec<(String, String)>)>,
+    /// Tracks which (anime_id, ep_id) token caches have already been ingested so newly baked/rebaked
+    /// `.tokens/*.json` files are incrementally picked up without a server restart!
+    pub indexed_episodes: HashSet<(String, String)>,
 }
 
 impl LemmaInvertedIndex {
     pub fn ingest_episode(&mut self, anime_id: &str, ep_id: &str, counts: &[EpLemmaCount]) {
+        self.indexed_episodes.insert((anime_id.to_string(), ep_id.to_string()));
         for c in counts {
             if c.lemma.is_empty() || c.count == 0 {
                 continue;
@@ -135,6 +139,60 @@ impl LemmaInvertedIndex {
                 e.1.push(pair);
             }
         }
+    }
+
+    pub fn has_unindexed_disk_caches(&self, media_root: &Path, library: &[AnimeSeries]) -> bool {
+        for anime in library {
+            let tok_dir = media_root.join(&anime.id).join(".tokens");
+            if !tok_dir.is_dir() {
+                continue;
+            }
+            for ep in &anime.episodes {
+                if ep.subtitle_file.is_none() {
+                    continue;
+                }
+                if self.indexed_episodes.contains(&(anime.id.clone(), ep.id.clone())) {
+                    continue;
+                }
+                if tok_dir.join(format!("{}.json", ep.id)).is_file() {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    pub fn sync_missing_from_disk(&mut self, media_root: &Path, library: &[AnimeSeries]) -> usize {
+        let mut added = 0usize;
+        for anime in library {
+            let sdir = media_root.join(&anime.id);
+            let tok_dir = sdir.join(".tokens");
+            if !tok_dir.is_dir() {
+                continue;
+            }
+            for ep in &anime.episodes {
+                let Some(ref sf) = ep.subtitle_file else { continue };
+                if self.indexed_episodes.contains(&(anime.id.clone(), ep.id.clone())) {
+                    continue;
+                }
+                if !tok_dir.join(format!("{}.json", ep.id)).is_file() {
+                    continue;
+                }
+                let spath = sdir.join(sf);
+                if !spath.is_file() {
+                    continue;
+                }
+                if let Some(c) = crate::pipeline::load_episode_token_cache(media_root, &anime.id, &ep.id, &spath) {
+                    let counts = cached_lemmas_to_ep_counts(&c.lemmas);
+                    self.ingest_episode(&anime.id, &ep.id, &counts);
+                    added += 1;
+                }
+            }
+        }
+        if added > 0 {
+            self.ready = true;
+        }
+        added
     }
 }
 
@@ -2697,5 +2755,80 @@ mod vocab_truth_tests {
             let matched: Vec<&str> = routers.iter().filter(|(_, f)| f(p)).map(|(n, _)| *n).collect();
             assert!(matched.is_empty(), "engine PIN route {} must stay in mod.rs, got {:?}", p, matched);
         }
+    }
+
+    #[test]
+    fn test_lemma_index_incremental_sync_picks_up_newly_baked_episodes() {
+        let tmp = std::env::temp_dir().join(format!(
+            "sango-lemma-idx-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let show_dir = tmp.join("clannad");
+        let tok_dir = show_dir.join(".tokens");
+        fs::create_dir_all(&tok_dir).unwrap();
+        let srt_path = show_dir.join("ep-17.srt");
+        fs::write(&srt_path, "1\n00:10:23,600 --> 00:10:25,610\n謝って済むことじゃねぇんだよっ、あﾞ！\n").unwrap();
+        let meta = fs::metadata(&srt_path).unwrap();
+        let mtime = meta.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let sub_sig = format!("{}:{}", meta.len(), mtime);
+        let tok_json = serde_json::json!({
+            "version": 5,
+            "sub_sig": sub_sig,
+            "anime_id": "clannad",
+            "episode_id": "ep-17",
+            "subtitle_file": "ep-17.srt",
+            "cue_count": 1,
+            "token_count": 2,
+            "unique_lemmas": 2,
+            "lemmas": [
+                { "lemma": "謝る", "reading": "あやまる", "content": true, "auto_ignore": false, "count": 1 },
+                { "lemma": "済む", "reading": "すむ", "content": true, "auto_ignore": false, "count": 1 }
+            ],
+            "sentences": [
+                { "start": 623.6, "end": 625.61, "text": "謝って済むことじゃねぇんだよっ、あﾞ！", "lemmas": ["謝る", "済む"] }
+            ]
+        });
+        fs::write(tok_dir.join("ep-17.json"), serde_json::to_string(&tok_json).unwrap()).unwrap();
+
+        let library = vec![AnimeSeries {
+            id: "clannad".into(),
+            title: "Clannad".into(),
+            jp_title: "クラナド".into(),
+            subtitle: String::new(),
+            media_type: "anime".into(),
+            source_db: String::new(),
+            imdb_id: String::new(),
+            year: Some(2007),
+            description: String::new(),
+            genres: Vec::new(),
+            accent: "#f59e0b".into(),
+            has_cover: false,
+            cover_file: None,
+            folder_path: show_dir.to_string_lossy().to_string(),
+            episodes: vec![crate::models::Episode {
+                id: "ep-17".into(),
+                season: 1,
+                number: 17,
+                title: "Ep 17".into(),
+                jp_title: String::new(),
+                filename: Some("ep-17.mp4".into()),
+                file_size: 0,
+                duration_secs: None,
+                available: true,
+                has_subtitles: true,
+                subtitle_file: Some("ep-17.srt".into()),
+            }],
+        }];
+
+        let mut idx = LemmaInvertedIndex { ready: true, ..Default::default() };
+        assert!(idx.has_unindexed_disk_caches(&tmp, &library));
+        let added = idx.sync_missing_from_disk(&tmp, &library);
+        assert_eq!(added, 1);
+        assert!(!idx.has_unindexed_disk_caches(&tmp, &library));
+        assert!(idx.entries.get("謝る").map(|(_, v)| v.iter().any(|(a, e)| a == "clannad" && e == "ep-17")).unwrap_or(false));
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
