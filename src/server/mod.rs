@@ -2835,7 +2835,7 @@ mod vocab_truth_tests {
         let mtime = meta.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let sub_sig = format!("{}:{}", meta.len(), mtime);
         let tok_json = serde_json::json!({
-            "version": 5,
+            "version": crate::pipeline::TOKEN_CACHE_VERSION,
             "sub_sig": sub_sig,
             "anime_id": "clannad",
             "episode_id": "ep-17",

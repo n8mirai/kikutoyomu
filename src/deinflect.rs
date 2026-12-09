@@ -93,6 +93,25 @@ pub fn deinflect(source: &str) -> Vec<DeinflectCandidate> {
             variants.push((big_e, 1));
         }
     }
+    // Colloquial `-んない`/`-んなかった`/`-んねえ`/`-んねぇ` -> `-らない`/`-らなかった` (`たまんない -> たまらない`, `つまんない -> つまらない`)
+    for (col_sfx, std_sfx) in [
+        ("んない", "らない"),
+        ("んなかった", "らなかった"),
+        ("んなきゃ", "らなきゃ"),
+        ("んなく", "らなく"),
+        ("んねえ", "らない"),
+        ("んねぇ", "らない"),
+        ("んね", "らない"),
+    ] {
+        if let Some(stem) = hira.strip_suffix(col_sfx) {
+            if stem.chars().count() >= 2 {
+                let expanded = format!("{}{}", stem, std_sfx);
+                if !variants.iter().any(|(v, _)| v == &expanded) {
+                    variants.push((expanded, 1));
+                }
+            }
+        }
+    }
     if let Some(stripped) = strip_prolonged_marks(trimmed) {
         if !variants.iter().any(|(v, _)| v == &stripped) {
             variants.push((stripped.clone(), 1));
@@ -276,6 +295,10 @@ fn starts_with_clause_or_quotative_boundary(after: &str) -> bool {
     if t.is_empty() {
         return true;
     }
+    // Never confuse a following verb auxiliary (`なさい`, `ながら`, `ない`, `た`, `て`...) with a clause-final particle (`な` / `と`)!
+    if starts_with_verb_auxiliary(t) {
+        return false;
+    }
     const PREFIXES: &[&str] = &[
         "って", "と", "なんて", "とか", "よ", "ぞ", "ぜ", "な", "ね", "わ", "さ", "か",
         "！", "!", "？", "?", "。", "、", "…", "」", "』", "）", ")", "　",
@@ -290,9 +313,13 @@ fn starts_with_verb_auxiliary(after: &str) -> bool {
     }
     const AUX: &[&str] = &[
         "ない", "なかっ", "なく", "ず", "ぬ", "ん", "ねえ", "ねぇ",
+        "なさい", "なされ", "なさら", "たまえ", "やがる", "やがっ", "やがれ",
         "て", "で", "た", "だ", "ます", "まし", "ませ", "ば",
-        "そう", "すぎ", "たい", "たく", "ちゃう", "じゃう", "ちまう",
+        "そう", "すぎ", "過ぎ", "たい", "たく", "ちゃう", "じゃう", "ちまう",
         "とく", "どく", "よう", "られ", "させ", "れる", "せる", "やす", "にく", "ながら",
+        "かね", "かけ", "だす", "出す", "はじめる", "始める", "おわる", "終わる",
+        "つづける", "続ける", "あう", "合う", "なおす", "直す", "こむ", "込む",
+        "きる", "切る", "ぬく", "抜く", "かた", "方",
     ];
     AUX.iter().any(|p| t.starts_with(p))
 }
@@ -632,16 +659,17 @@ pub fn resolve_token_with_yomitan(
         if cand.used_bound_v1_continuative && at_boundary && !before_aux {
             continue;
         }
-        // Allow a direct 1-step common `adj-i` (e.g. `つまんなかった -> つまんない`) to override a
-        // multi-step Sudachi verb mis-parse (`詰まる`), exactly as Yomitan's shortest-chain comparator does!
-        let is_direct_adj_i = (cand.conditions & COND_ADJ_I) != 0 && cand.reasons.len() <= 1;
+        // Allow a direct 0-or-1-step common `adj-i` (e.g. `つまんない`, `つまんなかった`, `たまんない -> たまらない`)
+        // to override a multi-step Sudachi verb mis-parse (`詰まる` / `溜まる`), matching Yomitan's shortest-chain comparator!
+        let is_uninflected_adj_i = cand.conditions == 0 && cand.reasons.is_empty() && dict.has_adj_i(&cand.term);
+        let is_direct_adj_i = is_uninflected_adj_i || ((cand.conditions & COND_ADJ_I) != 0 && cand.reasons.len() <= 1);
         if pos == "動詞" && cand.conditions != 0 && (cand.conditions & COND_V) == 0 && !is_direct_adj_i {
             continue;
         }
         if pos == "形容詞" && cand.conditions != 0 && (cand.conditions & COND_ADJ_I) == 0 {
             continue;
         }
-        let eff_pos = if pos == "動詞" && is_direct_adj_i && (cand.conditions & COND_V) == 0 {
+        let eff_pos = if pos == "動詞" && is_direct_adj_i && (is_uninflected_adj_i || (cand.conditions & COND_V) == 0) {
             "形容詞"
         } else {
             pos
@@ -668,10 +696,12 @@ pub fn resolve_token_with_yomitan(
                 clean_form: true,
                 exact_token_match: true,
                 orig_len: surf.chars().count(),
-                reading_match: hit.reading_match,
+                reading_match: hit.reading_match || (is_uninflected_adj_i && hit.is_common),
                 is_primary_slot: true,
                 imperative_at_boundary: at_boundary && cand.reasons.iter().any(|r| *r == "imperative"),
-                proc_steps: cand.proc_steps,
+                // Treat an uninflected common colloquial `adj-i` expansion (`たまんない -> たまらない`)
+                // as 0-step so it cleanly beats a 2-step verb deinflection (`溜まる`)!
+                proc_steps: if is_uninflected_adj_i && hit.is_common { 0 } else { cand.proc_steps },
                 infl_steps: cand.reasons.len(),
                 exact_primary: hit.exact_primary,
                 is_common: hit.is_common,

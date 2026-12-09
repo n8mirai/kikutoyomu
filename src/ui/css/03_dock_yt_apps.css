@@ -2707,6 +2707,12 @@ body.no-unk-ul .tok.st-unknown{box-shadow:none!important}
 body.seed-mode{
   background:#000000!important;
 }
+body.seed-mode *{
+  scrollbar-color:rgba(255,255,255,.15) transparent;
+}
+body.seed-mode ::-webkit-scrollbar{width:5px;height:5px}
+body.seed-mode ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:999px}
+body.seed-mode ::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.28)}
 body.seed-mode::before{
   opacity:0!important;
 }
@@ -2718,7 +2724,26 @@ body.seed-mode nav{
 }
 body.seed-mode main{
   max-width:none!important;width:100%!important;margin:0!important;
-  padding:16px 24px 48px 92px!important;
+  padding:14px 20px 14px 88px!important;
+}
+@media (min-width:1081px){
+  html:has(body.seed-mode),
+  body.seed-mode{
+    height:100dvh!important;max-height:100dvh!important;
+    overflow:hidden!important;overscroll-behavior:none!important;
+  }
+  body.seed-mode main{
+    height:100dvh!important;max-height:100dvh!important;
+    display:flex!important;flex-direction:column!important;
+    overflow:hidden!important;
+  }
+  body.seed-mode #v-seed:not([hidden]){
+    flex:1 1 auto;min-height:0;height:100%;
+    display:flex;flex-direction:column;overflow:hidden;
+  }
+  body.seed-mode .seed-shell{
+    flex:1 1 auto;min-height:0;height:100%;overflow:hidden;
+  }
 }
 @media (max-width:1120px){
   body.seed-mode main{
@@ -3014,19 +3039,24 @@ body.seed-mode main{
 
 /* ================= CPU-CORE DIE MATRIX & SPLIT CLI WORKBENCH ================= */
 .engine-workbench{
+  flex:1 1 auto;min-height:0;
   display:grid;
   grid-template-columns:minmax(0,1.28fr) minmax(360px,.92fr);
   gap:14px;
-  align-items:start;
-  min-height:calc(100vh - 96px);
+  align-items:stretch;
+  overflow:hidden;
 }
 @media (max-width:1080px){
-  .engine-workbench{grid-template-columns:1fr;min-height:auto}
+  .engine-workbench{grid-template-columns:1fr;min-height:auto;overflow:visible;align-items:start}
 }
 .engine-gui-pane{
-  display:flex;flex-direction:column;gap:12px;min-width:0;
+  display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;height:100%;overflow:hidden;
+}
+@media (max-width:1080px){
+  .engine-gui-pane{height:auto;overflow:visible}
 }
 .engine-die-bar{
+  flex:none;
   display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
   padding:6px 8px;border-radius:10px;
   background:var(--cli-bg);border:1px solid var(--cli-line);
@@ -3034,8 +3064,12 @@ body.seed-mode main{
 .engine-filter-pills{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .engine-core-search{max-width:190px;height:28px!important;font-size:11px!important}
 
-/* Silicon Die Grid — True Squares */
+/* Silicon Die Grid — True Squares (Inner scroller ONLY when media cores overflow viewport!) */
 .cpu-die-grid{
+  flex:1 1 auto;min-height:0;
+  overflow-y:auto;overflow-x:hidden;
+  overscroll-behavior:contain;
+  align-content:start;
   display:grid;
   grid-template-columns:repeat(auto-fill,minmax(146px,1fr));
   gap:12px;
@@ -3212,11 +3246,12 @@ body.seed-mode main{
 }
 .cpu-stage-acts{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 
-/* RIGHT PANE: Sticky Live CLI Terminal (Single smooth scroller — zero nested scroll snags) */
+/* RIGHT PANE: Viewport-Pinned Live CLI Terminal (Single smooth scroller — zero page scroll) */
 .engine-cli-pane{
-  position:sticky;top:14px;
-  height:calc(100vh - 96px);
-  max-height:calc(100vh - 96px);
+  position:relative;
+  height:100%;
+  max-height:100%;
+  min-height:0;
   display:flex;flex-direction:column;
   border-radius:12px;
   background:#050608;
@@ -3342,14 +3377,17 @@ body.seed-mode main{
 }
 .engine-workbench[hidden]{display:none!important}
 .engine-atlas-view{
+  flex:1 1 auto;min-height:0;
   display:flex;flex-direction:column;gap:8px;width:100%;
-  height:calc(100vh - 96px);min-height:560px;
   border-radius:12px;overflow:hidden;
   background:
     radial-gradient(circle at 1px 1px, rgba(255,255,255,.04) 1px, transparent 0) 0 0 / 18px 18px,
     #040507;
   border:1px solid rgba(255,255,255,.11);
   color:#E2E8F0;
+}
+@media (max-width:1080px){
+  .engine-atlas-view{height:calc(100dvh - 140px);min-height:460px}
 }
 .engine-atlas-view[hidden]{display:none!important}
 .ea-topbar{

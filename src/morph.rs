@@ -1179,17 +1179,17 @@ impl MorphAnalyzer {
                     }
                 }
                 // Fixed lexical `〜に` conjunctions/adverbs (`ちなみ+に -> ちなみに`, `とっく+に -> とっくに`,
-                // `めった+に -> めったに`) — strictly rejects standalone nouns like `学校+に`!
+                // `めった+に -> めったに`) — strictly rejects standalone & non-independent nouns like `学校+に` or `こと+に` (`ことになる`)!
                 if i + 1 < raw_tokens.len()
                     && raw_tokens[i + 1].surface == "に"
                     && raw_tokens[i + 1].pos == "助詞"
-                    && cur.sub_pos != "数"
-                    && cur.pos != "助詞"
+                    && !matches!(cur.sub_pos.as_str(), "数" | "非自立" | "代名詞")
+                    && !matches!(cur.pos.as_str(), "助詞" | "動詞" | "形容詞" | "助動詞" | "代名詞")
                 {
                     if let Some(d) = dict {
-                        let head_safe = (is_pure_kana(&cur.surface) && cur.surface.chars().count() >= 2)
-                            || cur.pos != "名詞"
-                            || !d.has_standalone_noun(&cur.surface);
+                        let head_safe = !d.is_common_word(&cur.surface)
+                            && !is_wordmap_stopword(&cur.surface)
+                            && !is_basic_grammar_lemma(&cur.lemma, &cur.pos);
                         if head_safe {
                             let span = format!("{}に", cur.surface);
                             if let Some((lemma, pos)) = d.match_fixed_ni_adverb(&span) {
@@ -1250,8 +1250,11 @@ impl MorphAnalyzer {
                         }
                     }
                 }
-                // Pure-hiragana JMdict compound repair when Sudachi over-splits a hiragana-written noun
-                // (e.g. `いぶく [動詞, rare] + ろ [名詞, 1-char]` -> `いぶくろ [胃袋]`)!
+                // Pure-hiragana JMdict compound repair when Sudachi over-splits a rare/broken hiragana-written noun
+                // (e.g. `いぶく [動詞, rare] + ろ [名詞, 1-char]` -> `いぶくろ [胃袋]`).
+                // STRICT INVARIANT: NEVER merge adverbs/pronouns/adnominals (`どう`, `こう`, `そう`) or steal a
+                // following verb/adjective (`し` from `する`, `き` from `くる`), and NEVER merge when either side
+                // is already a common word — prevents catastrophic `どう+し -> 動詞` and `こう+し -> 格子` corruptions!
                 if i + 1 < raw_tokens.len()
                     && !cur.annotation
                     && !raw_tokens[i + 1].annotation
@@ -1259,11 +1262,11 @@ impl MorphAnalyzer {
                     && is_pure_hiragana(&raw_tokens[i + 1].surface)
                     && !matches!(
                         cur.pos.as_str(),
-                        "助詞" | "助動詞" | "接続詞" | "感動詞" | "記号" | "補助記号"
+                        "助詞" | "助動詞" | "接続詞" | "感動詞" | "記号" | "補助記号" | "副詞" | "代名詞" | "連体詞"
                     )
                     && !matches!(
                         raw_tokens[i + 1].pos.as_str(),
-                        "助詞" | "助動詞" | "接続詞" | "感動詞" | "記号" | "補助記号"
+                        "助詞" | "助動詞" | "接続詞" | "感動詞" | "記号" | "補助記号" | "動詞" | "形容詞" | "副詞" | "代名詞" | "連体詞"
                     )
                 {
                     let next = &raw_tokens[i + 1];
@@ -1271,13 +1274,12 @@ impl MorphAnalyzer {
                     let span_len = span.chars().count();
                     if (3..=6).contains(&span_len) {
                         if let Some(d) = dict {
-                            let frag_split = (next.surface.chars().count() == 1
-                                && !d.is_common_word(&cur.lemma))
-                                || (cur.surface.chars().count() == 1
-                                    && !d.is_common_word(&next.lemma))
-                                || ((cur.surface.chars().count() == 1
-                                    || next.surface.chars().count() == 1)
-                                    && d.is_common_word(&span));
+                            let both_uncommon = !d.is_common_word(&cur.lemma)
+                                && !d.is_common_word(&next.lemma)
+                                && !is_basic_grammar_lemma(&cur.lemma, &cur.pos)
+                                && !is_basic_grammar_lemma(&next.lemma, &next.pos);
+                            let frag_split = both_uncommon
+                                && (cur.surface.chars().count() == 1 || next.surface.chars().count() == 1);
                             if frag_split && d.has_standalone_noun(&span) {
                                 let canon_lemma = d
                                     .lookup(&span, &span, &span, "名詞", None)
@@ -1369,13 +1371,23 @@ impl MorphAnalyzer {
         // quotative/clause-final particles (`って`, `と`, `よ`, `ぞ`, `ぜ`, `！`) — it is the
         // surface-identical Godan imperative (`読む` 命令形)! Also normalizes classical `-ずる` -> `-じる`.
         let mut t4 = repair_godan_imperative_vs_ichidan_stem(t4, dict);
-        // Preserve fixed greeting `はじめまして` as `初めまして` (感動詞), not conjugated verb `始める`!
+        // Preserve fixed greetings `はじめまして` (`初めまして`) and colloquial `すいません`/`すんません` (`すみません`),
+        // preventing Yomitan from mis-parsing `すいません` as `吸う` ("inhale") or `はじめまして` as `始める`!
         for tok in &mut t4 {
             if tok.surface == "はじめまして" {
                 tok.lemma = "初めまして".into();
                 tok.pos = "感動詞".into();
                 tok.sub_pos = "一般".into();
                 tok.ignore = true;
+                tok.content = false;
+            } else if matches!(
+                tok.surface.as_str(),
+                "すいません" | "すんません" | "すみません" | "スイマセン" | "スミマセン"
+            ) {
+                tok.lemma = "すみません".into();
+                tok.pos = "感動詞".into();
+                tok.sub_pos = "一般".into();
+                tok.ignore = false;
                 tok.content = false;
             }
         }
@@ -1414,7 +1426,26 @@ impl MorphAnalyzer {
             let surfaces_after: Vec<String> = (0..t4.len())
                 .map(|idx| t4.get(idx + 1).map(|n| n.surface.clone()).unwrap_or_default())
                 .collect();
+            let prev_is_adj_ku: Vec<bool> = (0..t4.len())
+                .map(|idx| {
+                    idx > 0
+                        && t4[idx - 1].pos == "形容詞"
+                        && t4[idx - 1].surface.ends_with('く')
+                })
+                .collect();
             for (idx, tok) in t4.iter_mut().enumerate() {
+                // Morphosyntactic invariant: `Adj-く + なれ…` (`強くなれねえ`, `早くなれる`, `大きくなれない`)
+                // is ALWAYS potential `なる` ("become"), NEVER `慣れる` ("get used to" — `*強く慣れる` is ungrammatical!).
+                if prev_is_adj_ku[idx]
+                    && tok.pos == "動詞"
+                    && tok.surface.starts_with("なれ")
+                    && matches!(tok.lemma.as_str(), "なる" | "成る" | "なれる" | "慣れる")
+                {
+                    tok.lemma = "なる".into();
+                    tok.ignore = true;
+                    tok.content = false;
+                    continue;
+                }
                 let missing_pos_lemma = (tok.pos == "動詞" && !d.has_verb(&tok.lemma))
                     || (tok.pos == "形容詞" && !d.has_adj_i(&tok.lemma));
                 if (!tok.ignore || tok.surface.contains("ほっと"))
@@ -1437,13 +1468,26 @@ impl MorphAnalyzer {
                             .surface
                             .chars()
                             .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c) || c == '々');
-                        let adopt = missing_pos_lemma
-                            || pos_ov.is_some()
-                            || d.are_same_entry_variants(&tok.lemma, &y_lemma)
-                            || (!surface_has_kanji && tok.lemma != y_lemma)
-                            || tok.surface.contains("ほっと")
-                            || tok.surface.ends_with('ぇ')
-                            || tok.surface.ends_with('え');
+                        // NEVER let context-blind 1-step Yomitan overwrite a valid common Sudachi basic verb
+                        // on a pure-kana surface (e.g. `強くなれねえ`: Sudachi knows `なる`, Yomitan guesses `慣れる`;
+                        // `いける`: Sudachi knows `行く`/`いける`, Yomitan guesses `生ける`)!
+                        let sudachi_is_rare_homophone = !surface_has_kanji
+                            && tok.lemma != y_lemma
+                            && !is_basic_grammar_lemma(&tok.lemma, &tok.pos)
+                            && (!d.is_common_word(&tok.lemma)
+                                || matches!(tok.lemma.as_str(), "看る" | "生ける"));
+                        let protect_basic_verb = !surface_has_kanji
+                            && pos_ov.is_none()
+                            && (is_basic_grammar_lemma(&tok.lemma, &tok.pos) || tok.lemma == "成る")
+                            && !d.are_same_entry_variants(&tok.lemma, &y_lemma);
+                        let adopt = !protect_basic_verb
+                            && (missing_pos_lemma
+                                || pos_ov.is_some()
+                                || d.are_same_entry_variants(&tok.lemma, &y_lemma)
+                                || sudachi_is_rare_homophone
+                                || tok.surface.contains("ほっと")
+                                || tok.surface.ends_with('ぇ')
+                                || tok.surface.ends_with('え'));
                         if adopt {
                             tok.lemma = y_lemma;
                             if let Some(new_pos) = pos_ov {
@@ -4464,5 +4508,67 @@ mod tests {
         assert!(comps.len() >= 2, "Expected 取り込む components, got {:?}", comps);
         assert_eq!(comps[0]["lemma"], "取る");
         assert_eq!(comps[1]["lemma"], "込む");
+    }
+
+    #[test]
+    fn test_no_false_hiragana_or_katakana_homophone_corruptions() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let morph = MorphAnalyzer::load_from_sudachi(&root.join("data/sudachi/system_full.dic")).expect("sudachi");
+        let dict = LocalJmDict::load_from_file(&root.join("data/jmdict-eng.json")).expect("jmdict");
+
+        // 1. NEVER smash どう+し / こう+し into 動詞 / 格子!
+        for sent in ["人がどうして消えた", "カズもどうしたの？", "どうしたらいい"] {
+            let toks = morph.tokenize_line_full(sent, Some(&dict), None, None);
+            assert!(
+                !toks.iter().any(|t| t.lemma == "動詞"),
+                "Sentence '{}' must NEVER produce 動詞: {:?}",
+                sent,
+                toks
+            );
+        }
+        let t_koushite = morph.tokenize_line_full("だからこうしてわざわざ会いに来た", Some(&dict), None, None);
+        assert!(!t_koushite.iter().any(|t| t.lemma == "格子"), "こうして must NEVER produce 格子: {:?}", t_koushite);
+
+        // 2. NEVER fuse こと+に into 殊に inside ことになる / ことにする!
+        let t_kotoni = morph.tokenize_line_full("アウトだったことになる", Some(&dict), None, None);
+        assert!(!t_kotoni.iter().any(|t| t.lemma == "殊に"), "ことになる must NEVER produce 殊に: {:?}", t_kotoni);
+
+        // 3. NEVER hijack katakana loanwords, biological names, or character names with unrelated kanji homophones!
+        let t_shadow = morph.tokenize_line_full("ダークシャドウを", Some(&dict), None, None);
+        assert!(!t_shadow.iter().any(|t| t.lemma == "車道"), "シャドウ must NEVER become 車道: {:?}", t_shadow);
+
+        let t_hitode = morph.tokenize_line_full("いいえヒトデです", Some(&dict), None, None);
+        assert!(!t_hitode.iter().any(|t| t.lemma == "人出"), "ヒトデ must NEVER become 人出: {:?}", t_hitode);
+
+        let t_sekke = morph.tokenize_line_full("俺はセッケ", Some(&dict), None, None);
+        assert!(!t_sekke.iter().any(|t| t.lemma == "摂家"), "セッケ must NEVER become 摂家: {:?}", t_sekke);
+
+        let t_kakko = morph.tokenize_line_full("カッコ悪いとこ見せたくない", Some(&dict), None, None);
+        assert!(!t_kakko.iter().any(|t| t.lemma == "括弧"), "カッコ悪い must NEVER produce 括弧: {:?}", t_kakko);
+
+        // 4. NEVER mis-lemmatize everyday colloquial verbs/adjectives!
+        let t_ikeru = morph.tokenize_line_full("このとおり進めばいけるじゃねえか", Some(&dict), None, None);
+        assert!(!t_ikeru.iter().any(|t| t.lemma == "生ける"), "いける must NEVER become 生ける: {:?}", t_ikeru);
+
+        let t_nare = morph.tokenize_line_full("俺はあんたみたいに強くなれねえ", Some(&dict), None, None);
+        assert!(!t_nare.iter().any(|t| t.lemma == "慣れる"), "強くなれねえ must NEVER become 慣れる: {:?}", t_nare);
+
+        let t_yame = morph.tokenize_line_full("やめなさいようるさい", Some(&dict), None, None);
+        assert!(
+            t_yame.iter().any(|t| t.lemma == "やめる" || t.lemma == "止める"),
+            "やめなさい must resolve to やめる/止める: {:?}",
+            t_yame
+        );
+        assert!(!t_yame.iter().any(|t| t.lemma == "病む"), "やめなさい must NEVER become 病む: {:?}", t_yame);
+
+        let t_sui = morph.tokenize_line_full("あっすいません", Some(&dict), None, None);
+        assert!(t_sui.iter().any(|t| t.lemma == "すみません"), "すいません must resolve to すみません: {:?}", t_sui);
+        assert!(!t_sui.iter().any(|t| t.lemma == "吸う"), "すいません must NEVER become 吸う: {:?}", t_sui);
+
+        let t_tsuman = morph.tokenize_line_full("ああんつまんない", Some(&dict), None, None);
+        assert!(!t_tsuman.iter().any(|t| t.lemma == "詰まる"), "つまんない must NEVER become 詰まる: {:?}", t_tsuman);
+
+        let t_taman = morph.tokenize_line_full("たまんないよね", Some(&dict), None, None);
+        assert!(!t_taman.iter().any(|t| t.lemma == "溜まる"), "たまんない must NEVER become 溜まる: {:?}", t_taman);
     }
 }

@@ -1124,15 +1124,16 @@ pub(super) fn handle(
         }
     }
 
-    // DELETE /api/anime/{id} (permanently delete an anime series, its local folder, & prevent built-in resurrection)
+    // DELETE /api/anime/{id} (permanently delete an anime series, its local folder, its pipeline jobs, & prevent built-in resurrection)
     if method == Method::Delete && path_only.starts_with("/api/anime/") {
         let raw_id = path_only.trim_start_matches("/api/anime/");
         let Some(anime_id) = safe_segment(raw_id) else {
             return respond_err(req, 400, "Invalid anime id");
         };
-        let (library, playlists, progress) = {
+        let (app_root, library, playlists, progress) = {
             let mut st = state_arc.lock().unwrap();
             let _ = st.ensure_loaded_account(&caller_acct_id);
+            let app_root = st.app_root.clone();
             let folder = st.media_root.join(&anime_id);
             if folder.exists() && folder.is_dir() {
                 let _ = fs::remove_dir_all(&folder);
@@ -1147,17 +1148,27 @@ pub(super) fn handle(
             st.save_account(&caller_acct_id);
             st.rescan();
             (
+                app_root,
                 st.library.clone(),
                 st.user_ref(&caller_acct_id).data.playlists.clone(),
                 st.user_ref(&caller_acct_id).data.progress.clone(),
             )
         };
+        // Purge ALL associated pipeline jobs (including `upload-*`, `repair-*`, and torrent jobs)
+        // so deleted media NEVER respawns as a zombie core in the Engine!
+        let purged_jobs = crate::pipeline::remove_jobs_for_series(&app_root, &anime_id);
+        for (jid, gid) in &purged_jobs {
+            if !gid.is_empty() || jid.len() == 40 {
+                let _ = crate::seeder::remove_gid(&app_root, gid, jid);
+            }
+        }
         respond_json(
             req,
             200,
             &serde_json::json!({
                 "ok": true,
                 "deleted": anime_id,
+                "purged_jobs": purged_jobs.len(),
                 "library": library,
                 "playlists": playlists,
                 "progress": progress

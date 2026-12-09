@@ -1008,6 +1008,28 @@ pub fn remove_job(app_root: &Path, job_id: &str) -> bool {
     })
 }
 
+/// Removes ALL pipeline jobs belonging to a deleted series (`resolved_series_id == series_id`,
+/// `upload-{series_id}`, or `repair-{series_id}`) and returns removed `(id, gid)` pairs for aria2 cleanup.
+pub fn remove_jobs_for_series(app_root: &Path, series_id: &str) -> Vec<(String, String)> {
+    let up_id = format!("upload-{}", series_id);
+    let rep_id = format!("repair-{}", series_id);
+    mutate_jobs(app_root, |jobs| {
+        let mut removed = Vec::new();
+        jobs.retain(|j| {
+            let matches_series = j.resolved_series_id.eq_ignore_ascii_case(series_id)
+                || j.id.eq_ignore_ascii_case(&up_id)
+                || j.id.eq_ignore_ascii_case(&rep_id);
+            if matches_series {
+                removed.push((j.id.clone(), j.gid.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        removed
+    })
+}
+
 pub fn clear_completed_jobs(app_root: &Path) -> usize {
     mutate_jobs(app_root, |jobs| {
         let before = jobs.len();
@@ -1215,7 +1237,7 @@ pub fn token_cache_path(media_root: &Path, anime_id: &str, episode_id: &str) -> 
         .join(format!("{}.json", safe_ep))
 }
 
-pub const TOKEN_CACHE_VERSION: u32 = 5;
+pub const TOKEN_CACHE_VERSION: u32 = 6;
 
 pub fn load_episode_token_cache(
     media_root: &Path,

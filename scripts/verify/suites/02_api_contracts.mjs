@@ -311,5 +311,39 @@ export async function runApiContractsSuite(ctx) {
     `tokens=${mamaSurfs.slice(-5).join('|')}, dmCardTokens=${dmCardMsg ? (dmCardMsg.card.sentence_tokens || []).length : 'n/a'}`,
   );
 
+  // 13. Systemic Japanese Parser Anti-Corruption Ratchet (どうして!=動詞, こうして!=格子, ことになる!=殊に, katakana & colloquial verbs)
+  const guardCases = [
+    { text: '人がどうして消えた', forbid: '動詞' },
+    { text: 'カズもどうしたの？', forbid: '動詞' },
+    { text: 'だからこうしてわざわざ会いに来た', forbid: '格子' },
+    { text: 'アウトだったことになる', forbid: '殊に' },
+    { text: 'このとおり進めばいけるじゃねえか', forbid: '生ける' },
+    { text: '俺はあんたみたいに強くなれねえ', forbid: '慣れる' },
+    { text: 'やめなさいようるさい', forbid: '病む' },
+    { text: 'あっすいません', forbid: '吸う' },
+    { text: 'ダークシャドウを', forbid: '車道' },
+    { text: 'いいえヒトデです', forbid: '人出' },
+    { text: '俺はセッケ', forbid: '摂家' },
+    { text: 'ああんつまんない', forbid: '詰まる' },
+    { text: 'たまんないよね', forbid: '溜まる' },
+  ];
+  const guardFails = [];
+  for (const gc of guardCases) {
+    const r = await httpRaw(`${baseUrl}/api/tokenize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: gc.text }),
+    });
+    const lems = (r.json?.tokens || []).map(t => t.lemma);
+    if (r.status !== 200 || lems.includes(gc.forbid)) {
+      guardFails.push(`${gc.text}->${gc.forbid}`);
+    }
+  }
+  reporter.check(
+    'Parser anti-corruption ratchet: 0 bogus homophones across 13 real-corpus regression cases',
+    guardFails.length === 0,
+    guardFails.length === 0 ? `all ${guardCases.length}/${guardCases.length} clean` : `FAILED: ${guardFails.join(', ')}`,
+  );
+
   reporter.endTier();
 }

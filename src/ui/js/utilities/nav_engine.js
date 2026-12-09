@@ -2933,7 +2933,6 @@ function renderEngineCliPane(cores, data, health) {
     return;
   }
   if (lgActiveTab === 'edit') {
-    cliEl._lastHtml = '';
     renderEngineEditTab(cliEl, selCore);
     cliEl.scrollTop = savedTop;
     return;
@@ -3403,25 +3402,36 @@ function renderEngineEpisodesTab(cliEl, selCore) {
 
 function renderEngineEditTab(cliEl, selCore) {
   if (!selCore) {
-    cliEl.innerHTML = '<div class="seed-empty">$ select a core</div>';
+    const empty = '<div class="seed-empty">$ select a core</div>';
+    if (cliEl._lastEditSig !== '__empty__') {
+      cliEl._lastEditSig = '__empty__';
+      cliEl.innerHTML = empty;
+    }
     return;
   }
   const s = selCore.series;
   const j = selCore.job;
-  const delArmed = engineArmedKey === `del:${selCore.seriesId}`;
+  const delKey = `del:${selCore.key}`;
+  const delArmed = engineArmedKey === delKey;
   const mt = selCore.mediaType || 'anime';
+  const jobIds = (selCore.jobs || []).map(x => x.id).join(',');
+  const editSig = `${selCore.key}|${delArmed ? '1' : '0'}|${jobIds}|${s?.title || ''}|${s?.jp_title || ''}|${s?.media_type || ''}|${s?.imdb_id || ''}|${s?.year || ''}|${j?.status || ''}`;
+  if (cliEl._lastEditSig === editSig && cliEl.querySelector('.engine-edit-grid')) {
+    return;
+  }
+  cliEl._lastEditSig = editSig;
 
   cliEl.innerHTML = `
     <div class="engine-edit-grid">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.08)">
         <div>
           <b style="color:#fff">${esc(selCore.title)}</b>
-          <div style="font-size:10.5px;color:rgba(255,255,255,.45)">media/${esc(selCore.seriesId || selCore.key)}${s?.source_db ? ` · db: ${esc(s.source_db)}` : ''}</div>
+          <div style="font-size:10.5px;color:rgba(255,255,255,.45)">${selCore.series ? `media/${esc(selCore.seriesId)}` : `job/${esc(j?.id || selCore.key)}`}${s?.source_db ? ` · db: ${esc(s.source_db)}` : ''}</div>
         </div>
         <div style="display:flex;gap:5px">
-          ${selCore.seriesId ? `<button type="button" class="seed-btn sec xs" id="ed-open-btn">${LG_IC.open} open</button>` : ''}
-          ${selCore.seriesId ? `<button type="button" class="seed-btn sec xs" id="ed-dir-btn">folder</button>` : ''}
-          ${selCore.seriesId ? `<button type="button" class="seed-btn danger xs" id="ed-del-btn">${delArmed ? 'confirm delete?' : 'delete'}</button>` : ''}
+          ${selCore.series ? `<button type="button" class="seed-btn sec xs" id="ed-open-btn">${LG_IC.open} open</button>` : ''}
+          ${selCore.series ? `<button type="button" class="seed-btn sec xs" id="ed-dir-btn">folder</button>` : ''}
+          <button type="button" class="seed-btn danger xs" id="ed-del-btn">${delArmed ? 'confirm delete?' : 'delete'}</button>
         </div>
       </div>
 
@@ -3497,25 +3507,40 @@ function renderEngineEditTab(cliEl, selCore) {
   if ($('#ed-dir-btn')) $('#ed-dir-btn').onclick = () => runEngineStageAction(selCore, 'folder');
   if ($('#ed-del-btn')) {
     $('#ed-del-btn').onclick = async () => {
-      const k = `del:${selCore.seriesId}`;
+      const k = `del:${selCore.key}`;
       if (engineArmedKey !== k) {
         engineArmedKey = k;
+        cliEl._lastEditSig = '';
         renderEngineEditTab(cliEl, selCore);
         return;
       }
       engineArmedKey = '';
+      const delBtn = $('#ed-del-btn');
+      if (delBtn) { delBtn.disabled = true; delBtn.textContent = 'deleting…'; }
       try {
-        if (currentTrack && currentTrack.anime.id === selCore.seriesId) { audio.pause(); currentTrack = null; }
-        const res = await api(`/api/anime/${encodeURIComponent(selCore.seriesId)}`, { method: 'DELETE' });
-        if (res.library) state.library = res.library;
-        if (res.playlists) state.playlists = res.playlists;
-        if (res.progress) state.progress = res.progress;
-        if (selectedAnimeId === selCore.seriesId) selectedAnimeId = null;
+        if (selCore.seriesId && currentTrack && currentTrack.anime.id === selCore.seriesId) {
+          audio.pause(); currentTrack = null;
+        }
+        if (selCore.seriesId) {
+          const res = await api(`/api/anime/${encodeURIComponent(selCore.seriesId)}`, { method: 'DELETE' });
+          if (res.library) state.library = res.library;
+          if (res.playlists) state.playlists = res.playlists;
+          if (res.progress) state.progress = res.progress;
+          if (selectedAnimeId === selCore.seriesId) selectedAnimeId = null;
+        }
+        // Also purge any remaining pipeline job records attached to this core (handles job-only & multi-job cores)
+        for (const jb of (selCore.jobs || [])) {
+          try { await api(`/api/pipeline/jobs/${encodeURIComponent(jb.id)}`, { method: 'DELETE' }); } catch {}
+        }
         engineSelectedCoreKey = '';
+        cliEl._lastEditSig = '';
         renderAll();
-        engineFeedback('Deleted media from server', 'ok', 'engine');
+        engineFeedback(`Deleted ${selCore.title}`, 'ok', 'engine');
         refreshSeedStatus();
-      } catch (e) { engineFeedback(e.message || 'Delete failed', 'err', 'engine'); }
+      } catch (e) {
+        if (delBtn) { delBtn.disabled = false; delBtn.textContent = 'delete'; }
+        engineFeedback(e.message || 'Delete failed', 'err', 'engine');
+      }
     };
   }
 
@@ -3600,9 +3625,20 @@ function renderEngineEditTab(cliEl, selCore) {
   }
   if ($('#ed-del-job') && j) {
     $('#ed-del-job').onclick = async () => {
-      await api(`/api/pipeline/jobs/${encodeURIComponent(j.id)}`, { method: 'DELETE' });
-      engineFeedback('Removed pipeline job record', 'ok', 'engine');
-      refreshSeedStatus();
+      const btn = $('#ed-del-job');
+      if (btn) btn.disabled = true;
+      try {
+        for (const jb of (selCore.jobs || [j])) {
+          await api(`/api/pipeline/jobs/${encodeURIComponent(jb.id)}`, { method: 'DELETE' });
+        }
+        if (!selCore.series) engineSelectedCoreKey = '';
+        cliEl._lastEditSig = '';
+        engineFeedback('Removed pipeline job record(s)', 'ok', 'engine');
+        refreshSeedStatus();
+      } catch (e) {
+        if (btn) btn.disabled = false;
+        engineFeedback(e.message || 'Could not remove job record', 'err', 'engine');
+      }
     };
   }
 }

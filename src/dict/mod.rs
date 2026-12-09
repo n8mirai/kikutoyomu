@@ -1311,6 +1311,40 @@ impl LocalJmDict {
             return None;
         }
         let ids = self.kana_index.get(hira_term)?;
+        // Never coerce an ambiguous pure-hiragana godan potential form (`いける` -> `行く` vs `生ける`/`行ける`,
+        // `なれる` -> `なる` vs `慣れる`/`熟れる`) into an unrelated ichidan kanji homophone —
+        // while still allowing unambiguous single-entry transitive verbs like `かなえる` -> `叶える`!
+        let hchars: Vec<char> = hira_term.chars().collect();
+        let non_archaic_verb_entries = ids
+            .iter()
+            .filter(|&&id| {
+                self.words.get(id as usize).map_or(false, |w| {
+                    !w.senses.iter().all(|s| s.arch_or_obs)
+                        && w.senses.iter().any(|s| s.pos.iter().any(|p| p.starts_with('v')))
+                })
+            })
+            .count();
+        if non_archaic_verb_entries >= 2 && hchars.len() == 3 && *hchars.last().unwrap() == 'る' {
+            let godan_u = match hchars[hchars.len() - 2] {
+                'え' => Some('う'),
+                'け' => Some('く'),
+                'げ' => Some('ぐ'),
+                'せ' => Some('す'),
+                'て' => Some('つ'),
+                'ね' => Some('ぬ'),
+                'べ' => Some('ぶ'),
+                'め' => Some('む'),
+                'れ' => Some('る'),
+                _ => None,
+            };
+            if let Some(u_ch) = godan_u {
+                let mut base: String = hchars[..hchars.len() - 2].iter().collect();
+                base.push(u_ch);
+                if self.has_common_or_uk_verb(&base) {
+                    return None;
+                }
+            }
+        }
         let mut candidate: Option<String> = None;
         let mut common_count = 0usize;
         for &id in ids {
@@ -1549,17 +1583,20 @@ impl LocalJmDict {
         if (has_katakana(w) || strip_colloq_elongation(w).is_some()) && w.chars().count() >= 2 {
             let mut ids = self.get_ids_flex(w);
             let hira = katakana_to_hiragana_str(w);
-            // If direct katakana hits have NO common entry (e.g. チチ = obscure "pole loop on a flag"),
-            // also include the hiragana reading's entries so common emphasis words (父/乳/etc.) aren't eclipsed!
+            // If direct katakana hits have NO valid common or `uk` katakana entry (e.g. チチ = obscure non-uk "pole loop on a flag"),
+            // also include the hiragana reading's entries so common emphasis words (父/乳/ウワサ->噂) work cleanly —
+            // while NEVER overriding genuine katakana loanwords/animals (`シャドウ`[common via シャドー], `ヒトデ`[uk 海星])!
             if has_katakana(w) && hira != w {
-                let any_common_direct = ids.iter().any(|&id| {
+                let any_valid_direct = ids.iter().any(|&id| {
                     self.words.get(id as usize).map_or(false, |ent| {
                         !ent.senses.iter().all(|s| s.arch_or_obs)
-                            && (ent.kana.iter().any(|(t, c, _)| t == w && *c)
-                                || ent.kanji.iter().any(|(t, c, _)| t == w && *c))
+                            && (ent.kana.iter().any(|(t, _, _)| t == w) || ent.kanji.iter().any(|(t, _, _)| t == w))
+                            && (ent.kana.iter().any(|(_, c, _)| *c)
+                                || ent.kanji.iter().any(|(_, c, _)| *c)
+                                || ent.senses.iter().any(|s| s.uk))
                     })
                 });
-                if !any_common_direct {
+                if !any_valid_direct {
                     for hid in self.get_ids(&hira) {
                         if !ids.contains(&hid) {
                             ids.push(hid);
@@ -1570,6 +1607,7 @@ impl LocalJmDict {
             if !ids.is_empty() {
                 let mut best: Option<(i32, String)> = None;
                 let mut has_common_exact = false;
+                let mut common_exact_kanji: usize = 0;
                 let mut common_non_exact_kanji: usize = 0;
                 for &id in &ids {
                     let Some(ent) = self.words.get(id as usize) else { continue };
@@ -1578,10 +1616,17 @@ impl LocalJmDict {
                     }
                     let exact_direct = ent.kanji.iter().any(|(t, _, _)| t == w)
                         || ent.kana.iter().any(|(t, _, _)| t == w);
-                    let is_common = ent.kana.iter().any(|(t, c, _)| (t == w || t == &hira) && *c)
+                    let is_common = ent.kana.iter().any(|(_, c, _)| *c)
                         || ent.kanji.iter().any(|(_, c, _)| *c);
+                    // NEVER hijack an unknown katakana word/name (`セッケ`) with a non-common hiragana kanji homophone (`摂家`)!
+                    if is_pure_katakana(w) && !exact_direct && !is_common {
+                        continue;
+                    }
                     if exact_direct && is_common {
                         has_common_exact = true;
+                        if !ent.kanji.is_empty() {
+                            common_exact_kanji += 1;
+                        }
                     } else if !exact_direct && is_common && !ent.kanji.is_empty() {
                         common_non_exact_kanji += 1;
                     }
@@ -1598,9 +1643,9 @@ impl LocalJmDict {
                         best = Some((sc, head));
                     }
                 }
-                // If pure-katakana emphasis has NO common katakana entry and 2+ competing common kanji homophones
-                // (e.g. チチ -> 父 vs 乳 vs 遅々), normalize to hiragana (ちち) so known-alias lookup matches cleanly!
-                if is_pure_katakana(w) && !has_common_exact && common_non_exact_kanji >= 2 && hira != w {
+                // If pure-katakana has 2+ competing common kanji homophones (`チチ` -> 父 vs 乳, `カッコ` -> 括弧 vs 格好),
+                // keep kana (`ちち` / `かっこ`) instead of arbitrarily locking onto the wrong kanji!
+                if is_pure_katakana(w) && (common_exact_kanji >= 2 || (!has_common_exact && common_non_exact_kanji >= 2)) && hira != w {
                     return hira;
                 }
                 if let Some((_, head)) = best {
