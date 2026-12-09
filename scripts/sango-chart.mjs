@@ -458,12 +458,16 @@ const html = `<!DOCTYPE html>
         const laneH = (p.laneBot || (p.y + p.h / 2)) - topY;
         const feats = s.features || [];
         const featChips = feats.map((ft, fi) => {
-          const fy = p.h + 10 + fi * 38;
+          const fy = p.h + 8 + fi * 33;
+          const isRotFeat = ft.status === 'rotted';
+          const barCol = isRotFeat ? 'var(--error)' : col;
+          const strokeCol = isRotFeat ? 'var(--error)' : 'var(--border)';
+          const fillCol = isRotFeat ? 'color-mix(in srgb, var(--error) 10%, var(--background))' : 'var(--background)';
           return \`
             <g class="bp-feat" data-l1="\${s.id}" data-open="\${s.id}" data-feat-idx="\${fi}" transform="translate(8, \${fy})">
-              <rect width="\${p.w - 16}" height="32" rx="7" fill="var(--background)" stroke="var(--border)" stroke-width="1.1" />
-              <rect width="3" height="32" rx="1.5" fill="\${col}" opacity="0.85" />
-              <text x="10" y="20" font-size="10.5" font-weight="600" fill="var(--foreground)">\${ft.name}</text>
+              <rect width="\${p.w - 16}" height="28" rx="6" fill="\${fillCol}" stroke="\${strokeCol}" stroke-width="\${isRotFeat ? '1.3' : '1.1'}" />
+              <rect width="3.5" height="28" rx="1.5" fill="\${barCol}" opacity="0.9" />
+              <text x="10" y="18" font-size="10.5" font-weight="600" fill="\${isRotFeat ? 'var(--error)' : 'var(--foreground)'}">\${ft.name}</text>
             </g>\`;
         }).join('');
 
@@ -660,10 +664,13 @@ const html = `<!DOCTYPE html>
                 <h3 class="text-xs font-bold uppercase tracking-wider font-mono text-[var(--chart-1)]">Features Powered by \${s.name} (\${s.features.length})</h3>
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   \${s.features.map((ft, fi) => \`
-                    <div class="l2-feat-card p-3 rounded-lg border \${fi === focusFeatIdx ? 'hi border-[var(--primary)] ring-1 ring-[var(--primary)]' : 'bg-[var(--card)] border-[var(--border)]'} space-y-1" style="\${fi === focusFeatIdx ? 'background:color-mix(in srgb, var(--primary) 12%, var(--card))' : ''}">
+                    <div class="l2-feat-card p-3 rounded-lg border \${fi === focusFeatIdx ? 'hi border-[var(--primary)] ring-1 ring-[var(--primary)]' : (ft.status === 'rotted' ? 'border-[var(--error)]' : 'bg-[var(--card)] border-[var(--border)]')} space-y-1" style="\${fi === focusFeatIdx ? 'background:color-mix(in srgb, var(--primary) 12%, var(--card))' : (ft.status === 'rotted' ? 'background:color-mix(in srgb, var(--error) 8%, var(--card))' : '')}">
                       <div class="flex items-center justify-between gap-2">
-                        <span class="text-xs font-bold text-[var(--foreground)]">\${ft.name}</span>
-                        \${fi === focusFeatIdx ? '<span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">SELECTED</span>' : ''}
+                        <span class="text-xs font-bold \${ft.status === 'rotted' ? 'text-[var(--error)]' : 'text-[var(--foreground)]'}">\${ft.name}</span>
+                        <div class="flex items-center gap-1">
+                          \${ft.status === 'rotted' ? '<span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[var(--error)] text-white">NEEDS HARDENING</span>' : ''}
+                          \${fi === focusFeatIdx ? '<span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">SELECTED</span>' : ''}
+                        </div>
                       </div>
                       <div class="text-xs text-[var(--muted-foreground)] leading-relaxed">\${ft.detail}</div>
                     </div>

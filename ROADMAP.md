@@ -43,8 +43,8 @@
   - Moved `agent.rs`, `synopsis.rs`, `oauth.rs`, `toggl.rs` into `src/integrations/`, purged 3 unused `allow(dead_code)` Toggl functions, and added integration unit tests.
 - **Phase 1 — Rust Engine & Route Floors (In Progress):**
   - **P1S1 (`DONE`):** Split `src/server/routes_cards_social.rs` (`7.2kL`) → `routes_cards.rs` (`1.5kL`), `routes_social.rs` (`3.4kL`), `routes_anki.rs` (`0.6kL`), `routes_arena.rs` (`1.7kL`).
-  - **P1S2 (Next):** Split `src/server/mod.rs` (`6.9kL`) → `state.rs`, `router.rs`, `routes_auth.rs`.
-  - **P1S3:** Group `morph.rs`, `deinflect.rs`, `yomitan_rules.rs`, `dict.rs` (`6.1kL`, split into `dict_index.rs`, `freq_pitch.rs`, `compound.rs`), `knowledge.rs` under `src/engines/jp/`.
+  - **P1S2 (`DONE`):** Split `src/server/mod.rs` (`6.9kL` → `2.7kL`) into `telemetry.rs` (`0.3kL`), `routes_media_stream.rs` (`1.3kL`), `routes_accounts.rs` (`0.8kL`), `routes_library_session.rs` (`1.8kL`), and isolated Watch Party out of DMs into its own `routes_watch_party.rs` (`0.6kL`).
+  - **P1S3 (Next):** Group `morph.rs`, `deinflect.rs`, `yomitan_rules.rs`, `dict.rs` (`6.1kL`, split into `dict_index.rs`, `freq_pitch.rs`, `compound.rs`), `knowledge.rs` under `src/engines/jp/`.
 - **Phase 2 — Zero-Build UI Floors + Static Floor-Direction Ratchet:**
   - Reorganize `src/ui/js/` via `src/ui/manifest.txt` into `engines/`, `utilities/`, and `features/` with clean namespaces (`Sango.Engine`, `Sango.Util`, `Sango.Feature`).
   - Co-locate each utility's renderer and click handlers together (pull `#dict-pop` click listeners out of `06_books_feedback.js` into `utilities/dictionary.js`; slice `08_anki_social_dms.js` `8.4kL` into `utilities/social.js`, `features/profile.js`, `features/dms_games.js`).
@@ -57,3 +57,11 @@
 ## 4. Storage Hygiene — Automatic YouTube HLS Cache Cap
 
 - `data/hls_cache/` currently sits at **~9.5 GB** on disk. Add an automatic LRU eviction cap (e.g., `2 GB` max or `7-day` TTL) on server startup and before caching new YouTube HLS segments so local disk usage stays bounded without manual cleanup.
+
+---
+
+## 5. Watch Party Stabilization & Hardening (`routes_watch_party.rs`)
+
+- **Why:** Watch Party works mostly well at its core, but is currently one of the buggiest/most rotted features on the platform (clock drift, join/leave race conditions, stale room state).
+- **Stage 1 (`DONE`):** Decoupled Watch Party completely from DMs (`routes_social.rs`) and `mod.rs` into its own isolated `src/server/routes_watch_party.rs` (`587L`) and gave it its own flagged `Watch Party ⚠` chip in the Atlas.
+- **Stage 2 (Next):** Audit sync clock state machine, join/pulse/leave edge cases, and client playback drift; add deterministic Watch Party E2E + unit tests so fixes stay permanently ratcheted.

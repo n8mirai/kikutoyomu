@@ -1,0 +1,1833 @@
+use super::*;
+
+pub(super) fn matches(path_only: &str) -> bool {
+    path_only.starts_with("/api/subtitles/")
+        || path_only.starts_with("/api/synopsis/")
+        || path_only == "/api/progress"
+        || path_only == "/api/state"
+        || path_only == "/api/anime"
+        || path_only.starts_with("/api/anime/")
+        || path_only == "/api/feedback"
+        || path_only.starts_with("/api/feedback/")
+        || path_only == "/api/rescan"
+        || path_only == "/api/open-media-root"
+        || path_only == "/api/upload/bulk-item"
+        || path_only == "/api/upload/bulk-finalize"
+        || path_only == "/api/playlists"
+        || path_only.starts_with("/api/playlists/")
+        || path_only == "/api/session/start"
+        || path_only == "/api/session/stop"
+        || path_only.starts_with("/api/history/")
+        || path_only == "/api/config"
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn handle(
+    mut req: Request,
+    method: Method,
+    path_only: &str,
+    query: &str,
+    caller_acct_id: String,
+    engine_unlocked: bool,
+    state_arc: Arc<Mutex<SharedState>>,
+) {
+    // GET /api/subtitles/{anime_id}/{episode_id}/en (Time-aligned English subtitles from .subs_en/, sidecar, or embedded MKV track!)
+    if method == Method::Get
+        && path_only.starts_with("/api/subtitles/")
+        && path_only.ends_with("/en")
+    {
+        let mid = path_only
+            .trim_start_matches("/api/subtitles/")
+            .trim_end_matches("/en");
+        let Some((aid_raw, eid_raw)) = mid.split_once('/') else {
+            return respond_err(req, 400, "Invalid subtitles path");
+        };
+        let (Some(anime_id), Some(episode_id)) = (safe_segment(aid_raw), safe_segment(eid_raw))
+        else {
+            return respond_err(req, 400, "Unsafe subtitles path");
+        };
+        let (series_dir, fname_opt, media_in) = {
+            let st = state_arc.lock().unwrap();
+            let fname_opt = st
+                .library
+                .iter()
+                .find(|a| a.id == anime_id)
+                .and_then(|a| a.episodes.iter().find(|e| e.id == episode_id))
+                .and_then(|e| e.filename.clone());
+            let sdir = st.media_root.join(&anime_id);
+            let min = fname_opt
+                .as_ref()
+                .map(|fname| {
+                    let lp = sdir.join(fname);
+                    if lp.is_file() {
+                        lp.to_string_lossy().to_string()
+                    } else {
+                        let r2_u = st.cloud_sync_url();
+                        if !r2_u.is_empty() {
+                            let r2_sid = st.resolve_r2_series_id(&anime_id, fname);
+                            cloud_sync::remote_stream_url(&r2_u, &st.cloud_sync_secret, &r2_sid, fname)
+                        } else {
+                            String::new()
+                        }
+                    }
+                })
+                .unwrap_or_default();
+            (sdir, fname_opt, min)
+        };
+        let Some(fname) = fname_opt else {
+            return respond_json(req, 200, &serde_json::json!({ "ok": true, "available": false, "cues": [] }));
+        };
+        if let Some(en_path) = subs::find_or_extract_en_subtitles(&series_dir, &fname, &media_in) {
+            if let Ok(cues) = subs::load_raw_subtitles(&en_path) {
+                return respond_json(
+                    req,
+                    200,
+                    &serde_json::json!({ "ok": true, "available": !cues.is_empty(), "cues": cues }),
+                );
+            }
+        }
+        return respond_json(req, 200, &serde_json::json!({ "ok": true, "available": false, "cues": [] }));
+    }
+
+    // POST /api/subtitles/{anime_id}/{episode_id}/generate — DISABLED (human JP subtitles only; no Whisper AI generation)
+    if method == Method::Post
+        && path_only.starts_with("/api/subtitles/")
+        && path_only.ends_with("/generate")
+    {
+        return respond_err(
+            req,
+            400,
+            "Whisper AI subtitle generation is disabled — Sango uses human-transcribed Japanese subtitles only.",
+        );
+    }
+
+    // POST /api/synopsis/{anime_id}/{episode_id}/generate (optional 1-click Gemini AI narrative beats)
+    if method == Method::Post
+        && path_only.starts_with("/api/synopsis/")
+        && path_only.ends_with("/generate")
+    {
+        let mid = path_only
+            .trim_start_matches("/api/synopsis/")
+            .trim_end_matches("/generate");
+        let Some((aid_raw, eid_raw)) = mid.split_once('/') else {
+            return respond_err(req, 400, "Invalid synopsis path");
+        };
+        let (Some(anime_id), Some(episode_id)) = (safe_segment(aid_raw), safe_segment(eid_raw))
+        else {
+            return respond_err(req, 400, "Unsafe synopsis path");
+        };
+        let (anime_title, ep_title, sub_path, syn_file) = {
+            let st = state_arc.lock().unwrap();
+            let anime = st.library.iter().find(|a| a.id == anime_id);
+            let at = anime.map(|a| a.title.clone()).unwrap_or_else(|| anime_id.clone());
+            let ep = anime.and_then(|a| a.episodes.iter().find(|e| e.id == episode_id));
+            let et = ep.map(|e| e.title.clone()).unwrap_or_else(|| episode_id.clone());
+            let sp = ep
+                .and_then(|e| e.subtitle_file.as_ref())
+                .map(|sf| st.media_root.join(&anime_id).join(sf));
+            (at, et, sp, st.synopsis_file.clone())
+        };
+        let force = query.contains("force=1");
+        let key = format!("{}/{}", anime_id, episode_id);
+        if !force {
+            let cached = {
+                let st = state_arc.lock().unwrap();
+                st.synopses
+                    .episodes
+                    .get(&key)
+                    .filter(|e| e.ai_generated && !e.beats.is_empty())
+                    .cloned()
+            };
+            if let Some(hit) = cached {
+                respond_json(req, 200, &hit);
+                return;
+            }
+        }
+        let auth = match resolve_ai_auth(&state_arc) {
+            Ok(a) => a,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let Some(p) = sub_path else {
+            return respond_err(req, 400, "No subtitles synced for this episode yet");
+        };
+        let cues = match subs::load_subtitles(&p) {
+            Ok(c) => c,
+            Err(e) => return respond_err(req, 500, &e),
+        };
+        let (work_title, _) = synopsis::builtin_series_synopsis(&anime_id, &ep_title);
+        let display_series = if anime_id == "example-japanese-stories" { work_title } else { anime_title };
+        match synopsis::generate_ai_synopsis(&auth, &display_series, &ep_title, &cues) {
+            Ok(gen) => {
+                let key = format!("{}/{}", anime_id, episode_id);
+                {
+                    let mut st = state_arc.lock().unwrap();
+                    st.synopses.episodes.insert(key, gen.clone());
+                    st.synopses.save(&syn_file);
+                }
+                respond_json(req, 200, &gen);
+            }
+            Err(e) => respond_err(req, 400, &e),
+        }
+        return;
+    }
+
+    // GET /api/synopsis/{anime_id}/{episode_id} (ephemeral scene trace + episode & series synopsis!)
+    if method == Method::Get && path_only.starts_with("/api/synopsis/") {
+        let rest = path_only.trim_start_matches("/api/synopsis/");
+        let Some((aid_raw, eid_raw)) = rest.split_once('/') else {
+            return respond_err(req, 400, "Invalid synopsis path");
+        };
+        let (Some(anime_id), Some(episode_id)) = (safe_segment(aid_raw), safe_segment(eid_raw))
+        else {
+            return respond_err(req, 400, "Unsafe synopsis path");
+        };
+        let key = format!("{}/{}", anime_id, episode_id);
+        let (cached_ep, cached_series, ep_title, sub_path, morph_arc, jmdict_arc) = {
+            let st = state_arc.lock().unwrap();
+            let anime = st.library.iter().find(|a| a.id == anime_id);
+            let ep = anime.and_then(|a| a.episodes.iter().find(|e| e.id == episode_id));
+            let et = ep.map(|e| e.title.clone()).unwrap_or_else(|| episode_id.clone());
+            let sp = ep
+                .and_then(|e| e.subtitle_file.as_ref())
+                .map(|sf| st.media_root.join(&anime_id).join(sf));
+            (
+                st.synopses.episodes.get(&key).cloned(),
+                st.synopses.series.get(&anime_id).cloned(),
+                et,
+                sp,
+                Arc::clone(&st.morph),
+                Arc::clone(&st.jmdict),
+            )
+        };
+
+        let (builtin_title, builtin_series) = synopsis::builtin_series_synopsis(&anime_id, &ep_title);
+        let builtin_ep = synopsis::builtin_episode_synopsis(&anime_id, &ep_title);
+
+        let mut out: EpisodeSynopsis = cached_ep.unwrap_or_default();
+        if out.series_title.is_empty() {
+            out.series_title = builtin_title;
+        }
+        if out.series_summary.is_empty() {
+            out.series_summary = cached_series.unwrap_or(builtin_series);
+        }
+        if out.episode_summary.is_empty() {
+            out.episode_summary = builtin_ep;
+        }
+        // Zero-API offline fallback: synthesize clean ~22s scene concept traces from MeCab + JMdict!
+        if out.beats.is_empty() {
+            if let Some(p) = sub_path {
+                if let Ok(cues) = subs::load_subtitles(&p) {
+                    let jm_guard = jmdict_arc.lock().unwrap();
+                    let mp_guard = morph_arc.lock().unwrap();
+                    out.beats = synopsis::build_offline_beats(&cues, mp_guard.as_ref(), jm_guard.as_ref());
+                }
+            }
+        }
+        respond_json(req, 200, &out);
+        return;
+    }
+
+    // GET /api/subtitles/{anime_id}/{episode_id} (pre-tokenized by MeCab/IPADIC + JMdict compound merge!)
+    if method == Method::Get && path_only.starts_with("/api/subtitles/") {
+        let rest = path_only.trim_start_matches("/api/subtitles/");
+        let Some((aid_raw, eid_raw)) = rest.split_once('/') else {
+            return respond_err(req, 400, "Invalid subtitle path");
+        };
+        let (Some(anime_id), Some(episode_id)) = (safe_segment(aid_raw), safe_segment(eid_raw))
+        else {
+            return respond_err(req, 400, "Unsafe subtitle path");
+        };
+        let (sub_path, morph_arc, jmdict_arc, jmnedict_arc, freq_arc, mr, vocab_snap, vocab_rev) = {
+            let st = state_arc.lock().unwrap();
+            let sp = st
+                .library
+                .iter()
+                .find(|a| a.id == anime_id)
+                .and_then(|a| a.episodes.iter().find(|e| e.id == episode_id))
+                .and_then(|e| e.subtitle_file.as_ref())
+                .map(|sf| st.media_root.join(&anime_id).join(sf));
+            (
+                sp,
+                Arc::clone(&st.morph),
+                Arc::clone(&st.jmdict),
+                Arc::clone(&st.jmnedict),
+                Arc::clone(&st.freq),
+                st.media_root.clone(),
+                st.user_ref(&caller_acct_id).vocab.clone(),
+                st.vocab_rev(&caller_acct_id),
+            )
+        };
+        let Some(p) = sub_path else {
+            return respond_json(req, 200, &serde_json::json!({ "cues": [] }));
+        };
+        let sub_sig = fs::metadata(&p)
+            .ok()
+            .map(|m| {
+                let mt = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                format!("{}:{}", m.len(), mt)
+            })
+            .unwrap_or_default();
+        static SUB_RESP_CACHE: OnceLock<RwLock<HashMap<(String, String, String, u64), CachedJsonPayload>>> =
+            OnceLock::new();
+        let cache_key = (
+            format!("{}::{}", anime_id, episode_id),
+            sub_sig,
+            caller_acct_id.clone(),
+            vocab_rev,
+        );
+        let sub_cache = SUB_RESP_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+        if let Some(hit) = sub_cache.read().unwrap().get(&cache_key).cloned() {
+            hit.respond(req, 200);
+            return;
+        }
+        match subs::load_subtitles(&p) {
+            Ok(cues) => {
+                let sn = series_name_set(&mr, &anime_id);
+                let rich_cues = tokenize_cues(
+                    &cues,
+                    &morph_arc,
+                    &jmdict_arc,
+                    &jmnedict_arc,
+                    &freq_arc,
+                    if sn.is_empty() { None } else { Some(&sn) },
+                    &vocab_snap,
+                );
+                let payload = CachedJsonPayload::from_value(&serde_json::json!({ "cues": rich_cues }));
+                if !rich_cues.is_empty() && morph_arc.lock().unwrap().is_some() {
+                    let mut w = sub_cache.write().unwrap();
+                    if w.len() >= 48 {
+                        w.clear();
+                    }
+                    w.insert(cache_key, payload.clone());
+                }
+                payload.respond(req, 200);
+            }
+            Err(e) => respond_err(req, 500, &e),
+        }
+        return;
+    }
+
+    // POST /api/progress or PUT /api/progress (cache audio position + full-listen count)
+    if (method == Method::Put || method == Method::Post) && path_only == "/api/progress" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let parsed: ProgressUpdateReq = match serde_json::from_str(&body) {
+            Ok(p) => p,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        let key = format!("{}/{}", parsed.anime_id, parsed.episode_id);
+        let entry = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            let p = st
+                .user_mut(&caller_acct_id)
+                .data
+                .progress
+                .entry(key.clone())
+                .or_insert_with(EpisodeProgress::default);
+            if parsed.duration_secs > 0.0 {
+                p.duration_secs = parsed.duration_secs;
+            }
+            let near_end = p.duration_secs > 15.0
+                && (parsed.position_secs >= (p.duration_secs - 10.0)
+                    || (parsed.position_secs / p.duration_secs) >= 0.95);
+            if parsed.completed {
+                p.completions = p.completions.saturating_add(1);
+                p.position_secs = 0.0;
+            } else if near_end {
+                p.position_secs = 0.0;
+            } else {
+                p.position_secs = parsed.position_secs.max(0.0);
+            }
+            p.last_played_at = timeutil::now_utc_rfc3339();
+            let cloned = p.clone();
+            st.save_account(&caller_acct_id);
+            cloned
+        };
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({ "key": key, "progress": entry }),
+        );
+        return;
+    }
+
+    // GET /api/state
+    if method == Method::Get && path_only == "/api/state" {
+        let payload = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            let rev = st.vocab_rev(&caller_acct_id);
+            serde_json::json!({
+                "config": st.public_config_for(&caller_acct_id),
+                "library": st.library,
+                "playlists": st.user_ref(&caller_acct_id).data.playlists,
+                "history": st.user_ref(&caller_acct_id).data.history,
+                "active_session": st.user_ref(&caller_acct_id).active_session,
+                "stats": st.compute_stats_for(&caller_acct_id),
+                "media_root": st.media_root.to_string_lossy(),
+                "whisper_ready": false,
+                "vocab": st.user_ref(&caller_acct_id).vocab,
+                "vocab_rev": rev,
+                "library_rev": st.library_rev,
+                "progress": st.user_ref(&caller_acct_id).data.progress,
+                "anki_card_counts": st.user_ref(&caller_acct_id).data.anki_card_counts,
+                "ingest_jobs": st.ingest_jobs,
+                "youtube": st.youtube.videos,
+                "active_account": st.public_account_for(&caller_acct_id),
+                "accounts": st.public_accounts(),
+                "engine_unlocked": engine_unlocked,
+            })
+        };
+        respond_json(req, 200, &payload);
+        return;
+    }
+
+    // GET /api/anime/{id}/skip & POST /api/anime/{id}/detect-skip (Acoustic Intro & Outro timestamps!)
+    if path_only.starts_with("/api/anime/") && (path_only.ends_with("/skip") || path_only.ends_with("/detect-skip")) {
+        let is_detect = path_only.ends_with("/detect-skip");
+        let raw_id = path_only
+            .trim_start_matches("/api/anime/")
+            .trim_end_matches(if is_detect { "/detect-skip" } else { "/skip" });
+        let Some(anime_id) = safe_segment(raw_id) else {
+            return respond_err(req, 400, "Invalid anime id");
+        };
+        let sdir = state_arc.lock().unwrap().media_root.join(&anime_id);
+        if method == Method::Post && is_detect {
+            spawn_detect_series_skip(&state_arc, anime_id.clone(), true);
+            respond_json(req, 200, &serde_json::json!({ "ok": true, "scanning": true }));
+            return;
+        }
+        if method == Method::Get && !is_detect {
+            if let Some(store) = skip::load_series_skip(&sdir) {
+                respond_json(req, 200, &store);
+            } else {
+                spawn_detect_series_skip(&state_arc, anime_id.clone(), false);
+                respond_json(req, 200, &serde_json::json!({ "version": 1, "scanning": true, "episodes": {} }));
+            }
+            return;
+        }
+    }
+
+    // GET /api/anime/comprehension (Fast cached per-series comprehension % for the 5-Brain Meter across Hero & Shelves!)
+    if method == Method::Get && path_only == "/api/anime/comprehension" {
+        static ANIME_COMP_CACHE: OnceLock<RwLock<HashMap<(String, u64, u64), CachedJsonPayload>>> = OnceLock::new();
+        let comp_cache = ANIME_COMP_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+        let (comp_key, series_jobs, media_root, vocab, morph_arc, jmdict_arc, jmnedict_arc) = {
+            let st = state_arc.lock().unwrap();
+            let ck_top = (caller_acct_id.clone(), st.vocab_rev(&caller_acct_id), st.library_rev);
+            if let Some(hit) = comp_cache.read().unwrap().get(&ck_top).cloned() {
+                drop(st);
+                hit.respond(req, 200);
+                return;
+            }
+            let mut jobs: Vec<(String, Vec<(String, PathBuf, Option<Arc<Vec<EpLemmaCount>>>)>)> = Vec::new();
+            for a in &st.library {
+                let sdir = st.media_root.join(&a.id);
+                let subbed: Vec<(String, PathBuf)> = a
+                    .episodes
+                    .iter()
+                    .filter_map(|e| {
+                        let sf = e.subtitle_file.as_ref()?;
+                        Some((e.id.clone(), sdir.join(sf)))
+                    })
+                    .collect();
+                if subbed.is_empty() {
+                    continue;
+                }
+                let mut picked_indices: Vec<usize> = Vec::new();
+                let n = subbed.len();
+                let max_sample = 5usize.min(n);
+                for s in 0..max_sample {
+                    let idx = if max_sample <= 1 { 0 } else { (s * (n - 1)) / (max_sample - 1) };
+                    if !picked_indices.contains(&idx) {
+                        picked_indices.push(idx);
+                    }
+                }
+                for (i, (eid, _)) in subbed.iter().enumerate() {
+                    let ck = format!("{}::{}", a.id, eid);
+                    if st.ep_lemma_cache.contains_key(&ck) && !picked_indices.contains(&i) {
+                        picked_indices.push(i);
+                    }
+                }
+                let ep_items = picked_indices
+                    .into_iter()
+                    .map(|i| {
+                        let (eid, p) = &subbed[i];
+                        let ck = format!("{}::{}", a.id, eid);
+                        (eid.clone(), p.clone(), st.ep_lemma_cache.get(&ck).map(Arc::clone))
+                    })
+                    .collect();
+                jobs.push((a.id.clone(), ep_items));
+            }
+            (
+                ck_top,
+                jobs,
+                st.media_root.clone(),
+                st.user_ref(&caller_acct_id).vocab.clone(),
+                Arc::clone(&st.morph),
+                Arc::clone(&st.jmdict),
+                Arc::clone(&st.jmnedict),
+            )
+        };
+
+        let mut new_cache_entries: Vec<(String, Arc<Vec<EpLemmaCount>>)> = Vec::new();
+        let mut out_map = serde_json::Map::new();
+        let mut any_missing_morph = false;
+
+        for (aid, ep_items) in series_jobs {
+            let mut series_counts: Vec<EpLemmaCount> = Vec::new();
+            let mut sampled = 0u32;
+            for (eid, spath, cached_opt) in ep_items {
+                let counts_arc: Option<Arc<Vec<EpLemmaCount>>> = if let Some(c) = cached_opt {
+                    Some(c)
+                } else if !spath.is_file() {
+                    None
+                } else if let Some(disk_c) = crate::pipeline::load_episode_token_cache(&media_root, &aid, &eid, &spath) {
+                    let vec = cached_lemmas_to_ep_counts(&disk_c.lemmas);
+                    if !vec.is_empty() {
+                        let a_vec = Arc::new(vec);
+                        new_cache_entries.push((format!("{}::{}", aid, eid), Arc::clone(&a_vec)));
+                        Some(a_vec)
+                    } else {
+                        None
+                    }
+                } else {
+                    let jm_g = jmdict_arc.lock().unwrap();
+                    let nm_g = jmnedict_arc.lock().unwrap();
+                    let mp_g = morph_arc.lock().unwrap();
+                    if mp_g.is_some() {
+                        let sub_rel = spath
+                            .strip_prefix(media_root.join(&aid))
+                            .ok()
+                            .map(|p| p.to_string_lossy().replace('\\', "/"))
+                            .unwrap_or_default();
+                        let vec = match tokenize_and_cache_episode(
+                            &spath,
+                            &media_root,
+                            &aid,
+                            &eid,
+                            &sub_rel,
+                            mp_g.as_ref(),
+                            jm_g.as_ref(),
+                            nm_g.as_ref(),
+                        ) {
+                            Ok(cache) => cached_lemmas_to_ep_counts(&cache.lemmas),
+                            Err(_) => tokenize_episode_lemma_counts(
+                                &spath,
+                                &media_root,
+                                &aid,
+                                mp_g.as_ref(),
+                                jm_g.as_ref(),
+                                nm_g.as_ref(),
+                            ),
+                        };
+                        if !vec.is_empty() {
+                            let a_vec = Arc::new(vec);
+                            new_cache_entries.push((format!("{}::{}", aid, eid), Arc::clone(&a_vec)));
+                            Some(a_vec)
+                        } else {
+                            None
+                        }
+                    } else {
+                        any_missing_morph = true;
+                        None
+                    }
+                };
+                if let Some(ca) = counts_arc {
+                    if !ca.is_empty() {
+                        sampled += 1;
+                        series_counts.extend(ca.iter().cloned());
+                    }
+                }
+            }
+            let jm_g = jmdict_arc.lock().unwrap();
+            let (known_toks, total_toks, known_uniq, unk_uniq) =
+                score_episode_counts(&series_counts, &vocab, jm_g.as_ref());
+            if total_toks > 0 {
+                let pct = ((known_toks as f64 / total_toks as f64) * 100.0).round() as u32;
+                out_map.insert(aid, serde_json::json!({
+                    "pct": pct.min(100),
+                    "known_uniq": known_uniq,
+                    "total_uniq": known_uniq + unk_uniq,
+                    "sampled_eps": sampled,
+                }));
+            }
+        }
+
+        if !new_cache_entries.is_empty() {
+            let mut st = state_arc.lock().unwrap();
+            for (k, v) in new_cache_entries {
+                st.ep_lemma_cache.insert(k, v);
+            }
+        }
+
+        let payload = CachedJsonPayload::from_value(&serde_json::json!({ "series": out_map }));
+        if !any_missing_morph && jmdict_arc.lock().unwrap().is_some() {
+            let mut w = comp_cache.write().unwrap();
+            if w.len() >= 24 {
+                w.clear();
+            }
+            w.insert(comp_key, payload.clone());
+        }
+        payload.respond(req, 200);
+        return;
+    }
+
+    // GET /api/anime/{id}/episode-comprehension (Cached fast per-episode comprehension % for thumbnail badges!)
+    if method == Method::Get
+        && path_only.starts_with("/api/anime/")
+        && path_only.ends_with("/episode-comprehension")
+    {
+        let raw_id = path_only
+            .trim_start_matches("/api/anime/")
+            .trim_end_matches("/episode-comprehension");
+        let Some(anime_id) = safe_segment(raw_id) else {
+            return respond_err(req, 400, "Invalid anime id");
+        };
+        let (ep_subs, cached_lemmas, media_root, vocab, morph_arc, jmdict_arc, jmnedict_arc) = {
+            let st = state_arc.lock().unwrap();
+            let sdir = st.media_root.join(&anime_id);
+            let eps: Vec<(String, PathBuf)> = st.library
+                .iter()
+                .find(|a| a.id == anime_id)
+                .map(|a| {
+                    a.episodes
+                        .iter()
+                        .filter_map(|e| {
+                            let sf = e.subtitle_file.as_ref()?;
+                            let p = sdir.join(sf);
+                            if p.is_file() { Some((e.id.clone(), p)) } else { None }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut cached: HashMap<String, Arc<Vec<EpLemmaCount>>> = HashMap::new();
+            for (eid, _) in &eps {
+                let ck = format!("{}::{}", anime_id, eid);
+                if let Some(v) = st.ep_lemma_cache.get(&ck) {
+                    cached.insert(eid.clone(), Arc::clone(v));
+                }
+            }
+            (
+                eps,
+                cached,
+                st.media_root.clone(),
+                st.user_ref(&caller_acct_id).vocab.clone(),
+                Arc::clone(&st.morph),
+                Arc::clone(&st.jmdict),
+                Arc::clone(&st.jmnedict),
+            )
+        };
+
+        let mut new_cache_entries: Vec<(String, Arc<Vec<EpLemmaCount>>)> = Vec::new();
+        let mut ep_stats = serde_json::Map::new();
+
+        for (eid, spath) in ep_subs {
+            let counts_arc: Option<Arc<Vec<EpLemmaCount>>> = if let Some(c) = cached_lemmas.get(&eid) {
+                Some(Arc::clone(c))
+            } else if let Some(disk_c) = crate::pipeline::load_episode_token_cache(&media_root, &anime_id, &eid, &spath) {
+                let vec = cached_lemmas_to_ep_counts(&disk_c.lemmas);
+                if !vec.is_empty() {
+                    let av = Arc::new(vec);
+                    new_cache_entries.push((format!("{}::{}", anime_id, eid), Arc::clone(&av)));
+                    Some(av)
+                } else {
+                    None
+                }
+            } else {
+                let jm_g = jmdict_arc.lock().unwrap();
+                let nm_g = jmnedict_arc.lock().unwrap();
+                let mp_g = morph_arc.lock().unwrap();
+                if mp_g.is_some() {
+                    let sub_rel = spath
+                        .strip_prefix(media_root.join(&anime_id))
+                        .ok()
+                        .map(|p| p.to_string_lossy().replace('\\', "/"))
+                        .unwrap_or_default();
+                    let vec = match tokenize_and_cache_episode(
+                        &spath,
+                        &media_root,
+                        &anime_id,
+                        &eid,
+                        &sub_rel,
+                        mp_g.as_ref(),
+                        jm_g.as_ref(),
+                        nm_g.as_ref(),
+                    ) {
+                        Ok(cache) => cached_lemmas_to_ep_counts(&cache.lemmas),
+                        Err(_) => tokenize_episode_lemma_counts(
+                            &spath,
+                            &media_root,
+                            &anime_id,
+                            mp_g.as_ref(),
+                            jm_g.as_ref(),
+                            nm_g.as_ref(),
+                        ),
+                    };
+                    if !vec.is_empty() {
+                        let av = Arc::new(vec);
+                        new_cache_entries.push((format!("{}::{}", anime_id, eid), Arc::clone(&av)));
+                        Some(av)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+
+            let jm_g = jmdict_arc.lock().unwrap();
+            let empty_slice: &[EpLemmaCount] = &[];
+            let (known_toks, total_toks, _known_uniq, unk_uniq) =
+                score_episode_counts(counts_arc.as_deref().map_or(empty_slice, |v| v.as_slice()), &vocab, jm_g.as_ref());
+            if total_toks > 0 {
+                let pct = ((known_toks as f64 / total_toks as f64) * 100.0).round() as u32;
+                ep_stats.insert(eid, serde_json::json!({
+                    "pct": pct.min(100),
+                    "known_tokens": known_toks,
+                    "total_tokens": total_toks,
+                    "unknown_unique": unk_uniq,
+                }));
+            }
+        }
+
+        if !new_cache_entries.is_empty() {
+            let mut st = state_arc.lock().unwrap();
+            for (k, v) in new_cache_entries {
+                st.ep_lemma_cache.insert(k, v);
+            }
+        }
+
+        respond_json(req, 200, &serde_json::json!({
+            "anime_id": anime_id,
+            "episodes": ep_stats,
+        }));
+        return;
+    }
+
+    // FEEDBACK BIN: GET / POST / PUT / DELETE /api/feedback (persisted in data/feedback.json)
+    if path_only == "/api/feedback" || path_only.starts_with("/api/feedback/") {
+        let (fb_file, cur_id, author_name, username) = {
+            let st = state_arc.lock().unwrap();
+            let target_id = caller_acct_id.as_str();
+            let acc = st.accounts.accounts.iter().find(|a| a.id == target_id);
+            (
+                st.app_root.join("data").join("feedback.json"),
+                target_id.to_string(),
+                acc.map(|a| a.display_name.clone()).unwrap_or_else(|| "Guest".to_string()),
+                acc.map(|a| a.username.clone()).unwrap_or_else(|| "guest".to_string()),
+            )
+        };
+        let load_items = |p: &Path| -> Vec<serde_json::Value> {
+            fs::read_to_string(p)
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default()
+        };
+        let save_items = |p: &Path, items: &[serde_json::Value]| {
+            if let Ok(json) = serde_json::to_string_pretty(items) {
+                let tmp = p.with_extension("json.tmp");
+                if fs::write(&tmp, &json).is_ok() {
+                    let _ = fs::rename(&tmp, p);
+                } else {
+                    let _ = fs::write(p, &json);
+                }
+            }
+        };
+        let filter_for_user = |items: Vec<serde_json::Value>| -> Vec<serde_json::Value> {
+            if cur_id == "default" {
+                items
+            } else {
+                items
+                    .into_iter()
+                    .filter(|it| it["account_id"].as_str() == Some(cur_id.as_str()))
+                    .collect()
+            }
+        };
+
+        if method == Method::Get && path_only == "/api/feedback" {
+            let items = filter_for_user(load_items(&fb_file));
+            respond_json(req, 200, &serde_json::json!({ "items": items, "is_admin": cur_id == "default" }));
+            return;
+        }
+        if method == Method::Post && path_only == "/api/feedback" {
+            let body = match read_body_string(&mut req) {
+                Ok(b) => b,
+                Err(e) => return respond_err(req, 400, &e),
+            };
+            let v: serde_json::Value = match serde_json::from_str(&body) {
+                Ok(p) => p,
+                Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+            };
+            let text = v["text"].as_str().unwrap_or("").trim().to_string();
+            if text.is_empty() {
+                return respond_err(req, 400, "Write a note first");
+            }
+            let category = match v["category"].as_str().unwrap_or("bug") {
+                "idea" => "idea",
+                "note" => "note",
+                _ => "bug",
+            };
+            let page = v["page"].as_str().unwrap_or("").trim().chars().take(120).collect::<String>();
+            let item = serde_json::json!({
+                "id": format!("fb-{}", timeutil::now_unix_millis()),
+                "account_id": cur_id,
+                "author_name": author_name,
+                "username": username,
+                "category": category,
+                "text": text.chars().take(2000).collect::<String>(),
+                "page": page,
+                "created_at": timeutil::now_utc_rfc3339(),
+                "resolved": false,
+            });
+            let mut items = load_items(&fb_file);
+            items.insert(0, item.clone());
+            save_items(&fb_file, &items);
+            respond_json(req, 200, &serde_json::json!({ "ok": true, "item": item, "items": filter_for_user(items) }));
+            return;
+        }
+        if method == Method::Put && path_only.starts_with("/api/feedback/") {
+            let fid = path_only["/api/feedback/".len()..].trim();
+            let mut items = load_items(&fb_file);
+            for it in &mut items {
+                if it["id"].as_str() == Some(fid) {
+                    let next = !it["resolved"].as_bool().unwrap_or(false);
+                    it["resolved"] = serde_json::Value::Bool(next);
+                }
+            }
+            save_items(&fb_file, &items);
+            respond_json(req, 200, &serde_json::json!({ "ok": true, "items": filter_for_user(items) }));
+            return;
+        }
+        if method == Method::Delete && path_only.starts_with("/api/feedback/") {
+            let fid = path_only["/api/feedback/".len()..].trim();
+            let mut items = load_items(&fb_file);
+            items.retain(|it| {
+                if it["id"].as_str() != Some(fid) {
+                    return true;
+                }
+                !(cur_id == "default" || it["account_id"].as_str() == Some(cur_id.as_str()))
+            });
+            save_items(&fb_file, &items);
+            respond_json(req, 200, &serde_json::json!({ "ok": true, "items": filter_for_user(items) }));
+            return;
+        }
+    }
+
+    // POST /api/rescan
+    if method == Method::Post && path_only == "/api/rescan" {
+        let library = {
+            let mut st = state_arc.lock().unwrap();
+            st.rescan();
+            st.library.clone()
+        };
+        respond_json(req, 200, &serde_json::json!({ "library": library }));
+        return;
+    }
+
+    // POST /api/open-media-root
+    if method == Method::Post && path_only == "/api/open-media-root" {
+        let root = { state_arc.lock().unwrap().media_root.clone() };
+        let _ = fs::create_dir_all(&root);
+        let _ = Command::new("explorer.exe").arg(&root).spawn();
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({ "opened": root.to_string_lossy() }),
+        );
+        return;
+    }
+
+    // POST /api/anime (create new anime folder)
+    if method == Method::Post && path_only == "/api/anime" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let parsed: CreateAnimeReq = match serde_json::from_str(&body) {
+            Ok(p) => p,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        if parsed.title.trim().is_empty() {
+            return respond_err(req, 400, "Anime title is required");
+        }
+        let id = slugify(&parsed.title);
+        let norm_mt = crate::media_db::normalize_media_type(&parsed.media_type).to_string();
+        let library = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            crate::library::unmark_anime_deleted(&st.media_root, &id);
+            let folder = st.media_root.join(&id);
+            let _ = fs::create_dir_all(&folder);
+            // Persist media_type in series_meta.json so unified DB & scanner honor it immediately
+            let meta_path = folder.join("series_meta.json");
+            let mut meta: crate::kitsunekko::CachedSeriesMeta = fs::read_to_string(&meta_path)
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            meta.title = parsed.title.trim().to_string();
+            if !parsed.jp_title.trim().is_empty() {
+                meta.jp_title = parsed.jp_title.trim().to_string();
+            }
+            meta.media_type = norm_mt.clone();
+            if meta.source_db.is_empty() {
+                meta.source_db = "manual".to_string();
+            }
+            if let Ok(s) = serde_json::to_string_pretty(&meta) {
+                let _ = fs::write(&meta_path, s);
+            }
+            if !st.user_ref(&caller_acct_id).data.custom_anime.iter().any(|a| a.id == id) {
+                st.user_mut(&caller_acct_id).data.custom_anime.push(CustomAnimeMeta {
+                    id: id.clone(),
+                    title: parsed.title.trim().to_string(),
+                    jp_title: parsed.jp_title.trim().to_string(),
+                    subtitle: if parsed.subtitle.trim().is_empty() {
+                        crate::media_db::default_subtitle_for_type(&norm_mt).into()
+                    } else {
+                        parsed.subtitle.trim().to_string()
+                    },
+                    accent: if parsed.accent.trim().is_empty() {
+                        "#EE4766".into()
+                    } else {
+                        parsed.accent.trim().to_string()
+                    },
+                    media_type: norm_mt.clone(),
+                });
+                st.save_account(&caller_acct_id);
+            }
+            st.rescan();
+            st.library.clone()
+        };
+        respond_json(req, 200, &serde_json::json!({ "id": id, "library": library }));
+        return;
+    }
+
+    // PUT /api/anime/{id}/meta or PATCH /api/anime/{id} — edit media metadata, media_type, or refresh from Unified DB
+    if (method == Method::Put || method == Method::Patch) && path_only.starts_with("/api/anime/") {
+        let rest = path_only.trim_start_matches("/api/anime/");
+        let raw_id = rest.strip_suffix("/meta").unwrap_or(rest);
+        let Some(aid) = safe_segment(raw_id) else {
+            return respond_err(req, 400, "Invalid media id");
+        };
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let parsed: UpdateMediaMetaReq = match serde_json::from_str(&body) {
+            Ok(p) => p,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+
+        let (app_root, media_root) = {
+            let st = state_arc.lock().unwrap();
+            (st.app_root.clone(), st.media_root.clone())
+        };
+        let folder = media_root.join(&aid);
+        if !folder.is_dir() {
+            return respond_err(req, 404, "Media folder not found");
+        }
+        let meta_path = folder.join("series_meta.json");
+        let mut meta: crate::kitsunekko::CachedSeriesMeta = fs::read_to_string(&meta_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+
+        if let Some(ref t) = parsed.title {
+            let tt = t.trim();
+            if !tt.is_empty() {
+                meta.title = tt.to_string();
+            }
+        }
+        if let Some(ref jp) = parsed.jp_title {
+            meta.jp_title = jp.trim().to_string();
+        }
+        if let Some(ref mt) = parsed.media_type {
+            meta.media_type = crate::media_db::normalize_media_type(mt).to_string();
+            meta.source_db = "manual".to_string();
+        }
+        if let Some(ref desc) = parsed.description {
+            meta.description = desc.trim().to_string();
+        }
+        if let Some(ref imdb) = parsed.imdb_id {
+            meta.imdb_id = imdb.trim().to_string();
+        }
+        if let Some(yr) = parsed.year {
+            meta.year = if yr > 1900 { Some(yr) } else { None };
+        }
+        if let Some(ref g) = parsed.genres {
+            meta.genres = g.iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+        }
+        if let Ok(s) = serde_json::to_string_pretty(&meta) {
+            let _ = fs::write(&meta_path, s);
+        }
+
+        // Update matching custom_anime entry if one exists so it doesn't shadow the edited title/type
+        {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            if let Some(ca) = st
+                .user_mut(&caller_acct_id)
+                .data
+                .custom_anime
+                .iter_mut()
+                .find(|a| a.id == aid)
+            {
+                if !meta.title.is_empty() {
+                    ca.title = meta.title.clone();
+                }
+                ca.jp_title = meta.jp_title.clone();
+                if !meta.media_type.is_empty() {
+                    ca.media_type = meta.media_type.clone();
+                    ca.subtitle = crate::media_db::default_subtitle_for_type(&meta.media_type).into();
+                }
+                st.save_account(&caller_acct_id);
+            }
+            st.rescan();
+        }
+
+        if parsed.refresh_from_db {
+            // Clear stale art caches so fresh cover, logo, and banner are fetched for the updated identity
+            for cf in ["cover.jpg", "cover.jpeg", "cover.png", "cover.webp"] {
+                let _ = fs::remove_file(folder.join(cf));
+            }
+            let _ = fs::remove_file(app_root.join("data").join("logos").join(format!("{}.png", aid)));
+            let _ = fs::remove_file(app_root.join("data").join("banners").join(format!("{}.jpg", aid)));
+            let series_opt = {
+                let st = state_arc.lock().unwrap();
+                st.library.iter().find(|a| a.id == aid).cloned()
+            };
+            if let Some(s) = series_opt {
+                let _ = crate::media_db::fetch_unified_metadata_and_cover(&media_root, &s, true);
+                let fresh_title = fs::read_to_string(&meta_path)
+                    .ok()
+                    .and_then(|raw| serde_json::from_str::<crate::kitsunekko::CachedSeriesMeta>(&raw).ok())
+                    .map(|m| m.title)
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or(s.title);
+                let _ = pipeline_runner::prefetch_series_logo_and_banner(
+                    &app_root,
+                    &media_root,
+                    &aid,
+                    &fresh_title,
+                );
+            }
+        }
+
+        let (library, updated_series) = {
+            let mut st = state_arc.lock().unwrap();
+            st.rescan();
+            let u = st.library.iter().find(|a| a.id == aid).cloned();
+            (st.library.clone(), u)
+        };
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({ "ok": true, "series": updated_series, "library": library }),
+        );
+        return;
+    }
+
+    // POST /api/anime/{id}/whisper — DISABLED (human JP subtitles only; no Whisper AI generation)
+    if method == Method::Post
+        && path_only.starts_with("/api/anime/")
+        && path_only.ends_with("/whisper")
+    {
+        return respond_err(
+            req,
+            400,
+            "Whisper AI subtitle generation is disabled — Sango uses human-transcribed Japanese subtitles only.",
+        );
+    }
+
+    // POST /api/anime/{id}/open-folder
+    if method == Method::Post
+        && path_only.starts_with("/api/anime/")
+        && path_only.ends_with("/open-folder")
+    {
+        let id = path_only
+            .trim_start_matches("/api/anime/")
+            .trim_end_matches("/open-folder");
+        let Some(anime_id) = safe_segment(id) else {
+            return respond_err(req, 400, "Invalid anime id");
+        };
+        let folder = { state_arc.lock().unwrap().media_root.join(&anime_id) };
+        let _ = fs::create_dir_all(&folder);
+        #[cfg(target_os = "macos")]
+        let _ = Command::new("open").arg(&folder).spawn();
+        #[cfg(target_os = "windows")]
+        let _ = Command::new("explorer.exe").arg(&folder).spawn();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let _ = Command::new("xdg-open").arg(&folder).spawn();
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({ "opened": folder.to_string_lossy() }),
+        );
+        return;
+    }
+
+    // DELETE /api/anime/{id}/episode/{ep_id} (permanently delete a single episode's media & subtitle files)
+    if method == Method::Delete
+        && path_only.starts_with("/api/anime/")
+        && path_only.contains("/episode/")
+    {
+        let rest = path_only.trim_start_matches("/api/anime/");
+        if let Some((raw_aid, raw_eid)) = rest.split_once("/episode/") {
+            let Some(anime_id) = safe_segment(raw_aid) else {
+                return respond_err(req, 400, "Invalid anime id");
+            };
+            let ep_id = percent_decode_str(raw_eid)
+                .decode_utf8()
+                .map(|c| c.into_owned())
+                .unwrap_or_else(|_| raw_eid.to_string());
+            let (library, progress) = {
+                let mut st = state_arc.lock().unwrap();
+                let folder = st.media_root.join(&anime_id);
+                if let Some(series) = st.library.iter().find(|a| a.id == anime_id) {
+                    if let Some(ep) = series.episodes.iter().find(|e| e.id == ep_id) {
+                        if let Some(fname) = &ep.filename {
+                            if let Some(safe) = safe_segment(fname) {
+                                let _ = fs::remove_file(folder.join(safe));
+                            }
+                        }
+                        if let Some(sname) = &ep.subtitle_file {
+                            if let Some(safe) = safe_segment(sname) {
+                                let _ = fs::remove_file(folder.join(safe));
+                            }
+                        }
+                    }
+                }
+                let pkey = format!("{}::{}", anime_id, ep_id);
+                st.user_mut(&caller_acct_id).data.progress.remove(&pkey);
+                for pl in &mut st.user_mut(&caller_acct_id).data.playlists {
+                    pl.items
+                        .retain(|it| !(it.anime_id == anime_id && it.episode_id == ep_id));
+                }
+                st.save_account(&caller_acct_id);
+                st.rescan();
+                (st.library.clone(), st.user_ref(&caller_acct_id).data.progress.clone())
+            };
+            respond_json(
+                req,
+                200,
+                &serde_json::json!({ "ok": true, "library": library, "progress": progress }),
+            );
+            return;
+        }
+    }
+
+    // DELETE /api/anime/{id} (permanently delete an anime series, its local folder, & prevent built-in resurrection)
+    if method == Method::Delete && path_only.starts_with("/api/anime/") {
+        let raw_id = path_only.trim_start_matches("/api/anime/");
+        let Some(anime_id) = safe_segment(raw_id) else {
+            return respond_err(req, 400, "Invalid anime id");
+        };
+        let (library, playlists, progress) = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            let folder = st.media_root.join(&anime_id);
+            if folder.exists() && folder.is_dir() {
+                let _ = fs::remove_dir_all(&folder);
+            }
+            crate::library::mark_anime_deleted(&st.media_root, &anime_id);
+            st.user_mut(&caller_acct_id).data.custom_anime.retain(|a| a.id != anime_id);
+            let prefix = format!("{}::", anime_id);
+            st.user_mut(&caller_acct_id).data.progress.retain(|k, _| !k.starts_with(&prefix));
+            for pl in &mut st.user_mut(&caller_acct_id).data.playlists {
+                pl.items.retain(|it| it.anime_id != anime_id);
+            }
+            st.save_account(&caller_acct_id);
+            st.rescan();
+            (
+                st.library.clone(),
+                st.user_ref(&caller_acct_id).data.playlists.clone(),
+                st.user_ref(&caller_acct_id).data.progress.clone(),
+            )
+        };
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "deleted": anime_id,
+                "library": library,
+                "playlists": playlists,
+                "progress": progress
+            }),
+        );
+        return;
+    }
+
+    // POST /api/upload/bulk-item (bulk MP3 upload with auto-route + auto-sort)
+    if method == Method::Post && path_only == "/api/upload/bulk-item" {
+        let header_val = |name: &'static str| -> String {
+            req.headers()
+                .iter()
+                .find(|h| h.field.equiv(name))
+                .map(|h| h.value.as_str().to_string())
+                .unwrap_or_default()
+        };
+        let raw_name = header_val("X-Filename");
+        let Some(filename) = safe_segment(&raw_name) else {
+            return respond_err(req, 400, "Missing or invalid X-Filename header");
+        };
+        let rel_path = percent_decode_str(&header_val("X-RelPath"))
+            .decode_utf8()
+            .map(|c| c.into_owned())
+            .unwrap_or_default();
+        let target_hdr = header_val("X-Target-Anime");
+        let skip_rescan = header_val("X-Skip-Rescan") == "1";
+
+        let mut bytes = Vec::new();
+        if let Err(e) = req.as_reader().read_to_end(&mut bytes) {
+            return respond_err(req, 400, &format!("Upload read failed: {}", e));
+        }
+
+        let (app_root_up, resolved_anime_id, saved_name, anime_title, library_opt, is_media_file) = {
+            let mut st = state_arc.lock().unwrap();
+            let parsed_up = crate::media_parser::parse_media_path(Some(&rel_path), &filename);
+            let anime_id = if !target_hdr.is_empty() && target_hdr != "auto" {
+                safe_segment(&target_hdr).unwrap_or_else(|| "imported-media".into())
+            } else if let Some(detected) =
+                detect_anime_for_file(&filename, &rel_path, &st.library)
+            {
+                detected
+            } else if let Some(first_dir) = rel_path
+                .split(['/', '\\'])
+                .find(|s| !s.trim().is_empty() && *s != filename)
+            {
+                let slug = crate::seeder::resolve_series_id(&st.media_root, first_dir);
+                if !st.library.iter().any(|a| a.id == slug)
+                    && !st.user_ref(&caller_acct_id).data.custom_anime.iter().any(|a| a.id == slug)
+                {
+                    let clean_title = crate::media_parser::parse_media_name(first_dir).title;
+                    st.user_mut(&caller_acct_id).data.custom_anime.push(CustomAnimeMeta {
+                        id: slug.clone(),
+                        title: if clean_title.is_empty() { first_dir.trim().to_string() } else { clean_title },
+                        jp_title: String::new(),
+                        subtitle: "Imported Folder".into(),
+                        accent: "#B49DE0".into(),
+                        media_type: String::new(),
+                    });
+                    st.save_account(&caller_acct_id);
+                }
+                slug
+            } else {
+                // Derive canonical series slug from parsed media title — NEVER silently dump into my-hero-academia!
+                let slug = if !parsed_up.canonical_slug.is_empty() {
+                    crate::seeder::resolve_series_id(&st.media_root, &parsed_up.title)
+                } else {
+                    "imported-media".to_string()
+                };
+                if !st.library.iter().any(|a| a.id == slug)
+                    && !st.user_ref(&caller_acct_id).data.custom_anime.iter().any(|a| a.id == slug)
+                {
+                    st.user_mut(&caller_acct_id).data.custom_anime.push(CustomAnimeMeta {
+                        id: slug.clone(),
+                        title: if parsed_up.title.is_empty() { slug.replace('-', " ") } else { parsed_up.title.clone() },
+                        jp_title: String::new(),
+                        subtitle: "Imported Media".into(),
+                        accent: "#B49DE0".into(),
+                        media_type: String::new(),
+                    });
+                    st.save_account(&caller_acct_id);
+                }
+                slug
+            };
+
+            let dir = st.media_root.join(&anime_id);
+            let _ = fs::create_dir_all(&dir);
+            // Prevent S1/01.mkv & S2/01.mkv collisions by prefixing season tag when parent dir supplies season > 1
+            let final_fname = if let Some(s) = parsed_up.season {
+                if s >= 2 && !filename.to_ascii_lowercase().contains(&format!("s{:02}", s))
+                    && !filename.to_ascii_lowercase().contains(&format!("s{}", s))
+                {
+                    format!("S{:02} - {}", s, filename)
+                } else {
+                    filename.clone()
+                }
+            } else {
+                filename.clone()
+            };
+            let target = dir.join(&final_fname);
+            if let Err(e) = fs::write(&target, &bytes) {
+                return respond_err(req, 500, &format!("Failed writing file: {}", e));
+            }
+            if !skip_rescan {
+                st.rescan();
+            }
+            let title = st
+                .library
+                .iter()
+                .find(|a| a.id == anime_id)
+                .map(|a| a.title.clone())
+                .unwrap_or_else(|| anime_id.clone());
+            let lib = if skip_rescan {
+                None
+            } else {
+                Some(st.library.clone())
+            };
+            let is_med = crate::media_parser::is_media_path(&target)
+                || crate::media_parser::is_subtitle_path(&target)
+                || crate::media_parser::is_archive_path(&target);
+            (st.app_root.clone(), anime_id, final_fname, title, lib, is_med)
+        };
+
+        // Record uploaded file in a tracked Liquid Glass PipelineJob immediately!
+        let up_job_id = format!("upload-{}", resolved_anime_id);
+        let fsz_up = bytes.len() as u64;
+        let has_job = crate::pipeline::load_jobs(&app_root_up)
+            .iter()
+            .any(|j| j.id.eq_ignore_ascii_case(&up_job_id));
+        if !has_job {
+            let mut pjob = crate::pipeline::PipelineJob::new(
+                up_job_id.clone(),
+                "upload",
+                &anime_title,
+                &resolved_anime_id,
+            );
+            pjob.set_stage("acquire", "done", "Uploaded via browser", None);
+            crate::pipeline::upsert_job(&app_root_up, pjob);
+        }
+        let sname_c = saved_name.clone();
+        crate::pipeline::update_job(&app_root_up, &up_job_id, |j| {
+            let it = find_or_insert_job_item(j, &sname_c, None);
+            it.file_size = fsz_up;
+            it.acquire = crate::pipeline::ItemStageCell::done(format!("Uploaded ({:.1} MB)", fsz_up as f64 / 1_048_576.0));
+            j.total_bytes = j.total_bytes.saturating_add(fsz_up);
+            j.completed_bytes = j.completed_bytes.saturating_add(fsz_up);
+            j.set_stage("acquire", "done", format!("{} file(s) uploaded", j.items.len()), None);
+        });
+
+        if !skip_rescan && is_media_file {
+            let opts = PipelineRunOpts {
+                job_id: Some(up_job_id),
+                is_final_window: true,
+                ..Default::default()
+            };
+            spawn_pipeline_for_series(&state_arc, resolved_anime_id.clone(), opts);
+        }
+
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "saved": saved_name,
+                "anime_id": resolved_anime_id,
+                "anime_title": anime_title,
+                "bytes": bytes.len(),
+                "library": library_opt,
+            }),
+        );
+        return;
+    }
+
+    // POST /api/upload/bulk-finalize — Triggers the full 9-stage pipeline for EVERY series touched in a multi-file upload!
+    if method == Method::Post && path_only == "/api/upload/bulk-finalize" {
+        let body = read_body_string(&mut req).unwrap_or_default();
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+        let mut series_ids: Vec<String> = parsed
+            .get("series_ids")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().and_then(safe_segment))
+                    .collect()
+            })
+            .unwrap_or_default();
+        series_ids.sort();
+        series_ids.dedup();
+        let lib = {
+            let mut st = state_arc.lock().unwrap();
+            st.rescan();
+            st.library.clone()
+        };
+        for sid in &series_ids {
+            let opts = PipelineRunOpts {
+                job_id: Some(format!("upload-{}", sid)),
+                is_final_window: true,
+                ..Default::default()
+            };
+            spawn_pipeline_for_series(&state_arc, sid.clone(), opts);
+        }
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({ "ok": true, "triggered": series_ids, "library": lib }),
+        );
+        return;
+    }
+
+    // POST /api/anime/{id}/upload (upload MP3 or cover file straight to disk)
+    if method == Method::Post
+        && path_only.starts_with("/api/anime/")
+        && path_only.ends_with("/upload")
+    {
+        let id = path_only
+            .trim_start_matches("/api/anime/")
+            .trim_end_matches("/upload");
+        let Some(anime_id) = safe_segment(id) else {
+            return respond_err(req, 400, "Invalid anime id");
+        };
+        let raw_name = req
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv("X-Filename"))
+            .map(|h| h.value.as_str().to_string())
+            .unwrap_or_default();
+        let Some(filename) = safe_segment(&raw_name) else {
+            return respond_err(req, 400, "Missing or invalid X-Filename header");
+        };
+        let mut bytes = Vec::new();
+        if let Err(e) = req.as_reader().read_to_end(&mut bytes) {
+            return respond_err(req, 400, &format!("Upload read failed: {}", e));
+        }
+        let target = {
+            let st = state_arc.lock().unwrap();
+            let dir = st.media_root.join(&anime_id);
+            let _ = fs::create_dir_all(&dir);
+            dir.join(&filename)
+        };
+        if let Err(e) = fs::write(&target, &bytes) {
+            return respond_err(req, 500, &format!("Failed writing file: {}", e));
+        }
+        let library = {
+            let mut st = state_arc.lock().unwrap();
+            st.rescan();
+            st.library.clone()
+        };
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({ "saved": filename, "bytes": bytes.len(), "library": library }),
+        );
+        return;
+    }
+
+    // POST /api/playlists (create)
+    if method == Method::Post && path_only == "/api/playlists" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let parsed: PlaylistReq = match serde_json::from_str(&body) {
+            Ok(p) => p,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        if parsed.name.trim().is_empty() {
+            return respond_err(req, 400, "Playlist name is required");
+        }
+        let pl = Playlist {
+            id: format!("pl-{}", timeutil::now_unix_millis()),
+            name: parsed.name.trim().to_string(),
+            description: parsed.description.trim().to_string(),
+            items: parsed.items,
+        };
+        let playlists = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            st.user_mut(&caller_acct_id).data.playlists.push(pl.clone());
+            st.save_account(&caller_acct_id);
+            st.user_ref(&caller_acct_id).data.playlists.clone()
+        };
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({ "playlist": pl, "playlists": playlists }),
+        );
+        return;
+    }
+
+    // PUT /api/playlists/{id}
+    if method == Method::Put && path_only.starts_with("/api/playlists/") {
+        let id = path_only.trim_start_matches("/api/playlists/");
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let parsed: PlaylistReq = match serde_json::from_str(&body) {
+            Ok(p) => p,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        let playlists = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            let Some(pl) = st.user_mut(&caller_acct_id).data.playlists.iter_mut().find(|p| p.id == id) else {
+                return respond_err(req, 404, "Playlist not found");
+            };
+            if !parsed.name.trim().is_empty() {
+                pl.name = parsed.name.trim().to_string();
+            }
+            pl.description = parsed.description.trim().to_string();
+            pl.items = parsed.items;
+            st.save_account(&caller_acct_id);
+            st.user_ref(&caller_acct_id).data.playlists.clone()
+        };
+        respond_json(req, 200, &serde_json::json!({ "playlists": playlists }));
+        return;
+    }
+
+    // DELETE /api/playlists/{id}
+    if method == Method::Delete && path_only.starts_with("/api/playlists/") {
+        let id = path_only.trim_start_matches("/api/playlists/");
+        let playlists = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            st.user_mut(&caller_acct_id).data.playlists.retain(|p| p.id != id);
+            st.save_account(&caller_acct_id);
+            st.user_ref(&caller_acct_id).data.playlists.clone()
+        };
+        respond_json(req, 200, &serde_json::json!({ "playlists": playlists }));
+        return;
+    }
+
+    // POST /api/session/start
+    if method == Method::Post && path_only == "/api/session/start" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let parsed: SessionStartReq = match serde_json::from_str(&body) {
+            Ok(p) => p,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+
+        // Close any previous active session cleanly first (strictly scoped to caller_acct_id!)
+        let _ = stop_active_session_internal(&state_arc, Some(&caller_acct_id), None);
+
+        let (anime_title, episode_title, playlist_name, cfg) = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            if parsed.anime_id == "yt" {
+                let yt_vid = st.youtube.videos.iter().find(|v| v.id == parsed.episode_id);
+                let feed_vid = st
+                    .user_ref(&caller_acct_id)
+                    .yt_cat_cache
+                    .values()
+                    .flat_map(|(list, _)| list.iter())
+                    .find(|v| v.id == parsed.episode_id);
+                let ch = yt_vid
+                    .map(|v| v.channel.as_str())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| feed_vid.map(|v| v.channel.as_str()).filter(|s| !s.is_empty()))
+                    .unwrap_or("YouTube");
+                let title = yt_vid
+                    .map(|v| v.title.clone())
+                    .or_else(|| feed_vid.map(|v| v.title.clone()))
+                    .unwrap_or_else(|| parsed.episode_id.clone());
+                (
+                    format!("YT · {}", ch),
+                    title,
+                    None,
+                    st.user_ref(&caller_acct_id).data.config.clone(),
+                )
+            } else {
+                let anime = st.library.iter().find(|a| a.id == parsed.anime_id);
+                let anime_title = anime
+                    .map(|a| a.title.clone())
+                    .unwrap_or_else(|| parsed.anime_id.clone());
+                let episode_title = anime
+                    .and_then(|a| a.episodes.iter().find(|e| e.id == parsed.episode_id))
+                    .map(|e| format!("Ep {:02}: {}", e.number, e.title))
+                    .unwrap_or_else(|| parsed.episode_id.clone());
+                let playlist_name = parsed.playlist_id.as_ref().and_then(|pid| {
+                    st.user_ref(&caller_acct_id).data
+                        .playlists
+                        .iter()
+                        .find(|p| &p.id == pid)
+                        .map(|p| p.name.clone())
+                });
+                (anime_title, episode_title, playlist_name, st.user_ref(&caller_acct_id).data.config.clone())
+            }
+        };
+
+        let started_at = timeutil::now_utc_rfc3339();
+        let toggl_wid = cfg.toggl_workspace_id;
+
+        // Airgapped: NEVER call Toggl API on play/pause! Sessions accumulate locally and
+        // batch-commit on the 15-minute cycle or when closing the app.
+        let session = ActiveSession {
+            id: format!("ses-{}", timeutil::now_unix_millis()),
+            anime_id: parsed.anime_id,
+            anime_title,
+            episode_id: parsed.episode_id,
+            episode_title,
+            playlist_id: parsed.playlist_id,
+            playlist_name,
+            started_at,
+            toggl_entry_id: None,
+            toggl_workspace_id: toggl_wid,
+            toggl_live: false,
+            toggl_error: None,
+            words_looked_up: 0,
+            words_marked_known: 0,
+            looked_up_words: Vec::new(),
+            learning_words: Vec::new(),
+            known_words: Vec::new(),
+        };
+
+        let (history, stats) = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            st.user_mut(&caller_acct_id).active_session = Some(session.clone());
+            (st.user_ref(&caller_acct_id).data.history.clone(), st.compute_stats_for(&caller_acct_id))
+        };
+
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "active_session": session,
+                "history": history,
+                "stats": stats,
+            }),
+        );
+        return;
+    }
+
+    // POST /api/session/stop (also supports live periodic checkpoint=true without clearing active_session!)
+    if method == Method::Post && path_only == "/api/session/stop" {
+        let body = read_body_string(&mut req).unwrap_or_default();
+        let parsed: SessionStopReq = serde_json::from_str(&body).unwrap_or_default();
+        let logged = stop_active_session_internal(&state_arc, Some(&caller_acct_id), Some(&parsed));
+        let (history, stats, active_sess) = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            (st.user_ref(&caller_acct_id).data.history.clone(), st.compute_stats_for(&caller_acct_id), st.user_ref(&caller_acct_id).active_session.clone())
+        };
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "logged": logged,
+                "active_session": active_sess,
+                "history": history,
+                "stats": stats,
+            }),
+        );
+        return;
+    }
+
+    // POST /api/history/{id}/sync-toggl
+    if method == Method::Post
+        && path_only.starts_with("/api/history/")
+        && path_only.ends_with("/sync-toggl")
+    {
+        let id = path_only
+            .trim_start_matches("/api/history/")
+            .trim_end_matches("/sync-toggl");
+        let (entry_opt, cfg) = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            let e = st.user_ref(&caller_acct_id).data.history.iter().find(|h| h.id == id).cloned();
+            (e, st.user_ref(&caller_acct_id).data.config.clone())
+        };
+        let Some(entry) = entry_opt else {
+            return respond_err(req, 404, "History entry not found");
+        };
+        if cfg.toggl_api_token.trim().is_empty() {
+            return respond_err(req, 400, "Add your Toggl API token in Settings first.");
+        }
+        let Some(wid) = cfg.toggl_workspace_id else {
+            return respond_err(req, 400, "Select a Toggl workspace in Settings first.");
+        };
+
+        let desc = build_toggl_description(&cfg, &entry.anime_title, &entry.episode_title);
+        let tags = build_toggl_tags(&cfg, &entry.anime_title);
+        match toggl::create_completed_entry(
+            &cfg.toggl_api_token,
+            wid,
+            cfg.toggl_project_id,
+            &desc,
+            &tags,
+            &entry.started_at,
+            &entry.ended_at,
+            entry.duration_secs,
+        ) {
+            Ok(eid) => {
+                let history = {
+                    let mut st = state_arc.lock().unwrap();
+                    let _ = st.ensure_loaded_account(&caller_acct_id);
+                    if let Some(h) = st.user_mut(&caller_acct_id).data.history.iter_mut().find(|h| h.id == id) {
+                        h.toggl_entry_id = Some(eid);
+                        h.toggl_synced = true;
+                        h.toggl_error = None;
+                    }
+                    st.save_account(&caller_acct_id);
+                    st.user_ref(&caller_acct_id).data.history.clone()
+                };
+                respond_json(
+                    req,
+                    200,
+                    &serde_json::json!({ "synced": true, "toggl_entry_id": eid, "history": history }),
+                );
+            }
+            Err(e) => {
+                {
+                    let mut st = state_arc.lock().unwrap();
+                    let _ = st.ensure_loaded_account(&caller_acct_id);
+                    if let Some(h) = st.user_mut(&caller_acct_id).data.history.iter_mut().find(|h| h.id == id) {
+                        h.toggl_error = Some(e.clone());
+                    }
+                    st.save_account(&caller_acct_id);
+                }
+                respond_err(req, 502, &e);
+            }
+        }
+        return;
+    }
+
+    // DELETE /api/history/{id}
+    if method == Method::Delete && path_only.starts_with("/api/history/") {
+        let id = path_only.trim_start_matches("/api/history/");
+        let (history, stats) = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            let u = st.user_mut(&caller_acct_id);
+            u.data.history.retain(|h| h.id != id);
+            u.data.deleted_history_ids.insert(id.to_string());
+            st.save_account(&caller_acct_id);
+            (st.user_ref(&caller_acct_id).data.history.clone(), st.compute_stats_for(&caller_acct_id))
+        };
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({ "history": history, "stats": stats }),
+        );
+        return;
+    }
+
+    // PUT /api/config
+    if method == Method::Put && path_only == "/api/config" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let upd: ConfigUpdateReq = match serde_json::from_str(&body) {
+            Ok(u) => u,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        let pub_cfg = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            let mut new_host_gem: Option<String> = None;
+            {
+                let c = &mut st.user_mut(&caller_acct_id).data.config;
+                if upd.clear_toggl_token {
+                    c.toggl_api_token.clear();
+                } else if let Some(tok) = upd.toggl_api_token {
+                    if !tok.trim().is_empty() {
+                        c.toggl_api_token = tok.trim().to_string();
+                    }
+                }
+                if let Some(gkey) = upd.gemini_api_key {
+                    if !gkey.trim().is_empty() {
+                        let clean = gkey.trim().to_string();
+                        c.gemini_api_key = clean.clone();
+                        new_host_gem = Some(clean);
+                    }
+                }
+                if let Some(tm) = upd.tracking_mode {
+                    c.tracking_mode = if tm == "toggl" { "toggl".into() } else { "builtin".into() };
+                }
+                if let Some(ob) = upd.onboarded {
+                    c.onboarded = ob;
+                }
+                if let Some(prefs) = upd.prefs {
+                    c.prefs = prefs;
+                }
+            }
+            if let Some(clean) = new_host_gem {
+                st.host_gemini_api_key = clean;
+            }
+            let c = &mut st.user_mut(&caller_acct_id).data.config;
+            if let Some(wid) = upd.toggl_workspace_id {
+                c.toggl_workspace_id = Some(wid);
+            }
+            if let Some(wn) = upd.toggl_workspace_name {
+                c.toggl_workspace_name = wn;
+            }
+            if upd.clear_toggl_project {
+                c.toggl_project_id = None;
+                c.toggl_project_name.clear();
+            } else if let Some(pid) = upd.toggl_project_id {
+                c.toggl_project_id = Some(pid);
+            }
+            if let Some(pn) = upd.toggl_project_name {
+                c.toggl_project_name = pn;
+            }
+            if let Some(tags) = upd.toggl_tags {
+                c.toggl_tags = tags;
+            }
+            if let Some(ta) = upd.toggl_tag_anime {
+                c.toggl_tag_anime = ta;
+            }
+            if let Some(auto) = upd.toggl_auto_sync {
+                c.toggl_auto_sync = auto;
+            }
+            if let Some(min_s) = upd.toggl_min_seconds {
+                c.toggl_min_seconds = min_s.min(600);
+            }
+            if let Some(tpl) = upd.description_template {
+                c.description_template = tpl;
+            }
+            if let Some(goal) = upd.daily_goal_minutes {
+                c.daily_goal_minutes = goal.clamp(5, 720);
+            }
+            if let Some(curl) = upd.cloud_sync_url {
+                let clean = curl.trim().trim_end_matches('/').to_string();
+                c.cloud_sync_url = clean.clone();
+                if !clean.is_empty() {
+                    st.host_cloud_sync_url = clean;
+                }
+            }
+            if let Some(csec) = upd.cloud_sync_secret {
+                if !csec.trim().is_empty() {
+                    st.cloud_sync_secret = csec.trim().to_string();
+                }
+            }
+            if upd.clear_jimaku_key {
+                st.jimaku_api_key.clear();
+            } else if let Some(jkey) = upd.jimaku_api_key {
+                if !jkey.trim().is_empty() {
+                    st.jimaku_api_key = jkey.trim().to_string();
+                }
+            }
+            if let Some(tabs) = upd.yt_tabs {
+                st.user_mut(&caller_acct_id).data.config.yt_tabs = tabs;
+            }
+            if let Some(mut anki_cfg) = upd.anki {
+                if anki_cfg.url.trim().is_empty() {
+                    anki_cfg.url = "http://127.0.0.1:8765".to_string();
+                } else {
+                    anki_cfg.url = anki_cfg.url.trim().trim_end_matches('/').to_string();
+                }
+                if anki_cfg.deck.trim().is_empty() {
+                    anki_cfg.deck = "Sango::Mining".to_string();
+                }
+                if anki_cfg.note_type.trim().is_empty() {
+                    anki_cfg.note_type = "Sango Mining".to_string();
+                }
+                if anki_cfg.maturity_days == 0 {
+                    anki_cfg.maturity_days = 21;
+                } else {
+                    anki_cfg.maturity_days = anki_cfg.maturity_days.clamp(1, 365);
+                }
+                st.user_mut(&caller_acct_id).data.config.anki = anki_cfg;
+            }
+            st.save_account(&caller_acct_id);
+            st.public_config_for(&caller_acct_id)
+        };
+        respond_json(req, 200, &serde_json::json!({ "config": pub_cfg }));
+        return;
+    }
+    respond_err(req, 404, "Not found");
+}
