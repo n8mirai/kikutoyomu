@@ -1119,6 +1119,10 @@
         <span class="seed-metric" id="seed-r2-stat" hidden></span>
         <button class="seed-btn sec sm" id="seed-start-btn" hidden>start aria2</button>
         <button class="seed-btn sec sm" id="lg-clear-done-btn" hidden>clear done</button>
+        <button type="button" class="seed-btn glass-accent sm" id="seed-atlas-btn" title="Open Full-Width Architecture Atlas" style="display:inline-flex;align-items:center;gap:5px">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Atlas</span>
+        </button>
         <button class="seed-btn sec sm" id="seed-lock-btn" title="Lock Pipeline Engine (PIN required to re-enter)" style="display:inline-flex;align-items:center;gap:5px">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           <span>Lock</span>
@@ -1126,15 +1130,16 @@
         <button class="icon-btn" id="seed-refresh-btn" title="Refresh Engine" style="width:26px;height:26px">↻</button>
       </div>
 
-      <div class="engine-workbench">
-        <!-- LEFT PANE: CPU-CORE MATRIX GUI & LIVE ARCHITECTURE ATLAS -->
+      <input type="file" id="engine-sub-file-inp" accept=".srt,.ass,.ssa,.vtt,.zip" multiple hidden>
+
+      <div class="engine-workbench" id="engine-workbench">
+        <!-- LEFT PANE: CPU-CORE MATRIX GUI -->
         <div class="engine-gui-pane" id="engine-gui-pane">
           <div class="engine-die-bar">
             <div class="engine-filter-pills" id="engine-core-filters">
               <button type="button" class="lg-tab on" data-core-filter="all">All <span class="lg-tab-cnt" id="ec-cnt-all">0</span></button>
               <button type="button" class="lg-tab" data-core-filter="active">Active <span class="lg-tab-cnt act" id="lg-cnt-active">0</span></button>
               <button type="button" class="lg-tab" data-core-filter="attention">Attention <span class="lg-tab-cnt warn" id="lg-cnt-attention">0</span></button>
-              <button type="button" class="lg-tab" data-core-filter="atlas">Atlas <span class="lg-tab-cnt" id="ec-cnt-atlas">—</span></button>
             </div>
             <div class="engine-filter-ctl" id="engine-core-ctl">
               <select class="seed-input engine-modality-sel" id="engine-modality-filter" aria-label="Filter modality">
@@ -1145,18 +1150,9 @@
               </select>
               <input class="seed-input engine-core-search" id="engine-core-q" type="text" placeholder="Filter…" autocomplete="off">
             </div>
-            <div class="engine-filter-ctl" id="engine-atlas-ctl" hidden>
-              <button type="button" class="seed-btn sec xs" id="engine-atlas-back" hidden>← All Floors</button>
-              <button type="button" class="seed-btn sec xs" id="engine-atlas-rot" title="Highlight structural rot hotspots">Rot X-Ray: Off</button>
-              <button type="button" class="seed-btn sec xs" id="engine-atlas-wide" title="Toggle full-width Atlas vs split CLI">Full View</button>
-              <button type="button" class="seed-btn sec xs" id="engine-atlas-refresh" title="Re-scan live codebase">↻ Scan</button>
-            </div>
           </div>
           <div class="cpu-die-grid" id="engine-core-grid">
             <div class="seed-empty" style="grid-column:1/-1">Connecting to pipeline daemon…</div>
-          </div>
-          <div class="engine-atlas-stage" id="engine-atlas-stage" hidden>
-            <div class="seed-empty">Scanning Sango Building-Stack Atlas…</div>
           </div>
         </div>
 
@@ -1184,6 +1180,30 @@
             <input class="engine-cli-inp" id="engine-cli-inp" type="text" placeholder="help | ls | status | eval [golden|flags|test <jp>|rebake] | match | retry | clear">
             <button type="submit" class="seed-btn glass-accent xs">run</button>
           </form>
+        </div>
+      </div>
+
+      <!-- FULL-WIDTH ARCHITECTURE ATLAS (Toggled from top header Atlas button, zero CLI pane) -->
+      <div class="engine-atlas-view" id="engine-atlas-view" hidden>
+        <div class="ea-topbar">
+          <div class="ea-nav-left">
+            <button type="button" class="seed-btn sec xs" id="engine-atlas-back" hidden>← Back</button>
+            <div class="ea-crumb" id="engine-atlas-crumb" role="navigation" aria-label="Atlas path"></div>
+          </div>
+          <div class="ea-nav-right">
+            <span class="ea-kpi-inline" id="engine-atlas-kpi">Scanning…</span>
+            <button type="button" class="seed-btn sec xs" id="engine-atlas-rot" title="Highlight structural rot hotspots">Rot X-Ray: Off</button>
+            <button type="button" class="seed-btn sec xs" id="engine-atlas-refresh" title="Re-scan live codebase">↻ Scan</button>
+            <button type="button" class="seed-btn sec xs" id="engine-atlas-close" title="Return to Engine Cores (Esc)">✕ Close Atlas</button>
+          </div>
+        </div>
+        <div class="ea-canvas-wrap" id="engine-atlas-l1">
+          <svg id="engine-atlas-svg" viewBox="0 0 1360 820" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
+        <div class="ea-l2-wrap" id="engine-atlas-l2" hidden></div>
+        <div class="ea-readout" id="engine-atlas-readout">
+          <span>Hover any node or feature for details · Click to inspect files</span>
+          <span class="ea-readout-hint">Esc steps back</span>
         </div>
       </div>
 

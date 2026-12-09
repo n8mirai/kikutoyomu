@@ -2691,23 +2691,7 @@ function drawPipelineState(data) {
     btn.classList.toggle('on', btn.dataset.cliTab === lgActiveTab);
   });
 
-  const isAtlas = engineCoreFilter === 'atlas';
-  const coreGridEl = $('#engine-core-grid');
-  const atlasStageEl = $('#engine-atlas-stage');
-  const coreCtlEl = $('#engine-core-ctl');
-  const atlasCtlEl = $('#engine-atlas-ctl');
-  const wbEl = $('.engine-workbench');
-  if (coreGridEl) coreGridEl.hidden = isAtlas;
-  if (atlasStageEl) atlasStageEl.hidden = !isAtlas;
-  if (coreCtlEl) coreCtlEl.hidden = isAtlas;
-  if (atlasCtlEl) atlasCtlEl.hidden = !isAtlas;
-  if (wbEl) wbEl.classList.toggle('atlas-wide', isAtlas && engineAtlasWide);
-
-  if (isAtlas) {
-    renderEngineAtlas();
-  } else {
-    renderEngineCoreGrid(cores);
-  }
+  renderEngineCoreGrid(cores);
 
   const cliEl = $('#seed-list');
   if (!cliEl) return;
@@ -2805,7 +2789,7 @@ async function runEngineStageAction(core, act, btn) {
     return;
   }
   if (act === 'upload' && sid) {
-    openBulkModal(sid);
+    triggerEngineSubUpload(sid, '');
     return;
   }
   if (act === 'folder' && sid) {
@@ -2913,10 +2897,22 @@ function renderEngineCliPane(cores, data, health) {
     }
   }
 
-  const paneKey = `${lgActiveTab}:${engineSelectedCoreKey}`;
-  if (cliEl._lastPaneKey !== paneKey) {
+  const paneKey = `${lgActiveTab}:${engineSelectedCoreKey}:${lgEventFilter}:${engineSelectedStage}`;
+  if (!cliEl._scrollBound) {
+    cliEl._scrollBound = true;
+    cliEl._pinnedBottom = true;
+    cliEl.addEventListener('scroll', () => {
+      if (lgActiveTab !== 'logs') return;
+      cliEl._pinnedBottom = (cliEl.scrollHeight - cliEl.scrollTop - cliEl.clientHeight) <= 44;
+    }, { passive: true });
+  }
+  const paneChanged = cliEl._lastPaneKey !== paneKey;
+  if (paneChanged) {
     cliEl._lastPaneKey = paneKey;
     cliEl._lastHtml = '';
+    cliEl._lastHeadHtml = '';
+    cliEl._renderedEvKeys = [];
+    if (lgActiveTab === 'logs') cliEl._pinnedBottom = true;
   }
   const savedTop = cliEl.scrollTop;
 
@@ -3001,7 +2997,7 @@ function renderEngineCliPane(cores, data, health) {
       <button type="button" class="seed-btn sec xs" data-cli-act="resync" title="Force 2-pass audio sync">sync</button>
       <button type="button" class="seed-btn sec xs" data-cli-act="process" title="Re-tokenize &amp; verify R2">process</button>
       ${selCore.seriesId ? `<button type="button" class="seed-btn glass-accent xs" data-cli-act="open">open</button>` : ''}
-      ${selCore.seriesId ? `<button type="button" class="seed-btn sec xs" data-cli-act="upload">upload</button>` : ''}
+      ${selCore.seriesId ? `<button type="button" class="seed-btn sec xs" data-cli-act="upload" title="Attach JP .srt/.ass/.vtt/.zip directly to this show">upload sub</button>` : ''}
       ${selCore.seriesId ? `<button type="button" class="seed-btn sec xs" data-cli-act="edit">edit</button>` : ''}
       ${hasCoreWarn ? `<button type="button" class="seed-btn sec xs" data-cli-ignore-core="${esc(selCore.key)}" title="Ignore all warnings/missing-sub notices on this core">ignore warn</button>` : ''}
       ${hasCoreIgn ? `<button type="button" class="seed-btn sec xs" data-cli-restore-core="${esc(selCore.key)}" title="Restore ignored warnings on this core">restore warn</button>` : ''}
@@ -3038,6 +3034,7 @@ function renderEngineCliPane(cores, data, health) {
   if (selCore && selCore.missingSubEps && selCore.missingSubEps.length > 0) {
     const epSample = selCore.missingSubEps.slice(0, 3).map(e => `S${e.season || 1}E${pad(e.number)}`).join(', ');
     const moreN = selCore.missingSubEps.length > 3 ? ` +${selCore.missingSubEps.length - 3}` : '';
+    const firstEpId = selCore.missingSubEps.length === 1 ? selCore.missingSubEps[0].id : '';
     html += `<div class="cli-diags" style="padding:0;border:0;background:transparent">
       <div class="cli-diag sev-warn">
         <div class="cli-diag-txt">
@@ -3045,6 +3042,7 @@ function renderEngineCliPane(cores, data, health) {
         </div>
         <div style="display:flex;gap:4px;flex-wrap:wrap;flex:none">
           <button type="button" class="seed-btn warn xs" data-cli-act="match">match subs</button>
+          <button type="button" class="seed-btn glass-accent xs" data-upload-sub-series="${esc(selCore.seriesId)}" data-upload-sub-ep="${esc(firstEpId)}" title="Upload .srt/.ass/.vtt/.zip directly">upload sub</button>
           <button type="button" class="seed-btn sec xs" data-ignore-missing-subs="${esc(selCore.seriesId)}">ignore</button>
         </div>
       </div>
@@ -3052,7 +3050,9 @@ function renderEngineCliPane(cores, data, health) {
   }
 
   if (diags.length) {
-    html += `<div class="cli-diags" style="padding:0;border:0;background:transparent">${diags.slice(0, 6).map(d => `
+    html += `<div class="cli-diags" style="padding:0;border:0;background:transparent">${diags.slice(0, 6).map(d => {
+      const diagSid = (d.coreKey && !String(d.coreKey).startsWith('job:')) ? d.coreKey : '';
+      return `
       <div class="cli-diag sev-${esc(d.severity || 'warn')}">
         <div class="cli-diag-txt">
           <b>[${esc(d.code || 'DIAG')}]</b> ${!selCore && d.jobTitle ? `<span style="color:#fff">${esc(d.jobTitle)}</span> · ` : ''}${esc(d.summary || '')}
@@ -3066,39 +3066,91 @@ function renderEngineCliPane(cores, data, health) {
               : (isRunning ? 'retrying…' : 'retry');
             return `<button type="button" class="seed-btn warn xs" data-diag-retry="${esc(d.jobId)}" data-diag-stage="${esc(stg)}" ${isRunning ? 'disabled' : ''}>${lbl}</button>`;
           })()}
+          ${d.code === 'SUB_MISSING' && diagSid ? `<button type="button" class="seed-btn glass-accent xs" data-upload-sub-series="${esc(diagSid)}" data-upload-sub-ep="" title="Upload .srt/.ass/.vtt/.zip directly">upload sub</button>` : ''}
           <button type="button" class="seed-btn sec xs" data-diag-ignore="${esc(engineWarnKeyDiag(d))}" title="Ignore">ignore</button>
         </div>
-      </div>`).join('')}</div>`;
+      </div>`;
+    }).join('')}</div>`;
   }
 
-  if (filteredEvs.length) {
-    html += `<div class="cli-console" style="padding:0;background:transparent">${filteredEvs.map(ev => `
-      <div class="cli-line lv-${esc(ev.level || 'info')}">
-        <span class="cli-ts">${fmtEventTime(ev.ts)}</span>
-        <span class="cli-lvl">${esc((ev.level || 'info').toUpperCase())}</span>
-        ${ev.stage ? `<span class="cli-stg">[${esc(ev.stage)}]</span>` : ''}
-        ${!selCore && ev.coreTag ? `<span class="cli-item-ref">${esc(ev.coreTag)}</span>` : ''}
-        ${ev.item && selCore ? `<span class="cli-item-ref">${esc(ev.item)}</span>` : ''}
-        <span>${esc(ev.message || '')}</span>
-      </div>`).join('')}</div>`;
+  const headHtml = html;
+  const shouldPinBottom = cliEl._pinnedBottom !== false;
+  const evRowHtml = ev => `<div class="cli-line lv-${esc(ev.level || 'info')}">
+    <span class="cli-ts">${fmtEventTime(ev.ts)}</span>
+    <span class="cli-lvl">${esc((ev.level || 'info').toUpperCase())}</span>
+    ${ev.stage ? `<span class="cli-stg">[${esc(ev.stage)}]</span>` : ''}
+    ${!selCore && ev.coreTag ? `<span class="cli-item-ref">${esc(ev.coreTag)}</span>` : ''}
+    ${ev.item && selCore ? `<span class="cli-item-ref">${esc(ev.item)}</span>` : ''}
+    <span>${esc(ev.message || '')}</span>
+  </div>`;
+  const evKey = ev => `${ev.ts || 0}|${ev.level || ''}|${ev.stage || ''}|${ev.coreTag || ''}|${ev.item || ''}|${ev.message || ''}`;
+  const nextKeys = filteredEvs.map(evKey);
+
+  // Maintain stable 2-part DOM (head + append-only stream) so new CLI lines NEVER cause layout jitter!
+  let headBox = cliEl.querySelector(':scope > .cli-logs-head');
+  let streamBox = cliEl.querySelector(':scope > .cli-logs-stream');
+  if (!headBox || !streamBox) {
+    cliEl.innerHTML = '<div class="cli-logs-head" style="display:flex;flex-direction:column;gap:8px;flex:none"></div><div class="cli-logs-stream cli-console" style="padding:0;background:transparent"></div>';
+    headBox = cliEl.querySelector(':scope > .cli-logs-head');
+    streamBox = cliEl.querySelector(':scope > .cli-logs-stream');
+    cliEl._lastHeadHtml = '';
+    cliEl._renderedEvKeys = [];
+  }
+
+  const headChanged = cliEl._lastHeadHtml !== headHtml;
+  if (headChanged) {
+    cliEl._lastHeadHtml = headHtml;
+    headBox.innerHTML = headHtml;
+  }
+
+  const prevKeys = cliEl._renderedEvKeys || [];
+  let streamChanged = false;
+  if (!filteredEvs.length) {
+    const emptyHtml = `<div class="seed-empty" style="margin-top:8px">$ ${selCore ? `${esc(selCore.title)} · idle` : 'daemon idle'}</div>`;
+    if (streamBox._emptySig !== emptyHtml) {
+      streamBox.innerHTML = emptyHtml;
+      streamBox._emptySig = emptyHtml;
+      cliEl._renderedEvKeys = [];
+      streamChanged = true;
+    }
   } else {
-    html += `<div class="seed-empty" style="margin-top:8px">
-      $ ${selCore ? `${esc(selCore.title)} · idle` : 'daemon idle'}
-    </div>`;
+    streamBox._emptySig = '';
+    const isAppendOnly = prevKeys.length > 0 && nextKeys.length >= prevKeys.length && prevKeys.every((k, i) => nextKeys[i] === k);
+    if (isAppendOnly) {
+      if (nextKeys.length > prevKeys.length) {
+        const frag = document.createDocumentFragment();
+        const tmp = document.createElement('div');
+        tmp.innerHTML = filteredEvs.slice(prevKeys.length).map(evRowHtml).join('');
+        while (tmp.firstChild) frag.appendChild(tmp.firstChild);
+        streamBox.appendChild(frag);
+        cliEl._renderedEvKeys = nextKeys;
+        streamChanged = true;
+      }
+    } else if (prevKeys.length !== nextKeys.length || prevKeys.some((k, i) => nextKeys[i] !== k)) {
+      streamBox.innerHTML = filteredEvs.map(evRowHtml).join('');
+      cliEl._renderedEvKeys = nextKeys;
+      streamChanged = true;
+    }
   }
 
-  if (cliEl._lastHtml === html) return;
-  cliEl._lastHtml = html;
-  cliEl.innerHTML = html;
-  cliEl.scrollTop = savedTop;
+  if (shouldPinBottom && (paneChanged || streamChanged || headChanged)) {
+    cliEl.scrollTop = cliEl.scrollHeight;
+  } else if (!shouldPinBottom && headChanged) {
+    cliEl.scrollTop = savedTop;
+  }
 
-  cliEl.querySelectorAll('[data-cli-act]').forEach(btn => {
+  if (!headChanged) return;
+
+  headBox.querySelectorAll('[data-upload-sub-series]').forEach(btn => {
+    btn.onclick = () => triggerEngineSubUpload(btn.dataset.uploadSubSeries, btn.dataset.uploadSubEp || '');
+  });
+  headBox.querySelectorAll('[data-cli-act]').forEach(btn => {
     btn.onclick = () => { if (selCore) runEngineStageAction(selCore, btn.dataset.cliAct, btn); };
   });
-  cliEl.querySelectorAll('[data-cli-ignore-core]').forEach(btn => {
+  headBox.querySelectorAll('[data-cli-ignore-core]').forEach(btn => {
     btn.onclick = () => setEngineIgnoreWarnings([engineWarnKeyCore(btn.dataset.cliIgnoreCore)], true);
   });
-  cliEl.querySelectorAll('[data-cli-restore-core]').forEach(btn => {
+  headBox.querySelectorAll('[data-cli-restore-core]').forEach(btn => {
     btn.onclick = () => {
       const keys = [engineWarnKeyCore(btn.dataset.cliRestoreCore)];
       if (selCore && selCore.seriesId && selCore.series && selCore.series.episodes) {
@@ -3107,20 +3159,20 @@ function renderEngineCliPane(cores, data, health) {
       setEngineIgnoreWarnings(keys, false);
     };
   });
-  cliEl.querySelectorAll('[data-ignore-missing-subs]').forEach(btn => {
+  headBox.querySelectorAll('[data-ignore-missing-subs]').forEach(btn => {
     btn.onclick = () => {
       if (!selCore || !selCore.missingSubEps) return;
       const keys = selCore.missingSubEps.map(ep => engineWarnKeyEp(selCore.seriesId, ep.id));
       setEngineIgnoreWarnings(keys, true);
     };
   });
-  cliEl.querySelectorAll('[data-diag-ignore]').forEach(btn => {
+  headBox.querySelectorAll('[data-diag-ignore]').forEach(btn => {
     btn.onclick = () => setEngineIgnoreWarnings([btn.dataset.diagIgnore], true);
   });
   const rstAll = $('#engine-restore-all-ign');
   if (rstAll) rstAll.onclick = () => setEngineIgnoreWarnings([], false, true);
 
-  cliEl.querySelectorAll('[data-lg-evf]').forEach(btn => {
+  headBox.querySelectorAll('[data-lg-evf]').forEach(btn => {
     btn.onclick = () => {
       lgEventFilter = btn.dataset.lgEvf || 'all';
       if (lgLastData) drawPipelineState(lgLastData);
@@ -3128,7 +3180,7 @@ function renderEngineCliPane(cores, data, health) {
   });
   const clrSt = $('#engine-clr-stage');
   if (clrSt) clrSt.onclick = () => { engineSelectedStage = ''; if (lgLastData) drawPipelineState(lgLastData); };
-  cliEl.querySelectorAll('[data-cli-quick]').forEach(btn => {
+  headBox.querySelectorAll('[data-cli-quick]').forEach(btn => {
     btn.onclick = async () => {
       if (btn.dataset.cliQuick === 'edit') {
         lgActiveTab = 'edit';
@@ -3153,7 +3205,7 @@ function renderEngineCliPane(cores, data, health) {
       }
     };
   });
-  cliEl.querySelectorAll('[data-diag-retry]').forEach(btn => {
+  headBox.querySelectorAll('[data-diag-retry]').forEach(btn => {
     btn.onclick = async () => {
       const jid = btn.dataset.diagRetry;
       const stage = btn.dataset.diagStage || 'all';
@@ -3204,7 +3256,7 @@ function renderEngineEpisodesTab(cliEl, selCore) {
     <b style="color:#fff">${esc(selCore.title)} · ${eps.length} episode${eps.length === 1 ? '' : 's'}</b>
     <div style="display:flex;gap:5px">
       ${selCore.seriesId ? `<button type="button" class="seed-btn sec xs" id="ep-tab-match">match subs</button>` : ''}
-      ${selCore.seriesId ? `<button type="button" class="seed-btn sec xs" id="ep-tab-upload">upload</button>` : ''}
+      ${selCore.seriesId ? `<button type="button" class="seed-btn glass-accent xs" id="ep-tab-upload" title="Attach JP .srt/.ass/.vtt/.zip directly">upload sub</button>` : ''}
     </div>
   </div>`;
 
@@ -3234,6 +3286,7 @@ function renderEngineEpisodesTab(cliEl, selCore) {
             </td>
             <td>${subPill}</td>
             <td style="text-align:right;white-space:nowrap">
+              ${!ep.has_subtitles ? `<button type="button" class="seed-btn glass-accent xs" data-ep-up-sub="${esc(ep.id)}" title="Upload .srt/.ass/.vtt/.zip for this episode">+sub</button>` : ''}
               <button type="button" class="seed-btn sec xs" data-ep-retry="${esc(ep.id)}" data-ep-has-sub="${ep.has_subtitles ? '1' : '0'}" title="${ep.has_subtitles ? 'Re-process & verify episode' : 'Re-match JP subtitles'}">retry</button>
               ${ignBtn}
               ${ep.available ? `<button type="button" class="seed-btn danger xs" data-ep-del="${esc(ep.id)}">${armed ? 'confirm?' : 'del'}</button>` : ''}
@@ -3262,7 +3315,10 @@ function renderEngineEpisodesTab(cliEl, selCore) {
   cliEl.innerHTML = html;
 
   if ($('#ep-tab-match')) $('#ep-tab-match').onclick = () => runEngineStageAction(selCore, 'match', $('#ep-tab-match'));
-  if ($('#ep-tab-upload')) $('#ep-tab-upload').onclick = () => openBulkModal(selCore.seriesId);
+  if ($('#ep-tab-upload')) $('#ep-tab-upload').onclick = () => triggerEngineSubUpload(selCore.seriesId, '');
+  cliEl.querySelectorAll('[data-ep-up-sub]').forEach(btn => {
+    btn.onclick = () => triggerEngineSubUpload(selCore.seriesId, btn.dataset.epUpSub || '');
+  });
   cliEl.querySelectorAll('[data-ep-retry]').forEach(btn => {
     btn.onclick = async () => {
       const eid = btn.dataset.epRetry;
@@ -3744,39 +3800,29 @@ async function runEngineCliCommand(rawCmd) {
   };
 
   if (cmd === 'help' || cmd === '?') {
-    pushEngineCliLine('info', 'cli', 'Commands: status | ls | select <slug|all> | atlas [rot|wide|refresh|<node>] | eval [golden|flags|test <jp>|rebake [slug|all]] | match | refetch | resync | retry <stage> | repair <slug|all> | audit | health | import | clear');
+    pushEngineCliLine('info', 'cli', 'Commands: status | ls | select <slug|all> | atlas [rot|refresh|<node>] | eval [golden|flags|test <jp>|rebake [slug|all]] | match | refetch | resync | retry <stage> | repair <slug|all> | audit | health | import | clear');
   } else if (cmd === 'atlas' || cmd === 'chart') {
-    engineCoreFilter = 'atlas';
     const sub = (parts[1] || '').toLowerCase();
-    if (sub === 'rot' || sub === 'xray') {
+    if (sub === 'close' || sub === 'exit') {
+      if (typeof setEngineAtlasOpen === 'function') setEngineAtlasOpen(false);
+    } else if (sub === 'rot' || sub === 'xray') {
       engineAtlasRotXray = !engineAtlasRotXray;
-      pushEngineCliLine('info', 'atlas', `Rot X-Ray: ${engineAtlasRotXray ? 'ON' : 'OFF'}`);
-    } else if (sub === 'wide' || sub === 'full' || sub === 'split') {
-      engineAtlasWide = sub === 'split' ? false : !engineAtlasWide;
-      pushEngineCliLine('info', 'atlas', `Atlas layout: ${engineAtlasWide ? 'full width' : 'split CLI'}`);
+      if (typeof setEngineAtlasOpen === 'function') setEngineAtlasOpen(true);
     } else if (sub === 'refresh' || sub === 'scan') {
-      pushEngineCliLine('info', 'atlas', 'Re-scanning live codebase & Building-Stack graph…');
+      if (typeof setEngineAtlasOpen === 'function') setEngineAtlasOpen(true);
       await loadEngineAtlas(true);
-    } else if (sub === 'back' || sub === 'all') {
-      engineAtlasSelectedId = null;
-      engineAtlasSelectedFeat = null;
     } else {
+      if (typeof setEngineAtlasOpen === 'function') setEngineAtlasOpen(true);
       if (!engineAtlasData) await loadEngineAtlas(false);
       if (arg && engineAtlasData) {
         const hit = findEngineAtlasTarget(arg);
         if (hit) {
           engineAtlasSelectedId = hit.sysId;
           engineAtlasSelectedFeat = hit.feat || null;
-          pushEngineCliLine('info', 'atlas', `Inspecting ${hit.label}`);
-        } else {
-          pushEngineCliLine('warn', 'atlas', `No Atlas node matching "${arg}"`);
+          renderEngineAtlas();
         }
-      } else if (engineAtlasData) {
-        const d = engineAtlasData;
-        pushEngineCliLine('info', 'atlas', `ATLAS: ${d.totalFiles} files · ${(d.totalLoc / 1000).toFixed(1)}k LOC · ${d.totalFeatures} features · Rot ${d.avgSystemRot}/100 · Links ${d.verifiedFlowCount}/${d.totalFlowCount} verified · ${d.floorViolations?.length || 0} floor violations`);
       }
     }
-    renderEngineAtlas(true);
   } else if (cmd === 'clear' || cmd === 'cls') {
     engineCliOutput.length = 0;
   } else if (cmd === 'ls') {
@@ -3923,12 +3969,66 @@ function renderSeedView() {
   }
 }
 
+let engineSubUploadTarget = { seriesId: '', episodeId: '' };
+function triggerEngineSubUpload(seriesId, episodeId = '') {
+  const inp = $('#engine-sub-file-inp');
+  if (!inp || !seriesId) return;
+  engineSubUploadTarget = { seriesId, episodeId };
+  inp.value = '';
+  inp.click();
+}
+if ($('#engine-sub-file-inp')) {
+  $('#engine-sub-file-inp').addEventListener('change', async e => {
+    const files = [...(e.target.files || [])];
+    e.target.value = '';
+    const { seriesId, episodeId } = engineSubUploadTarget;
+    if (!files.length || !seriesId) return;
+    let totalAttached = 0;
+    let totalCues = 0;
+    for (const f of files) {
+      const opKey = `upsub:${seriesId}:${f.name}`;
+      beginEnginePendingOp(opKey, {
+        title: seriesId,
+        stage: 'subtitles',
+        label: `Attaching ${f.name} → ${seriesId}…`,
+        item: seriesId,
+        switchToLogs: false,
+      });
+      try {
+        const qs = episodeId ? `?episode_id=${encodeURIComponent(episodeId)}` : '';
+        const resp = await fetch(`/api/anime/${encodeURIComponent(seriesId)}/upload-sub${qs}`, {
+          method: 'POST',
+          headers: { 'X-Filename': encodeURIComponent(f.name) },
+          body: await f.arrayBuffer(),
+        });
+        const res = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(res.error || 'Subtitle attach failed');
+        if (res.library) state.library = res.library;
+        const att = Array.isArray(res.attached) ? res.attached : [];
+        const cues = att.reduce((a, x) => a + Number(x.cue_count || 0), 0);
+        totalAttached += att.length;
+        totalCues += cues;
+        endEnginePendingOp(opKey, true, `Attached ${att.length} JP sub(s) (${cues.toLocaleString()} cues) → ${seriesId}`, 'subtitles', seriesId);
+      } catch (err) {
+        endEnginePendingOp(opKey, false, err.message || 'Subtitle attach failed', 'subtitles', seriesId);
+        toast(err.message || 'Subtitle attach failed', true);
+      }
+    }
+    if (totalAttached > 0) {
+      toast(`Attached ${totalAttached} JP subtitle${totalAttached === 1 ? '' : 's'} (${totalCues.toLocaleString()} cues) ✓`);
+      if (currentTrack && currentTrack.anime.id === seriesId) {
+        loadSubtitlesForTrack(currentTrack.anime.id, currentTrack.ep.id);
+      }
+      renderAnimeView();
+      refreshSeedStatus();
+    }
+  });
+}
+
 $$('#engine-core-filters .lg-tab').forEach(btn => {
   btn.onclick = () => {
     engineCoreFilter = btn.dataset.coreFilter || 'all';
-    if (engineCoreFilter === 'atlas' && !engineAtlasData) loadEngineAtlas(false);
     if (lgLastData) drawPipelineState(lgLastData);
-    else if (engineCoreFilter === 'atlas') renderEngineAtlas(true);
   };
 });
 if ($('#engine-modality-filter')) {
@@ -3958,6 +4058,8 @@ if ($('#engine-cli-form')) {
     if (!inp) return;
     const val = inp.value;
     inp.value = '';
+    const cliEl = $('#seed-list');
+    if (cliEl) cliEl._pinnedBottom = true;
     runEngineCliCommand(val);
   };
   const cliInp = $('#engine-cli-inp');

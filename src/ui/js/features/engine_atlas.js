@@ -1,31 +1,89 @@
-/* ================= NATIVE ENGINE ARCHITECTURE ATLAS ================= */
+/* ================= FULL-WIDTH ENGINE ARCHITECTURE ATLAS (FAITHFUL SVG BLUEPRINT) ================= */
+let engineAtlasOpen = false;
 let engineAtlasData = null;
 let engineAtlasLoading = false;
 let engineAtlasError = '';
 let engineAtlasSelectedId = null;
 let engineAtlasSelectedFeat = null;
 let engineAtlasRotXray = false;
-let engineAtlasWide = false;
-let engineAtlasRenderSig = '';
+let engineAtlasHoverId = null;
+let engineAtlasSvgBuiltAt = '';
+const engineAtlasEdgeMeta = [];
+
+const EA_W = 1360;
+const EA_H = 820;
+const EA_U_W = 176;
+const EA_U_GAP = 10;
+const EA_U_START = 34;
+const EA_UTIL_ORDER = ['util_dict', 'util_player', 'util_social', 'util_cards', 'util_anki', 'util_ops', 'util_legacy'];
+const eaUtilX = id => EA_U_START + EA_UTIL_ORDER.indexOf(id) * (EA_U_W + EA_U_GAP) + EA_U_W / 2;
+
+const EA_POS = {
+  ext_browser: { x: 230, y: 88, w: 300, h: 42, type: 'ext' },
+  ext_web:     { x: 680, y: 88, w: 440, h: 42, type: 'ext' },
+  ext_anki:    { x: 1130, y: 88, w: 280, h: 42, type: 'ext' },
+
+  eng_jp:      { x: 204, y: 198, w: 312, h: 72, type: 'engine' },
+  eng_3d:      { x: 528, y: 198, w: 274, h: 72, type: 'engine' },
+  eng_auto:    { x: 848, y: 198, w: 306, h: 72, type: 'engine' },
+  eng_anki:    { x: 1164, y: 198, w: 272, h: 72, type: 'engine' },
+
+  util_dict:   { x: eaUtilX('util_dict'),   y: 316, w: EA_U_W, h: 52, laneBot: 584, type: 'utility' },
+  util_player: { x: eaUtilX('util_player'), y: 316, w: EA_U_W, h: 52, laneBot: 584, type: 'utility' },
+  util_social: { x: eaUtilX('util_social'), y: 316, w: EA_U_W, h: 52, laneBot: 584, type: 'utility' },
+  util_cards:  { x: eaUtilX('util_cards'),  y: 316, w: EA_U_W, h: 52, laneBot: 584, type: 'utility' },
+  util_anki:   { x: eaUtilX('util_anki'),   y: 316, w: EA_U_W, h: 52, laneBot: 584, type: 'utility' },
+  util_ops:    { x: eaUtilX('util_ops'),    y: 316, w: EA_U_W, h: 52, laneBot: 584, type: 'utility' },
+  util_legacy: { x: eaUtilX('util_legacy'), y: 316, w: EA_U_W, h: 52, laneBot: 584, type: 'utility' },
+
+  db_media:    { x: 186, y: 710, w: 248, h: 82, type: 'db' },
+  db_dicts:    { x: 446, y: 710, w: 228, h: 80, type: 'db' },
+  db_user:     { x: 696, y: 710, w: 228, h: 80, type: 'db' },
+  db_yt_pipe:  { x: 938, y: 710, w: 210, h: 76, type: 'db' },
+  db_anki:     { x: 1168, y: 710, w: 210, h: 76, type: 'db' },
+};
+
+const EA_FLOW_COL = {
+  http: '#38BDF8',
+  io: '#4ADE80',
+  rpc: '#A78BFA',
+  call: '#FBBF24',
+};
+const EA_HEALTH_COL = {
+  healthy: '#4ADE80',
+  pressure: '#FBBF24',
+  rot: '#FB7185',
+};
+
+function setEngineAtlasOpen(open) {
+  engineAtlasOpen = !!open;
+  const wb = $('#engine-workbench');
+  const av = $('#engine-atlas-view');
+  const btn = $('#seed-atlas-btn');
+  if (wb) wb.hidden = engineAtlasOpen;
+  if (av) av.hidden = !engineAtlasOpen;
+  if (btn) btn.classList.toggle('is-open', engineAtlasOpen);
+  if (engineAtlasOpen) {
+    if (!engineAtlasData && !engineAtlasLoading) loadEngineAtlas(false);
+    else renderEngineAtlas(true);
+  }
+}
 
 async function loadEngineAtlas(forceRefresh = false) {
   if (engineAtlasLoading) return;
   engineAtlasLoading = true;
   engineAtlasError = '';
-  if (engineCoreFilter === 'atlas') renderEngineAtlas(true);
+  const kpi = $('#engine-atlas-kpi');
+  if (kpi) kpi.textContent = 'Scanning codebase…';
   try {
     const data = await api(forceRefresh ? '/api/engine/atlas?refresh=1' : '/api/engine/atlas');
     engineAtlasData = data;
-    const badge = $('#ec-cnt-atlas');
-    if (badge && data) {
-      badge.textContent = `R${data.avgSystemRot}`;
-      badge.classList.toggle('warn', Number(data.avgSystemRot) >= 32);
-    }
+    engineAtlasSvgBuiltAt = '';
   } catch (e) {
     engineAtlasError = e?.message || 'Failed to load Architecture Atlas';
   } finally {
     engineAtlasLoading = false;
-    if (engineCoreFilter === 'atlas') renderEngineAtlas(true);
+    if (engineAtlasOpen) renderEngineAtlas(true);
   }
 }
 
@@ -39,7 +97,7 @@ function findEngineAtlasTarget(rawQuery) {
   }
   for (const s of (d.systems || [])) {
     if (s.id.toLowerCase() === q || s.name.toLowerCase().includes(q)) {
-      return { sysId: s.id, label: `${s.name} (Rot ${s.rotScore}/100 · ${(s.loc / 1000).toFixed(1)}kL)` };
+      return { sysId: s.id, label: `${s.name} (Rot ${s.rotScore}/100)` };
     }
     for (const f of (s.features || [])) {
       if (String(f.name || '').toLowerCase().includes(q)) {
@@ -55,11 +113,6 @@ function findEngineAtlasTarget(rawQuery) {
   return null;
 }
 
-function eaRotBadge(score, health) {
-  const cls = health === 'rot' ? 'rot' : (health === 'pressure' ? 'pressure' : '');
-  return `<span class="ea-rot-pill ${cls}">R${score}</span>`;
-}
-
 function eaNodeTitle(d, id) {
   if (!d) return id;
   if (d.factory && d.factory.id === id) return d.factory.name;
@@ -72,112 +125,431 @@ function eaNodeTitle(d, id) {
   return id;
 }
 
+function eaCylinderPath(x, y, w, h) {
+  const rx = w / 2;
+  const ry = 9;
+  const top = y - h / 2 + ry;
+  const bot = y + h / 2 - ry;
+  return {
+    body: `M ${x - rx} ${top} L ${x - rx} ${bot} A ${rx} ${ry} 0 0 0 ${x + rx} ${bot} L ${x + rx} ${top}`,
+    topCx: x,
+    topCy: top,
+    rx,
+    ry,
+  };
+}
+
+function eaNeighbors(d, id) {
+  const s = new Set([id]);
+  for (const fl of (d.l1Flows || [])) {
+    if (fl.from === id) s.add(fl.to);
+    if (fl.to === id) s.add(fl.from);
+  }
+  return s;
+}
+
+function eaBuildL1SvgOnce(d) {
+  const svg = $('#engine-atlas-svg');
+  if (!svg || !d) return;
+  if (engineAtlasSvgBuiltAt === d.generatedAt && svg.childElementCount > 0) return;
+  engineAtlasSvgBuiltAt = d.generatedAt || String(Date.now());
+  engineAtlasEdgeMeta.length = 0;
+
+  const defs = `
+    <defs>
+      <marker id="ea-m-http" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#38BDF8"/></marker>
+      <marker id="ea-m-io" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#4ADE80"/></marker>
+      <marker id="ea-m-rpc" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#A78BFA"/></marker>
+      <marker id="ea-m-call" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#FBBF24"/></marker>
+    </defs>`;
+
+  const factoryFrame = `
+    <g>
+      <rect x="14" y="10" width="${EA_W - 28}" height="${EA_H - 20}" rx="16" fill="none" stroke="#4ADE80" stroke-opacity="0.34" stroke-width="1.5" stroke-dasharray="8 6" />
+      <g class="bp-node" data-l1="${esc(d.factory.id)}" data-open="${esc(d.factory.id)}">
+        <rect class="bp-card-bg" x="28" y="18" width="${EA_W - 56}" height="28" rx="8" fill="#09130D" stroke="#4ADE80" stroke-opacity="0.45" stroke-width="1.1" />
+        <text x="44" y="36" font-size="11.5" font-weight="800" letter-spacing="0.08em" fill="#4ADE80" font-family="ui-monospace, monospace">00 · SOFTWARE FACTORY</text>
+        <text x="${EA_W - 44}" y="36" text-anchor="end" font-size="10.5" font-weight="600" fill="#64748B" font-family="ui-monospace, monospace">R${d.factory.rotScore}</text>
+      </g>
+    </g>`;
+
+  const bands = `
+    <g opacity="0.62" pointer-events="none">
+      <text x="34" y="60" font-size="10" font-weight="800" letter-spacing="0.10em" fill="#94A3B8" font-family="ui-monospace, monospace">01 · ENTRY</text>
+      <line x1="34" y1="122" x2="${EA_W - 34}" y2="122" stroke="rgba(255,255,255,0.09)" stroke-dasharray="3 5" />
+      <text x="34" y="142" font-size="10" font-weight="800" letter-spacing="0.10em" fill="#FBBF24" font-family="ui-monospace, monospace">02 · BRAIN ENGINES</text>
+      <line x1="34" y1="252" x2="${EA_W - 34}" y2="252" stroke="rgba(255,255,255,0.09)" stroke-dasharray="3 5" />
+      <text x="34" y="272" font-size="10" font-weight="800" letter-spacing="0.10em" fill="#38BDF8" font-family="ui-monospace, monospace">03 · UTILITIES &amp; FEATURES</text>
+      <line x1="34" y1="614" x2="${EA_W - 34}" y2="614" stroke="rgba(255,255,255,0.09)" stroke-dasharray="3 5" />
+      <text x="34" y="636" font-size="10" font-weight="800" letter-spacing="0.10em" fill="#4ADE80" font-family="ui-monospace, monospace">04 · DATABASES</text>
+    </g>`;
+
+  const edgesSvg = (d.l1Flows || []).map((fl, idx) => {
+    const a = EA_POS[fl.from];
+    const b = EA_POS[fl.to];
+    if (!a || !b) return '';
+    const col = EA_FLOW_COL[fl.kind] || '#38BDF8';
+    const down = b.y >= a.y;
+    const x1 = a.x;
+    const x2 = b.x;
+    const y1 = (down && a.laneBot && b.type === 'db') ? a.laneBot : (a.y + (down ? a.h / 2 : -a.h / 2));
+    const y2 = b.y + (down ? -b.h / 2 : b.h / 2);
+    const mx = (x1 + x2) / 2;
+    const my = (y1 + y2) / 2;
+    const pathD = `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`;
+    const lx = 0.25 * x1 + 0.5 * mx + 0.25 * x2;
+    const ly = 0.25 * y1 + 0.5 * my + 0.25 * y2;
+    engineAtlasEdgeMeta.push({ idx, from: fl.from, to: fl.to, label: fl.label, col, lx, ly });
+    return `
+      <g class="bp-edge" data-edge-idx="${idx}" data-from="${esc(fl.from)}" data-to="${esc(fl.to)}">
+        <path d="${pathD}" fill="none" stroke="${col}" stroke-width="1.35"
+              stroke-opacity="0.30"
+              stroke-dasharray="${fl.kind === 'rpc' ? '5 4' : 'none'}"
+              marker-end="url(#ea-m-${esc(fl.kind)})" />
+      </g>`;
+  }).join('');
+
+  const extSvg = (d.externals || []).map(ex => {
+    const p = EA_POS[ex.id];
+    if (!p) return '';
+    return `
+      <g class="bp-node" data-l1="${esc(ex.id)}" transform="translate(${p.x - p.w / 2}, ${p.y - p.h / 2})">
+        <rect class="bp-card-bg" width="${p.w}" height="${p.h}" rx="21" fill="#0B0E14" stroke="rgba(255,255,255,0.18)" stroke-width="1.3" />
+        <text x="${p.w / 2}" y="25" text-anchor="middle" font-size="12.5" font-weight="700" fill="#E2E8F0">${esc(ex.name)}</text>
+      </g>`;
+  }).join('');
+
+  const sysSvg = (d.systems || []).map(s => {
+    const p = EA_POS[s.id];
+    if (!p) return '';
+    const col = EA_HEALTH_COL[s.health] || '#4ADE80';
+    if (s.layer === 'engine') {
+      return `
+        <g class="bp-node" data-l1="${esc(s.id)}" data-open="${esc(s.id)}" transform="translate(${p.x - p.w / 2}, ${p.y - p.h / 2})">
+          <rect class="bp-card-bg" width="${p.w}" height="${p.h}" rx="12" fill="#0A0D14" stroke="rgba(167,139,250,0.34)" stroke-width="1.4" />
+          <rect x="0" y="0" width="${p.w}" height="4" rx="2" fill="${col}" />
+          <text x="16" y="42" font-size="15" font-weight="800" fill="#F8FAFC">${esc(s.name)}</text>
+          <rect x="${p.w - 48}" y="24" width="34" height="20" rx="5" fill="rgba(255,255,255,0.06)" stroke="${col}" stroke-opacity="0.6" />
+          <text x="${p.w - 31}" y="38" text-anchor="middle" font-size="10" font-weight="800" fill="${col}" font-family="ui-monospace, monospace">R${s.rotScore}</text>
+        </g>`;
+    }
+    const feats = s.features || [];
+    const laneTop = p.y - p.h / 2;
+    const laneH = (p.laneBot || 584) - laneTop;
+    const featStartY = p.h + 10;
+    const featStep = 34;
+    const featSvg = feats.map((f, idx) => {
+      const fy = featStartY + idx * featStep;
+      const isWarn = String(f.name || '').includes('⚠') || f.status === 'rotted';
+      const fStroke = isWarn ? '#FB7185' : 'rgba(255,255,255,0.13)';
+      const fFill = isWarn ? 'rgba(251,113,133,0.10)' : '#0D1119';
+      const fText = isWarn ? '#FDA4AF' : '#CBD5E1';
+      return `
+        <g class="bp-feat" data-l1="${esc(s.id)}" data-open="${esc(s.id)}" data-feat-idx="${idx}" transform="translate(8, ${fy})">
+          <rect width="${p.w - 16}" height="28" rx="6" fill="${fFill}" stroke="${fStroke}" stroke-width="1" />
+          <text x="${(p.w - 16) / 2}" y="18" text-anchor="middle" font-size="10.8" font-weight="600" fill="${fText}">${esc(f.name)}</text>
+        </g>`;
+    }).join('');
+
+    return `
+      <g class="bp-node" data-l1="${esc(s.id)}" data-open="${esc(s.id)}" transform="translate(${p.x - p.w / 2}, ${laneTop})">
+        <rect class="bp-card-bg" width="${p.w}" height="${laneH}" rx="12" fill="#080B11" stroke="rgba(56,189,248,0.22)" stroke-width="1.3" />
+        <rect x="0" y="0" width="${p.w}" height="4" rx="2" fill="${col}" />
+        <line x1="8" y1="${p.h}" x2="${p.w - 8}" y2="${p.h}" stroke="rgba(255,255,255,0.08)" />
+        <text x="12" y="31" font-size="13" font-weight="800" fill="#F8FAFC">${esc(s.name)}</text>
+        <text x="${p.w - 10}" y="31" text-anchor="end" font-size="9.5" font-weight="800" fill="${col}" font-family="ui-monospace, monospace">R${s.rotScore}</text>
+        ${featSvg}
+      </g>`;
+  }).join('');
+
+  const dbSvg = (d.databases || []).map(db => {
+    const p = EA_POS[db.id];
+    if (!p) return '';
+    const cy = eaCylinderPath(p.x, p.y, p.w, p.h);
+    return `
+      <g class="bp-node" data-l1="${esc(db.id)}" data-open="${esc(db.id)}">
+        <path class="bp-card-bg" d="${cy.body}" fill="#08110C" stroke="#4ADE80" stroke-opacity="0.52" stroke-width="1.4" />
+        <ellipse cx="${cy.topCx}" cy="${cy.topCy}" rx="${cy.rx}" ry="${cy.ry}" fill="#0D1D14" stroke="#4ADE80" stroke-opacity="0.65" stroke-width="1.4" />
+        <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" font-size="12.8" font-weight="800" fill="#F8FAFC">${esc(db.name)}</text>
+        <text x="${p.x}" y="${p.y + 22}" text-anchor="middle" font-size="10.2" font-weight="600" fill="#4ADE80" font-family="ui-monospace, monospace">${esc(db.sizeLabel || 'Live')}</text>
+      </g>`;
+  }).join('');
+
+  svg.innerHTML = `${defs}${factoryFrame}${bands}${edgesSvg}${extSvg}${sysSvg}${dbSvg}<g id="ea-edge-labels" pointer-events="none"></g>`;
+  eaBindSvgEvents(svg);
+}
+
+function eaApplyL1Highlights() {
+  const svg = $('#engine-atlas-svg');
+  const d = engineAtlasData;
+  if (!svg || !d) return;
+  const hid = engineAtlasHoverId;
+  const nbrs = hid ? eaNeighbors(d, hid) : null;
+
+  svg.querySelectorAll('.bp-node').forEach(el => {
+    const id = el.dataset.l1;
+    let dim = false;
+    if (nbrs) {
+      dim = !nbrs.has(id);
+    } else if (engineAtlasRotXray) {
+      const sys = (d.systems || []).find(s => s.id === id);
+      dim = !sys || sys.health === 'healthy';
+    }
+    el.classList.toggle('dim', dim);
+  });
+
+  const labelLayer = svg.querySelector('#ea-edge-labels');
+  const hotLabels = [];
+  svg.querySelectorAll('.bp-edge').forEach(el => {
+    const from = el.dataset.from;
+    const to = el.dataset.to;
+    const hot = !!hid && (from === hid || to === hid);
+    const dim = !!hid && !hot;
+    el.classList.toggle('hot', hot);
+    el.classList.toggle('dim', dim);
+    if (hot) {
+      const meta = engineAtlasEdgeMeta[Number(el.dataset.edgeIdx)];
+      if (meta) hotLabels.push(meta);
+    }
+  });
+  if (labelLayer) {
+    labelLayer.innerHTML = hotLabels.map(m => {
+      const w = Math.max(76, m.label.length * 6.5 + 16);
+      return `<g transform="translate(${m.lx - w / 2}, ${m.ly - 10})">
+        <rect width="${w}" height="20" rx="5" fill="#05070B" stroke="${m.col}" stroke-width="1.1" />
+        <text x="${w / 2}" y="13.5" text-anchor="middle" font-size="10" font-weight="700" fill="#F8FAFC" font-family="ui-monospace, monospace">${esc(m.label)}</text>
+      </g>`;
+    }).join('');
+  }
+}
+
+function eaUpdateReadout(hoverId = null, featObj = null) {
+  const el = $('#engine-atlas-readout');
+  const d = engineAtlasData;
+  if (!el || !d) return;
+  if (engineAtlasSelectedId) {
+    el.innerHTML = `<span>Click any connected flow pill or breadcrumb above to jump across floors</span><span class="ea-readout-hint">Esc steps back</span>`;
+    return;
+  }
+  if (!hoverId) {
+    el.innerHTML = `<span>Hover any node or feature chip to inspect details &amp; trace live data flows · Click to open files</span><span class="ea-readout-hint">Esc closes Atlas</span>`;
+    return;
+  }
+  if (featObj) {
+    const parent = (d.systems || []).find(s => s.id === hoverId);
+    el.innerHTML = `<span><b>${esc(parent?.name || '')} › ${esc(featObj.name)}</b> — ${esc(featObj.detail || featObj.what || '')}</span><span class="ea-readout-hint">Click to inspect</span>`;
+    return;
+  }
+  if (d.factory && d.factory.id === hoverId) {
+    el.innerHTML = `<span><b>${esc(d.factory.name)}</b> — ${esc(d.factory.what || d.factory.tagline)} (${(d.factory.loc / 1000).toFixed(1)}kL · ${d.factory.rustFiles.length} scripts)</span><span class="ea-readout-hint">Click to inspect</span>`;
+    return;
+  }
+  const sys = (d.systems || []).find(s => s.id === hoverId);
+  if (sys) {
+    const fcnt = sys.uiFiles.length + sys.rustFiles.length;
+    el.innerHTML = `<span><b>${esc(sys.name)}</b> — ${esc(sys.what || sys.tagline)}</span><span class="ea-readout-hint">${(sys.loc / 1000).toFixed(1)}kL · ${fcnt} files · ${sys.tests} tests · Rot ${sys.rotScore}/100</span>`;
+    return;
+  }
+  const db = (d.databases || []).find(x => x.id === hoverId);
+  if (db) {
+    el.innerHTML = `<span><b>${esc(db.name)}</b> — ${esc(db.what || db.kind)}</span><span class="ea-readout-hint">${esc(db.sizeLabel || 'Live')} · Click to inspect</span>`;
+    return;
+  }
+  const ex = (d.externals || []).find(x => x.id === hoverId);
+  if (ex) {
+    el.innerHTML = `<span><b>${esc(ex.name)}</b> — ${esc(ex.sub || '')}</span><span class="ea-readout-hint">External boundary</span>`;
+  }
+}
+
+function eaBindSvgEvents(svg) {
+  if (!svg || svg._eaBound) return;
+  svg._eaBound = true;
+  svg.addEventListener('mouseover', e => {
+    if (engineAtlasSelectedId || !engineAtlasData) return;
+    const featEl = e.target.closest('.bp-feat');
+    if (featEl && svg.contains(featEl)) {
+      const sid = featEl.dataset.l1;
+      const idx = Number(featEl.dataset.featIdx);
+      const sys = (engineAtlasData.systems || []).find(s => s.id === sid);
+      const feat = sys?.features?.[idx] || null;
+      if (engineAtlasHoverId !== sid) {
+        engineAtlasHoverId = sid;
+        eaApplyL1Highlights();
+      }
+      eaUpdateReadout(sid, feat);
+      return;
+    }
+    const nodeEl = e.target.closest('.bp-node');
+    if (nodeEl && svg.contains(nodeEl)) {
+      const nid = nodeEl.dataset.l1;
+      if (nid && engineAtlasHoverId !== nid) {
+        engineAtlasHoverId = nid;
+        eaApplyL1Highlights();
+      }
+      eaUpdateReadout(nid, null);
+    }
+  });
+  svg.addEventListener('mouseleave', () => {
+    if (engineAtlasSelectedId) return;
+    engineAtlasHoverId = null;
+    eaApplyL1Highlights();
+    eaUpdateReadout(null, null);
+  });
+  svg.addEventListener('click', e => {
+    const featEl = e.target.closest('.bp-feat');
+    if (featEl && svg.contains(featEl)) {
+      e.stopPropagation();
+      const sid = featEl.dataset.open;
+      const idx = Number(featEl.dataset.featIdx);
+      const sys = (engineAtlasData?.systems || []).find(s => s.id === sid);
+      const feat = sys?.features?.[idx] || null;
+      if (sys && feat) {
+        engineAtlasSelectedId = sid;
+        engineAtlasSelectedFeat = feat;
+        renderEngineAtlas(true);
+      }
+      return;
+    }
+    const openEl = e.target.closest('[data-open]');
+    if (openEl && svg.contains(openEl)) {
+      const tid = openEl.dataset.open;
+      if (tid) {
+        engineAtlasSelectedId = tid;
+        engineAtlasSelectedFeat = null;
+        renderEngineAtlas(true);
+      }
+    }
+  });
+}
+
 function eaRenderFilesTable(title, files) {
   if (!files || !files.length) return '';
   return `<div class="seed-card" style="gap:6px">
     <div class="seed-card-title">${esc(title)} (${files.length})</div>
     <div class="lg-tbl-wrap" style="max-height:none"><table class="lg-tbl">
-      <thead><tr><th>File</th><th>Floor</th><th>LOC</th><th>Tests</th><th>Rot / Notes</th></tr></thead>
+      <thead><tr><th>File</th><th>Floor</th><th>LOC</th><th>Tests</th><th>Rot</th></tr></thead>
       <tbody>${files.map(f => {
         const fl = f.floor || 'core';
         const rotCls = f.rot >= 58 ? 'failed' : (f.rot >= 32 ? 'warning' : 'done');
-        const notes = (f.reasons && f.reasons.length) ? f.reasons.join(' · ') : (f.role || '');
+        const notes = (f.reasons && f.reasons.length) ? f.reasons.join(' · ') : '';
         return `<tr>
           <td><div style="color:#F8FAFC;font-weight:600">${esc(f.file || f.rel)}</div><div style="font-size:9.8px;color:rgba(255,255,255,.44)">${esc(f.role || '')}</div></td>
           <td><span class="ea-floor-tag ${esc(fl)}">${esc(fl)}</span></td>
           <td style="white-space:nowrap;font-variant-numeric:tabular-nums">${Number(f.loc || 0).toLocaleString()}</td>
           <td style="white-space:nowrap;font-variant-numeric:tabular-nums">${f.tests || 0}</td>
-          <td><span class="lg-cell-pill ${rotCls}">R${f.rot || 0}</span>${notes && notes !== f.role ? ` <span style="font-size:10px;color:rgba(255,255,255,.55)">${esc(notes)}</span>` : ''}</td>
+          <td><span class="lg-cell-pill ${rotCls}">R${f.rot || 0}</span>${notes ? ` <span style="font-size:10px;color:rgba(255,255,255,.55)">${esc(notes)}</span>` : ''}</td>
         </tr>`;
       }).join('')}</tbody>
     </table></div>
   </div>`;
 }
 
-function renderEngineAtlas(force = false) {
-  const stage = $('#engine-atlas-stage');
-  if (!stage) return;
+function eaRenderBreadcrumb(d) {
+  const crumb = $('#engine-atlas-crumb');
+  if (!crumb) return;
+  const parts = [];
+  if (!engineAtlasSelectedId) {
+    parts.push(`<span class="ea-crumb-cur">Building-Stack Atlas</span>`);
+  } else {
+    parts.push(`<button type="button" class="ea-crumb-btn" data-ea-crumb="root">Building-Stack Atlas</button>`);
+    const parentName = eaNodeTitle(d, engineAtlasSelectedId);
+    parts.push(`<span class="ea-crumb-sep">›</span>`);
+    if (engineAtlasSelectedFeat) {
+      parts.push(`<button type="button" class="ea-crumb-btn" data-ea-crumb="parent">${esc(parentName)}</button>`);
+      parts.push(`<span class="ea-crumb-sep">›</span>`);
+      parts.push(`<span class="ea-crumb-cur">${esc(engineAtlasSelectedFeat.name)}</span>`);
+    } else {
+      parts.push(`<span class="ea-crumb-cur">${esc(parentName)}</span>`);
+    }
+  }
+  crumb.innerHTML = parts.join('');
+  crumb.querySelectorAll('[data-ea-crumb]').forEach(btn => {
+    btn.onclick = () => {
+      if (btn.dataset.eaCrumb === 'root') {
+        engineAtlasSelectedId = null;
+        engineAtlasSelectedFeat = null;
+      } else {
+        engineAtlasSelectedFeat = null;
+      }
+      renderEngineAtlas(true);
+    };
+  });
+}
 
+function renderEngineAtlas(_force = false) {
+  const l1Wrap = $('#engine-atlas-l1');
+  const l2Wrap = $('#engine-atlas-l2');
   const backBtn = $('#engine-atlas-back');
   const rotBtn = $('#engine-atlas-rot');
-  const wideBtn = $('#engine-atlas-wide');
+  const kpiEl = $('#engine-atlas-kpi');
+  if (!l1Wrap || !l2Wrap) return;
+
   if (backBtn) backBtn.hidden = !engineAtlasSelectedId;
   if (rotBtn) {
     rotBtn.textContent = engineAtlasRotXray ? 'Rot X-Ray: On' : 'Rot X-Ray: Off';
     rotBtn.classList.toggle('danger', engineAtlasRotXray);
     rotBtn.classList.toggle('sec', !engineAtlasRotXray);
   }
-  if (wideBtn) {
-    wideBtn.textContent = engineAtlasWide ? 'Split CLI' : 'Full View';
-    wideBtn.classList.toggle('glass-accent', engineAtlasWide);
-    wideBtn.classList.toggle('sec', !engineAtlasWide);
-  }
-  stage.classList.toggle('rot-xray', engineAtlasRotXray);
 
-  if (!engineAtlasData && !engineAtlasLoading && !engineAtlasError) {
-    loadEngineAtlas(false);
-    return;
-  }
-  if (engineAtlasLoading && !engineAtlasData) {
-    stage.innerHTML = '<div class="seed-empty">Scanning Sango Building-Stack Atlas &amp; live code graph…</div>';
-    return;
-  }
   if (engineAtlasError && !engineAtlasData) {
-    stage.innerHTML = `<div class="seed-empty" style="color:var(--cli-err)">${esc(engineAtlasError)}</div>`;
+    if (kpiEl) kpiEl.textContent = engineAtlasError;
     return;
   }
   const d = engineAtlasData;
   if (!d) return;
 
-  const sig = `${d.generatedAt}|${engineAtlasSelectedId || ''}|${engineAtlasSelectedFeat?.name || ''}|${engineAtlasRotXray ? 1 : 0}`;
-  if (!force && engineAtlasRenderSig === sig && stage.childElementCount > 0) return;
-  engineAtlasRenderSig = sig;
+  if (kpiEl) {
+    const rotCol = d.avgSystemRot >= 50 ? 'var(--cli-err)' : (d.avgSystemRot >= 30 ? 'var(--cli-warn)' : 'var(--cli-ok)');
+    kpiEl.innerHTML = `<b>${d.totalFiles}</b> files · <b>${(d.totalLoc / 1000).toFixed(1)}k</b> LOC · Rot <b style="color:${rotCol}">${d.avgSystemRot}/100</b> · <b style="color:var(--cli-ok)">${d.verifiedFlowCount}/${d.totalFlowCount}</b> links`;
+  }
+  eaRenderBreadcrumb(d);
 
-  const rotClass = d.avgSystemRot >= 58 ? 'err' : (d.avgSystemRot >= 32 ? 'warn' : 'ok');
-  const unmappedN = (d.unmappedFiles || []).length;
-  const violN = (d.floorViolations || []).length;
-  const kpiHtml = `<div class="ea-kpis">
-    <span class="ea-kpi ok">FILES <b>${d.totalFiles}/${d.totalFiles}</b></span>
-    <span class="ea-kpi">LOC <b>${(d.totalLoc / 1000).toFixed(1)}k</b></span>
-    <span class="ea-kpi">FEATURES <b>${d.totalFeatures}</b></span>
-    <span class="ea-kpi ${rotClass}">ROT INDEX <b>${d.avgSystemRot}/100</b></span>
-    <span class="ea-kpi ${d.totalMonoliths > 3 ? 'warn' : 'ok'}">MONOLITHS <b>${d.totalMonoliths}</b></span>
-    <span class="ea-kpi ok">LINKS <b>${d.verifiedFlowCount}/${d.totalFlowCount} verified</b></span>
-    <span class="ea-kpi ${violN ? 'err' : 'ok'}">FLOOR VIOLATIONS <b>${violN}</b></span>
-    ${unmappedN ? `<span class="ea-kpi err">UNMAPPED <b>${unmappedN}</b></span>` : ''}
-    <span class="ea-kpi" style="margin-left:auto;border:0;padding:0;color:rgba(255,255,255,.38)">${esc(d.generatedAt || '')}</span>
-  </div>`;
+  if (!engineAtlasSelectedId) {
+    l2Wrap.hidden = true;
+    l1Wrap.hidden = false;
+    eaBuildL1SvgOnce(d);
+    eaApplyL1Highlights();
+    eaUpdateReadout(engineAtlasHoverId, null);
+    return;
+  }
 
-  // LEVEL 2 DRILL-IN
-  if (engineAtlasSelectedId) {
-    const sys = (d.factory && d.factory.id === engineAtlasSelectedId)
-      ? d.factory
-      : (d.systems || []).find(s => s.id === engineAtlasSelectedId);
-    const db = !sys ? (d.databases || []).find(x => x.id === engineAtlasSelectedId) : null;
-    const node = sys || db;
-    if (!node) {
-      engineAtlasSelectedId = null;
-      engineAtlasSelectedFeat = null;
-      renderEngineAtlas(true);
-      return;
-    }
-    const flowsIn = (d.l1Flows || []).filter(fl => fl.to === node.id);
-    const flowsOut = (d.l1Flows || []).filter(fl => fl.from === node.id);
+  // LEVEL 2 FULL-WIDTH INSPECTOR
+  l1Wrap.hidden = true;
+  l2Wrap.hidden = false;
+  eaUpdateReadout(null, null);
 
-    if (db) {
-      stage.innerHTML = `${kpiHtml}<div class="ea-l2">
-        <div class="ea-l2-hd">
-          <div>
-            <div class="ea-l2-title">
-              <span>${esc(db.name)}</span>
-              <span class="ea-floor-tag feature">DATABASE</span>
-              <span class="seed-badge complete">${esc(db.sizeLabel || 'Live')}</span>
-            </div>
-            <div class="ea-l2-what">${esc(db.what || db.tagline || '')}</div>
+  const sys = (d.factory && d.factory.id === engineAtlasSelectedId)
+    ? d.factory
+    : (d.systems || []).find(s => s.id === engineAtlasSelectedId);
+  const db = !sys ? (d.databases || []).find(x => x.id === engineAtlasSelectedId) : null;
+  const node = sys || db;
+  if (!node) {
+    engineAtlasSelectedId = null;
+    engineAtlasSelectedFeat = null;
+    renderEngineAtlas();
+    return;
+  }
+  const flowsIn = (d.l1Flows || []).filter(fl => fl.to === node.id);
+  const flowsOut = (d.l1Flows || []).filter(fl => fl.from === node.id);
+
+  if (db) {
+    l2Wrap.innerHTML = `
+      <div class="ea-l2-hd">
+        <div>
+          <div class="ea-l2-title">
+            <span>${esc(db.name)}</span>
+            <span class="ea-floor-tag feature">DATABASE</span>
+            <span class="seed-badge complete">${esc(db.sizeLabel || 'Live')}</span>
           </div>
+          <div class="ea-l2-what">${esc(db.what || '')}</div>
         </div>
-        ${(db.paths && db.paths.length) ? `<div class="seed-card"><div class="seed-card-title">On-Disk / Storage Paths</div><div style="display:flex;flex-wrap:wrap;gap:6px">${db.paths.map(p => `<code style="padding:3px 7px;border-radius:5px;background:#04060A;border:1px solid rgba(255,255,255,.1);font-size:11px;color:#7DD3FC">${esc(p)}</code>`).join('')}</div></div>` : ''}
-        <div class="seed-card">
+      </div>
+      <div class="ea-l2-grid">
+        <div class="seed-card" style="gap:8px">
+          <div class="seed-card-title">Stored Artifacts</div>
+          ${(db.stores || []).map(p => `<code style="padding:5px 8px;border-radius:6px;background:#04060A;border:1px solid rgba(255,255,255,.09);font-size:11px;color:#7DD3FC">${esc(p)}</code>`).join('')}
+        </div>
+        <div class="seed-card" style="gap:8px">
           <div class="seed-card-title">Connected Systems (${flowsIn.length + flowsOut.length})</div>
           <div class="ea-l2-flows">
             ${flowsIn.map(fl => `<button type="button" class="ea-flow-btn" data-ea-open="${esc(fl.from)}">← ${esc(eaNodeTitle(d, fl.from))} · ${esc(fl.label)} ${fl.verifiedRefs ? `<span class="ea-vref">${fl.verifiedRefs} refs</span>` : ''}</button>`).join('')}
@@ -185,245 +557,111 @@ function renderEngineAtlas(force = false) {
           </div>
         </div>
       </div>`;
-    } else {
-      const feat = engineAtlasSelectedFeat;
-      const allFiles = [...(sys.uiFiles || []), ...(sys.rustFiles || [])];
-      const featFiles = feat && Array.isArray(feat.files) && feat.files.length
-        ? allFiles.filter(f => feat.files.includes(f.file || f.rel))
-        : null;
-      const uiList = featFiles ? (sys.uiFiles || []).filter(f => feat.files.includes(f.file || f.rel)) : (sys.uiFiles || []);
-      const rsList = featFiles ? (sys.rustFiles || []).filter(f => feat.files.includes(f.file || f.rel)) : (sys.rustFiles || []);
-      const floorLabel = sys.layer === 'factory' ? 'FACTORY' : (sys.layer === 'engine' ? 'ENGINE' : 'UTILITY');
-
-      stage.innerHTML = `${kpiHtml}<div class="ea-l2">
-        <div class="ea-l2-hd">
-          <div>
-            <div class="ea-l2-title">
-              <span>${esc(feat ? `${sys.name} / ${feat.name}` : sys.name)}</span>
-              <span class="ea-floor-tag ${esc(sys.layer === 'utility' ? 'utility' : sys.layer)}">${feat ? 'FEATURE' : floorLabel}</span>
-              ${eaRotBadge(sys.rotScore, sys.health)}
-              ${feat ? `<button type="button" class="seed-btn sec xs" data-ea-open="${esc(sys.id)}">Parent: ${esc(sys.name)}</button>` : ''}
-            </div>
-            <div class="ea-l2-what">${esc(feat ? (feat.what || feat.detail || sys.what) : (sys.what || sys.tagline))}</div>
+  } else {
+    const feat = engineAtlasSelectedFeat;
+    const floorLabel = sys.layer === 'factory' ? 'FACTORY' : (sys.layer === 'engine' ? 'ENGINE' : 'UTILITY');
+    const rotCls = sys.health === 'rot' ? 'rot' : (sys.health === 'pressure' ? 'pressure' : '');
+    l2Wrap.innerHTML = `
+      <div class="ea-l2-hd">
+        <div>
+          <div class="ea-l2-title">
+            <span>${esc(feat ? feat.name : sys.name)}</span>
+            <span class="ea-floor-tag ${esc(sys.layer === 'utility' ? 'utility' : sys.layer)}">${feat ? 'FEATURE' : floorLabel}</span>
+            <span class="ea-rot-pill ${rotCls}">Rot ${sys.rotScore}/100</span>
           </div>
-          <div style="display:flex;gap:10px;font-size:11px;color:rgba(255,255,255,.56);font-variant-numeric:tabular-nums">
-            <span>LOC <b style="color:#fff">${Number(sys.loc || 0).toLocaleString()}</b></span>
-            <span>Tests <b style="color:var(--cli-ok)">${sys.tests || 0}</b></span>
-            <span>Unwraps <b style="color:${(sys.unwraps || 0) >= 60 ? 'var(--cli-warn)' : '#fff'}">${sys.unwraps || 0}</b></span>
-            <span>Dead #id <b style="color:${sys.orphans ? 'var(--cli-err)' : 'var(--cli-ok)'}">${sys.orphans || 0}</b></span>
-          </div>
+          <div class="ea-l2-what">${esc(feat ? (feat.detail || feat.what || sys.what) : (sys.what || sys.tagline))}</div>
         </div>
-        ${(!feat && sys.features && sys.features.length) ? `<div class="seed-card" style="gap:6px">
-          <div class="seed-card-title">Owned Features (${sys.features.length}) — click to inspect feature files</div>
-          <div class="ea-feat-list" style="border:0;padding:0">
-            ${sys.features.map((f, idx) => `<button type="button" class="ea-feat-chip ${String(f.name || '').includes('⚠') ? 'warn' : ''}" data-ea-feat="${esc(sys.id)}::${idx}">${esc(f.name)}</button>`).join('')}
-          </div>
-        </div>` : ''}
-        ${(flowsIn.length || flowsOut.length) ? `<div class="seed-card" style="gap:6px">
-          <div class="seed-card-title">Verified Data Flows (${flowsIn.length} in · ${flowsOut.length} out)</div>
-          <div class="ea-l2-flows">
-            ${flowsIn.map(fl => {
-              const canJump = !fl.from.startsWith('ext_');
-              return `<button type="button" class="ea-flow-btn" ${canJump ? `data-ea-open="${esc(fl.from)}"` : 'disabled'}>← ${esc(eaNodeTitle(d, fl.from))} · ${esc(fl.label)} ${fl.verifiedRefs ? `<span class="ea-vref">${fl.verifiedRefs} refs</span>` : ''}</button>`;
-            }).join('')}
-            ${flowsOut.map(fl => {
-              const canJump = !fl.to.startsWith('ext_');
-              return `<button type="button" class="ea-flow-btn" ${canJump ? `data-ea-open="${esc(fl.to)}"` : 'disabled'}>→ ${esc(eaNodeTitle(d, fl.to))} · ${esc(fl.label)} ${fl.verifiedRefs ? `<span class="ea-vref">${fl.verifiedRefs} refs</span>` : ''}</button>`;
-            }).join('')}
-          </div>
-        </div>` : ''}
-        ${eaRenderFilesTable('UI / Frontend Files', uiList)}
-        ${eaRenderFilesTable('Rust / Backend & Script Files', rsList)}
+        <div style="display:flex;gap:12px;font-size:11px;color:rgba(255,255,255,.58);font-variant-numeric:tabular-nums">
+          <span>LOC <b style="color:#fff">${Number(sys.loc || 0).toLocaleString()}</b></span>
+          <span>Tests <b style="color:var(--cli-ok)">${sys.tests || 0}</b></span>
+          <span>Unwraps <b style="color:${(sys.unwraps || 0) >= 60 ? 'var(--cli-warn)' : '#fff'}">${sys.unwraps || 0}</b></span>
+          <span>Dead #id <b style="color:${sys.orphans ? 'var(--cli-err)' : 'var(--cli-ok)'}">${sys.orphans || 0}</b></span>
+        </div>
+      </div>
+      <div class="ea-l2-grid">
+        <div style="display:flex;flex-direction:column;gap:10px">
+          ${(sys.features && sys.features.length) ? `<div class="seed-card" style="gap:8px">
+            <div class="seed-card-title">Features (${sys.features.length})</div>
+            <div class="ea-feat-list">
+              ${sys.features.map((f, idx) => `<button type="button" class="ea-feat-chip${feat && feat.name === f.name ? ' on' : ''}" data-ea-feat="${esc(sys.id)}::${idx}">${esc(f.name)}</button>`).join('')}
+            </div>
+          </div>` : ''}
+          ${(flowsIn.length || flowsOut.length) ? `<div class="seed-card" style="gap:8px">
+            <div class="seed-card-title">Verified Data Flows (${flowsIn.length} in · ${flowsOut.length} out)</div>
+            <div class="ea-l2-flows">
+              ${flowsIn.map(fl => {
+                const canJump = !fl.from.startsWith('ext_');
+                return `<button type="button" class="ea-flow-btn" ${canJump ? `data-ea-open="${esc(fl.from)}"` : 'disabled'}>← ${esc(eaNodeTitle(d, fl.from))} · ${esc(fl.label)} ${fl.verifiedRefs ? `<span class="ea-vref">${fl.verifiedRefs} refs</span>` : ''}</button>`;
+              }).join('')}
+              ${flowsOut.map(fl => {
+                const canJump = !fl.to.startsWith('ext_');
+                return `<button type="button" class="ea-flow-btn" ${canJump ? `data-ea-open="${esc(fl.to)}"` : 'disabled'}>→ ${esc(eaNodeTitle(d, fl.to))} · ${esc(fl.label)} ${fl.verifiedRefs ? `<span class="ea-vref">${fl.verifiedRefs} refs</span>` : ''}</button>`;
+              }).join('')}
+            </div>
+          </div>` : ''}
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          ${eaRenderFilesTable('UI / Frontend Files', sys.uiFiles)}
+          ${eaRenderFilesTable('Rust / Backend & Script Files', sys.rustFiles)}
+        </div>
       </div>`;
-    }
-    bindEngineAtlasEvents(stage);
-    return;
   }
 
-  // LEVEL 1: BUILDING STACK
-  const engines = (d.systems || []).filter(s => s.layer === 'engine');
-  const utilities = (d.systems || []).filter(s => s.layer === 'utility');
-
-  stage.innerHTML = `${kpiHtml}
-    <div class="ea-factory-wrap">
-      <div class="ea-factory-hd" data-ea-open="${esc(d.factory.id)}" data-ea-node="${esc(d.factory.id)}">
-        <div>
-          <span class="ea-factory-title">00 ${esc(d.factory.name)}</span>
-          <span class="ea-factory-sub" style="margin-left:8px">${esc(d.factory.tagline)}</span>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;font-size:10.5px;color:rgba(255,255,255,.55)">
-          <span>${(d.factory.uiFiles.length + d.factory.rustFiles.length)} scripts · ${(d.factory.loc / 1000).toFixed(1)}kL</span>
-          ${eaRotBadge(d.factory.rotScore, d.factory.health)}
-        </div>
-      </div>
-
-      <div class="ea-floor">
-        <div class="ea-floor-hd"><span><span class="ea-floor-num">01</span>ENTRY &amp; EXTERNAL BRIDGES</span><span>Inbound / Outbound Boundaries</span></div>
-        <div class="ea-ext-row">
-          ${(d.externals || []).map(ex => `<div class="ea-node ea-ext" data-ea-node="${esc(ex.id)}">
-            <div class="ea-node-top"><span class="ea-node-name">${esc(ex.name)}</span></div>
-            <div class="ea-node-tag">${esc(ex.tagline || '')}</div>
-          </div>`).join('')}
-        </div>
-      </div>
-
-      <div class="ea-floor">
-        <div class="ea-floor-hd"><span><span class="ea-floor-num">02</span>BRAIN ENGINES</span><span>Core computational &amp; media intelligence · downward-only deps</span></div>
-        <div class="ea-eng-grid">
-          ${engines.map(s => `<div class="ea-node ea-eng rot-${esc(s.health)}" data-ea-open="${esc(s.id)}" data-ea-node="${esc(s.id)}">
-            <div class="ea-node-top">
-              <span class="ea-node-name">${esc(s.name)}</span>
-              ${eaRotBadge(s.rotScore, s.health)}
-            </div>
-            <div class="ea-node-tag">${esc(s.tagline || '')}</div>
-            <div class="ea-node-meta">
-              <span>${(s.loc / 1000).toFixed(1)}kL</span>
-              <span>· ${(s.uiFiles.length + s.rustFiles.length)}f</span>
-              ${s.tests ? `<span style="color:var(--cli-ok)">· ${s.tests}t</span>` : ''}
-            </div>
-          </div>`).join('')}
-        </div>
-      </div>
-
-      <div class="ea-floor">
-        <div class="ea-floor-hd"><span><span class="ea-floor-num">03</span>UTILITIES &amp; PER-UTILITY FEATURES</span><span>Click any utility or feature chip to drill into its UI → Rust → DB stack</span></div>
-        <div class="ea-util-grid">
-          ${utilities.map(s => `<div class="ea-node ea-util rot-${esc(s.health)}" data-ea-open="${esc(s.id)}" data-ea-node="${esc(s.id)}">
-            <div class="ea-node-top">
-              <span class="ea-node-name">${esc(s.name)}</span>
-              ${eaRotBadge(s.rotScore, s.health)}
-            </div>
-            <div class="ea-node-tag">${esc(s.tagline || '')}</div>
-            ${(s.features && s.features.length) ? `<div class="ea-feat-list">
-              ${s.features.map((f, idx) => `<button type="button" class="ea-feat-chip ${String(f.name || '').includes('⚠') ? 'warn' : ''}" data-ea-feat="${esc(s.id)}::${idx}">${esc(f.name)}</button>`).join('')}
-            </div>` : ''}
-            <div class="ea-node-meta">
-              <span>${(s.loc / 1000).toFixed(1)}kL</span>
-              <span>· ${(s.uiFiles.length + s.rustFiles.length)}f</span>
-              ${s.tests ? `<span style="color:var(--cli-ok)">· ${s.tests}t</span>` : ''}
-            </div>
-          </div>`).join('')}
-        </div>
-      </div>
-
-      <div class="ea-floor">
-        <div class="ea-floor-hd"><span><span class="ea-floor-num">04</span>PERSISTENT DATABASES &amp; CACHES</span><span>Measured live on disk</span></div>
-        <div class="ea-db-grid">
-          ${(d.databases || []).map(db => `<div class="ea-node ea-db rot-healthy" data-ea-open="${esc(db.id)}" data-ea-node="${esc(db.id)}">
-            <div class="ea-node-top"><span class="ea-node-name">${esc(db.name)}</span></div>
-            <div class="ea-node-tag">${esc(db.tagline || '')}</div>
-            <div class="ea-node-meta"><span style="color:var(--cli-ok)">${esc(db.sizeLabel || 'Live')}</span></div>
-          </div>`).join('')}
-        </div>
-      </div>
-    </div>
-    <div class="ea-hover-bar" id="ea-hover-bar">
-      <span>Hover any floor box to trace verified data flows · Click any Engine, Utility, Feature chip, or Database to inspect files</span>
-      <span style="color:rgba(255,255,255,.38)">CLI: <code>atlas &lt;name&gt;</code> · <code>atlas rot</code></span>
-    </div>`;
-
-  bindEngineAtlasEvents(stage);
-}
-
-function bindEngineAtlasEvents(stage) {
-  if (!stage || stage._eaBound) return;
-  stage._eaBound = true;
-  stage.addEventListener('click', e => {
-    const featBtn = e.target.closest('[data-ea-feat]');
-    if (featBtn && stage.contains(featBtn)) {
-      e.stopPropagation();
-      const [sysId, idxStr] = String(featBtn.dataset.eaFeat || '').split('::');
-      const sys = (engineAtlasData?.systems || []).find(s => s.id === sysId);
-      const feat = sys?.features?.[Number(idxStr)] || null;
-      if (sys && feat) {
-        engineAtlasSelectedId = sysId;
-        engineAtlasSelectedFeat = feat;
-        renderEngineAtlas(true);
-      }
-      return;
-    }
-    const openEl = e.target.closest('[data-ea-open]');
-    if (openEl && stage.contains(openEl)) {
-      const targetId = openEl.dataset.eaOpen;
-      if (targetId) {
-        engineAtlasSelectedId = targetId;
-        engineAtlasSelectedFeat = null;
-        renderEngineAtlas(true);
-      }
-    }
+  l2Wrap.querySelectorAll('[data-ea-open]').forEach(btn => {
+    btn.onclick = () => {
+      engineAtlasSelectedId = btn.dataset.eaOpen;
+      engineAtlasSelectedFeat = null;
+      renderEngineAtlas();
+    };
   });
-  stage.addEventListener('mouseover', e => {
-    if (engineAtlasSelectedId || !engineAtlasData) return;
-    const nodeEl = e.target.closest('[data-ea-node]');
-    if (!nodeEl || !stage.contains(nodeEl)) return;
-    const nid = nodeEl.dataset.eaNode;
-    if (!nid || stage._eaHoverId === nid) return;
-    stage._eaHoverId = nid;
-    const connected = new Set([nid]);
-    const matchingFlows = [];
-    for (const fl of (engineAtlasData.l1Flows || [])) {
-      if (fl.from === nid || fl.to === nid) {
-        connected.add(fl.from);
-        connected.add(fl.to);
-        matchingFlows.push(fl);
+  l2Wrap.querySelectorAll('[data-ea-feat]').forEach(btn => {
+    btn.onclick = () => {
+      const [sid, idxStr] = String(btn.dataset.eaFeat || '').split('::');
+      const s = (engineAtlasData?.systems || []).find(x => x.id === sid);
+      const f = s?.features?.[Number(idxStr)] || null;
+      if (s && f) {
+        engineAtlasSelectedId = sid;
+        engineAtlasSelectedFeat = (engineAtlasSelectedFeat && engineAtlasSelectedFeat.name === f.name) ? null : f;
+        renderEngineAtlas();
       }
-    }
-    stage.querySelectorAll('[data-ea-node]').forEach(el => {
-      const id = el.dataset.eaNode;
-      el.classList.toggle('ea-hot', id === nid);
-      el.classList.toggle('ea-dim', matchingFlows.length > 0 && !connected.has(id));
-    });
-    const bar = $('#ea-hover-bar');
-    if (bar) {
-      const title = eaNodeTitle(engineAtlasData, nid);
-      const flowSummary = matchingFlows.slice(0, 4).map(fl => {
-        const peer = fl.from === nid ? `→ ${eaNodeTitle(engineAtlasData, fl.to)}` : `← ${eaNodeTitle(engineAtlasData, fl.from)}`;
-        return `${peer} (${fl.label})`;
-      }).join(' · ');
-      bar.innerHTML = `<span><b>${esc(title)}</b>${flowSummary ? ` · ${esc(flowSummary)}` : ' · click to inspect files'}</span><span style="color:var(--cli-ok)">${matchingFlows.length} verified flow${matchingFlows.length === 1 ? '' : 's'}</span>`;
-    }
-  });
-  stage.addEventListener('mouseleave', () => {
-    if (engineAtlasSelectedId) return;
-    stage._eaHoverId = '';
-    stage.querySelectorAll('[data-ea-node]').forEach(el => {
-      el.classList.remove('ea-hot', 'ea-dim');
-    });
-    const bar = $('#ea-hover-bar');
-    if (bar) {
-      bar.innerHTML = '<span>Hover any floor box to trace verified data flows · Click any Engine, Utility, Feature chip, or Database to inspect files</span><span style="color:rgba(255,255,255,.38)">CLI: <code>atlas &lt;name&gt;</code> · <code>atlas rot</code></span>';
-    }
+    };
   });
 }
 
+if ($('#seed-atlas-btn')) {
+  $('#seed-atlas-btn').onclick = () => setEngineAtlasOpen(!engineAtlasOpen);
+}
+if ($('#engine-atlas-close')) {
+  $('#engine-atlas-close').onclick = () => setEngineAtlasOpen(false);
+}
 if ($('#engine-atlas-back')) {
   $('#engine-atlas-back').onclick = () => {
-    engineAtlasSelectedId = null;
-    engineAtlasSelectedFeat = null;
-    renderEngineAtlas(true);
+    if (engineAtlasSelectedFeat) {
+      engineAtlasSelectedFeat = null;
+    } else {
+      engineAtlasSelectedId = null;
+    }
+    renderEngineAtlas();
   };
 }
 if ($('#engine-atlas-rot')) {
   $('#engine-atlas-rot').onclick = () => {
     engineAtlasRotXray = !engineAtlasRotXray;
-    renderEngineAtlas(true);
-  };
-}
-if ($('#engine-atlas-wide')) {
-  $('#engine-atlas-wide').onclick = () => {
-    engineAtlasWide = !engineAtlasWide;
-    const wb = $('.engine-workbench');
-    if (wb) wb.classList.toggle('atlas-wide', engineCoreFilter === 'atlas' && engineAtlasWide);
-    renderEngineAtlas(true);
+    renderEngineAtlas();
   };
 }
 if ($('#engine-atlas-refresh')) {
   $('#engine-atlas-refresh').onclick = () => loadEngineAtlas(true);
 }
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && curTab === 'seed' && engineCoreFilter === 'atlas' && engineAtlasSelectedId) {
-    engineAtlasSelectedId = null;
+  if (e.key !== 'Escape' || curTab !== 'seed' || !engineAtlasOpen) return;
+  if (engineAtlasSelectedFeat) {
     engineAtlasSelectedFeat = null;
-    renderEngineAtlas(true);
+    renderEngineAtlas();
+  } else if (engineAtlasSelectedId) {
+    engineAtlasSelectedId = null;
+    renderEngineAtlas();
+  } else {
+    setEngineAtlasOpen(false);
   }
 });

@@ -728,10 +728,68 @@ pub(super) fn handle(
                     *unread_by_peer.entry(m.from_account.clone()).or_insert(0) += 1;
                 }
             }
+            // Enrich every DM card sentence & Japanese chat message with Sango's real Rust Sudachi Brain
+            // (so DM card artifacts & messages NEVER fall back to naive browser Intl.Segmenter splits like ま+まだ!)
+            let (morph_arc, jmdict_arc, jmnedict_arc) = {
+                let st = state_arc.lock().unwrap();
+                (Arc::clone(&st.morph), Arc::clone(&st.jmdict), Arc::clone(&st.jmnedict))
+            };
+            let mp_g = morph_arc.lock().unwrap();
+            let jm_g = jmdict_arc.lock().unwrap();
+            let nm_g = jmnedict_arc.lock().unwrap();
+            let has_jp = |s: &str| {
+                s.chars().any(|c| {
+                    ('\u{3040}'..='\u{309F}').contains(&c)
+                        || ('\u{30A0}'..='\u{30FF}').contains(&c)
+                        || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+                })
+            };
+            let tokenize_for_dm = |s: &str| -> Option<Vec<serde_json::Value>> {
+                if !has_jp(s) {
+                    return None;
+                }
+                let mp = mp_g.as_ref()?;
+                Some(
+                    mp.tokenize_line_full(s, jm_g.as_ref(), nm_g.as_ref(), None)
+                        .into_iter()
+                        .map(|tk| serde_json::json!({
+                            "surface": tk.surface,
+                            "lemma": tk.lemma,
+                            "reading": tk.reading,
+                            "pos": tk.pos,
+                            "ignore": tk.ignore,
+                        }))
+                        .collect(),
+                )
+            };
+            let enriched_messages: Vec<serde_json::Value> = mine
+                .into_iter()
+                .filter_map(|m| {
+                    let mut val = serde_json::to_value(m).ok()?;
+                    if let Some(obj) = val.as_object_mut() {
+                        if let Some(txt) = obj.get("text").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+                            if let Some(toks) = tokenize_for_dm(&txt) {
+                                obj.insert("text_tokens".to_string(), serde_json::Value::Array(toks));
+                            }
+                        }
+                        if let Some(card_obj) = obj.get_mut("card").and_then(|v| v.as_object_mut()) {
+                            if let Some(sent) = card_obj.get("sentence").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+                                if let Some(toks) = tokenize_for_dm(&sent) {
+                                    card_obj.insert("sentence_tokens".to_string(), serde_json::Value::Array(toks));
+                                }
+                            }
+                        }
+                    }
+                    Some(val)
+                })
+                .collect();
+            drop(nm_g);
+            drop(jm_g);
+            drop(mp_g);
             respond_json(req, 200, &serde_json::json!({
                 "me_id": cur_acct,
                 "peers": peers,
-                "messages": mine,
+                "messages": enriched_messages,
                 "unread_total": unread_total,
                 "unread_by_peer": unread_by_peer,
                 "presences": presences,

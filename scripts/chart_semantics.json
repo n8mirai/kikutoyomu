@@ -219,7 +219,7 @@
       "features": [
         { "name": "3D Arena (Fuji & Oni)", "detail": "Competitive weekly leaderboard, Mt. Fuji horizon, Oni/Circus modes, week scrubber & NASDAQ ticker." },
         { "name": "Profile & Peer Flex", "detail": "Known/Purple vocab frontiers, streak heatmaps & disjoint word-overlap comparison with friends." },
-        { "name": "DMs & Sharing", "detail": "Direct messages, live watching presence & 1-click word/card/show sharing with friends." },
+        { "name": "DMs & Sharing", "detail": "Direct messages, Sudachi-tokenized card artifacts & chat bubbles, live watching presence & 1-click sharing." },
         { "name": "Watch Party", "detail": "Hardened multi-person synced playback rooms (24s drop reaper, automatic host handover, native liquid-glass rail popover & 6 unit tests)." },
         { "name": "Sus / Draw / Poker Games", "detail": "Word Check-Off Sus quiz, shared-vocab Draw & Guess Pictionary & Sango Poker inside DMs." },
         { "name": "Notifs, Users & Washi", "detail": "Unified notification center, HMAC-isolated peer accounts & Dark/Washi light theme toggle." }
@@ -375,7 +375,7 @@
 
     { "from": "eng_jp", "to": "util_dict", "kind": "call", "label": "Tokenize & Lookup" },
     { "from": "eng_jp", "to": "util_cards", "kind": "call", "label": "Gloss & Scoring" },
-    { "from": "eng_jp", "to": "util_social", "kind": "call", "label": "KnownWord SSoT" },
+    { "from": "eng_jp", "to": "util_social", "kind": "call", "label": "KnownWord SSoT & DM Sudachi" },
     { "from": "eng_3d", "to": "util_social", "kind": "call", "label": "Mt. Fuji & Oni" },
     { "from": "eng_auto", "to": "util_player", "kind": "call", "label": "Ready Media & Subs" },
     { "from": "eng_auto", "to": "util_ops", "kind": "call", "label": "Jobs & Auto-Heal" },

@@ -1,11 +1,24 @@
-function renderDmClickableJpText(rawText) {
+function renderDmClickableJpText(rawText, tokens = null) {
   const s = String(rawText || '');
-  if (!/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(s)) return esc(s);
+  const jpRe = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/;
+  if (!jpRe.test(s)) return esc(s);
   const puncRe = /^[\s\p{P}\p{S}「」『』（）()【】\[\]〈〉《》〔〕｛｝{}。、・！？…―ー〜～.,!?:;"'`]+$/u;
+  const ctx = s.slice(0, 60);
+  // Primary SSoT path: Sango's Rust Sudachi Japanese Brain tokens (100% parity with Subtitle Player!)
+  if (Array.isArray(tokens) && tokens.length) {
+    return tokens.map(tk => {
+      const surf = String(tk.surface || '');
+      if (!surf) return '';
+      if (surf === '\n') return '<br>';
+      if (tk.pos === '記号' || puncRe.test(surf) || !jpRe.test(surf)) return esc(surf);
+      const word = String(tk.lemma || surf);
+      return `<span class="tok" data-word="${esc(word)}" data-surf="${esc(surf)}" data-pos="${esc(tk.pos || '')}" data-ctx="${esc(ctx)}" data-autoign="${tk.ignore ? '1' : '0'}">${esc(surf)}</span>`;
+    }).join('');
+  }
   return segmentJapanese(s).map(seg => {
     const t = seg.segment || '';
-    if (!seg.isWordLike || puncRe.test(t) || !/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(t)) return esc(t);
-    return `<span class="tok" data-word="${esc(t)}" data-surf="${esc(t)}" data-pos="" data-ctx="${esc(s.slice(0, 28))}" data-autoign="0">${esc(t)}</span>`;
+    if (!seg.isWordLike || puncRe.test(t) || !jpRe.test(t)) return esc(t);
+    return `<span class="tok" data-word="${esc(t)}" data-surf="${esc(t)}" data-pos="" data-ctx="${esc(ctx)}" data-autoign="0">${esc(t)}</span>`;
   }).join('');
 }
 
@@ -83,7 +96,7 @@ function renderDmsView(preserveScroll = false) {
         ${m.card ? renderDmCardHtml(m.card, isMe, m.from_account) : ''}
         ${m.content ? renderDmContentHtml(m.content) : ''}
         ${m.word ? renderDmWordHtml(m.word) : ''}
-        ${m.text ? `<div class="dm-bubble">${renderDmClickableJpText(m.text)}</div>` : ''}
+        ${m.text ? `<div class="dm-bubble">${renderDmClickableJpText(m.text, m.text_tokens)}</div>` : ''}
         <div class="dm-meta-row">${delBtnHtml}<span class="dm-ts">${esc(tStr)}</span></div>
       </div>`;
   }).join('');

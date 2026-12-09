@@ -2838,7 +2838,7 @@ function renderCardArtifactHtml(c, opts = {}) {
   const openAttrs = inDm
     ? ''
     : `style="cursor:pointer" data-cmp-open-card="${esc(c.id)}" data-cmp-owner="${esc(owner)}" title="Click to open in Card Creator"`;
-  const sentInner = inDm ? renderDmClickableJpText(c.sentence) : esc(c.sentence);
+  const sentInner = inDm ? renderDmClickableJpText(c.sentence, c.sentence_tokens) : esc(c.sentence);
   const wordSpan = inDm
     ? `<span class="tok ca-word" data-word="${esc(c.target_word || '')}" data-surf="${esc(c.target_word || '')}" data-pos="" data-ctx="${esc(c.sentence || c.target_word || '')}" data-autoign="0">${wordHtml}</span>`
     : `<span class="ca-word">${wordHtml}</span>`;

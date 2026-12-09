@@ -796,7 +796,9 @@ fn match_folders_for_season<'a>(
         }
     }
     if picked.is_empty() && (season == 0 || is_movie) {
-        // Movie / OVA fallback directly across anime_movie & drama_movie folders
+        // Movie / OVA fallback: search anime_movie & drama_movie broadly (>= 0.46),
+        // AND allow high-confidence (>= 0.72) TV-special / anime_tv / drama_tv folders
+        // (e.g. Studio Ghibli's 1993 TV movie `Umi ga Kikoeru` is filed under `anime_tv` on Kitsunekko!).
         let mut mv_qs = Vec::new();
         for q in base_queries {
             let clean = strip_season_suffix_from_query(q);
@@ -806,17 +808,15 @@ fn match_folders_for_season<'a>(
             }
         }
         for f in folders {
-            if f.category != "anime_movie"
-                && f.category != "drama_movie"
-                && !f.name.to_ascii_lowercase().contains("ova")
-            {
-                continue;
-            }
+            let is_movie_cat = f.category == "anime_movie"
+                || f.category == "drama_movie"
+                || f.name.to_ascii_lowercase().contains("ova");
             let sc = mv_qs
                 .iter()
                 .map(|q| title_similarity(q, &f.name))
                 .fold(0.0f64, f64::max);
-            if sc >= 0.46 && seen_sha.insert(f.sha.as_str()) {
+            let min_req = if is_movie_cat { 0.46 } else { 0.72 };
+            if sc >= min_req && seen_sha.insert(f.sha.as_str()) {
                 picked.push((f, sc, None));
             }
         }
@@ -1113,6 +1113,18 @@ where
         base_queries.push(series.jp_title.clone());
     }
     base_queries.push(series.id.replace('-', " "));
+    // Also include parsed titles from the actual video filenames (recovers cleanly if AniList matched an alternate title!)
+    for ep in &series.episodes {
+        if let Some(ref fname) = ep.filename {
+            let parsed_t = crate::media_parser::parse_media_name(fname).title;
+            let trimmed = parsed_t.trim();
+            if trimmed.len() >= 3
+                && !base_queries.iter().any(|q| q.eq_ignore_ascii_case(trimmed))
+            {
+                base_queries.push(trimmed.to_string());
+            }
+        }
+    }
 
     let is_special_file = |name: &str| -> bool { crate::library::is_extra_or_special_filename(name) };
     let score_candidate = |rel: &str, prio: u8, video_name: &str| -> i32 {
@@ -2951,5 +2963,28 @@ mod tests {
         assert!(!picked.is_empty(), "Expected anime_movie folder match for Spirited Away");
         assert_eq!(picked[0].0.category, "anime_movie");
         assert_eq!(picked[0].0.name, "Sen to Chihiro no Kamikakushi");
+    }
+
+    #[test]
+    fn test_kitsunekko_movie_matches_tv_special_folder_umi_ga_kikoeru() {
+        let folders = vec![
+            KitsunekkoFolder {
+                category: "anime_tv".into(),
+                name: "Umi ga Kikoeru".into(),
+                sha: "0ebfe0f6c0b26712b7b21f8797294fde7df41772".into(),
+            },
+            KitsunekkoFolder {
+                category: "anime_movie".into(),
+                name: "Umi no Momotarou".into(),
+                sha: "33dee31361c947473139678fc35784b379c267d7".into(),
+            },
+        ];
+        let queries = vec![
+            "Ocean Waves".to_string(),
+            "Umi Ga Kikoeru".to_string(),
+        ];
+        let picked = match_folders_for_season(&queries, &[], 1, true, false, &folders);
+        assert!(!picked.is_empty(), "Expected anime_tv TV-movie match for Umi ga Kikoeru");
+        assert_eq!(picked[0].0.name, "Umi ga Kikoeru");
     }
 }

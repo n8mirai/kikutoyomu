@@ -296,5 +296,20 @@ export async function runApiContractsSuite(ctx) {
     `files=${aj.totalFiles ?? 0}, rot=${aj.avgSystemRot ?? '?'}, flows=${aj.verifiedFlowCount ?? 0}/${aj.totalFlowCount ?? 0}, unmapped=${(aj.unmappedFiles || []).length}`,
   );
 
+  // 12. Sudachi Parity Ratchet for DM Card Artifacts (未熟者のままだ -> まま + だ, NEVER Intl.Segmenter ま + まだ!)
+  const mamaRes = await httpRaw(`${baseUrl}/api/tokenize`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'すばらしい友人だがだからこそ...君についていくだけでは未熟者のままだ' }),
+  });
+  const mamaSurfs = (mamaRes.json?.tokens || []).map(t => t.surface);
+  const dmCardMsg = (dmsRes.json?.messages || []).find(m => m.card && m.card.sentence && /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(m.card.sentence));
+  const dmHasSudachi = !dmCardMsg || (Array.isArray(dmCardMsg.card.sentence_tokens) && dmCardMsg.card.sentence_tokens.length > 0);
+  reporter.check(
+    'DM Card & Chat Sudachi parity: 未熟者のままだ -> まま + だ (never ま + まだ) & /api/dms attaches sentence_tokens',
+    mamaRes.status === 200 && mamaSurfs.includes('まま') && !mamaSurfs.includes('まだ') && dmHasSudachi,
+    `tokens=${mamaSurfs.slice(-5).join('|')}, dmCardTokens=${dmCardMsg ? (dmCardMsg.card.sentence_tokens || []).length : 'n/a'}`,
+  );
+
   reporter.endTier();
 }

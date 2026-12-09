@@ -1191,6 +1191,18 @@ pub(super) fn handle(
             return respond_err(req, 400, &format!("Upload read failed: {}", e));
         }
 
+        // Guardrail: standalone subtitle files must NEVER spawn a fake anime series title!
+        let lower_fn = filename.to_ascii_lowercase();
+        let is_bitmap_sub = lower_fn.ends_with(".sup") || lower_fn.ends_with(".idx") || lower_fn.ends_with(".sub");
+        if is_bitmap_sub {
+            return respond_err(
+                req,
+                400,
+                "Bitmap image subtitles (.sup/.sub/.idx) cannot be tokenized — upload text Japanese subtitles (.srt, .ass, or .vtt).",
+            );
+        }
+        let is_sub_upload = crate::media_parser::is_subtitle_path(Path::new(&filename));
+
         let (app_root_up, resolved_anime_id, saved_name, anime_title, library_opt, is_media_file) = {
             let mut st = state_arc.lock().unwrap();
             let parsed_up = crate::media_parser::parse_media_path(Some(&rel_path), &filename);
@@ -1200,6 +1212,13 @@ pub(super) fn handle(
                 detect_anime_for_file(&filename, &rel_path, &st.library)
             {
                 detected
+            } else if is_sub_upload {
+                drop(st);
+                return respond_err(
+                    req,
+                    400,
+                    "Pick a target show first — subtitle files cannot create a new anime title on their own.",
+                );
             } else if let Some(first_dir) = rel_path
                 .split(['/', '\\'])
                 .find(|s| !s.trim().is_empty() && *s != filename)
@@ -1281,39 +1300,42 @@ pub(super) fn handle(
             (st.app_root.clone(), anime_id, final_fname, title, lib, is_med)
         };
 
-        // Record uploaded file in a tracked Liquid Glass PipelineJob immediately!
-        let up_job_id = format!("upload-{}", resolved_anime_id);
-        let fsz_up = bytes.len() as u64;
-        let has_job = crate::pipeline::load_jobs(&app_root_up)
-            .iter()
-            .any(|j| j.id.eq_ignore_ascii_case(&up_job_id));
-        if !has_job {
-            let mut pjob = crate::pipeline::PipelineJob::new(
-                up_job_id.clone(),
-                "upload",
-                &anime_title,
-                &resolved_anime_id,
-            );
-            pjob.set_stage("acquire", "done", "Uploaded via browser", None);
-            crate::pipeline::upsert_job(&app_root_up, pjob);
-        }
-        let sname_c = saved_name.clone();
-        crate::pipeline::update_job(&app_root_up, &up_job_id, |j| {
-            let it = find_or_insert_job_item(j, &sname_c, None);
-            it.file_size = fsz_up;
-            it.acquire = crate::pipeline::ItemStageCell::done(format!("Uploaded ({:.1} MB)", fsz_up as f64 / 1_048_576.0));
-            j.total_bytes = j.total_bytes.saturating_add(fsz_up);
-            j.completed_bytes = j.completed_bytes.saturating_add(fsz_up);
-            j.set_stage("acquire", "done", format!("{} file(s) uploaded", j.items.len()), None);
-        });
+        // Only record media/archive files as acquisition pipeline jobs — standalone subtitle uploads
+        // attach directly to existing episodes without spawning fake anime acquisition jobs!
+        if !is_sub_upload {
+            let up_job_id = format!("upload-{}", resolved_anime_id);
+            let fsz_up = bytes.len() as u64;
+            let has_job = crate::pipeline::load_jobs(&app_root_up)
+                .iter()
+                .any(|j| j.id.eq_ignore_ascii_case(&up_job_id));
+            if !has_job {
+                let mut pjob = crate::pipeline::PipelineJob::new(
+                    up_job_id.clone(),
+                    "upload",
+                    &anime_title,
+                    &resolved_anime_id,
+                );
+                pjob.set_stage("acquire", "done", "Uploaded via browser", None);
+                crate::pipeline::upsert_job(&app_root_up, pjob);
+            }
+            let sname_c = saved_name.clone();
+            crate::pipeline::update_job(&app_root_up, &up_job_id, |j| {
+                let it = find_or_insert_job_item(j, &sname_c, None);
+                it.file_size = fsz_up;
+                it.acquire = crate::pipeline::ItemStageCell::done(format!("Uploaded ({:.1} MB)", fsz_up as f64 / 1_048_576.0));
+                j.total_bytes = j.total_bytes.saturating_add(fsz_up);
+                j.completed_bytes = j.completed_bytes.saturating_add(fsz_up);
+                j.set_stage("acquire", "done", format!("{} file(s) uploaded", j.items.len()), None);
+            });
 
-        if !skip_rescan && is_media_file {
-            let opts = PipelineRunOpts {
-                job_id: Some(up_job_id),
-                is_final_window: true,
-                ..Default::default()
-            };
-            spawn_pipeline_for_series(&state_arc, resolved_anime_id.clone(), opts);
+            if !skip_rescan && is_media_file {
+                let opts = PipelineRunOpts {
+                    job_id: Some(up_job_id),
+                    is_final_window: true,
+                    ..Default::default()
+                };
+                spawn_pipeline_for_series(&state_arc, resolved_anime_id.clone(), opts);
+            }
         }
 
         respond_json(
@@ -1362,6 +1384,283 @@ pub(super) fn handle(
             req,
             200,
             &serde_json::json!({ "ok": true, "triggered": series_ids, "library": lib }),
+        );
+        return;
+    }
+
+    // POST /api/anime/{id}/upload-sub — Seamless 1-click JP subtitle attach (.srt/.ass/.ssa/.vtt or .zip archive!)
+    // Matches exact episode video stem, rejects bitmap-only .sup/.idx archives clearly, NEVER creates a fake anime title!
+    if method == Method::Post
+        && path_only.starts_with("/api/anime/")
+        && path_only.ends_with("/upload-sub")
+    {
+        let id = path_only
+            .trim_start_matches("/api/anime/")
+            .trim_end_matches("/upload-sub");
+        let Some(anime_id) = safe_segment(id) else {
+            return respond_err(req, 400, "Invalid anime id");
+        };
+        let header_val = |name: &'static str| -> String {
+            req.headers()
+                .iter()
+                .find(|h| h.field.equiv(name))
+                .map(|h| h.value.as_str().to_string())
+                .unwrap_or_default()
+        };
+        let raw_name = percent_decode_str(&header_val("X-Filename"))
+            .decode_utf8()
+            .map(|c| c.into_owned())
+            .unwrap_or_else(|_| header_val("X-Filename"));
+        let Some(filename) = safe_segment(&raw_name) else {
+            return respond_err(req, 400, "Missing or invalid X-Filename header");
+        };
+        let explicit_ep_id = query
+            .split('&')
+            .find_map(|kv| {
+                let (k, v) = kv.split_once('=')?;
+                if k == "episode_id" {
+                    percent_decode_str(v).decode_utf8().ok().map(|s| s.trim().to_string())
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                let h = header_val("X-Episode-Id");
+                if h.trim().is_empty() { None } else { Some(h.trim().to_string()) }
+            })
+            .filter(|s| !s.is_empty());
+
+        let mut bytes = Vec::new();
+        if let Err(e) = req.as_reader().read_to_end(&mut bytes) {
+            return respond_err(req, 400, &format!("Subtitle upload read failed: {}", e));
+        }
+        if bytes.is_empty() {
+            return respond_err(req, 400, "Uploaded subtitle file is empty");
+        }
+
+        // Extract text subtitle entries from raw .srt/.ass/.ssa/.vtt OR from a .zip archive
+        let lower_fn = filename.to_ascii_lowercase();
+        if lower_fn.ends_with(".sup") || lower_fn.ends_with(".sub") || lower_fn.ends_with(".idx") {
+            return respond_err(
+                req,
+                400,
+                "Bitmap image subtitles (.sup/.sub/.idx) cannot be tokenized — upload text Japanese subtitles (.srt, .ass, or .vtt).",
+            );
+        }
+        let mut extracted_subs: Vec<(String, String, Vec<u8>)> = Vec::new(); // (orig_name, ext, data)
+        let mut saw_bitmap_in_zip = false;
+        if lower_fn.ends_with(".zip") {
+            let cursor = std::io::Cursor::new(&bytes);
+            let mut archive = match zip::ZipArchive::new(cursor) {
+                Ok(a) => a,
+                Err(e) => return respond_err(req, 400, &format!("Could not open .zip archive: {}", e)),
+            };
+            for i in 0..archive.len() {
+                if let Ok(mut entry) = archive.by_index(i) {
+                    if entry.is_dir() { continue; }
+                    let ename = entry.name().to_string();
+                    if ename.contains("__MACOSX") || ename.starts_with('.') { continue; }
+                    let elow = ename.to_ascii_lowercase();
+                    if elow.ends_with(".sup") || elow.ends_with(".sub") || elow.ends_with(".idx") {
+                        saw_bitmap_in_zip = true;
+                        continue;
+                    }
+                    let ext = if elow.ends_with(".srt") {
+                        "srt"
+                    } else if elow.ends_with(".ass") {
+                        "ass"
+                    } else if elow.ends_with(".ssa") {
+                        "ssa"
+                    } else if elow.ends_with(".vtt") {
+                        "vtt"
+                    } else {
+                        continue;
+                    };
+                    let mut buf = Vec::new();
+                    if entry.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
+                        let leaf = Path::new(&ename)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(&ename)
+                            .to_string();
+                        extracted_subs.push((leaf, ext.to_string(), buf));
+                    }
+                }
+            }
+            if extracted_subs.is_empty() {
+                let msg = if saw_bitmap_in_zip {
+                    "This .zip only contains bitmap PGS/VobSub image subtitles (.sup/.sub) — Sango requires text subtitles (.srt, .ass, or .vtt)."
+                } else {
+                    "No .srt, .ass, .ssa, or .vtt text subtitle files found inside this .zip."
+                };
+                return respond_err(req, 400, msg);
+            }
+        } else {
+            let ext = if lower_fn.ends_with(".srt") {
+                "srt"
+            } else if lower_fn.ends_with(".ass") {
+                "ass"
+            } else if lower_fn.ends_with(".ssa") {
+                "ssa"
+            } else if lower_fn.ends_with(".vtt") {
+                "vtt"
+            } else {
+                return respond_err(
+                    req,
+                    400,
+                    "Unsupported subtitle format — upload .srt, .ass, .ssa, .vtt, or a .zip containing text subtitles.",
+                );
+            };
+            extracted_subs.push((filename.clone(), ext.to_string(), bytes));
+        }
+
+        let (attached, library, app_root_sub) = {
+            let mut st = state_arc.lock().unwrap();
+            let Some(series) = st.library.iter().find(|a| a.id == anime_id).cloned() else {
+                return respond_err(req, 404, "Series not found in library");
+            };
+            let series_dir = st.media_root.join(&anime_id);
+            let _ = fs::create_dir_all(&series_dir);
+            let tok_dir = series_dir.join(".tokens");
+            let mut attached_list: Vec<serde_json::Value> = Vec::new();
+            let eps = &series.episodes;
+
+            for (orig_name, ext, data) in &extracted_subs {
+                let target_ep = if let Some(ref eid) = explicit_ep_id {
+                    eps.iter().find(|e| &e.id == eid)
+                } else if eps.len() == 1 {
+                    eps.first()
+                } else {
+                    let parsed_s = crate::media_parser::parse_media_name(orig_name);
+                    if let Some(ep_n) = parsed_s.episode {
+                        let s_n = parsed_s.season;
+                        eps.iter()
+                            .find(|e| e.number == ep_n && s_n.map(|sn| e.season == sn).unwrap_or(true))
+                            .or_else(|| eps.iter().find(|e| e.number == ep_n))
+                    } else {
+                        None
+                    }
+                };
+                let Some(ep) = target_ep else {
+                    continue;
+                };
+                let stem = ep
+                    .filename
+                    .as_deref()
+                    .and_then(|f| Path::new(f).file_stem())
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&ep.id);
+                let out_name = format!("{}.{}", stem, ext);
+                let out_path = series_dir.join(&out_name);
+                if fs::write(&out_path, data).is_err() {
+                    continue;
+                }
+                // Clear stale cached tokens for this episode so Sudachi re-tokenizes immediately
+                let _ = fs::remove_file(tok_dir.join(format!("{}.json", ep.id)));
+                let _ = fs::remove_file(tok_dir.join(format!("{}.json", stem)));
+                let cues_n = crate::subs::load_subtitles(&out_path)
+                    .map(|c| c.len())
+                    .unwrap_or(0);
+                attached_list.push(serde_json::json!({
+                    "episode_id": ep.id,
+                    "season": ep.season,
+                    "number": ep.number,
+                    "saved": out_name,
+                    "source_file": orig_name,
+                    "cue_count": cues_n,
+                }));
+                if explicit_ep_id.is_some() {
+                    break;
+                }
+            }
+
+            if attached_list.is_empty() {
+                return respond_err(
+                    req,
+                    400,
+                    "Could not match uploaded subtitle filename to an episode — upload from the specific episode row in the Episodes tab.",
+                );
+            }
+
+            st.rescan();
+            (attached_list, st.library.clone(), st.app_root.clone())
+        };
+
+        // Clear any stale SUB_MISSING diagnostics on existing jobs for this series (never creating a fake anime job!)
+        for job in crate::pipeline::load_jobs(&app_root_sub) {
+            if job.resolved_series_id == anime_id {
+                let jid = job.id.clone();
+                let att_cnt = attached.len();
+                crate::pipeline::update_job(&app_root_sub, &jid, |j| {
+                    j.diagnostics.retain(|d| d.code != "SUB_MISSING");
+                    j.push_event("info", "subtitles", Some(anime_id.clone()), format!("Manually attached {} JP subtitle file(s)", att_cnt));
+                });
+            }
+        }
+
+        // Trigger clean background tokenization + lemma index refresh without creating any new anime job
+        let st_bg = Arc::clone(&state_arc);
+        let aid_bg = anime_id.clone();
+        thread::spawn(move || {
+            let (series_opt, media_root, morph_arc, jm_arc, nm_arc) = {
+                let st = st_bg.lock().unwrap();
+                (
+                    st.library.iter().find(|a| a.id == aid_bg).cloned(),
+                    st.media_root.clone(),
+                    Arc::clone(&st.morph),
+                    Arc::clone(&st.jmdict),
+                    Arc::clone(&st.jmnedict),
+                )
+            };
+            if let Some(series) = series_opt {
+                let mp_g = morph_arc.lock().unwrap();
+                let jm_g = jm_arc.lock().unwrap();
+                let nm_g = nm_arc.lock().unwrap();
+                if let Some(ref mp) = *mp_g {
+                    let sdir = media_root.join(&series.id);
+                    let tdir = sdir.join(".tokens");
+                    let _ = fs::create_dir_all(&tdir);
+                    for ep in &series.episodes {
+                        if let Some(ref sub_rel) = ep.subtitle_file {
+                            let sp = sdir.join(sub_rel);
+                            if let Ok(cues) = crate::subs::load_subtitles(&sp) {
+                                let tokenized: Vec<serde_json::Value> = cues
+                                    .iter()
+                                    .map(|c| {
+                                        let toks = mp.tokenize_line_full(&c.text, jm_g.as_ref(), nm_g.as_ref(), None);
+                                        serde_json::json!({
+                                            "start": c.start,
+                                            "end": c.end,
+                                            "text": c.text,
+                                            "tokens": toks,
+                                        })
+                                    })
+                                    .collect();
+                                let cache_obj = serde_json::json!({
+                                    "version": 6,
+                                    "cue_count": tokenized.len(),
+                                    "cues": tokenized,
+                                });
+                                if let Ok(txt) = serde_json::to_string(&cache_obj) {
+                                    let _ = fs::write(tdir.join(format!("{}.json", ep.id)), txt);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "anime_id": anime_id,
+                "attached": attached,
+                "library": library,
+            }),
         );
         return;
     }

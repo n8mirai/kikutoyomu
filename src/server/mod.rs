@@ -2209,7 +2209,8 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
             && path_only.starts_with("/api/anime/")
             && (path_only.ends_with("/whisper")
                 || path_only.ends_with("/open-folder")
-                || path_only.ends_with("/upload")))
+                || path_only.ends_with("/upload")
+                || path_only.ends_with("/upload-sub")))
         || (method == Method::Post
             && path_only.starts_with("/api/subtitles/")
             && path_only.ends_with("/generate"));

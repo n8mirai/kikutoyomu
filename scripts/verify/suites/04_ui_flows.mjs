@@ -289,37 +289,47 @@ export async function runUiFlowsSuite(ctx) {
     const diagHints = document.querySelectorAll('#v-seed .cli-diag-hint').length;
     return { coreCount: cores.length, hasCNum, hasMtag, splitIntoFour, pinModalLeaked, filterTabs, hasModSel, hasTermStatus, diagHints };
   })()`);
-  const tabsOk = JSON.stringify(engCheck.filterTabs) === JSON.stringify(['all', 'active', 'attention', 'atlas']);
+  const tabsOk = JSON.stringify(engCheck.filterTabs) === JSON.stringify(['all', 'active', 'attention']);
   reporter.check(
     'Engine Mission Control: simplified tabs, terminal feedback, gtg cores & terse chrome',
     engCheck.coreCount > 0 && !engCheck.hasCNum && engCheck.hasMtag && !engCheck.splitIntoFour && !engCheck.pinModalLeaked && tabsOk && engCheck.hasModSel && engCheck.hasTermStatus && engCheck.diagHints === 0,
     `cores=${engCheck.coreCount}, tabs=[${(engCheck.filterTabs || []).join(',')}], modSel=${engCheck.hasModSel}, termBar=${engCheck.hasTermStatus}, hints=${engCheck.diagHints}`,
   );
 
-  // 7b. Native Reskinned Architecture Atlas inside /engine (Level 1 -> Level 2 drill-in & Rot X-Ray)
-  await cdp.eval(`document.querySelector('#engine-core-filters [data-core-filter="atlas"]')?.click()`);
-  await cdp.waitFor(`!document.getElementById('engine-atlas-stage')?.hidden && document.querySelectorAll('#engine-atlas-stage .ea-node').length >= 12`, 6000);
+  // 7b. Full-Width Top-Header SVG Engine Atlas (faithful connecting lines, breadcrumb navigation, zero softlock & bottom-anchored CLI)
+  const cliBottomOk = await cdp.eval(`(() => {
+    const el = document.getElementById('seed-list');
+    if (!el) return false;
+    return el.scrollHeight <= el.clientHeight + 4 || (el.scrollHeight - el.scrollTop - el.clientHeight) <= 48;
+  })()`);
+  await cdp.eval(`document.getElementById('seed-atlas-btn')?.click()`);
+  await cdp.waitFor(`!document.getElementById('engine-atlas-view')?.hidden && document.querySelectorAll('#engine-atlas-svg .bp-node').length >= 12`, 6000);
   const atlasUi = await cdp.eval(`(async () => {
-    const stage = document.getElementById('engine-atlas-stage');
-    const l1Nodes = stage ? stage.querySelectorAll('.ea-node').length : 0;
-    const l1Feats = stage ? stage.querySelectorAll('.ea-feat-chip').length : 0;
+    const wbHidden = !!document.getElementById('engine-workbench')?.hidden;
+    const svg = document.getElementById('engine-atlas-svg');
+    const l1Nodes = svg ? svg.querySelectorAll('.bp-node').length : 0;
+    const l1Edges = svg ? svg.querySelectorAll('.bp-edge').length : 0;
+    const l1Feats = svg ? svg.querySelectorAll('.bp-feat').length : 0;
     const overflowL1 = document.documentElement.scrollWidth - window.innerWidth;
-    const firstEng = stage?.querySelector('.ea-node.ea-eng');
-    if (firstEng) firstEng.click();
-    await new Promise(r => setTimeout(r, 120));
-    const hasL2 = !!stage?.querySelector('.ea-l2');
+    const socialNode = svg?.querySelector('[data-open="util_social"]');
+    if (socialNode) socialNode.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 140));
+    const hasL2 = !document.getElementById('engine-atlas-l2')?.hidden;
+    const crumbBtns = document.querySelectorAll('#engine-atlas-crumb .ea-crumb-btn').length;
     const backVisible = !document.getElementById('engine-atlas-back')?.hidden;
     document.getElementById('engine-atlas-back')?.click();
     await new Promise(r => setTimeout(r, 120));
-    const returnedL1 = !!stage?.querySelector('.ea-factory-wrap');
-    document.querySelector('#engine-core-filters [data-core-filter="all"]')?.click();
+    const returnedL1 = !document.getElementById('engine-atlas-l1')?.hidden;
+    document.getElementById('engine-atlas-close')?.click();
+    await new Promise(r => setTimeout(r, 120));
+    const closedCleanly = !!document.getElementById('engine-atlas-view')?.hidden && !document.getElementById('engine-workbench')?.hidden;
     if (typeof engineUnlocked !== 'undefined') engineUnlocked = false;
-    return { l1Nodes, l1Feats, overflowL1, hasL2, backVisible, returnedL1 };
+    return { wbHidden, l1Nodes, l1Edges, l1Feats, overflowL1, hasL2, crumbBtns, backVisible, returnedL1, closedCleanly };
   })()`);
   reporter.check(
-    'Engine Architecture Atlas: native dark-terminal Level 1 <-> Level 2 drill-in (0 overflow)',
-    atlasUi.l1Nodes >= 12 && atlasUi.l1Feats >= 25 && atlasUi.hasL2 && atlasUi.backVisible && atlasUi.returnedL1 && atlasUi.overflowL1 <= 2,
-    `nodes=${atlasUi.l1Nodes}, feats=${atlasUi.l1Feats}, L2=${atlasUi.hasL2}, back=${atlasUi.returnedL1}, overflow=${atlasUi.overflowL1}px`,
+    'Engine Top-Header Full-Width SVG Atlas (lines, L1<->L2 breadcrumbs, zero softlock) & CLI bottom-pin',
+    cliBottomOk && atlasUi.wbHidden && atlasUi.l1Nodes >= 12 && atlasUi.l1Edges >= 20 && atlasUi.l1Feats >= 25 && atlasUi.hasL2 && atlasUi.crumbBtns >= 1 && atlasUi.backVisible && atlasUi.returnedL1 && atlasUi.closedCleanly && atlasUi.overflowL1 <= 2,
+    `cliBottom=${cliBottomOk}, fullWidth=${atlasUi.wbHidden}, nodes=${atlasUi.l1Nodes}, edges=${atlasUi.l1Edges}, L2=${atlasUi.hasL2}, close=${atlasUi.closedCleanly}, overflow=${atlasUi.overflowL1}px`,
   );
 
   // 7c. Native Liquid Glass Watch Party Pill & Popover (Zero legacy orbit rings or SVG tethers!)
