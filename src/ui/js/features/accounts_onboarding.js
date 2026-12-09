@@ -451,12 +451,7 @@ async function runLiveCatalogSearch(rawQuery) {
   }
 }
 
-$('#b-acct').onclick = e => {
-  if (isBottomNavMode() && typeof openNavPeerOrbit === 'function') {
-    e.stopPropagation();
-    openNavPeerOrbit($('#b-acct'));
-    return;
-  }
+$('#b-acct').onclick = () => {
   if (curTab === 'profile') {
     if ((typeof viewingProfileId !== 'undefined' && viewingProfileId) || (typeof profFold !== 'undefined' && profFold !== 'stats')) {
       viewingProfileId = '';

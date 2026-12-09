@@ -281,5 +281,20 @@ export async function runApiContractsSuite(ctx) {
     `owner_mode=${s2aOwner.json?.mode}, peer_mode=${s2aPeer?.json?.mode ?? 'n/a'}, unauth_poll=${s2aUnauthPoll.status}`,
   );
 
+  // 11. Live Engine Architecture Atlas API contract
+  const atlasRes = await httpRaw(`${baseUrl}/api/engine/atlas`);
+  const aj = atlasRes.json || {};
+  reporter.check(
+    'GET /api/engine/atlas returns live Building-Stack graph (0 unmapped, 0 violations, all flows verified)',
+    atlasRes.status === 200 &&
+    Array.isArray(aj.systems) && aj.systems.length >= 10 &&
+    Array.isArray(aj.databases) && aj.databases.length >= 4 &&
+    (aj.unmappedFiles || []).length === 0 &&
+    (aj.staleMappedFiles || []).length === 0 &&
+    (aj.floorViolations || []).length === 0 &&
+    aj.verifiedFlowCount === aj.totalFlowCount && aj.totalFlowCount > 0,
+    `files=${aj.totalFiles ?? 0}, rot=${aj.avgSystemRot ?? '?'}, flows=${aj.verifiedFlowCount ?? 0}/${aj.totalFlowCount ?? 0}, unmapped=${(aj.unmappedFiles || []).length}`,
+  );
+
   reporter.endTier();
 }

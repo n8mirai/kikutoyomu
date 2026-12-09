@@ -10,6 +10,7 @@ js/engines/core_vocab.js
 js/utilities/subtitles_dict.js
 js/utilities/anime_media.js
 js/utilities/nav_engine.js
+js/features/engine_atlas.js
 js/utilities/youtube_player.js
 js/utilities/dict_studio.js
 js/features/books_feedback.js

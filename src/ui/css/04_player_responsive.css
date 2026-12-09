@@ -1719,12 +1719,8 @@ nav .acct-pill.live-idle .acct-live-ov{color:rgba(255,255,255,.88);background:rg
     transition:transform .2s var(--spring),box-shadow .2s!important;
   }
   nav #b-acct:hover{transform:scale(1.08)!important}
-  nav #nav-party-node{order:2!important;width:42px!important;height:42px!important;margin:0 2px!important;flex:0 0 auto!important}
+  nav #nav-party-pill{order:2!important;height:38px!important;width:auto!important;padding:0 9px!important;margin:0 4px!important;flex:0 0 auto!important;flex-direction:row!important;gap:6px!important}
   nav #nav-zone-bot{order:3!important}
-  nav .nav-party-ring{width:34px!important;height:34px!important}
-  nav .nav-party-core{width:18px!important;height:18px!important;font-size:8px!important}
-  nav .nav-party-arm{transform:rotate(var(--orb-deg,0deg)) translateX(17px) rotate(calc(-1 * var(--orb-deg,0deg)))!important}
-  nav .nav-party-orb{width:16px!important;height:16px!important;font-size:7.5px!important}
   nav .app-pill{width:42px!important;height:40px!important;border-radius:12px!important;flex:0 0 auto!important}
   nav .icon-btn{width:40px!important;height:40px!important;border-radius:11px!important;flex:0 0 auto!important}
   nav .acct-pill{width:44px!important;height:44px!important;margin-top:0!important;flex:0 0 auto!important}
@@ -2525,39 +2521,7 @@ nav .acct-pill.live-idle .acct-live-ov{color:rgba(255,255,255,.88);background:rg
   background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.26);color:#fff;
 }
 
-/* 3. Unified App-Wide Liquid Glass Orbit Mechanism (#dm-share-pop & #party-orbit-pop)
-   Luminous tether line extends from originating button circle to orbit ring — ZERO peer overlap! */
-@keyframes dmOrbitSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
-@keyframes dmOrbitCounter{from{transform:translate(-50%,-50%) rotate(0deg)}to{transform:translate(-50%,-50%) rotate(-360deg)}}
-@keyframes dmOrbitBloom{0%{opacity:0;transform:scale(.36)}100%{opacity:1;transform:scale(1)}}
-@keyframes dmOrbitShrink{0%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.28)}}
-#sango-orbit-tether{
-  position:fixed;inset:0;width:100vw;height:100vh;z-index:239;
-  pointer-events:none;opacity:0;transition:opacity .20s ease;overflow:visible;
-}
-#sango-orbit-tether.show{opacity:1}
-.orbit-origin-active{
-  border-color:rgba(255,255,255,.82)!important;
-  box-shadow:inset 0 1.5px 1.5px rgba(255,255,255,.78),0 0 18px rgba(255,255,255,.30)!important;
-}
-#dm-share-pop.orbit-mode,
-#nav-peer-orbit-pop.orbit-mode{
-  position:fixed!important;z-index:240!important;padding:0!important;
-  background:transparent!important;border:0!important;box-shadow:none!important;
-  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
-  display:grid!important;place-items:center!important;overflow:visible!important;
-  pointer-events:none!important;
-  animation:dmOrbitBloom .24s var(--spring) both;
-}
-#dm-share-pop.orbit-mode.orbit-closing,
-#nav-peer-orbit-pop.orbit-mode.orbit-closing{
-  animation:dmOrbitShrink .18s cubic-bezier(.4,0,.2,1) forwards!important;
-  pointer-events:none!important;
-}
-#dm-share-pop.orbit-mode.orbit-closing *,
-#nav-peer-orbit-pop.orbit-mode.orbit-closing *{pointer-events:none!important}
-#dm-share-pop.orbit-mode[hidden],
-#nav-peer-orbit-pop.orbit-mode[hidden]{display:none!important}
+/* 3. Native Liquid Glass Quick-Share Popover (#dm-share-pop) & Unread Pip */
 .acct-unread-pip{
   display:none;position:absolute;top:-3px;right:-3px;z-index:4;min-width:17px;height:17px;
   padding:0 4px;border-radius:999px;place-items:center;
@@ -2566,80 +2530,41 @@ nav .acct-pill.live-idle .acct-live-ov{color:rgba(255,255,255,.88);background:rg
   pointer-events:none;
 }
 .acct-unread-pip[hidden]{display:none!important}
-.dm-orb-dot{
-  position:absolute;right:0;bottom:0;width:10px;height:10px;border-radius:50%;
-  border:2px solid rgba(10,12,22,.92);pointer-events:none;
+.dm-share-hd{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:2px 4px 6px;margin-bottom:2px;border-bottom:1px solid rgba(255,255,255,.10);
+  font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.58);
 }
-.dm-orb-dot.online{background:#10B981}
-.dm-orb-dot.live{background:#F43F5E;box-shadow:0 0 8px rgba(244,63,94,.7)}
-.dm-orb-dot.busy{background:#F59E0B}
-.dm-orb-dot.off{background:#64748B}
-.dm-orb-unread{
-  position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;
-  display:grid;place-items:center;background:#EF4444;color:#fff;font-size:9px;font-weight:800;
-  border:1.5px solid rgba(10,12,22,.92);pointer-events:none;
+.dm-share-x{
+  width:20px;height:20px;border-radius:6px;border:0;background:transparent;color:rgba(255,255,255,.55);
+  cursor:pointer;display:grid;place-items:center;font-size:11px;line-height:1;
 }
-.dm-orbit-stage{position:relative;width:100%;height:100%;display:grid;place-items:center;pointer-events:none}
-.dm-orbit-ring{
-  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:50%;pointer-events:none;
-  background:radial-gradient(circle, rgba(14,16,30,.28) 0%, rgba(14,16,30,.08) 60%, transparent 72%);
-  border:1px solid rgba(255,255,255,.20);
-  box-shadow:inset 0 0 18px rgba(255,255,255,.06),0 8px 32px rgba(0,0,0,.32);
+.dm-share-x:hover{background:rgba(255,255,255,.12);color:#fff}
+.dm-share-av{
+  position:relative;width:26px;height:26px;border-radius:50%;overflow:hidden;flex:none;
+  display:grid;place-items:center;font-size:11px;font-weight:800;color:#fff;
+  border:1.5px solid rgba(255,255,255,.38);
 }
-.dm-orbit-rotor{
-  position:absolute;inset:0;pointer-events:none;
-  animation:dmOrbitSpin 24s linear infinite;
+.dm-share-av img{width:100%;height:100%;object-fit:cover;display:block}
+.dm-share-dot{
+  position:absolute;right:-1px;bottom:-1px;width:8px;height:8px;border-radius:50%;
+  border:1.5px solid rgba(10,12,22,.92);
 }
-.dm-orbit-stage:has(.dm-orb-btn:hover) .dm-orbit-rotor,
-.dm-orbit-stage:has(.dm-orb-btn:hover) .dm-orb-btn{animation-play-state:paused}
-.dm-orb-arm{
-  position:absolute;left:50%;top:50%;width:0;height:0;
-  transform:rotate(var(--orb-deg)) translateX(var(--orb-r)) rotate(calc(-1 * var(--orb-deg)));
-  pointer-events:none;
+.dm-share-dot.online{background:#10B981}
+.dm-share-dot.live{background:#F43F5E}
+.dm-share-dot.busy{background:#F59E0B}
+.dm-share-dot.off{background:#64748B}
+.dm-share-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dm-share-go{
+  font-size:10px;font-weight:700;letter-spacing:.03em;padding:2px 7px;border-radius:999px;
+  background:rgba(255,255,255,.10);color:rgba(255,255,255,.78);
 }
-.dm-orb-btn{
-  position:relative;width:40px;height:40px;pointer-events:auto;cursor:pointer;border:0;padding:0;background:none;
-  transform:translate(-50%,-50%);
-  display:grid;place-items:center;
-  animation:dmOrbitCounter 24s linear infinite;
-}
-.dm-orb-av{
-  width:38px;height:38px;border-radius:50%;overflow:hidden;
-  display:grid;place-items:center;font-size:13.5px;font-weight:800;color:#fff;
-  border:2px solid rgba(255,255,255,.68);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.72),0 8px 22px rgba(0,0,0,.54);
-  transition:transform .22s var(--spring),border-color .18s,box-shadow .18s;
-}
-.dm-orb-av img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
-.dm-orb-btn:hover .dm-orb-av{
-  transform:scale(1.22);border-color:#fff;
-  box-shadow:inset 0 1.5px 1.5px rgba(255,255,255,.92),0 0 22px rgba(255,255,255,.46),0 10px 26px rgba(0,0,0,.58);
-}
-.dm-orb-lbl{
-  position:absolute;top:calc(100% + 5px);left:50%;transform:translateX(-50%) translateY(-3px);
-  padding:2px 8px;border-radius:999px;font-size:10px;font-weight:700;color:#fff;white-space:nowrap;
-  background:linear-gradient(155deg, rgba(28,32,52,.86), rgba(10,12,24,.94));
-  border:1px solid rgba(255,255,255,.26);
-  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
-  box-shadow:0 6px 16px rgba(0,0,0,.46);
-  opacity:0;pointer-events:none;
-  transition:opacity .16s ease,transform .2s var(--spring);
-}
-.dm-orb-btn:hover .dm-orb-lbl{opacity:1;transform:translateX(-50%) translateY(0)}
-.dm-orb-center{
-  position:relative;z-index:4;width:36px;height:36px;border-radius:50%;cursor:pointer;pointer-events:auto;
-  display:grid;place-items:center;color:#fff;
-  background:linear-gradient(155deg, rgba(255,255,255,.32) 0%, rgba(16,18,32,.74) 100%);
-  border:1.5px solid rgba(255,255,255,.54);
-  backdrop-filter:blur(18px) saturate(185%);-webkit-backdrop-filter:blur(18px) saturate(185%);
-  box-shadow:inset 0 1.5px 1px rgba(255,255,255,.68),0 8px 24px rgba(0,0,0,.46);
-  transition:transform .22s var(--spring),background .18s,border-color .18s,box-shadow .18s;
-}
-.dm-orb-center:hover{
-  transform:scale(1.16);border-color:#fff;
-  background:linear-gradient(155deg, rgba(255,255,255,.44) 0%, rgba(255,255,255,.16) 100%);
-  box-shadow:inset 0 1.5px 1.5px rgba(255,255,255,.88),0 0 24px rgba(255,255,255,.36),0 10px 28px rgba(0,0,0,.52);
-}
+:root[data-theme="washi"] .dm-share-hd{border-bottom-color:rgba(28,25,23,.10);color:rgba(28,25,23,.55)}
+:root[data-theme="washi"] .dm-share-x{color:rgba(28,25,23,.5)}
+:root[data-theme="washi"] .dm-share-x:hover{background:rgba(28,25,23,.08);color:#1C1917}
+:root[data-theme="washi"] .dm-share-opt{color:#1C1917;border-color:rgba(28,25,23,.10);background:rgba(255,255,255,.55)}
+:root[data-theme="washi"] .dm-share-opt:hover{color:#1C1917;background:rgba(255,255,255,.9);border-color:rgba(28,25,23,.24)}
+:root[data-theme="washi"] .dm-share-go{background:rgba(28,25,23,.08);color:#1C1917}
 
 /* =====================================================================================
    4. UNIVERSAL APP-WIDE LIQUID GLASS ENGINE (DEFAULT: data-glass="on")
@@ -3203,56 +3128,42 @@ nav.nav-reordering .icon-btn:active{
 .phantom-card-meta{display:flex;flex-direction:column;gap:1px}
 .phantom-card-word{font-family:var(--font-jp);font-size:14px;font-weight:700;color:rgba(255,255,255,.94);line-height:1.15}
 .phantom-card-sub{font-size:9.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:rgba(255,255,255,.56)}
-/* Nav Bar Orbiting Party Peer (Replaces Distracting Top HUD!) */
-.nav-party-node{
-  position:relative;width:54px;height:54px;margin:4px 0;padding:0;border:0;background:none;
-  display:grid;place-items:center;cursor:pointer;flex:none;overflow:visible;
-  transition:transform .22s var(--spring);
+/* Native Liquid Glass Watch Party Rail Pill & Control Popover */
+.nav-party-pill{
+  position:relative;width:46px;padding:6px 4px;margin:4px 0;border-radius:14px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  cursor:pointer;flex:none;color:#F8FAFC;
+  background:linear-gradient(155deg, rgba(52,211,153,.22) 0%, rgba(16,185,129,.09) 100%);
+  border:1px solid rgba(110,231,183,.42);
+  backdrop-filter:blur(16px) saturate(180%);-webkit-backdrop-filter:blur(16px) saturate(180%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.34),0 6px 18px rgba(0,0,0,.32);
+  transition:transform .16s var(--spring),border-color .16s,background .16s;
 }
-.nav-party-node[hidden]{display:none!important}
-.nav-party-node:hover{transform:scale(1.10)}
-.nav-party-ring{
-  position:absolute;left:50%;top:50%;width:42px;height:42px;border-radius:50%;
-  transform:translate(-50%,-50%);pointer-events:none;
-  border:1px solid rgba(255,255,255,.26);
-  background:radial-gradient(circle, rgba(255,255,255,.10) 0%, transparent 72%);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 4px 16px rgba(0,0,0,.32);
+.nav-party-pill[hidden]{display:none!important}
+.nav-party-pill:hover{
+  transform:translateY(-1px);
+  border-color:rgba(167,243,208,.78);
+  background:linear-gradient(155deg, rgba(52,211,153,.32) 0%, rgba(16,185,129,.16) 100%);
 }
-.nav-party-core{
-  position:relative;z-index:2;width:22px;height:22px;border-radius:50%;overflow:hidden;
-  display:grid;place-items:center;font-size:9px;font-weight:800;color:#fff;
-  background:linear-gradient(155deg, rgba(255,255,255,.24), rgba(16,18,32,.66));
-  border:1.5px solid rgba(255,255,255,.62);
-  box-shadow:0 2px 10px rgba(0,0,0,.42);
-}
-.nav-party-core img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
-.nav-party-rotor{
-  position:absolute;inset:0;pointer-events:none;
-  animation:dmOrbitSpin 11s linear infinite;
-}
-.nav-party-node:hover .nav-party-rotor,
-.nav-party-node:hover .nav-party-orb{animation-play-state:paused}
-.nav-party-arm{
-  position:absolute;left:50%;top:50%;width:0;height:0;
-  transform:rotate(var(--orb-deg,0deg)) translateX(21px) rotate(calc(-1 * var(--orb-deg,0deg)));
-}
-.nav-party-orb{
-  width:20px;height:20px;border-radius:50%;overflow:hidden;
+.npp-stack{display:inline-flex;align-items:center;justify-content:center}
+.npp-av{
+  width:20px;height:20px;border-radius:50%;overflow:hidden;flex:none;
   display:grid;place-items:center;font-size:8.5px;font-weight:800;color:#fff;
-  border:1.5px solid rgba(255,255,255,.82);
-  box-shadow:0 0 12px rgba(255,255,255,.32),0 3px 10px rgba(0,0,0,.48);
-  animation:dmOrbitCounter 11s linear infinite;
+  border:1.5px solid rgba(10,12,22,.88);margin-left:-6px;
 }
-.nav-party-node.multi-3 .nav-party-orb{width:17px;height:17px;font-size:7.5px}
-.nav-party-node.multi-4 .nav-party-orb{width:15px;height:15px;font-size:7px}
-.nav-party-orb img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
-.nav-party-cnt{
-  position:absolute;left:2px;top:2px;z-index:6;min-width:16px;height:16px;padding:0 4px;
-  border-radius:999px;display:inline-grid;place-items:center;
-  font-family:var(--font-display);font-size:9.5px;font-weight:800;line-height:1;color:#fff;
-  background:linear-gradient(155deg,rgba(255,255,255,.30),rgba(14,16,30,.86));
-  border:1px solid rgba(255,255,255,.52);box-shadow:0 2px 8px rgba(0,0,0,.48);pointer-events:none;
+.npp-av:first-child{margin-left:0}
+.npp-av img{width:100%;height:100%;object-fit:cover;display:block}
+.npp-cnt{
+  font-family:var(--font-display);font-size:10px;font-weight:800;line-height:1;
+  color:#A7F3D0;font-variant-numeric:tabular-nums;
 }
+:root[data-theme="washi"] .nav-party-pill{
+  background:linear-gradient(155deg, rgba(209,250,229,.88) 0%, rgba(236,253,245,.82) 100%);
+  border-color:rgba(5,150,105,.35);color:#065F46;
+  box-shadow:inset 0 1px 0 #fff,0 6px 16px rgba(6,95,70,.12);
+}
+:root[data-theme="washi"] .npp-cnt{color:#047857}
+:root[data-theme="washi"] .npp-av{border-color:#ECFDF5}
 .fr-party-pip{
   position:absolute;left:-3px;top:-3px;z-index:4;min-width:15px;height:15px;padding:0 3.5px;
   border-radius:999px;display:inline-grid;place-items:center;
@@ -3343,40 +3254,95 @@ nav.nav-reordering .icon-btn:active{
   background:rgba(255,255,255,.92);box-shadow:0 0 8px rgba(255,255,255,.65);
   animation:none;
 }
-/* Orbital Party Action Menu (Matches DM Orbit Ring Synergy!) */
-#party-orbit-pop.orbit-mode{
-  position:fixed!important;z-index:245!important;padding:0!important;
-  background:transparent!important;border:0!important;box-shadow:none!important;
-  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
-  display:grid!important;place-items:center!important;overflow:visible!important;
-  pointer-events:none!important;
-  animation:dmOrbitBloom .28s var(--spring) both;
+/* Native Liquid Glass Watch Party Control Popover (#party-pop) */
+#party-pop.party-pop{
+  position:fixed;z-index:262;width:272px;padding:11px 12px;border-radius:18px;
+  background:linear-gradient(155deg,rgba(255,255,255,.15) 0%,rgba(14,16,28,.82) 52%,rgba(9,11,20,.92) 100%);
+  border:1px solid rgba(255,255,255,.22);
+  backdrop-filter:blur(26px) saturate(190%);-webkit-backdrop-filter:blur(26px) saturate(190%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.38),0 22px 52px rgba(0,0,0,.56);
+  color:#F5F7FB;display:flex;flex-direction:column;gap:9px;
 }
-#party-orbit-pop.orbit-mode[hidden]{display:none!important}
-.party-act-ic{
-  width:38px;height:38px;border-radius:50%;display:grid;place-items:center;color:#fff;
-  background:linear-gradient(155deg, rgba(255,255,255,.22) 0%, rgba(16,18,32,.72) 100%);
-  border:1.5px solid rgba(255,255,255,.46);
-  backdrop-filter:blur(18px) saturate(185%);-webkit-backdrop-filter:blur(18px) saturate(185%);
-  box-shadow:inset 0 1.5px 1px rgba(255,255,255,.60),0 8px 22px rgba(0,0,0,.48);
-  transition:transform .22s var(--spring),background .18s,border-color .18s,box-shadow .18s;
+#party-pop.party-pop[hidden]{display:none!important}
+.party-pop-hd{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding-bottom:7px;border-bottom:1px solid rgba(255,255,255,.10);
 }
-.dm-orb-btn:hover .party-act-ic{
-  transform:scale(1.22);border-color:#fff;
-  background:linear-gradient(155deg, rgba(255,255,255,.38) 0%, rgba(255,255,255,.14) 100%);
-  box-shadow:inset 0 1.5px 1.5px rgba(255,255,255,.88),0 0 22px rgba(255,255,255,.36),0 10px 26px rgba(0,0,0,.56);
+.party-pop-title{
+  display:inline-flex;align-items:center;gap:6px;
+  font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:rgba(255,255,255,.72);
 }
-.party-act-ic.danger:hover,
-.dm-orb-btn:hover .party-act-ic.danger{
-  background:linear-gradient(155deg, rgba(248,113,113,.42) 0%, rgba(127,29,29,.78) 100%);
-  border-color:rgba(254,202,202,.88);
+.party-pop-cnt{
+  padding:1px 6px;border-radius:999px;font-size:10px;background:rgba(255,255,255,.12);color:#fff;
 }
+.party-status-tag{
+  font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap;
+  border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#E2E8F0;
+}
+.party-status-tag.host{background:rgba(251,191,36,.18);border-color:rgba(251,191,36,.44);color:#FDE68A}
+.party-status-tag.synced{background:rgba(52,211,153,.16);border-color:rgba(52,211,153,.42);color:#A7F3D0}
+.party-status-tag.syncing{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.42);color:#BAE6FD}
+.party-status-tag.paused{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.30);color:#fff}
+.party-pop-now{
+  display:flex;flex-direction:column;gap:6px;padding:8px 9px;border-radius:12px;
+  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);
+}
+.party-pop-media{
+  font-size:11.8px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.party-pop-sync-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;height:30px;
+  border-radius:9px;cursor:pointer;font-size:11.5px;font-weight:700;color:#fff;
+  background:linear-gradient(155deg,rgba(52,211,153,.28),rgba(16,185,129,.16));
+  border:1px solid rgba(110,231,183,.45);
+  transition:background .15s,border-color .15s,transform .12s;
+}
+.party-pop-sync-btn:hover{background:linear-gradient(155deg,rgba(52,211,153,.42),rgba(16,185,129,.26));border-color:rgba(167,243,208,.8)}
+.party-pop-roster{display:flex;flex-direction:column;gap:2px;max-height:164px;overflow-y:auto;scrollbar-width:none}
+.party-pop-roster::-webkit-scrollbar{display:none}
+.party-pop-acts{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;
+  padding-top:7px;border-top:1px solid rgba(255,255,255,.10);
+}
+.party-pop-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;height:30px;padding:0 8px;
+  border-radius:10px;cursor:pointer;font-size:11px;font-weight:700;color:#E2E8F0;
+  background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);
+  transition:background .14s,border-color .14s,color .14s;
+}
+.party-pop-btn:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.32);color:#fff}
+.party-pop-btn.danger{color:#FCA5A5;border-color:rgba(248,113,113,.32);background:rgba(248,113,113,.09)}
+.party-pop-btn.danger:hover{background:rgba(248,113,113,.24);border-color:rgba(254,202,202,.7);color:#fff}
+
+:root[data-theme="washi"] #party-pop.party-pop{
+  background:linear-gradient(155deg,rgba(255,255,255,.90) 0%,rgba(246,241,232,.86) 100%);
+  border-color:rgba(28,25,23,.16);color:#1C1917;
+  box-shadow:inset 0 1px 0 #fff,0 16px 40px rgba(28,25,23,.14);
+}
+:root[data-theme="washi"] .party-pop-hd,
+:root[data-theme="washi"] .party-pop-acts{border-color:rgba(28,25,23,.10)}
+:root[data-theme="washi"] .party-pop-title{color:rgba(28,25,23,.62)}
+:root[data-theme="washi"] .party-pop-cnt{background:rgba(28,25,23,.08);color:#1C1917}
+:root[data-theme="washi"] .party-pop-now{background:rgba(28,25,23,.04);border-color:rgba(28,25,23,.09)}
+:root[data-theme="washi"] .party-pop-media,
+:root[data-theme="washi"] .party-roster-name{color:#1C1917}
+:root[data-theme="washi"] .party-roster-sub{color:rgba(28,25,23,.58)}
+:root[data-theme="washi"] .party-roster-row[data-party-dm]:hover{background:rgba(28,25,23,.06)}
+:root[data-theme="washi"] .party-pop-sync-btn{background:rgba(16,185,129,.14);border-color:rgba(5,150,105,.38);color:#065F46}
+:root[data-theme="washi"] .party-pop-btn{background:rgba(28,25,23,.05);border-color:rgba(28,25,23,.12);color:#1C1917}
+:root[data-theme="washi"] .party-pop-btn:hover{background:rgba(28,25,23,.10);border-color:rgba(28,25,23,.24);color:#1C1917}
+:root[data-theme="washi"] .party-pop-btn.danger{color:#B91C1C;border-color:rgba(220,38,38,.3);background:rgba(220,38,38,.08)}
+:root[data-theme="washi"] .party-status-tag.host,
+:root[data-theme="washi"] .party-host-tag{background:rgba(245,158,11,.16);border-color:rgba(217,119,6,.38);color:#92400E}
+:root[data-theme="washi"] .party-status-tag.synced{background:rgba(16,185,129,.14);border-color:rgba(5,150,105,.36);color:#065F46}
+:root[data-theme="washi"] .party-status-tag.syncing{background:rgba(2,132,199,.12);border-color:rgba(2,132,199,.34);color:#0369A1}
+:root[data-theme="washi"] .party-status-tag.paused{background:rgba(28,25,23,.08);border-color:rgba(28,25,23,.22);color:#44403C}
 
 /* =====================================================================================
    IPADOS & TOUCH DEVICE SWEEP (iPad Portrait 768-1024px, iPad Landscape 1024-1366px,
    Apple Pencil & Touch — Zero Safari Auto-Zoom, Zero Hover Traps, Native Fluid Feel!)
    ===================================================================================== */
-button,.tok,.card,.cw-card,.yt-card,.anime-card,.ai-cal-chip,.dm-orb-btn,.dm-plus-item,.sub-row-inner{
+button,.tok,.card,.cw-card,.yt-card,.anime-card,.ai-cal-chip,.dm-share-opt,.dm-plus-item,.sub-row-inner{
   touch-action:manipulation;
   -webkit-tap-highlight-color:transparent;
 }
@@ -3405,9 +3371,6 @@ button,.tok,.card,.cw-card,.yt-card,.anime-card,.ai-cal-chip,.dm-orb-btn,.dm-plu
   .nav-zone [data-nav-group]{touch-action:none!important}
 
   /* Reveal ALL hover-only labels & controls cleanly on touch! */
-  .dm-orb-lbl{
-    opacity:1!important;transform:translateX(-50%) translateY(0)!important;
-  }
   .dm-plus-item .dm-pi-lbl{
     opacity:1!important;transform:translateY(-50%) translateX(0) scale(1)!important;
   }
@@ -3525,7 +3488,7 @@ button,.tok,.card,.cw-card,.yt-card,.anime-card,.ai-cal-chip,.dm-orb-btn,.dm-plu
   --hover-d-chrome:200ms;
 }
 /* Tier 1 — Lightweight interactive controls, pills, nav orbs, and subtitle words */
-nav .tab:hover,nav .icon-btn:hover,.tab:hover,.icon-btn:hover,.acct-pill:hover,.nav-party-node:hover,
+nav .tab:hover,nav .icon-btn:hover,.tab:hover,.icon-btn:hover,.acct-pill:hover,.nav-party-pill:hover,
 .btn-pill:hover,.btn-sub:hover,.btn-danger:hover,.sub-mini-btn:hover,.sg-star-btn:hover,.sg-wt-btn:hover,.dm-party-pill:hover,.party-roster-row[data-party-dm]:hover,
 .yt-pill:hover,.yt-auth-btn:hover,.yt-sub-btn:hover,.yt-sort-sel:hover,.yt-ch-btn:hover,.yt-more-btn:hover,
 .yt-stage-ch-btn:hover,.yt-stage-wl-btn:hover,.yt-ch-blk-btn:hover,.yt-card-ch-btn:hover,.yt-top-back:hover,.yt-save-orb:hover,.watch-hub-toggle:hover,.yt-rail-chip:hover,.yt-rail-chips-next:hover,.yt-ch-orb-btn:hover,.yt-ch-tab-pill:hover,

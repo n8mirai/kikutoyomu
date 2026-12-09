@@ -32,7 +32,7 @@
 
     <span class="sp" id="nav-spacer"></span>
 
-    <button type="button" class="nav-party-node" id="nav-party-node" hidden aria-label="Watch Party Controls"></button>
+    <button type="button" class="nav-party-pill" id="nav-party-pill" hidden aria-label="Watch Party Controls"></button>
 
     <div class="nav-zone" id="nav-zone-bot">
       <div class="nav-group-tray" id="nav-group-misc">
@@ -1127,15 +1127,16 @@
       </div>
 
       <div class="engine-workbench">
-        <!-- LEFT PANE: CPU-CORE MATRIX GUI -->
+        <!-- LEFT PANE: CPU-CORE MATRIX GUI & LIVE ARCHITECTURE ATLAS -->
         <div class="engine-gui-pane" id="engine-gui-pane">
           <div class="engine-die-bar">
             <div class="engine-filter-pills" id="engine-core-filters">
               <button type="button" class="lg-tab on" data-core-filter="all">All <span class="lg-tab-cnt" id="ec-cnt-all">0</span></button>
               <button type="button" class="lg-tab" data-core-filter="active">Active <span class="lg-tab-cnt act" id="lg-cnt-active">0</span></button>
               <button type="button" class="lg-tab" data-core-filter="attention">Attention <span class="lg-tab-cnt warn" id="lg-cnt-attention">0</span></button>
+              <button type="button" class="lg-tab" data-core-filter="atlas">Atlas <span class="lg-tab-cnt" id="ec-cnt-atlas">—</span></button>
             </div>
-            <div class="engine-filter-ctl">
+            <div class="engine-filter-ctl" id="engine-core-ctl">
               <select class="seed-input engine-modality-sel" id="engine-modality-filter" aria-label="Filter modality">
                 <option value="all">All types</option>
                 <option value="anime">Anime</option>
@@ -1144,9 +1145,18 @@
               </select>
               <input class="seed-input engine-core-search" id="engine-core-q" type="text" placeholder="Filter…" autocomplete="off">
             </div>
+            <div class="engine-filter-ctl" id="engine-atlas-ctl" hidden>
+              <button type="button" class="seed-btn sec xs" id="engine-atlas-back" hidden>← All Floors</button>
+              <button type="button" class="seed-btn sec xs" id="engine-atlas-rot" title="Highlight structural rot hotspots">Rot X-Ray: Off</button>
+              <button type="button" class="seed-btn sec xs" id="engine-atlas-wide" title="Toggle full-width Atlas vs split CLI">Full View</button>
+              <button type="button" class="seed-btn sec xs" id="engine-atlas-refresh" title="Re-scan live codebase">↻ Scan</button>
+            </div>
           </div>
           <div class="cpu-die-grid" id="engine-core-grid">
             <div class="seed-empty" style="grid-column:1/-1">Connecting to pipeline daemon…</div>
+          </div>
+          <div class="engine-atlas-stage" id="engine-atlas-stage" hidden>
+            <div class="seed-empty">Scanning Sango Building-Stack Atlas…</div>
           </div>
         </div>
 
@@ -1417,7 +1427,6 @@
 
   <!-- Floating Quick Share-to-Friend Popover (used by Card Studio, Dict Popup, YT & Anime Players) -->
   <div class="dm-share-pop" id="dm-share-pop" hidden></div>
-  <div class="dm-share-pop" id="nav-peer-orbit-pop" hidden></div>
 
   <!-- Dedicated Full-Screen GamePigeon Arena Overlay -->
   <div id="gp-arena" hidden></div>

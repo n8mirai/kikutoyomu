@@ -332,6 +332,28 @@ export function checkArchitectureRules(root) {
     if (stale.length) failures.push(`atlas-sync: ${stale.length} stale deleted file(s) still listed in scripts/chart_semantics.json (${stale.slice(0, 5).join(', ')})`);
   }
 
+  // Rule G: Orbiting Peer Artifact Sweep Ratchet — never re-introduce retired nav orbit rings or SVG tether popovers
+  const uiDir = path.join(root, 'src', 'ui');
+  const bannedOrbitTokens = [
+    'nav-party-node',
+    'nav-peer-orbit-pop',
+    'party-orbit-pop',
+    'sango-orbit-tether',
+    'placeUnifiedOrbit',
+    'openNavPeerOrbit',
+    'dm-orbit-stage',
+  ];
+  for (const ext of ['.html', '.css', '.js']) {
+    for (const f of listFilesByExt(uiDir, ext)) {
+      const src = fs.readFileSync(f, 'utf8');
+      for (const tok of bannedOrbitTokens) {
+        if (src.includes(tok)) {
+          failures.push(`orbit-sweep: retired orbiting peer artifact "${tok}" found in ${path.relative(root, f)}`);
+        }
+      }
+    }
+  }
+
   return { ok: failures.length === 0, failures };
 }
 

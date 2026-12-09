@@ -200,8 +200,8 @@
         { "file": "src/ui/js/features/accounts_onboarding.js", "role": "Accounts, PIN Lock, Profile Editor & Onboarding" },
         { "file": "src/ui/js/features/profile_notifs.js", "role": "Profile Bento, Friends Roster & Notifications" },
         { "file": "src/ui/js/features/dm_games.js", "role": "Sus Quiz, Draw & Guess & Sango Poker UI" },
-        { "file": "src/ui/js/features/dms_sharing.js", "role": "Direct Messages, Share Popups & Peer Orbit" },
-        { "file": "src/ui/js/features/watch_party.js", "role": "Watch Party Client Engine (Isolated for Hardening)" }
+        { "file": "src/ui/js/features/dms_sharing.js", "role": "Direct Messages & Native Liquid Glass Quick-Share Popover" },
+        { "file": "src/ui/js/features/watch_party.js", "role": "Hardened Watch Party Client Sync & Native Glass Rail Popover" }
       ],
       "rustFiles": [
         { "file": "src/main.rs", "role": "Single-Binary Boot Entrypoint" },
@@ -209,7 +209,7 @@
         { "file": "src/server/mod.rs", "role": "SharedState Hub, Auth Gate & 12-Module Router" },
         { "file": "src/server/http.rs", "role": "HTTP Parser & Gzip Responder" },
         { "file": "src/server/routes_accounts.rs", "role": "Accounts, HMAC Login, Onboarding & Uploads" },
-        { "file": "src/server/routes_watch_party.rs", "role": "Watch Party Rooms & Sync Clock (Isolated for Hardening)" },
+        { "file": "src/server/routes_watch_party.rs", "role": "Hardened Watch Party Rooms, Auto-Handover & Unit Tests" },
         { "file": "src/server/routes_social.rs", "role": "Presence, DMs, Sus/Draw/Poker Games & Notifs" },
         { "file": "src/server/routes_arena.rs", "role": "3D Arena, Public Profile & Peer Compare API" },
         { "file": "src/auth.rs", "role": "HMAC-SHA256 Sessions & Isolation" },
@@ -220,7 +220,7 @@
         { "name": "3D Arena (Fuji & Oni)", "detail": "Competitive weekly leaderboard, Mt. Fuji horizon, Oni/Circus modes, week scrubber & NASDAQ ticker." },
         { "name": "Profile & Peer Flex", "detail": "Known/Purple vocab frontiers, streak heatmaps & disjoint word-overlap comparison with friends." },
         { "name": "DMs & Sharing", "detail": "Direct messages, live watching presence & 1-click word/card/show sharing with friends." },
-        { "name": "Watch Party ⚠", "status": "rotted", "detail": "Multi-person synced playback rooms (now isolated in routes_watch_party.rs). Works mostly well, but known to be buggy — flagged for dedicated hardening." },
+        { "name": "Watch Party", "detail": "Hardened multi-person synced playback rooms (24s drop reaper, automatic host handover, native liquid-glass rail popover & 6 unit tests)." },
         { "name": "Sus / Draw / Poker Games", "detail": "Word Check-Off Sus quiz, shared-vocab Draw & Guess Pictionary & Sango Poker inside DMs." },
         { "name": "Notifs, Users & Washi", "detail": "Unified notification center, HMAC-isolated peer accounts & Dark/Washi light theme toggle." }
       ],
@@ -276,16 +276,18 @@
       "importance": 0.80,
       "what": "Terminal-first `/engine` control deck powering self-healing media ingestion, episode triage, and the Japanese Brain corpus eval CLI.",
       "uiFiles": [
-        { "file": "src/ui/js/utilities/nav_engine.js", "role": "Router, Engine Core Matrix & True CLI" }
+        { "file": "src/ui/js/utilities/nav_engine.js", "role": "Router, Engine Core Matrix & True CLI" },
+        { "file": "src/ui/js/features/engine_atlas.js", "role": "Native Engine-Reskinned Architecture Atlas & Rot X-Ray UI" }
       ],
       "rustFiles": [
         { "file": "src/server/telemetry.rs", "role": "Client JS Error Beacon & Route Latency Rings" }
       ],
       "features": [
         { "name": "All | Active | Attention", "detail": "Streamlined core matrix with modality filtering and per-episode retry/ignore/delete." },
+        { "name": "Live Architecture Atlas", "detail": "Native Engine-reskinned 2-level Building-Stack blueprint with live /api/engine/atlas code-graph scan, Rot X-Ray & CLI commands." },
         { "name": "Auto-Heal Supervisor", "detail": "Silent background repair loop for transient failures + dup-hash quarantine escalation." },
         { "name": "Break-Cut Audio Sync", "detail": "Dual-window VAD alignment across commercial breaks for Anime, Live Action & Movies." },
-        { "name": "Engine Eval CLI", "detail": "True CLI with ↑/↓ history: eval, eval golden, eval flags, eval test <jp>, eval rebake." },
+        { "name": "Engine Eval CLI", "detail": "True CLI with ↑/↓ history: eval, eval golden, eval flags, eval test <jp>, eval rebake & atlas." },
         { "name": "Cloudflare R2 Offload", "detail": "Streams ~401 GB of MP4s from R2 while keeping local disk lean." }
       ],
       "dbs": ["db_yt_pipe", "db_media"]

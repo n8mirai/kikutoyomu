@@ -57,16 +57,41 @@ const legacyIdsPath = path.join(ROOT, 'scripts', 'verify', 'legacy_ids.json');
 const legacyIds = new Set(fs.existsSync(legacyIdsPath) ? JSON.parse(fs.readFileSync(legacyIdsPath, 'utf8')) : []);
 const nowSec = Math.floor(Date.now() / 1000);
 
+// Single-pass git timestamp index (~30ms instead of 95 sequential git spawns)
+const gitMtimeByFile = new Map();
+try {
+  const logOut = execSync('git log --name-only --format="TS:%ct" -n 400', {
+    cwd: ROOT,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  let curTs = 0;
+  for (const rawLine of logOut.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith('TS:')) {
+      curTs = Number(line.slice(3)) || 0;
+    } else if (curTs && !gitMtimeByFile.has(line)) {
+      gitMtimeByFile.set(line, curTs);
+    }
+  }
+} catch {}
+
 function scanFile(rel) {
   const abs = path.join(ROOT, rel);
   if (!fs.existsSync(abs)) return null;
   const txt = fs.readFileSync(abs, 'utf8');
   const loc = txt.split('\n').length;
   let ageDays = 0;
-  try {
-    const tsStr = execSync(`git log -1 --format=%ct -- ${JSON.stringify(rel)}`, { cwd: ROOT, encoding: 'utf8' }).trim();
-    if (tsStr) ageDays = Number(Math.max(0, (nowSec - Number(tsStr)) / 86400).toFixed(1));
-  } catch {}
+  const tsNum = gitMtimeByFile.get(rel);
+  if (tsNum) {
+    ageDays = Number(Math.max(0, (nowSec - tsNum) / 86400).toFixed(1));
+  } else {
+    try {
+      const mSec = fs.statSync(abs).mtimeMs / 1000;
+      ageDays = Number(Math.max(0, (nowSec - mSec) / 86400).toFixed(1));
+    } catch {}
+  }
   const unwraps = rel.endsWith('.rs') ? (txt.match(/\.unwrap\(\)/g) || []).length : 0;
   const dead = rel.endsWith('.rs') ? (txt.match(/allow\(dead_code\)/g) || []).length : 0;
   const tests = rel.endsWith('.rs') ? (txt.match(/#\[test\]/g) || []).length : 0;
@@ -357,6 +382,11 @@ const payload = {
   databases,
   l1Flows: verifiedL1Flows,
 };
+
+if (process.argv.includes('--json')) {
+  process.stdout.write(JSON.stringify(payload));
+  process.exit(0);
+}
 
 const html = `<!DOCTYPE html>
 <html lang="en">

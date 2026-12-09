@@ -2132,6 +2132,65 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
         );
         return;
     }
+    if method == Method::Get && path_only == "/api/engine/atlas" {
+        static ATLAS_CACHE: OnceLock<Mutex<Option<(std::time::Instant, String)>>> = OnceLock::new();
+        let force_refresh = query
+            .split('&')
+            .any(|kv| kv == "refresh=1" || kv.eq_ignore_ascii_case("refresh=true"));
+        let cache_lock = ATLAS_CACHE.get_or_init(|| Mutex::new(None));
+        if !force_refresh {
+            if let Ok(guard) = cache_lock.lock() {
+                if let Some((ts, ref cached_json)) = *guard {
+                    if ts.elapsed().as_secs() < 45 {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(cached_json) {
+                            respond_json(req, 200, &val);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        let app_root = {
+            let st = state_arc.lock().unwrap();
+            st.app_root.clone()
+        };
+        let script_path = app_root.join("scripts").join("sango-chart.mjs");
+        let fallback_path = app_root.join("data").join("verify").join("atlas_cache.json");
+        let generated = if script_path.exists() {
+            Command::new("node")
+                .arg(&script_path)
+                .arg("--json")
+                .current_dir(&app_root)
+                .output()
+                .ok()
+                .and_then(|out| {
+                    if out.status.success() {
+                        String::from_utf8(out.stdout).ok()
+                    } else {
+                        None
+                    }
+                })
+        } else {
+            None
+        };
+        let raw_json = if let Some(json_str) = generated {
+            if let Some(parent) = fallback_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::write(&fallback_path, &json_str);
+            if let Ok(mut guard) = cache_lock.lock() {
+                *guard = Some((std::time::Instant::now(), json_str.clone()));
+            }
+            Some(json_str)
+        } else {
+            fs::read_to_string(&fallback_path).ok()
+        };
+        match raw_json.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
+            Some(val) => respond_json(req, 200, &val),
+            None => respond_err(req, 503, "Architecture Atlas scanner unavailable"),
+        }
+        return;
+    }
 
     // Centralized Engine PIN Lock enforcement for ALL Engine & Anime admin/delete/retime/audit/edit routes!
     let requires_engine_unlock =

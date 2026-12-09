@@ -324,227 +324,81 @@ async function sendDmPayload(extra = {}, toAccounts = null) {
 }
 
 // ============================================================================
-// UNIFIED APP-WIDE ORBIT ENGINE (#dm-share-pop, #party-orbit-pop, & future orbits)
-// - Draws a luminous Liquid Glass tether line from the originating button circle
-//   perimeter straight to the orbit ring perimeter.
-// - Mathematically guarantees ZERO orbiting peers ever overlap the originating button.
-// - Anchor-based outside dismissal (zero hardcoded button whitelists!).
+// NATIVE LIQUID GLASS FLOATING POPOVER POSITIONER (#dm-share-pop & #party-pop)
+// Cleanly anchors beside/above/below originating button, strictly clamped inside viewport.
 // ============================================================================
-let sangoOrbitTetherOwner = null;
-let sangoOrbitActiveAnchor = null;
-
-function ensureSangoOrbitTetherSvg() {
-  let svg = $('#sango-orbit-tether');
-  if (!svg) {
-    const NS = 'http://www.w3.org/2000/svg';
-    svg = document.createElementNS(NS, 'svg');
-    svg.id = 'sango-orbit-tether';
-    svg.setAttribute('aria-hidden', 'true');
-    svg.innerHTML = `
-      <defs>
-        <linearGradient id="sango-orbit-tether-grad" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="rgba(255,255,255,0.88)"/>
-          <stop offset="55%" stop-color="rgba(210,224,255,0.52)"/>
-          <stop offset="100%" stop-color="rgba(255,255,255,0.34)"/>
-        </linearGradient>
-        <filter id="sango-orbit-tether-glow" x="-40%" y="-40%" width="180%" height="180%">
-          <feGaussianBlur stdDeviation="2.5"/>
-        </filter>
-      </defs>
-      <line id="sango-orbit-line-glow" stroke="rgba(255,255,255,0.28)" stroke-width="4" stroke-linecap="round" filter="url(#sango-orbit-tether-glow)"/>
-      <line id="sango-orbit-line" stroke="url(#sango-orbit-tether-grad)" stroke-width="1.5" stroke-linecap="round"/>
-      <circle id="sango-orbit-dot-a" r="2.6" fill="rgba(255,255,255,0.92)"/>
-      <circle id="sango-orbit-dot-b" r="2.1" fill="rgba(255,255,255,0.70)"/>`;
-    document.body.appendChild(svg);
-  }
-  return svg;
-}
-
-function hideUnifiedOrbitTether(ownerPop = null) {
-  if (ownerPop && sangoOrbitTetherOwner && sangoOrbitTetherOwner !== ownerPop) return;
-  const svg = $('#sango-orbit-tether');
-  if (svg) svg.classList.remove('show');
-  if (sangoOrbitActiveAnchor) {
-    sangoOrbitActiveAnchor.classList.remove('orbit-origin-active');
-    sangoOrbitActiveAnchor = null;
-  }
-  sangoOrbitTetherOwner = null;
-}
-
-function placeUnifiedOrbit(pop, anchorEl, orbitRadius, opts = {}) {
+function placeGlassPopoverNear(pop, anchorEl, opts = {}) {
   if (!pop || !anchorEl || !anchorEl.isConnected) return null;
   const r = anchorEl.getBoundingClientRect();
   if (!r.width && !r.height) return null;
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const pad = 12;
-  const ax = r.left + r.width / 2;
-  const ay = r.top + r.height / 2;
-  const btnR = Math.max(14, Math.min(30, Math.max(r.width, r.height) / 2));
-  const orbHalf = 22; // half of 40px peer orb + hover clearance
-  const outerR = orbitRadius + orbHalf;
-  const clearGap = 16; // guaranteed open gap between button edge & closest orbiting peer!
-  const minDist = btnR + outerR + clearGap;
-  const size = Math.round(outerR * 2 + 16);
+  const gap = opts.gap || 10;
+  const popW = Math.min(vw - pad * 2, pop.offsetWidth || opts.fallbackW || 236);
+  const popH = Math.min(vh - pad * 2, pop.offsetHeight || opts.fallbackH || 220);
 
-  // Pick cleanest angle with ZERO viewport clipping & ZERO overlap with originating button
-  const preferred = Array.isArray(opts.preferredAngles) && opts.preferredAngles.length
-    ? opts.preferredAngles
-    : [180, 135, 225, 90, 270, 0, 45, 315];
-  const extras = [157.5, 202.5, 112.5, 247.5, 67.5, 292.5, 22.5, 337.5];
-  const candidates = [...preferred, ...extras];
+  let left = r.left + r.width / 2 - popW / 2;
+  let top = r.bottom + gap;
 
-  let best = null;
-  for (let i = 0; i < candidates.length; i++) {
-    const rad = (candidates[i] * Math.PI) / 180;
-    const ox = ax + Math.cos(rad) * minDist;
-    const oy = ay + Math.sin(rad) * minDist;
-    const ov =
-      Math.max(0, pad - (ox - outerR)) +
-      Math.max(0, (ox + outerR) - (vw - pad)) +
-      Math.max(0, pad - (oy - outerR)) +
-      Math.max(0, (oy + outerR) - (vh - pad));
-    // Prefer first zero-overflow preferred angle; otherwise minimize overflow
-    if (ov === 0) { best = { ox, oy, ov: 0 }; break; }
-    if (!best || ov < best.ov) best = { ox, oy, ov };
+  if (opts.preferSide === 'right' && r.right + gap + popW <= vw - pad) {
+    left = r.right + gap;
+    top = r.top + r.height / 2 - popH / 2;
+  } else if (opts.preferSide === 'above' || r.bottom + gap + popH > vh - pad) {
+    if (r.top - gap - popH >= pad) {
+      top = r.top - gap - popH;
+    } else if (r.right + gap + popW <= vw - pad) {
+      left = r.right + gap;
+      top = Math.max(pad, Math.min(vh - pad - popH, r.top));
+    } else if (r.left - gap - popW >= pad) {
+      left = r.left - gap - popW;
+      top = Math.max(pad, Math.min(vh - pad - popH, r.top));
+    }
   }
 
-  let ox = Math.max(pad + outerR, Math.min(vw - pad - outerR, best.ox));
-  let oy = Math.max(pad + outerR, Math.min(vh - pad - outerR, best.oy));
-
-  // Hard invariant: even after viewport clamping, NEVER let orbiting peers overlap the originating button!
-  let dx = ox - ax;
-  let dy = oy - ay;
-  let actualDist = Math.hypot(dx, dy);
-  const hardMin = btnR + outerR + 10;
-  if (actualDist < hardMin) {
-    if (actualDist < 1) { dx = (ax > vw / 2 ? -1 : 1); dy = 0; actualDist = 1; }
-    const ux = dx / actualDist;
-    const uy = dy / actualDist;
-    ox = ax + ux * hardMin;
-    oy = ay + uy * hardMin;
-    dx = ox - ax;
-    dy = oy - ay;
-    actualDist = Math.hypot(dx, dy);
-  }
-
-  const left = Math.round(ox - size / 2);
-  const top = Math.round(oy - size / 2);
+  left = Math.max(pad, Math.min(vw - pad - popW, Math.round(left)));
+  top = Math.max(pad, Math.min(vh - pad - popH, Math.round(top)));
   pop.style.left = `${left}px`;
   pop.style.top = `${top}px`;
-  pop.style.width = `${size}px`;
-  pop.style.height = `${size}px`;
-  // Bloom outward directly from the originating button along the tether!
-  pop.style.transformOrigin = `${Math.round(ax - left)}px ${Math.round(ay - top)}px`;
-
-  // Draw crisp luminous tether line from button perimeter to orbit ring perimeter
-  const ux = dx / (actualDist || 1);
-  const uy = dy / (actualDist || 1);
-  const x1 = ax + ux * (btnR + 1);
-  const y1 = ay + uy * (btnR + 1);
-  const x2 = ox - ux * orbitRadius;
-  const y2 = oy - uy * orbitRadius;
-  const svg = ensureSangoOrbitTetherSvg();
-  const grad = $('#sango-orbit-tether-grad');
-  const lnGlow = $('#sango-orbit-line-glow');
-  const ln = $('#sango-orbit-line');
-  const dotA = $('#sango-orbit-dot-a');
-  const dotB = $('#sango-orbit-dot-b');
-  if (grad) {
-    grad.setAttribute('x1', x1.toFixed(1));
-    grad.setAttribute('y1', y1.toFixed(1));
-    grad.setAttribute('x2', x2.toFixed(1));
-    grad.setAttribute('y2', y2.toFixed(1));
-  }
-  for (const el of [lnGlow, ln]) {
-    if (!el) continue;
-    el.setAttribute('x1', x1.toFixed(1));
-    el.setAttribute('y1', y1.toFixed(1));
-    el.setAttribute('x2', x2.toFixed(1));
-    el.setAttribute('y2', y2.toFixed(1));
-  }
-  if (dotA) { dotA.setAttribute('cx', x1.toFixed(1)); dotA.setAttribute('cy', y1.toFixed(1)); }
-  if (dotB) { dotB.setAttribute('cx', x2.toFixed(1)); dotB.setAttribute('cy', y2.toFixed(1)); }
-  svg.classList.add('show');
-  if (sangoOrbitActiveAnchor && sangoOrbitActiveAnchor !== anchorEl) {
-    sangoOrbitActiveAnchor.classList.remove('orbit-origin-active');
-  }
-  anchorEl.classList.add('orbit-origin-active');
-  sangoOrbitActiveAnchor = anchorEl;
-  sangoOrbitTetherOwner = pop;
-  return { rect: r, left, top, ox, oy, size };
+  return { rect: r, left, top };
 }
 
-let dmOrbitCloseTimer = 0;
-let dmOrbitStartRect = null;
-let dmOrbitScrollBound = false;
+let dmShareScrollBound = false;
+let dmShareStartRect = null;
 
-function positionDmOrbitOnAnchor(pop, anchorEl) {
-  if (!pop || !anchorEl || !anchorEl.isConnected) return null;
-  const radius = pop._orbitRadius || 56;
-  const placed = placeUnifiedOrbit(pop, anchorEl, radius);
-  return placed ? placed.rect : null;
-}
-
-function onDmOrbitScroll() {
+function onDmShareScroll() {
   const pop = $('#dm-share-pop');
-  if (!pop || pop.hidden || pop.classList.contains('orbit-closing')) {
-    unbindDmOrbitScroll();
-    return;
-  }
+  if (!pop || pop.hidden) { unbindDmShareScroll(); return; }
   const anchor = pop._anchor;
-  if (!anchor || !anchor.isConnected) {
-    closeDmSharePop(true);
-    return;
-  }
-  const r = positionDmOrbitOnAnchor(pop, anchor);
-  if (!r || !dmOrbitStartRect) { closeDmSharePop(true); return; }
-  const dy = Math.abs(r.top - dmOrbitStartRect.top);
-  const dx = Math.abs(r.left - dmOrbitStartRect.left);
-  const nearEdge = r.top < 14 || r.bottom > window.innerHeight - 14 || r.width === 0;
-  // Lock tightly to originating button + tether, and when user scrolls away (> 24px), shrink cleanly!
-  if (dy > 24 || dx > 24 || nearEdge) {
-    closeDmSharePop(true);
+  if (!anchor || !anchor.isConnected) { closeDmSharePop(false); return; }
+  const placed = placeGlassPopoverNear(pop, anchor, { fallbackW: 220 });
+  if (!placed || !dmShareStartRect) { closeDmSharePop(false); return; }
+  const dy = Math.abs(placed.rect.top - dmShareStartRect.top);
+  const dx = Math.abs(placed.rect.left - dmShareStartRect.left);
+  if (dy > 28 || dx > 28 || placed.rect.top < 10 || placed.rect.bottom > window.innerHeight - 10) {
+    closeDmSharePop(false);
   }
 }
-
-function bindDmOrbitScroll() {
-  if (dmOrbitScrollBound) return;
-  dmOrbitScrollBound = true;
-  window.addEventListener('scroll', onDmOrbitScroll, { capture: true, passive: true });
-  window.addEventListener('resize', onDmOrbitScroll, { passive: true });
+function bindDmShareScroll() {
+  if (dmShareScrollBound) return;
+  dmShareScrollBound = true;
+  window.addEventListener('scroll', onDmShareScroll, { capture: true, passive: true });
+  window.addEventListener('resize', onDmShareScroll, { passive: true });
 }
-function unbindDmOrbitScroll() {
-  if (!dmOrbitScrollBound) return;
-  dmOrbitScrollBound = false;
-  window.removeEventListener('scroll', onDmOrbitScroll, { capture: true });
-  window.removeEventListener('resize', onDmOrbitScroll);
+function unbindDmShareScroll() {
+  if (!dmShareScrollBound) return;
+  dmShareScrollBound = false;
+  window.removeEventListener('scroll', onDmShareScroll, { capture: true });
+  window.removeEventListener('resize', onDmShareScroll);
 }
 
-function closeDmSharePop(animated = true) {
+function closeDmSharePop(_animated = false) {
   const pop = $('#dm-share-pop');
-  unbindDmOrbitScroll();
-  dmOrbitStartRect = null;
-  clearTimeout(dmOrbitCloseTimer);
-  dmOrbitCloseTimer = 0;
-  hideUnifiedOrbitTether(pop);
-  if (!pop || pop.hidden) {
-    if (pop) { pop._anchor = null; pop.classList.remove('orbit-closing'); }
-    return;
-  }
-  if (!animated || !pop.classList.contains('orbit-mode')) {
-    pop.classList.remove('orbit-closing');
-    pop.hidden = true;
-    pop._anchor = null;
-    return;
-  }
-  pop.classList.add('orbit-closing');
-  dmOrbitCloseTimer = setTimeout(() => {
-    dmOrbitCloseTimer = 0;
-    pop.classList.remove('orbit-closing');
-    pop.hidden = true;
-    pop._anchor = null;
-  }, 185);
+  unbindDmShareScroll();
+  dmShareStartRect = null;
+  if (!pop) return;
+  pop.hidden = true;
+  pop._anchor = null;
 }
 
 function openDmSharePop(anchorEl, payload, label = 'item') {
@@ -553,81 +407,58 @@ function openDmSharePop(anchorEl, payload, label = 'item') {
   const meId = state.active_account?.id || activeClientAccountId;
   const peers = (state.accounts || []).filter(a => a.id !== meId);
   if (!peers.length) { toast('Create another profile first to share in DMs', true); return; }
-  // Toggle closed smoothly if clicking the exact same button while already open
-  if (!pop.hidden && !pop.classList.contains('orbit-closing') && pop._anchor === anchorEl) {
-    closeDmSharePop(true);
+  if (!pop.hidden && pop._anchor === anchorEl) {
+    closeDmSharePop();
     return;
   }
-  // Close party & nav peer orbits cleanly if open so tether never collides
-  if (typeof closeNavPeerOrbit === 'function') closeNavPeerOrbit(false);
-  const partyPop = $('#party-orbit-pop');
-  if (partyPop && !partyPop.hidden) { partyPop.hidden = true; hideUnifiedOrbitTether(partyPop); }
+  if (typeof closePartyPop === 'function') closePartyPop();
 
-  clearTimeout(dmOrbitCloseTimer);
-  dmOrbitCloseTimer = 0;
-  pop.classList.remove('orbit-closing');
   pop._anchor = anchorEl;
   dmSharePopPayload = { payload, label };
 
-  // Unified Orbiting Liquid Glass Friend Ring:
-  // - Individual friend PFPs orbit cleanly (plus an explicit labeled "All" orb when >1 peer)
-  // - Center button is strictly a crisp Close (×) orb; originating button stays untouched & connected via tether!
-  const orbItems = peers.map(p => ({
-    id: p.id,
-    name: p.display_name || p.username || 'Friend',
-    shortName: (p.display_name || p.username || '').split(' ')[0],
-    color: p.avatar_color || '#6366F1',
-    avatar_url: p.avatar_url || '',
-    isAll: false,
-  }));
-  if (peers.length > 1) {
-    orbItems.push({
-      id: '__all__',
-      name: `Everyone (${peers.length})`,
-      shortName: 'All',
-      color: 'linear-gradient(155deg, rgba(255,255,255,.32), rgba(99,102,241,.78))',
-      avatar_url: '',
-      isAll: true,
-    });
-  }
-  const n = orbItems.length;
-  const radius = n > 3 ? 64 : 56;
-  const orbsHtml = orbItems.map((p, idx) => {
-    const deg = Math.round((idx / n) * 360);
-    const face = p.isAll
-      ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`
-      : (p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="">` : esc(((p.name || '?')[0] || '?').toUpperCase()));
+  const rows = peers.map(p => {
+    const nm = p.display_name || p.username || 'Friend';
+    const st = typeof formatPresenceStatus === 'function' ? formatPresenceStatus(p.id) : { dot: '' };
+    const col = p.avatar_color || '#6366F1';
+    const face = p.avatar_url
+      ? `<img src="${esc(p.avatar_url)}" alt="">`
+      : esc(((nm || '?')[0] || '?').toUpperCase());
     return `
-      <div class="dm-orb-arm" style="--orb-deg:${deg}deg;--orb-r:${radius}px">
-        <button type="button" class="dm-orb-btn" data-share-to="${esc(p.id)}" data-share-name="${esc(p.name)}" aria-label="Send ${esc(label)} to ${esc(p.name)}">
-          <span class="dm-orb-av" style="background:${esc(p.color)}">${face}</span>
-          <span class="dm-orb-lbl">${esc(p.shortName)}</span>
-        </button>
-      </div>`;
-  }).join('');
+      <button type="button" class="dm-share-opt" data-share-to="${esc(p.id)}" data-share-name="${esc(nm)}">
+        <span class="dm-share-av" style="background:${esc(col)}">${face}${st.dot ? `<span class="dm-share-dot ${esc(st.dot)}"></span>` : ''}</span>
+        <span class="dm-share-name">${esc(nm)}</span>
+        <span class="dm-share-go">Send</span>
+      </button>`;
+  });
+  if (peers.length > 1) {
+    rows.push(`
+      <button type="button" class="dm-share-opt dm-share-all" data-share-to="__all__" data-share-name="Everyone (${peers.length})">
+        <span class="dm-share-av" style="background:linear-gradient(155deg,rgba(255,255,255,.26),rgba(99,102,241,.72))">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        </span>
+        <span class="dm-share-name">Everyone (${peers.length})</span>
+        <span class="dm-share-go">All</span>
+      </button>`);
+  }
 
-  pop.classList.add('orbit-mode');
   pop.innerHTML = `
-    <div class="dm-orbit-stage">
-      <div class="dm-orbit-ring" style="width:${radius * 2}px;height:${radius * 2}px"></div>
-      <div class="dm-orbit-rotor">${orbsHtml}</div>
-      <button type="button" class="dm-orb-center" data-orbit-close="1" title="Close" aria-label="Close share ring">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-      </button>
-    </div>`;
-  pop._orbitRadius = radius;
-  pop._orbitSize = (radius + 22) * 2 + 16;
+    <div class="dm-share-hd">
+      <span>Share ${esc(label)}</span>
+      <button type="button" class="dm-share-x" data-share-close="1" aria-label="Close">✕</button>
+    </div>
+    ${rows.join('')}`;
   pop._openedAt = performance.now();
   pop.hidden = false;
-  dmOrbitStartRect = positionDmOrbitOnAnchor(pop, anchorEl);
-  bindDmOrbitScroll();
+  const placed = placeGlassPopoverNear(pop, anchorEl, { fallbackW: 224 });
+  dmShareStartRect = placed ? placed.rect : null;
+  bindDmShareScroll();
 }
 
 if ($('#dm-share-pop')) {
   $('#dm-share-pop').addEventListener('click', async e => {
     e.stopPropagation();
-    if (e.target.closest('[data-orbit-close]')) {
-      closeDmSharePop(true);
+    if (e.target.closest('[data-share-close]')) {
+      closeDmSharePop();
       return;
     }
     const btn = e.target.closest('[data-share-to]');
@@ -638,179 +469,27 @@ if ($('#dm-share-pop')) {
       ? (state.accounts || []).filter(a => a.id !== meId).map(a => a.id)
       : [target];
     const savedPayload = dmSharePopPayload;
-    closeDmSharePop(true);
+    closeDmSharePop();
     const ok = await sendDmPayload({ text: '', ...savedPayload.payload }, recips);
     if (ok) toast(`Sent ${savedPayload.label} to ${btn.dataset.shareName} ✓`);
   });
 }
-const dismissDmOrbitOutside = e => {
+const dismissDmShareOutside = e => {
   const pop = $('#dm-share-pop');
-  if (!pop || pop.hidden || pop.classList.contains('orbit-closing')) return;
-  if (performance.now() - (pop._openedAt || 0) < 220) return;
+  if (!pop || pop.hidden) return;
+  if (performance.now() - (pop._openedAt || 0) < 180) return;
   if (pop.contains(e.target)) return;
   if (pop._anchor && pop._anchor.contains(e.target)) return;
-  closeDmSharePop(true);
+  closeDmSharePop();
 };
-document.addEventListener('pointerdown', dismissDmOrbitOutside, { capture: true, passive: true });
-document.addEventListener('click', dismissDmOrbitOutside);
+document.addEventListener('pointerdown', dismissDmShareOutside, { capture: true, passive: true });
+document.addEventListener('click', dismissDmShareOutside);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    closeDmSharePop(true);
-    closeNavPeerOrbit(true);
-    const pp = $('#party-orbit-pop');
-    if (pp && !pp.hidden) { pp.hidden = true; hideUnifiedOrbitTether(pp); }
+    closeDmSharePop();
+    if (typeof closePartyPop === 'function') closePartyPop();
   }
 });
-
-// ================= BOTTOM-NAV CENTERED PFP PEER ORBIT ARTIFACT (DMs + Compare + My Profile) =================
-let navPeerOrbitCloseTimer = 0;
-function closeNavPeerOrbit(animated = true) {
-  const pop = $('#nav-peer-orbit-pop');
-  clearTimeout(navPeerOrbitCloseTimer);
-  navPeerOrbitCloseTimer = 0;
-  hideUnifiedOrbitTether(pop);
-  if (!pop || pop.hidden) {
-    if (pop) { pop._anchor = null; pop.classList.remove('orbit-closing'); }
-    return;
-  }
-  if (!animated || !pop.classList.contains('orbit-mode')) {
-    pop.classList.remove('orbit-closing');
-    pop.hidden = true;
-    pop._anchor = null;
-    return;
-  }
-  pop.classList.add('orbit-closing');
-  navPeerOrbitCloseTimer = setTimeout(() => {
-    navPeerOrbitCloseTimer = 0;
-    pop.classList.remove('orbit-closing');
-    pop.hidden = true;
-    pop._anchor = null;
-  }, 185);
-}
-
-function openNavPeerOrbit(anchorEl) {
-  const pop = $('#nav-peer-orbit-pop');
-  if (!pop || !anchorEl) return;
-  if (!pop.hidden && !pop.classList.contains('orbit-closing') && pop._anchor === anchorEl) {
-    closeNavPeerOrbit(true);
-    return;
-  }
-  // Close any other active orbit so luminous tether never collides
-  closeDmSharePop(false);
-  const partyPop = $('#party-orbit-pop');
-  if (partyPop && !partyPop.hidden) { partyPop.hidden = true; hideUnifiedOrbitTether(partyPop); }
-
-  clearTimeout(navPeerOrbitCloseTimer);
-  navPeerOrbitCloseTimer = 0;
-  pop.classList.remove('orbit-closing');
-  pop._anchor = anchorEl;
-
-  const me = state.active_account || {};
-  const meId = me.id || activeClientAccountId;
-  const peers = dmState?.peers || (state.accounts || []).filter(a => a.id !== meId);
-
-  const orbItems = peers.map(p => {
-    const st = formatPresenceStatus(p.id);
-    const unread = dmState?.unread_by_peer?.[p.id] || 0;
-    const nm = p.display_name || p.username || 'Friend';
-    return {
-      id: p.id,
-      name: nm,
-      shortName: nm.split(' ')[0],
-      color: p.avatar_color || '#6366F1',
-      avatar_url: p.avatar_url || '',
-      dot: st.dot || 'off',
-      unread,
-      isProfile: false,
-    };
-  });
-  // Always include "Profile" orb so you can jump straight to your own Profile, Word Playground & Switch Profile!
-  orbItems.push({
-    id: '__profile__',
-    name: 'My Profile',
-    shortName: 'Profile',
-    color: me.avatar_color || '#F59E0B',
-    avatar_url: me.avatar_url || '',
-    dot: '',
-    unread: 0,
-    isProfile: true,
-  });
-
-  const n = orbItems.length;
-  const radius = n > 5 ? 72 : (n > 3 ? 64 : 56);
-  const orbsHtml = orbItems.map((p, idx) => {
-    // Start at -90deg (12 o'clock) for balanced symmetry right above the centered PFP
-    const deg = Math.round((idx / n) * 360) - 90;
-    const face = p.avatar_url
-      ? `<img src="${esc(p.avatar_url)}" alt="">`
-      : (p.isProfile
-          ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`
-          : esc(((p.name || '?')[0] || '?').toUpperCase()));
-    const dotHtml = p.dot ? `<span class="dm-orb-dot ${esc(p.dot)}"></span>` : '';
-    const unreadHtml = p.unread > 0 ? `<span class="dm-orb-unread">${p.unread > 99 ? '99+' : p.unread}</span>` : '';
-    return `
-      <div class="dm-orb-arm" style="--orb-deg:${deg}deg;--orb-r:${radius}px">
-        <button type="button" class="dm-orb-btn" data-nav-orbit-peer="${esc(p.id)}" aria-label="${p.isProfile ? 'Open Your Profile' : `Open DMs & Compare with ${esc(p.name)}`}">
-          <span class="dm-orb-av" style="background:${esc(p.color)}">${face}</span>
-          ${dotHtml}
-          ${unreadHtml}
-          <span class="dm-orb-lbl">${esc(p.shortName)}</span>
-        </button>
-      </div>`;
-  }).join('');
-
-  pop.classList.add('orbit-mode');
-  pop.innerHTML = `
-    <div class="dm-orbit-stage">
-      <div class="dm-orbit-ring" style="width:${radius * 2}px;height:${radius * 2}px"></div>
-      <div class="dm-orbit-rotor">${orbsHtml}</div>
-      <button type="button" class="dm-orb-center" data-orbit-close="1" title="Close" aria-label="Close peer orbit">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-      </button>
-    </div>`;
-  pop._orbitRadius = radius;
-  pop._openedAt = performance.now();
-  pop.hidden = false;
-  placeUnifiedOrbit(pop, anchorEl, radius, { preferredAngles: [270, 248, 292, 225, 315] });
-}
-
-if ($('#nav-peer-orbit-pop')) {
-  $('#nav-peer-orbit-pop').addEventListener('click', e => {
-    e.stopPropagation();
-    if (e.target.closest('[data-orbit-close]')) {
-      closeNavPeerOrbit(true);
-      return;
-    }
-    const btn = e.target.closest('[data-nav-orbit-peer]');
-    if (!btn) return;
-    const pid = btn.dataset.navOrbitPeer;
-    closeNavPeerOrbit(true);
-    if (pid === '__profile__') {
-      setTab(curTab === 'profile' ? 'anime' : 'profile');
-      return;
-    }
-    dmActivePeerId = pid;
-    compareTargetId = pid;
-    if (friendsSubTab === 'profile') friendsSubTab = 'split';
-    if (curTab !== 'compare') {
-      setTab('compare');
-      return;
-    }
-    renderFriendsHub();
-    if (isFrChatVisible()) markDmRead(dmActivePeerId);
-    if (isFrCmpVisible()) loadCompareView(dmActivePeerId, false);
-  });
-}
-const dismissNavPeerOrbitOutside = e => {
-  const pop = $('#nav-peer-orbit-pop');
-  if (!pop || pop.hidden || pop.classList.contains('orbit-closing')) return;
-  if (performance.now() - (pop._openedAt || 0) < 220) return;
-  if (pop.contains(e.target)) return;
-  if (pop._anchor && pop._anchor.contains(e.target)) return;
-  closeNavPeerOrbit(true);
-};
-document.addEventListener('pointerdown', dismissNavPeerOrbitOutside, { capture: true, passive: true });
-document.addEventListener('click', dismissNavPeerOrbitOutside);
 
 // Wire Friends Hub nav clicks, layout switcher, attachment pickers & message actions
 if ($('#main-nav')) {

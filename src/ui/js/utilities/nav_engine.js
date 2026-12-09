@@ -79,7 +79,7 @@ function setTab(t) {
     if (activeMediaSource === 'yt' && !ytAudioOnly && ytCurrentVideo) pauseYtMediaForSwitch();
   }
   if (typeof closeDmSharePop === 'function') closeDmSharePop(false);
-  if (typeof closeNavPeerOrbit === 'function') closeNavPeerOrbit(false);
+  if (typeof closePartyPop === 'function') closePartyPop();
   const prevTab = curTab;
   const watchHubs = new Set(['anime', 'yt', 'anki']);
   const doUkabuShizumu = prevTab !== t && watchHubs.has(prevTab) && watchHubs.has(t);
@@ -1030,7 +1030,7 @@ function applyMingoBarOrder() {
   window.addEventListener('resize', () => {
     finishDrag(true);
     syncNavAcctPosition();
-    if (typeof closeNavPeerOrbit === 'function' && !isBottomNavMode()) closeNavPeerOrbit(false);
+    if (typeof closePartyPop === 'function') closePartyPop();
   });
 })();
 
@@ -2691,7 +2691,23 @@ function drawPipelineState(data) {
     btn.classList.toggle('on', btn.dataset.cliTab === lgActiveTab);
   });
 
-  renderEngineCoreGrid(cores);
+  const isAtlas = engineCoreFilter === 'atlas';
+  const coreGridEl = $('#engine-core-grid');
+  const atlasStageEl = $('#engine-atlas-stage');
+  const coreCtlEl = $('#engine-core-ctl');
+  const atlasCtlEl = $('#engine-atlas-ctl');
+  const wbEl = $('.engine-workbench');
+  if (coreGridEl) coreGridEl.hidden = isAtlas;
+  if (atlasStageEl) atlasStageEl.hidden = !isAtlas;
+  if (coreCtlEl) coreCtlEl.hidden = isAtlas;
+  if (atlasCtlEl) atlasCtlEl.hidden = !isAtlas;
+  if (wbEl) wbEl.classList.toggle('atlas-wide', isAtlas && engineAtlasWide);
+
+  if (isAtlas) {
+    renderEngineAtlas();
+  } else {
+    renderEngineCoreGrid(cores);
+  }
 
   const cliEl = $('#seed-list');
   if (!cliEl) return;
@@ -3728,7 +3744,39 @@ async function runEngineCliCommand(rawCmd) {
   };
 
   if (cmd === 'help' || cmd === '?') {
-    pushEngineCliLine('info', 'cli', 'Commands: status | ls | select <slug|all> | eval [golden|flags|test <jp>|rebake [slug|all]] | match | refetch | resync | retry <stage> | repair <slug|all> | audit | health | import | clear');
+    pushEngineCliLine('info', 'cli', 'Commands: status | ls | select <slug|all> | atlas [rot|wide|refresh|<node>] | eval [golden|flags|test <jp>|rebake [slug|all]] | match | refetch | resync | retry <stage> | repair <slug|all> | audit | health | import | clear');
+  } else if (cmd === 'atlas' || cmd === 'chart') {
+    engineCoreFilter = 'atlas';
+    const sub = (parts[1] || '').toLowerCase();
+    if (sub === 'rot' || sub === 'xray') {
+      engineAtlasRotXray = !engineAtlasRotXray;
+      pushEngineCliLine('info', 'atlas', `Rot X-Ray: ${engineAtlasRotXray ? 'ON' : 'OFF'}`);
+    } else if (sub === 'wide' || sub === 'full' || sub === 'split') {
+      engineAtlasWide = sub === 'split' ? false : !engineAtlasWide;
+      pushEngineCliLine('info', 'atlas', `Atlas layout: ${engineAtlasWide ? 'full width' : 'split CLI'}`);
+    } else if (sub === 'refresh' || sub === 'scan') {
+      pushEngineCliLine('info', 'atlas', 'Re-scanning live codebase & Building-Stack graph…');
+      await loadEngineAtlas(true);
+    } else if (sub === 'back' || sub === 'all') {
+      engineAtlasSelectedId = null;
+      engineAtlasSelectedFeat = null;
+    } else {
+      if (!engineAtlasData) await loadEngineAtlas(false);
+      if (arg && engineAtlasData) {
+        const hit = findEngineAtlasTarget(arg);
+        if (hit) {
+          engineAtlasSelectedId = hit.sysId;
+          engineAtlasSelectedFeat = hit.feat || null;
+          pushEngineCliLine('info', 'atlas', `Inspecting ${hit.label}`);
+        } else {
+          pushEngineCliLine('warn', 'atlas', `No Atlas node matching "${arg}"`);
+        }
+      } else if (engineAtlasData) {
+        const d = engineAtlasData;
+        pushEngineCliLine('info', 'atlas', `ATLAS: ${d.totalFiles} files · ${(d.totalLoc / 1000).toFixed(1)}k LOC · ${d.totalFeatures} features · Rot ${d.avgSystemRot}/100 · Links ${d.verifiedFlowCount}/${d.totalFlowCount} verified · ${d.floorViolations?.length || 0} floor violations`);
+      }
+    }
+    renderEngineAtlas(true);
   } else if (cmd === 'clear' || cmd === 'cls') {
     engineCliOutput.length = 0;
   } else if (cmd === 'ls') {
@@ -3878,7 +3926,9 @@ function renderSeedView() {
 $$('#engine-core-filters .lg-tab').forEach(btn => {
   btn.onclick = () => {
     engineCoreFilter = btn.dataset.coreFilter || 'all';
+    if (engineCoreFilter === 'atlas' && !engineAtlasData) loadEngineAtlas(false);
     if (lgLastData) drawPipelineState(lgLastData);
+    else if (engineCoreFilter === 'atlas') renderEngineAtlas(true);
   };
 });
 if ($('#engine-modality-filter')) {

@@ -65,6 +65,29 @@
 
 ## 5. Watch Party Stabilization & Hardening (`routes_watch_party.rs`)
 
-- **Why:** Watch Party works mostly well at its core, but is currently one of the buggiest/most rotted features on the platform (clock drift, join/leave race conditions, stale room state).
-- **Stage 1 (`DONE`):** Decoupled Watch Party completely from DMs (`routes_social.rs`) and `mod.rs` into its own isolated `src/server/routes_watch_party.rs` (`587L`) and gave it its own flagged `Watch Party ⚠` chip in the Atlas.
-- **Stage 2 (Next):** Audit sync clock state machine, join/pulse/leave edge cases, and client playback drift; add deterministic Watch Party E2E + unit tests so fixes stay permanently ratcheted.
+- **Why:** Watch Party works mostly well at its core, but had drifted with old nav-bar orbit artifacts and silent-disconnect room bugs.
+- **Stage 1 (`DONE`):** Decoupled Watch Party completely from DMs (`routes_social.rs`) and `mod.rs` into its own isolated `src/server/routes_watch_party.rs` and gave it its own tracked chip in the Atlas.
+- **Stage 2 (`DONE`):** Hardened sync clock state machine (24s live-drop timeout instead of 5m ghost rooms, automatic host promotion on silent tab close / Wi-Fi drop, read-only guest clock reads, stale-pulse resurrection protection, `pagehide` leave beacon), swept all legacy orbiting peer artifacts (`#nav-party-node`, `#nav-peer-orbit-pop`, `#party-orbit-pop`, SVG tethers) in favor of a native Dark+Washi liquid-glass Watch Party rail pill/popover & Quick Share menu, and locked in 6 permanent Rust unit tests + static/UI verification ratchets.
+
+---
+
+## 6. Golden AI Subtitle Intelligence & Parser Distillation (`Teacher–Student / Disagreement Mining`)
+
+**Concept:** Use a frontier multimodal/context-aware AI ("Teacher") offline to produce a dense, contextual, ground-truth linguistic analysis for every catalogued anime & ImmersionTube subtitle cue—then run Sango's deterministic Rust morphological parser ("Student", `src/dict/` + `src/subtitle.rs`) against it to drive catalogued-media lookup accuracy toward **0% parser errors** while staying 100% instant (`<1ms`), local, and free at playback time.
+
+### First-Principles Design
+- **Disagreement Mining (not blind replacement):** Instead of calling an LLM live during playback or blindly trusting single-pass LLM output, compare the Teacher's contextual parse (surface span, canonical lemma, reading, sense disambiguation, character-voice slang normalization, compound decomposition, ellipsis repair) against Sango's Rust parser on every cue.
+- **Three-way signal from every disagreement:**
+  1. **Systemic Rule Bugs (fixes the entire language, forever):** Patterns like character-voice spellings (`すげぇ` → `すごい`, `じゃねぇ` → `ではない`), ellipsis splits (`あ……りがとう`), compound verbs (`取り込む`, `追い詰める`), or kana-only homographs (`はし` → `橋` vs `箸`) are distilled directly into deterministic Rust rules & permanent unit-test regressions in `src/dict/` and `src/subtitle.rs`.
+  2. **Contextual `.oracle/` Sidecar Cache (zero-latency playback override):** Genuine context-dependent disambiguations (proper names, pun readings, anime-specific terms, intra-episode timing-drift flags) are saved alongside `.tokens/*.json` in a compact `.oracle/` sidecar so Sango's instant offline player inherits near-100% accuracy with zero runtime API latency.
+  3. **Compound Ecosystem Value:** The same Golden corpus immediately unlocks high-precision example sentence ranking in the Dictionary, accurate i+1 sentence mining, character-voice / dialect glosses, and automated timing-drift detection across ad-break cuts.
+
+### Measured Corpus Scale & Cost Envelope
+- **Current baked corpus:** `484` episodes (`198,754` cues, `~2.30M` JP characters ≈ `~2.53M` input tokens).
+- **Full catalog projection:** `~355k` cues (`~4.5M` input tokens).
+- **Estimated one-time offline Batch cost:** **~\$3–\$8** total via Gemini Flash Batch API (sending full-episode sliding windows so the Teacher sees speaker context, plus an audio-verification pass only on high-uncertainty / timing-drift cues), with a tiny `~200`-cue human-verified Golden Canary subset to calibrate Teacher precision first.
+
+### Phased Delivery Plan
+1. **Phase A — Golden Canary & Diff Harness (`sango-cli`):** Hand-verify ~200 tricky cues (slang, ellipses, compounds, kana homographs, character names), run both the Rust parser and Teacher model on them, and build a reusable `parser-eval` accuracy report inside `/engine`.
+2. **Phase B — Disagreement Mining & Rust Parser Upgrades:** Batch-run the Teacher across the baked library, cluster the top recurring disagreement classes, and distill fixes + permanent unit tests into `src/dict/` and `src/subtitle.rs` until systemic error rate drops near zero.
+3. **Phase C — `.oracle/` Sidecar & Player Integration:** Serve residual context-only disambiguations and timing-drift repair markers from `.oracle/` sidecars with zero playback latency and an in-popup flag button for one-click regression capture.

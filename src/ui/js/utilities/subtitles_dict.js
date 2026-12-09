@@ -1303,7 +1303,7 @@ function dismissAllMobileSheets(resumePlayback = true) {
   if (typeof closeSubGearPop === 'function' && !$('#sub-gear-pop')?.hidden) closeSubGearPop();
   if (typeof closeSubEpPop === 'function' && !$('#sub-ep-pop')?.hidden) closeSubEpPop();
   if (typeof closeDmSharePop === 'function') closeDmSharePop(false);
-  if (typeof closeNavPeerOrbit === 'function') closeNavPeerOrbit(false);
+  if (typeof closePartyPop === 'function') closePartyPop();
   else if ($('#dm-share-pop') && !$('#dm-share-pop').hidden) $('#dm-share-pop').hidden = true;
   if ($('#ep-syn-pop') && !$('#ep-syn-pop').hidden) $('#ep-syn-pop').hidden = true;
   $('#mobile-sheet-backdrop')?.classList.remove('open');

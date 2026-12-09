@@ -47,31 +47,22 @@ function isPeerOnMyView(peerTab) {
   return pt === curTab;
 }
 
-function getNavPortalEl(tab, peerId = '') {
+function getNavPortalEl(tab, _peerId = '') {
   const t = tab || 'subs';
   if (t === 'cards') return $('#t-cards');
-  if (t === 'anime' || t === 'subs' || t === 'wordmap' || t === 'yt' || t === 'yt-play') return $('#brand-home');
+  if (t === 'anime' || t === 'subs' || t === 'wordmap' || t === 'yt' || t === 'yt-play' || t === 'anki') return $('#brand-home');
   if (t === 'books') return $('#t-books');
   if (t === 'seed') return $('#t-seed');
   if (t === 'settings' || t === 'history') return $('#b-set');
-  if (t === 'compare') {
-    if (peerId) {
-      try {
-        const specific = $(`#main-nav [data-fr-peer="${CSS.escape(peerId)}"]`);
-        if (specific) return specific;
-      } catch {}
-    }
-    return $('#main-nav [data-fr-peer]') || $('#b-acct');
-  }
-  if (t === 'profile' || t === 'vocab' || t === 'ai' || t === 'playlists') return $('#b-acct');
-  return $('#nav-party-node') || $('#brand-home');
+  if (t === 'compare' || t === 'profile' || t === 'vocab' || t === 'ai' || t === 'playlists') return $('#b-acct');
+  return $('#nav-party-pill') || $('#brand-home');
 }
 
 function getNavPortalCoords(tab, peerId = '') {
   let el = getNavPortalEl(tab, peerId);
   let r = el ? el.getBoundingClientRect() : null;
   if (!r || (r.width < 2 && r.height < 2)) {
-    el = $('#nav-party-node') || $('#brand-home');
+    el = $('#nav-party-pill') || $('#brand-home');
     r = el ? el.getBoundingClientRect() : null;
   }
   if (!r || (r.width < 2 && r.height < 2)) {
@@ -177,6 +168,15 @@ function syncGuestToHostNow(forcePlay = false) {
   return false;
 }
 
+function closePartyPop() {
+  const pop = $('#party-pop');
+  if (!pop) return;
+  pop.hidden = true;
+  pop._anchor = null;
+  const pill = $('#nav-party-pill');
+  if (pill) pill.setAttribute('aria-expanded', 'false');
+}
+
 function ensurePhantomPartyDom() {
   let layer = $('#phantom-party-layer');
   if (!layer) {
@@ -184,11 +184,11 @@ function ensurePhantomPartyDom() {
     layer.id = 'phantom-party-layer';
     document.body.appendChild(layer);
   }
-  let pop = $('#party-orbit-pop');
+  let pop = $('#party-pop');
   if (!pop) {
     pop = document.createElement('div');
-    pop.id = 'party-orbit-pop';
-    pop.className = 'orbit-mode';
+    pop.id = 'party-pop';
+    pop.className = 'party-pop';
     pop.hidden = true;
     document.body.appendChild(pop);
     pop.addEventListener('click', e => {
@@ -196,8 +196,7 @@ function ensurePhantomPartyDom() {
       const dmTarget = e.target.closest('[data-party-dm]');
       if (dmTarget) {
         const pid = dmTarget.dataset.partyDm;
-        pop.hidden = true;
-        hideUnifiedOrbitTether(pop);
+        closePartyPop();
         if (pid) { dmActivePeerId = pid; compareTargetId = pid; }
         setTab('compare');
         return;
@@ -205,8 +204,7 @@ function ensurePhantomPartyDom() {
       const act = e.target.closest('[data-party-act]');
       if (!act) return;
       const k = act.dataset.partyAct;
-      pop.hidden = true;
-      hideUnifiedOrbitTether(pop);
+      closePartyPop();
       if (k === 'close') return;
       if (k === 'leave') { leaveWatchParty(); return; }
       if (k === 'toggle-activity') {
@@ -228,7 +226,7 @@ function ensurePhantomPartyDom() {
           }
           syncPeerSubtitleActivity(watchParty.peers, true);
         }
-        toast(watchParty.hideActivity ? 'Peer activity hidden' : 'Peer activity visible');
+        toast(watchParty.hideActivity ? 'Peer cursors hidden' : 'Peer cursors visible');
         return;
       }
       if (k === 'dm') {
@@ -246,14 +244,13 @@ function ensurePhantomPartyDom() {
         if (syncGuestToHostNow(false)) {
           const clk = watchParty.lastSync;
           const liveT = clk ? (clk.expected_time + (clk.paused ? 0 : (performance.now() - clk.receivedAt) / 1000)) : 0;
-          toast(`Following host at ${fmtClock(liveT)}`);
+          toast(`Synced with host at ${fmtClock(liveT)}`);
         }
       }
     });
     document.addEventListener('click', e => {
       if (!pop.hidden && !pop.contains(e.target) && !(pop._anchor && pop._anchor.contains(e.target))) {
-        pop.hidden = true;
-        hideUnifiedOrbitTether(pop);
+        closePartyPop();
       }
     });
   }
@@ -750,71 +747,44 @@ function spawnPhantomCardBloom(tr, word, peerName = '') {
 }
 
 function renderNavPartyNode() {
-  const node = $('#nav-party-node');
-  if (!node) return;
+  const pill = $('#nav-party-pill');
+  if (!pill) return;
   if (!watchParty.active) {
-    node.hidden = true;
-    node.innerHTML = '';
-    node.classList.remove('multi-3', 'multi-4');
+    pill.hidden = true;
+    pill.innerHTML = '';
     watchParty.lastNavSig = '';
-    const pop = $('#party-orbit-pop');
-    if (pop) { pop.hidden = true; hideUnifiedOrbitTether(pop); }
+    closePartyPop();
     return;
   }
-  const meAcct = (state.accounts || []).find(a => a.id === (state.active_account?.id || activeClientAccountId)) || state.active_account || {};
+  const meId = state.active_account?.id || activeClientAccountId;
+  const meAcct = (state.accounts || []).find(a => a.id === meId) || state.active_account || {};
   const peers = watchParty.peers.length
     ? watchParty.peers
-    : [(state.accounts || []).find(a => a.id === (watchParty.hostId || watchParty.partnerId) && a.id !== meAcct.id)].filter(Boolean);
+    : [(state.accounts || []).find(a => a.id === (watchParty.hostId || watchParty.partnerId) && a.id !== meId)].filter(Boolean);
   const totalCount = peers.length + 1;
-  const sig = `${meAcct.avatar_url || ''}|${totalCount}|${peers.map(p => `${p.account_id || p.id}:${p.avatar_url || ''}`).join(',')}`;
-  node.hidden = false;
-  node.classList.toggle('multi-3', peers.length >= 2 && peers.length <= 3);
-  node.classList.toggle('multi-4', peers.length >= 4);
+  const statusKind = watchParty.localPaused ? 'local-paused' : (watchParty.syncLocked ? 'synced' : 'syncing');
+  const sig = `${meAcct.avatar_url || ''}|${totalCount}|${statusKind}|${peers.slice(0, 2).map(p => `${p.account_id || p.id}:${p.avatar_url || ''}`).join(',')}`;
+  pill.hidden = false;
   const allNames = ['You', ...peers.map(p => p.display_name || p.username || 'Friend')].join(', ');
-  node.title = `Watch Party (${totalCount}) · ${allNames}`;
-  if (sig === watchParty.lastNavSig && node.children.length) {
-    const dot = node.querySelector('.nav-party-sync-dot');
-    if (dot) {
-      dot.classList.toggle('local-paused', !!watchParty.localPaused);
-      dot.classList.toggle('syncing', !watchParty.localPaused && !watchParty.syncLocked);
-      dot.title = watchParty.localPaused
-        ? 'Locally paused · Press Play to rejoin live'
-        : (watchParty.syncLocked ? 'Playback synced' : 'Syncing playback…');
-    }
-    return;
-  }
+  pill.title = `Watch Party (${totalCount}) · ${allNames}`;
+  if (sig === watchParty.lastNavSig && pill.children.length) return;
   watchParty.lastNavSig = sig;
 
-  const meFace = meAcct.avatar_url
-    ? `<img src="${esc(meAcct.avatar_url)}" alt="">`
-    : esc(((meAcct.display_name || meAcct.username || 'Y')[0] || 'Y').toUpperCase());
-  const visibleOrbs = peers.slice(0, 6);
-  const overflowCount = Math.max(0, peers.length - visibleOrbs.length);
-  const orbSlots = overflowCount > 0
-    ? [...visibleOrbs.slice(0, 5), { __overflow: overflowCount }]
-    : visibleOrbs;
-  const orbsHtml = orbSlots.map((p, idx) => {
-    const deg = Math.round((idx / Math.max(1, orbSlots.length)) * 360);
-    if (p.__overflow) {
-      return `<div class="nav-party-arm" style="--orb-deg:${deg}deg"><span class="nav-party-orb" style="background:rgba(20,24,42,.92)">+${p.__overflow}</span></div>`;
-    }
+  const stackPeers = peers.slice(0, 2);
+  const stackHtml = stackPeers.map(p => {
     const col = p.avatar_color || '#6366F1';
     const face = p.avatar_url
       ? `<img src="${esc(p.avatar_url)}" alt="">`
       : esc(((p.display_name || p.username || '?')[0] || '?').toUpperCase());
-    return `<div class="nav-party-arm" style="--orb-deg:${deg}deg"><span class="nav-party-orb" style="background:${esc(col)}">${face}</span></div>`;
+    return `<span class="npp-av" style="background:${esc(col)}">${face}</span>`;
   }).join('');
-
   const dotCls = watchParty.localPaused ? ' local-paused' : (watchParty.syncLocked ? '' : ' syncing');
   const dotTitle = watchParty.localPaused
     ? 'Locally paused · Press Play to rejoin live'
     : (watchParty.syncLocked ? 'Playback synced' : 'Syncing playback…');
-  const cntHtml = totalCount >= 3 ? `<span class="nav-party-cnt">${totalCount}</span>` : '';
-  node.innerHTML = `
-    <span class="nav-party-ring"></span>
-    <span class="nav-party-core">${meFace}</span>
-    <span class="nav-party-rotor">${orbsHtml}</span>
-    ${cntHtml}
+  pill.innerHTML = `
+    <span class="npp-stack">${stackHtml || '<span class="npp-av" style="background:#6366F1">P</span>'}</span>
+    <span class="npp-cnt">${totalCount}</span>
     <span class="nav-party-sync-dot${dotCls}" title="${dotTitle}"></span>`;
 }
 
@@ -823,12 +793,12 @@ function partyTabLabel(tab) {
   if (tab === 'cards') return 'In Card Studio';
   if (tab === 'compare') return 'In Friends Hub';
   if (tab === 'settings') return 'In Settings';
-  if (tab === 'profile') return 'In Word Playground';
+  if (tab === 'profile') return 'In Profile';
   if (tab === 'anime' || tab === 'yt') return 'Browsing library';
   return 'In Sango';
 }
 
-function renderPartyOrbitPopInner(pop, anchorEl) {
+function renderPartyPopInner(pop, anchorEl) {
   const meId = state.active_account?.id || activeClientAccountId;
   const meAcct = (state.accounts || []).find(a => a.id === meId) || state.active_account || { id: meId, display_name: 'You' };
   const peers = watchParty.peers.length
@@ -840,56 +810,18 @@ function renderPartyOrbitPopInner(pop, anchorEl) {
   const liveClockSecs = clk
     ? (clk.expected_time + (clk.paused ? 0 : (performance.now() - clk.receivedAt) / 1000))
     : Number(primary.time_secs || 0);
-  const syncLabel = watchParty.isHost
-    ? `Host · ${fmtClock(Number(audio?.currentTime || ytAdapter?.getTime?.() || liveClockSecs))}`
+  const hostClockSecs = watchParty.isHost
+    ? Number(activeMediaSource === 'yt' ? (ytAdapter?.getTime?.() || liveClockSecs) : (audio?.currentTime || liveClockSecs))
+    : liveClockSecs;
+  const statusPill = watchParty.isHost
+    ? `<span class="party-status-tag host">Host · ${fmtClock(hostClockSecs)}</span>`
     : (watchParty.localPaused
-      ? `Rejoin Live ${fmtClock(liveClockSecs)}`
-      : `${watchParty.syncLocked ? 'Following' : 'Follow'} ${fmtClock(liveClockSecs)}`);
-  const actions = [
-    {
-      act: 'sync',
-      label: syncLabel,
-      extra: `data-party-sync="${liveClockSecs.toFixed(1)}"`,
-      svg: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
-    },
-    {
-      act: 'dm',
-      label: peers.length > 1 ? `Friends (${peers.length})` : `DM ${primary.display_name || 'Friend'}`,
-      extra: '',
-      svg: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
-    },
-    {
-      act: 'toggle-activity',
-      label: watchParty.hideActivity ? 'Show Activity' : 'Hide Activity',
-      extra: '',
-      svg: watchParty.hideActivity
-        ? `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`
-        : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`,
-    },
-    {
-      act: 'leave',
-      label: 'Leave Party',
-      danger: true,
-      extra: '',
-      svg: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
-    },
-  ];
-  const radius = 58;
-  const orbsHtml = actions.map((a, idx) => {
-    const deg = Math.round((idx / actions.length) * 360) - 45;
-    return `
-      <div class="dm-orb-arm" style="--orb-deg:${deg}deg;--orb-r:${radius}px">
-        <button type="button" class="dm-orb-btn" data-party-act="${a.act}" ${a.extra} aria-label="${esc(a.label)}">
-          <span class="party-act-ic${a.danger ? ' danger' : ''}">${a.svg}</span>
-          <span class="dm-orb-lbl">${esc(a.label)}</span>
-        </button>
-      </div>`;
-  }).join('');
-  const centerFace = totalCount >= 3
-    ? `<span style="font-family:var(--font-display);font-size:15px;font-weight:800;letter-spacing:-.02em;color:#fff">${totalCount}</span>`
-    : (primary.avatar_url
-      ? `<img src="${esc(primary.avatar_url)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`
-      : esc(((primary.display_name || '?')[0] || '?').toUpperCase()));
+      ? `<span class="party-status-tag paused">Paused locally</span>`
+      : `<span class="party-status-tag ${watchParty.syncLocked ? 'synced' : 'syncing'}">${watchParty.syncLocked ? 'Synced' : 'Syncing'} · ${fmtClock(liveClockSecs)}</span>`);
+  const syncBtnLabel = watchParty.isHost
+    ? `Broadcast ${fmtClock(hostClockSecs)}`
+    : (watchParty.localPaused ? `Rejoin Live ${fmtClock(liveClockSecs)}` : `Sync ${fmtClock(liveClockSecs)}`);
+  const mediaTitle = clk?.title || getMyPartyPlaybackSnapshot().title || primary.title || 'Active session';
 
   const hostId = watchParty.hostId || (watchParty.isHost ? meId : watchParty.partnerId);
   const rosterMembers = [
@@ -921,10 +853,6 @@ function renderPartyOrbitPopInner(pop, anchorEl) {
     }),
   ];
   rosterMembers.sort((a, b) => Number(b.isHost) - Number(a.isHost));
-  const r = anchorEl.getBoundingClientRect();
-  const size = radius * 2 + 68;
-  const isBottomDock = r.top > window.innerHeight - 130;
-  const placeRosterAbove = isBottomDock || (r.top + size / 2 + 190 > window.innerHeight);
   const rosterRowsHtml = rosterMembers.map(m => {
     const face = m.avatar_url
       ? `<img src="${esc(m.avatar_url)}" alt="">`
@@ -941,39 +869,68 @@ function renderPartyOrbitPopInner(pop, anchorEl) {
   }).join('');
 
   pop.innerHTML = `
-    <div class="dm-orbit-stage">
-      <div class="dm-orbit-ring" style="width:${radius * 2}px;height:${radius * 2}px"></div>
-      <div class="dm-orbit-rotor">${orbsHtml}</div>
-      <button type="button" class="dm-orb-center" data-party-act="close" style="padding:0;overflow:hidden" aria-label="Close Party Menu">${centerFace}</button>
-      <div class="party-roster-card${placeRosterAbove ? ' above' : ''}">
-        <div class="party-roster-hd"><span>Watch Party</span><span>${totalCount} watching</span></div>
-        ${rosterRowsHtml}
-      </div>
+    <div class="party-pop-hd">
+      <div class="party-pop-title"><span>Watch Party</span><span class="party-pop-cnt">${totalCount}</span></div>
+      ${statusPill}
+    </div>
+    <div class="party-pop-now">
+      <div class="party-pop-media">${esc(mediaTitle)}</div>
+      <button type="button" class="party-pop-sync-btn" data-party-act="sync">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        <span>${esc(syncBtnLabel)}</span>
+      </button>
+    </div>
+    <div class="party-pop-roster">${rosterRowsHtml}</div>
+    <div class="party-pop-acts">
+      <button type="button" class="party-pop-btn" data-party-act="dm" title="${peers.length > 1 ? 'Open Friends Hub' : `DM ${esc(primary.display_name || 'Friend')}`}">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>${peers.length > 1 ? 'Chat' : 'DM'}</span>
+      </button>
+      <button type="button" class="party-pop-btn" data-party-act="toggle-activity">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">${watchParty.hideActivity
+          ? '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>'
+          : '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><line x1="1" y1="1" x2="23" y2="23"/>'}</svg>
+        <span>${watchParty.hideActivity ? 'Show' : 'Quiet'}</span>
+      </button>
+      <button type="button" class="party-pop-btn danger" data-party-act="leave">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <span>Leave</span>
+      </button>
     </div>`;
   pop._anchor = anchorEl;
-  const preferredAngles = isBottomDock ? [270, 225, 315, 180, 0] : [0, 315, 45, 270, 90];
-  placeUnifiedOrbit(pop, anchorEl, radius, { preferredAngles });
+  const r = anchorEl.getBoundingClientRect();
+  const isBottomDock = r.top > window.innerHeight - 130;
+  if (typeof placeGlassPopoverNear === 'function') {
+    placeGlassPopoverNear(pop, anchorEl, { preferSide: isBottomDock ? 'above' : 'right', fallbackW: 268, fallbackH: 260 });
+  }
 }
 
-function openPartyOrbitMenu(anchorEl) {
+function openPartyPopMenu(anchorEl) {
   const { pop } = ensurePhantomPartyDom();
   if (!pop || !anchorEl || !watchParty.active) return;
   if (!pop.hidden) {
-    pop.hidden = true;
-    hideUnifiedOrbitTether(pop);
+    closePartyPop();
     return;
   }
-  closeDmSharePop(false);
-  renderPartyOrbitPopInner(pop, anchorEl);
+  if (typeof closeDmSharePop === 'function') closeDmSharePop();
   pop.hidden = false;
+  renderPartyPopInner(pop, anchorEl);
+  anchorEl.setAttribute('aria-expanded', 'true');
 }
 
-if ($('#nav-party-node')) {
-  $('#nav-party-node').addEventListener('click', e => {
+if ($('#nav-party-pill')) {
+  $('#nav-party-pill').addEventListener('click', e => {
     e.stopPropagation();
-    openPartyOrbitMenu($('#nav-party-node'));
+    openPartyPopMenu($('#nav-party-pill'));
   });
 }
+
+window.addEventListener('pagehide', () => {
+  if (!watchParty.active) return;
+  try {
+    if (navigator.sendBeacon) navigator.sendBeacon('/api/party/leave', new Blob(['{}'], { type: 'application/json' }));
+  } catch {}
+});
 
 function partyNotifyAction(text) {
   if (!watchParty.active || !text) return;
@@ -1363,9 +1320,9 @@ async function pulseWatchParty() {
       watchParty.pendingSyncCmd = { kind: 'seed', ...snap };
     }
     renderNavPartyNode();
-    const orbitPop = $('#party-orbit-pop');
-    if (orbitPop && !orbitPop.hidden && $('#nav-party-node')) {
-      renderPartyOrbitPopInner(orbitPop, $('#nav-party-node'));
+    const partyPop = $('#party-pop');
+    if (partyPop && !partyPop.hidden && $('#nav-party-pill')) {
+      renderPartyPopInner(partyPop, $('#nav-party-pill'));
     }
   } catch {} finally {
     watchParty.busy = false;
