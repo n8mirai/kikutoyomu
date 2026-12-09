@@ -326,6 +326,7 @@ export async function runApiContractsSuite(ctx) {
     { text: '俺はセッケ', forbid: '摂家' },
     { text: 'ああんつまんない', forbid: '詰まる' },
     { text: 'たまんないよね', forbid: '溜まる' },
+    { text: '行けーっ', forbid: '行' },
   ];
   const guardFails = [];
   for (const gc of guardCases) {

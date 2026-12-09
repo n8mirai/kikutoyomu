@@ -1737,7 +1737,8 @@ fn normalize_stylized_spellings(tokens: Vec<MorphToken>, dict: Option<&LocalJmDi
         None
     };
 
-    // Pass A: Rejoin fractured 2-token colloquial stems right before elongated tails (`や + べ + ぇ+` -> `やべぇ+`, `ちげ + ぇ+` -> `ちげぇ+`)
+    // Pass A: Rejoin fractured colloquial stems (`や + べ + ぇ+` -> `やべぇ+`) AND elongated kanji+okurigana shouts
+    // (`行 + けー + っ` -> `行けーっ[行く]`, `待 + てー + っ` -> `待てーっ[待つ]`) that Sudachi fractures when `ー` attaches to okurigana!
     let mut pass_a: Vec<MorphToken> = Vec::with_capacity(tokens.len());
     let mut i = 0;
     while i < tokens.len() {
@@ -1760,6 +1761,79 @@ fn normalize_stylized_spellings(tokens: Vec<MorphToken>, dict: Option<&LocalJmDi
                 });
                 i = end;
                 continue;
+            }
+        }
+        // Pass A2: Elongated kanji + okurigana shout repair (`行[ぎょう] + けー + っ` -> `行けーっ[行く]`,
+        // `待 + てー + っ` -> `待てーっ[待つ]`, `死 + ねー + っ` -> `死ねーっ[死ぬ]`).
+        if let Some(d) = dict {
+            let cur = &tokens[i];
+            if i + 1 < tokens.len()
+                && !cur.annotation
+                && cur.surface.chars().count() <= 3
+                && has_kanji_only(&cur.surface)
+            {
+                let nxt = &tokens[i + 1];
+                let nxt_has_elong = nxt.surface.chars().any(|c| matches!(c, 'ー' | '〜' | '～' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ'));
+                let nxt_base = nxt.surface.trim_end_matches(|c| matches!(c, 'ー' | '〜' | '～' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'っ' | 'ッ'));
+                let nxt_base_len = nxt_base.chars().count();
+                if !nxt.annotation
+                    && nxt_has_elong
+                    && (1..=3).contains(&nxt_base_len)
+                    && is_pure_hiragana(nxt_base)
+                {
+                    let mut end = i + 2;
+                    while end < tokens.len()
+                        && (is_elong_tail(&tokens[end].surface)
+                            || matches!(tokens[end].surface.as_str(), "っ" | "ッ"))
+                    {
+                        end += 1;
+                    }
+                    let clean = format!("{}{}", cur.surface, nxt_base);
+                    let resolved = crate::deinflect::resolve_token_with_yomitan(&clean, "", "動詞", "", d)
+                        .map(|(l, ov)| (l, ov.unwrap_or("動詞")))
+                        .or_else(|| {
+                            crate::deinflect::resolve_token_with_yomitan(&clean, "", "形容詞", "", d)
+                                .map(|(l, _)| (l, "形容詞"))
+                        });
+                    if let Some((lemma, pos)) = resolved {
+                        if d.is_common_word(&lemma) {
+                            let combined: String = tokens[i..end].iter().map(|t| t.surface.as_str()).collect();
+                            let tail_raw: String = tokens[i + 1..end].iter().map(|t| t.surface.as_str()).collect();
+                            // Build authentic kun-reading stem from dictionary lemma reading (`行く` -> `い` + `けーっ` = `いけーっ`)!
+                            let lemma_oku_len = lemma
+                                .chars()
+                                .rev()
+                                .take_while(|c| ('\u{3040}'..='\u{309F}').contains(c))
+                                .count();
+                            let read = d
+                                .quick_gloss(&lemma)
+                                .map(|(r, _)| {
+                                    let rc: Vec<char> = r.chars().collect();
+                                    if rc.len() > lemma_oku_len {
+                                        let stem: String = rc[..rc.len() - lemma_oku_len].iter().collect();
+                                        format!("{}{}", stem, tail_raw)
+                                    } else {
+                                        r
+                                    }
+                                })
+                                .filter(|r| !r.is_empty())
+                                .unwrap_or_else(|| format!("{}{}", cur.reading, tail_raw));
+                            let ign = is_basic_grammar_lemma(&lemma, pos);
+                            pass_a.push(MorphToken {
+                                surface: combined,
+                                lemma: lemma.clone(),
+                                reading: read,
+                                pos: pos.into(),
+                                sub_pos: "自立".into(),
+                                ignore: ign,
+                                content: !ign && !is_wordmap_stopword(&lemma),
+                                annotation: false,
+                            });
+                            i = end;
+                            continue;
+                        }
+                    }
+                }
             }
         }
         pass_a.push(tokens[i].clone());
@@ -4570,5 +4644,19 @@ mod tests {
 
         let t_taman = morph.tokenize_line_full("たまんないよね", Some(&dict), None, None);
         assert!(!t_taman.iter().any(|t| t.lemma == "溜まる"), "たまんない must NEVER become 溜まる: {:?}", t_taman);
+
+        // 5. Elongated anime verb shouts (`行けーっ`, `待てーっ`) must NEVER split kanji from elongated okurigana (`行[ぎょう] + けー`)!
+        let t_ike = morph.tokenize_line_full("ううっ\n行けーっ", Some(&dict), None, None);
+        assert!(
+            t_ike.iter().any(|t| t.surface == "行けーっ" && t.lemma == "行く" && t.reading == "いけーっ"),
+            "行けーっ must stay 1 token 行く(いけーっ), never 行(ぎょう)+けー: {:?}",
+            t_ike
+        );
+        let t_mate = morph.tokenize_line_full("待てーっ", Some(&dict), None, None);
+        assert!(
+            t_mate.iter().any(|t| t.surface == "待てーっ" && t.lemma == "待つ" && t.reading == "まてーっ"),
+            "待てーっ must stay 1 token 待つ(まてーっ): {:?}",
+            t_mate
+        );
     }
 }
