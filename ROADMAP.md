@@ -41,14 +41,16 @@
 
 - **Phase 0 — Quarantine Optional Integrations (`DONE`):**
   - Moved `agent.rs`, `synopsis.rs`, `oauth.rs`, `toggl.rs` into `src/integrations/`, purged 3 unused `allow(dead_code)` Toggl functions, and added integration unit tests.
-- **Phase 1 — Rust Engine & Route Floors (In Progress):**
-  - **P1S1 (`DONE`):** Split `src/server/routes_cards_social.rs` (`7.2kL`) → `routes_cards.rs` (`1.5kL`), `routes_social.rs` (`3.4kL`), `routes_anki.rs` (`0.6kL`), `routes_arena.rs` (`1.7kL`).
+- **Phase 1 — Rust Engine & Route Floors (`DONE`):**
+  - **P1S1 (`DONE`):** Split `src/server/routes_cards_social.rs` (`7.2kL`) → `routes_cards.rs` (`1.5kL`), `routes_social.rs` (`3.0kL`), `routes_anki.rs` (`0.6kL`), `routes_arena.rs` (`1.7kL`).
   - **P1S2 (`DONE`):** Split `src/server/mod.rs` (`6.9kL` → `2.7kL`) into `telemetry.rs` (`0.3kL`), `routes_media_stream.rs` (`1.3kL`), `routes_accounts.rs` (`0.8kL`), `routes_library_session.rs` (`1.8kL`), and isolated Watch Party out of DMs into its own `routes_watch_party.rs` (`0.6kL`).
-  - **P1S3 (Next):** Group `morph.rs`, `deinflect.rs`, `yomitan_rules.rs`, `dict.rs` (`6.1kL`, split into `dict_index.rs`, `freq_pitch.rs`, `compound.rs`), `knowledge.rs` under `src/engines/jp/`.
-- **Phase 2 — Zero-Build UI Floors + Static Floor-Direction Ratchet:**
-  - Reorganize `src/ui/js/` via `src/ui/manifest.txt` into `engines/`, `utilities/`, and `features/` with clean namespaces (`Sango.Engine`, `Sango.Util`, `Sango.Feature`).
-  - Co-locate each utility's renderer and click handlers together (pull `#dict-pop` click listeners out of `06_books_feedback.js` into `utilities/dictionary.js`; slice `08_anki_social_dms.js` `8.4kL` into `utilities/social.js`, `features/profile.js`, `features/dms_games.js`).
-  - Add a downward-only dependency lint rule in `scripts/verify/lib/static_analysis.mjs` so `engines/*` and `utilities/*` can never backslide into calling `features/*`.
+  - **P1S3 (`DONE`):** Split `src/dict.rs` (`6.1kL`, the final Rust monolith) into `src/dict/{mod,lookup,search_compound,scoring,aux_stores}.rs` (`0.8kL–1.9kL` each) — zero Rust monoliths remain!
+- **Phase 2 — Zero-Build UI Floors + Static Floor-Direction Ratchet (`DONE`):**
+  - Reorganized all 18 UI JS files via `src/ui/manifest.txt` into physical Building-Stack folders (`src/ui/js/{engines,utilities,features}/`) with 100% byte-for-byte assembled UI parity and `~3ms` `SANGO_DEV_UI=1` hot-reload preserved.
+  - Split `08_anki_social_dms.js` (`8.4kL` #1 monolith) → `utilities/anki_sync.js`, `features/profile_notifs.js`, `features/dm_games.js`, `features/dms_sharing.js`, and standalone **`features/watch_party.js`** (`1.7kL`).
+  - Split `06_books_feedback.js` (`4.9kL` monolith) → `utilities/dict_studio.js`, `features/books_feedback.js`, `features/accounts_onboarding.js`, and `features/fullscreen_cinema.js`.
+  - Added permanent **Rule E (`building-stack-floor-direction`)** in `scripts/verify/lib/static_analysis.mjs` so `engines/*` can never backslide into calling `features/*`.
+  - Overall Rot Index dropped `29 → 13/100` (`8 → 3` monoliths across the entire platform).
 - **Phase 3 — Self-Verifying `/chart` Blueprint:**
   - Derive `/chart` nodes and cross-floor edges directly from the real `src/{engines,utilities,features}/` directory tree and call graph instead of manual `chart_semantics.json` mapping, flagging layer violations automatically.
 

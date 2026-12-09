@@ -107,18 +107,29 @@ mod tests {
         assert_eq!(dev_bytes, UI_HTML.as_bytes());
     }
 
+    fn collect_files_by_ext(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    collect_files_by_ext(&p, ext, out);
+                } else if p.extension().and_then(|s| s.to_str()) == Some(ext) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+
     #[test]
     fn test_no_inline_script_close_tag_in_js_partials() {
         let js_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("src")
             .join("ui")
             .join("js");
-        let entries = fs::read_dir(&js_dir).expect("read src/ui/js");
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.extension().and_then(|s| s.to_str()) != Some("js") {
-                continue;
-            }
+        let mut js_files = Vec::new();
+        collect_files_by_ext(&js_dir, "js", &mut js_files);
+        assert!(!js_files.is_empty(), "Expected JS partials under src/ui/js");
+        for p in js_files {
             let src = fs::read_to_string(&p).expect("read js partial");
             let lower = src.to_ascii_lowercase();
             assert!(
@@ -141,13 +152,14 @@ mod tests {
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
             .collect();
         for (sub, ext) in [("css", "css"), ("js", "js")] {
-            for entry in fs::read_dir(ui_dir.join(sub)).expect("read ui subdir").flatten() {
-                let p = entry.path();
-                if p.extension().and_then(|s| s.to_str()) != Some(ext) {
-                    continue;
-                }
-                let fname = p.file_name().and_then(|s| s.to_str()).unwrap();
-                let rel = format!("{}/{}", sub, fname);
+            let mut found = Vec::new();
+            collect_files_by_ext(&ui_dir.join(sub), ext, &mut found);
+            for p in found {
+                let rel = p
+                    .strip_prefix(&ui_dir)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 assert!(
                     listed.contains(rel.as_str()),
                     "UI file {} exists on disk but is missing from src/ui/manifest.txt!",

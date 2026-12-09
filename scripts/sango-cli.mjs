@@ -87,10 +87,16 @@ function countLines(filePath) {
 
 function listFiles(dir, ext) {
   if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir)
-    .filter(f => f.endsWith(ext))
-    .sort()
-    .map(f => path.join(dir, f));
+  const out = [];
+  const walk = d => {
+    for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, ent.name);
+      if (ent.isDirectory()) walk(full);
+      else if (ent.isFile() && ent.name.endsWith(ext)) out.push(full);
+    }
+  };
+  walk(dir);
+  return out.sort();
 }
 
 function stripCssCommentsAndStrings(src) {
@@ -719,16 +725,17 @@ function buildFeatureMap() {
 
 | View | URL Route | Nav / Fold Selector | Primary JS Owner | Primary CSS Owners | Quick Shot Command |
 |---|---|---|---|---|---|
-| **Profile** | \`/profile\` | \`#b-acct\` → \`[data-prof-fold="stats"]\` | \`src/ui/js/08_anki_social_dms.js\` | \`01_tokens_glass.css\`, \`04_player_responsive.css\` | \`sango-cli.mjs shot profile --theme dark,washi\` |
-| **DMs & Games** | \`/profile\` | \`#b-acct\` → \`[data-prof-fold="dms"]\` | \`src/ui/js/08_anki_social_dms.js\` | \`01_tokens_glass.css\`, \`04_player_responsive.css\` | \`sango-cli.mjs shot dms --theme dark,washi\` |
-| **Arena** | \`/profile\` | \`#b-acct\` → \`[data-prof-fold="arena"]\` | \`src/ui/js/08c_arena3d.js\` | \`05_arena.css\` | \`sango-cli.mjs shot arena --theme dark,washi --metric grade,larp_count\` |
-| **Notifications** | \`/profile\` | \`#fr-prof-notif-btn\` (\`[data-prof-fold="notifs"]\`) | \`src/ui/js/08_anki_social_dms.js\` | \`01_tokens_glass.css\` | \`sango-cli.mjs shot notifs\` |
-| **Anime Library** | \`/anime\` | Default landing view | \`src/ui/js/03_anime_media.js\` | \`02_subtitles_dict.css\`, \`04_player_responsive.css\` | \`sango-cli.mjs shot anime\` |
-| **Player / Subs** | \`/watch/...\` | Click episode card | \`src/ui/js/02_subtitles_dict.js\` | \`02_subtitles_dict.css\`, \`04_player_responsive.css\` | \`sango-cli.mjs shot anime\` |
-| **YouTube** | \`/youtube\` | Nav / \`/youtube\` | \`src/ui/js/05_youtube_ai.js\` | \`03_dock_yt_apps.css\` | \`sango-cli.mjs shot youtube\` |
-| **Dictionary** | \`/dict\` | \`#t-books\` | \`src/ui/js/02_subtitles_dict.js\`, \`06_books_feedback.js\` | \`02_subtitles_dict.css\` | \`sango-cli.mjs shot dict\` |
-| **Anki Cards** | \`/cards\` | \`#t-cards\` | \`src/ui/js/07_cards_compare.js\`, \`08_anki_social_dms.js\` | \`03_dock_yt_apps.css\` | \`sango-cli.mjs shot cards\` |
-| **Seeder / Pipeline** | \`/seeder\` | \`#t-seed\` | \`src/ui/js/04_nav_routing_seeder.js\` | \`03_dock_yt_apps.css\` | \`sango-cli.mjs shot seeder\` |
+| **Profile** | \`/profile\` | \`#b-acct\` → \`[data-prof-fold="stats"]\` | \`src/ui/js/features/profile_notifs.js\` | \`01_tokens_glass.css\`, \`04_player_responsive.css\` | \`sango-cli.mjs shot profile --theme dark,washi\` |
+| **DMs & Games** | \`/profile\` | \`#b-acct\` → \`[data-prof-fold="dms"]\` | \`src/ui/js/features/dms_sharing.js\`, \`dm_games.js\` | \`01_tokens_glass.css\`, \`04_player_responsive.css\` | \`sango-cli.mjs shot dms --theme dark,washi\` |
+| **Watch Party** | \`/watch/...\` | Party Orbit / DM Join | \`src/ui/js/features/watch_party.js\` | \`01_tokens_glass.css\`, \`04_player_responsive.css\` | \`src/server/routes_watch_party.rs\` |
+| **Arena** | \`/profile\` | \`#b-acct\` → \`[data-prof-fold="arena"]\` | \`src/ui/js/engines/arena3d.js\` | \`05_arena.css\` | \`sango-cli.mjs shot arena --theme dark,washi --metric grade,larp_count\` |
+| **Notifications** | \`/profile\` | \`#fr-prof-notif-btn\` (\`[data-prof-fold="notifs"]\`) | \`src/ui/js/features/profile_notifs.js\` | \`01_tokens_glass.css\` | \`sango-cli.mjs shot notifs\` |
+| **Anime Library** | \`/anime\` | Default landing view | \`src/ui/js/utilities/anime_media.js\` | \`02_subtitles_dict.css\`, \`04_player_responsive.css\` | \`sango-cli.mjs shot anime\` |
+| **Player / Subs** | \`/watch/...\` | Click episode card | \`src/ui/js/utilities/subtitles_dict.js\`, \`features/fullscreen_cinema.js\` | \`02_subtitles_dict.css\`, \`04_player_responsive.css\` | \`sango-cli.mjs shot anime\` |
+| **YouTube** | \`/youtube\` | Nav / \`/youtube\` | \`src/ui/js/utilities/youtube_player.js\` | \`03_dock_yt_apps.css\` | \`sango-cli.mjs shot youtube\` |
+| **Dictionary** | \`/dict\` | \`#t-books\` | \`src/ui/js/utilities/subtitles_dict.js\`, \`dict_studio.js\`, \`features/books_feedback.js\` | \`02_subtitles_dict.css\` | \`sango-cli.mjs shot dict\` |
+| **Anki Cards** | \`/cards\` | \`#t-cards\` | \`src/ui/js/utilities/cards_compare.js\`, \`anki_sync.js\` | \`03_dock_yt_apps.css\` | \`sango-cli.mjs shot cards\` |
+| **Seeder / Pipeline** | \`/seeder\` | \`#t-seed\` | \`src/ui/js/utilities/nav_engine.js\` | \`03_dock_yt_apps.css\` | \`sango-cli.mjs shot seeder\` |
 
 ## 3. Critical DOM & Theme Tokens
 - **Theme attribute:** \`document.documentElement.dataset.theme\` = \`"dark"\` (default) or \`"washi"\` (Light Mode).

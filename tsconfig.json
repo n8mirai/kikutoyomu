@@ -17,6 +17,6 @@
   },
   "include": [
     "src/ui/js/sango-globals.d.ts",
-    "src/ui/js/*.js"
+    "src/ui/js/**/*.js"
   ]
 }

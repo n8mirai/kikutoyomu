@@ -14,7 +14,16 @@ import path from 'node:path';
 
 export function listFilesByExt(dir, ext) {
   if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter(f => f.endsWith(ext)).sort().map(f => path.join(dir, f));
+  const out = [];
+  const walk = d => {
+    for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, ent.name);
+      if (ent.isDirectory()) walk(full);
+      else if (ent.isFile() && ent.name.endsWith(ext)) out.push(full);
+    }
+  };
+  walk(dir);
+  return out.sort();
 }
 
 export function stripCssCommentsAndStrings(src) {
@@ -218,15 +227,15 @@ export function checkDomIdContract(root, uiDir, jsFiles, updateLegacy = false) {
 export function checkArchitectureRules(root) {
   const failures = [];
 
-  // Rule A: Never set `maskMat.needsUpdate = true` in 08c_arena3d.js (drops clearcoat lights!)
-  const arenaPath = path.join(root, 'src', 'ui', 'js', '08c_arena3d.js');
+  // Rule A: Never set `maskMat.needsUpdate = true` in arena3d.js (drops clearcoat lights!)
+  const arenaPath = path.join(root, 'src', 'ui', 'js', 'engines', 'arena3d.js');
   if (fs.existsSync(arenaPath)) {
     const arenaSrc = fs.readFileSync(arenaPath, 'utf8');
     if (/\bmaskMat\.needsUpdate\s*=\s*true\b/.test(arenaSrc)) {
-      failures.push('arena-no-maskmat-needs-update: maskMat.needsUpdate = true found in 08c_arena3d.js');
+      failures.push('arena-no-maskmat-needs-update: maskMat.needsUpdate = true found in engines/arena3d.js');
     }
     if (!arenaSrc.includes('mScale2')) {
-      failures.push('arena-shaft-inverse-transpose: inverse-transpose shaft normal (mScale2) missing in 08c_arena3d.js');
+      failures.push('arena-shaft-inverse-transpose: inverse-transpose shaft normal (mScale2) missing in engines/arena3d.js');
     }
   }
 
@@ -255,8 +264,8 @@ export function checkArchitectureRules(root) {
   }
   const chromeFiles = [
     path.join(root, 'src', 'ui', 'body.html'),
-    path.join(root, 'src', 'ui', 'js', '04_nav_routing_seeder.js'),
-    path.join(root, 'src', 'ui', 'js', '08d_anki_rep.js'),
+    path.join(root, 'src', 'ui', 'js', 'utilities', 'nav_engine.js'),
+    path.join(root, 'src', 'ui', 'js', 'utilities', 'anki_reviewer.js'),
   ];
   const bannedChromeProse = [
     { name: 'cli-diag-hint-prose', re: /class="cli-diag-hint"/ },
@@ -268,6 +277,28 @@ export function checkArchitectureRules(root) {
     for (const rule of bannedChromeProse) {
       if (rule.re.test(src) && !src.includes('data-verbose-ok')) {
         failures.push(`terse-chrome(${rule.name}): over-explaining chrome prose in ${path.relative(root, cf)}`);
+      }
+    }
+  }
+
+  // Rule E: Building-Stack Downward-Only Floor Direction (engines/ must NEVER call feature-layer modules!)
+  const enginesDir = path.join(root, 'src', 'ui', 'js', 'engines');
+  const forbiddenInEngines = [
+    /\bjoinWatchParty\s*\(/,
+    /\bleaveWatchParty\s*\(/,
+    /\bstartWatchPartyLoop\s*\(/,
+    /\bstartDmWordGame\s*\(/,
+    /\bstartDmDrawGame\s*\(/,
+    /\bstartDmPokerGame\s*\(/,
+    /\bopenGameArena\s*\(/,
+    /\bopenFeedbackModal\s*\(/,
+    /\bopenOnboardingWizard\s*\(/,
+  ];
+  for (const ef of listFilesByExt(enginesDir, '.js')) {
+    const src = fs.readFileSync(ef, 'utf8');
+    for (const re of forbiddenInEngines) {
+      if (re.test(src)) {
+        failures.push(`floor-direction: Engine file ${path.relative(root, ef)} calls Feature-layer symbol matching ${re}`);
       }
     }
   }

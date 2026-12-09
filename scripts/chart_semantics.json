@@ -57,7 +57,7 @@
       "importance": 1.0,
       "what": "Core linguistic brain: Vibrato/Sudachi tokenization, mid-word ellipsis & stylized spelling normalization, Yomitan deinflection, JMdict/monolingual lookup, compound breakdown, 100%-truth scoring & Known/Purple/Flex SSoT.",
       "uiFiles": [
-        { "file": "src/ui/js/01_core_vocab.js", "role": "Client Vocab Sets, Theme & API Core" }
+        { "file": "src/ui/js/engines/core_vocab.js", "role": "Client Vocab Sets, Theme & API Core" }
       ],
       "rustFiles": [
         { "file": "src/morph.rs", "role": "Vibrato / Sudachi JP Tokenizer & Ellipsis/Slang" },
@@ -83,7 +83,7 @@
       "importance": 0.90,
       "what": "Hardware-accelerated WebGL2 rendering engine powering Mt. Fuji, procedural Oni mask geometry, moon/eclipse shaders, pillars & orbit camera.",
       "uiFiles": [
-        { "file": "src/ui/js/08c_arena3d.js", "role": "Three.js r170 3D World & Shaders" },
+        { "file": "src/ui/js/engines/arena3d.js", "role": "Three.js r170 3D World & Shaders" },
         { "file": "src/ui/css/05_arena.css", "role": "Arena HUD & NASDAQ Ticker CSS" }
       ],
       "rustFiles": [
@@ -137,8 +137,9 @@
       "importance": 0.86,
       "what": "Interactive Japanese dictionary surface powering hover lookups, subtitle hold-through, compound breakdowns, 100%-truth monolingual definitions, 1-click parser flags & Books/Dict Studio.",
       "uiFiles": [
-        { "file": "src/ui/js/02_subtitles_dict.js", "role": "Subtitle Harness, Hold-Through & Hover Dict" },
-        { "file": "src/ui/js/06_books_feedback.js", "role": "Books Reader, Dict Handlers & Fullscreen HUD" },
+        { "file": "src/ui/js/utilities/subtitles_dict.js", "role": "Subtitle Harness, Hold-Through & Hover Dict" },
+        { "file": "src/ui/js/utilities/dict_studio.js", "role": "Dict Studio Search, Rail & Clip Pop" },
+        { "file": "src/ui/js/features/books_feedback.js", "role": "Books Reader, Dict Settings & Feedback Bin" },
         { "file": "src/ui/css/02_subtitles_dict.css", "role": "Player & Dictionary Stylesheet" }
       ],
       "rustFiles": [
@@ -161,9 +162,10 @@
       "importance": 0.88,
       "what": "Unified streaming player for Anime, Live Action, Movies & YouTube HLS—complete with floating Picture-in-Picture, automatic OP/ED skip, audio-only mode & fullscreen cinema HUD.",
       "uiFiles": [
-        { "file": "src/ui/js/03_anime_media.js", "role": "Unified Media Library & Shelves" },
-        { "file": "src/ui/js/05_youtube_ai.js", "role": "ImmersionTube Shelves & HLS Player" },
-        { "file": "src/ui/js/09_skip_idle_boot.js", "role": "OP/ED Skip Pill & Boot Sequence" },
+        { "file": "src/ui/js/utilities/anime_media.js", "role": "Unified Media Library & Shelves" },
+        { "file": "src/ui/js/utilities/youtube_player.js", "role": "ImmersionTube Shelves & HLS Player" },
+        { "file": "src/ui/js/features/fullscreen_cinema.js", "role": "Cinema Fullscreen Overlay & Double-Tap Seek" },
+        { "file": "src/ui/js/features/skip_boot.js", "role": "OP/ED Skip Pill & Boot Sequence" },
         { "file": "src/ui/css/04_player_responsive.css", "role": "Responsive, PiP & Cinema Bar CSS" }
       ],
       "rustFiles": [
@@ -195,7 +197,11 @@
         { "file": "src/ui/body.html", "role": "SPA HTML Shell (709 Unique IDs)" },
         { "file": "src/ui/css/01_tokens_glass.css", "role": "Design Tokens, Glass & Washi Theme" },
         { "file": "src/ui/css/03_dock_yt_apps.css", "role": "Dock, Engine & App Shell CSS" },
-        { "file": "src/ui/js/08_anki_social_dms.js", "role": "Profile, Notifications, DMs & Games UI" }
+        { "file": "src/ui/js/features/accounts_onboarding.js", "role": "Accounts, PIN Lock, Profile Editor & Onboarding" },
+        { "file": "src/ui/js/features/profile_notifs.js", "role": "Profile Bento, Friends Roster & Notifications" },
+        { "file": "src/ui/js/features/dm_games.js", "role": "Sus Quiz, Draw & Guess & Sango Poker UI" },
+        { "file": "src/ui/js/features/dms_sharing.js", "role": "Direct Messages, Share Popups & Peer Orbit" },
+        { "file": "src/ui/js/features/watch_party.js", "role": "Watch Party Client Engine (Isolated for Hardening)" }
       ],
       "rustFiles": [
         { "file": "src/main.rs", "role": "Single-Binary Boot Entrypoint" },
@@ -228,7 +234,8 @@
       "importance": 0.78,
       "what": "1-click sentence card mining with sample-accurate ffmpeg audio/frame extraction, monolingual fill, optional translation & peer card cloning.",
       "uiFiles": [
-        { "file": "src/ui/js/07_cards_compare.js", "role": "Card Studio, Mining & Peer Compare UI" }
+        { "file": "src/ui/js/utilities/cards_compare.js", "role": "Card Studio, Mining & Peer Compare UI" },
+        { "file": "src/ui/js/utilities/anki_sync.js", "role": "AnkiConnect Vocab Sync & Card Push UI" }
       ],
       "rustFiles": [
         { "file": "src/server/routes_cards.rs", "role": "Card Vault CRUD, Audio Clip & Clone Routes" }
@@ -249,7 +256,7 @@
       "importance": 0.78,
       "what": "Scroll-locked 100dvh Anki deck hub, ignored-deck filtering & native-styled card reviewer backed live by each user's real desktop Anki.",
       "uiFiles": [
-        { "file": "src/ui/js/08d_anki_rep.js", "role": "Deck Hub, Ignore Decks & Iframe Reviewer" },
+        { "file": "src/ui/js/utilities/anki_reviewer.js", "role": "Deck Hub, Ignore Decks & Iframe Reviewer" },
         { "file": "src/ui/css/06_anki_rep.css", "role": "100dvh Scroll-Locked Reviewer CSS" }
       ],
       "rustFiles": [],
@@ -269,7 +276,7 @@
       "importance": 0.80,
       "what": "Terminal-first `/engine` control deck powering self-healing media ingestion, episode triage, and the Japanese Brain corpus eval CLI.",
       "uiFiles": [
-        { "file": "src/ui/js/04_nav_routing_seeder.js", "role": "Router, Engine Core Matrix & True CLI" }
+        { "file": "src/ui/js/utilities/nav_engine.js", "role": "Router, Engine Core Matrix & True CLI" }
       ],
       "rustFiles": [
         { "file": "src/server/telemetry.rs", "role": "Client JS Error Beacon & Route Latency Rings" }

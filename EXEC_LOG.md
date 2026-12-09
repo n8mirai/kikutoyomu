@@ -8,10 +8,10 @@
 
 | Pillar | Health / Status | Trend This Week |
 |---|---|---|
-| **Code Health (Rot Index)** | **16 / 100** (Healthy) | Down from `29` peak (`29 → 22 → 18 → 16`); both mega backend files split (`8 → 6` oversized files, `Social & Runtime` now GREEN `CLEAN`) |
+| **Code Health (Rot Index)** | **13 / 100** (Healthy) | Down from `29` peak (`29 → 22 → 18 → 16 → 13`); `8 → 3` oversized files (`0` Rust monoliths left, `0` broken HTML link-ups) |
 | **Japanese Brain Accuracy** | **17 / 17** permanent test cases passing | Up from `3 / 17` baseline; `354,921` real subtitle lines now scannable in `~1s` |
-| **Automated Safety Net** | **66** core tests + **93** live browser & API checks | All passing across 12 isolated server modules; public link online (`~220ms`) |
-| **Architecture Alignment** | **Phase 0 + P1S1 + P1S2 Done** → P1S3 Next | Main server hub slimmed (`6.9k → 2.7k` lines); Watch Party isolated from DMs & flagged in Atlas |
+| **Automated Safety Net** | **66** core tests + **93** live browser & API checks | All passing across 12 Rust route modules + 18 Building-Stack UI JS files + downward floor guardrail |
+| **Architecture Alignment** | **Phases 0, 1 & 2 Complete** → Phase 3 & Watch Party Next | Both Rust backend AND browser UI now physically organized into `engines / utilities / features` |
 
 ---
 
@@ -28,7 +28,10 @@
 
 - **Phase 1, Slice #2 Complete + Watch Party Isolated:** Slimmed the `6,903`-line main server hub (`src/server/mod.rs`) down to `2,702` lines by moving media streaming/HLS/art (`routes_media_stream.rs`), accounts/login (`routes_accounts.rs`), library/sessions/subtitles (`routes_library_session.rs`), and runtime telemetry (`telemetry.rs`) into clean single-purpose modules. Pulled **Watch Party** completely out of DMs into its own `routes_watch_party.rs` (`587` lines) and flagged `Watch Party ⚠` as a separate feature in the Atlas (`NEEDS HARDENING`), dropping `Social & Runtime` into GREEN `CLEAN` (`30/100`) and overall Rot Index to `16/100`.
 
-### Staged Next (Phase 1 Continues)
-- **P1S3:** Split the last oversized Rust file (`src/dict.rs`, `6,133` lines) into lookup, compounds, and frequency modules under the Japanese Engine.
-- **Watch Party Hardening:** Audit sync clock drift, join/leave edge cases, and add permanent automated tests on the newly isolated `routes_watch_party.rs`.
+- **Phase 1 Complete (`P1S3` — Dictionary Split):** Broke the final oversized Rust file (`src/dict.rs`, `6,133` lines) into 5 clean modules (`src/dict/{mod,lookup,search_compound,scoring,aux_stores}.rs`). Zero Rust files over 5,000 lines remain anywhere in Sango.
+- **Phase 2 Complete (Zero-Build UI Floors + Watch Party UI Isolated):** Reorganized the entire browser UI into real Building-Stack folders (`src/ui/js/{engines,utilities,features}/`) with `100%` byte-for-byte identical output and instant `~3ms` dev hot-reload intact. Split the #1 largest file in the repo (`08_anki_social_dms.js`, `8,351` lines) into 5 focused files — including standalone `features/watch_party.js` (`1,654` lines) — and split `06_books_feedback.js` (`4,917` lines) into 4 clean files. Added an automated guardrail preventing core engines from calling feature code. Rot Index dropped to **`13 / 100`** (`8 → 3` oversized files).
+
+### Staged Next
+- **Watch Party Hardening (Ready Now!):** Both backend (`routes_watch_party.rs`) and frontend (`features/watch_party.js`) are now cleanly isolated in their own standalone files — ready to fix the 5-minute ghost rooms, host-disconnect freeze, clock drift, and add permanent multi-user tests.
+- **Phase 3 (Self-Verifying `/chart`):** Derive Atlas links directly from the real directory tree and call graph.
 - **Later Cleanup (Noted):** Add an automatic size limit (`~2–3 GB` least-recently-used eviction) for the `9.5 GB` YouTube streaming cache (`data/hls_cache/`).
