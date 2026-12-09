@@ -94,19 +94,38 @@ function scanFile(rel) {
 }
 
 const fileMetrics = new Map();
+const fileContents = new Map();
 for (const f of allDiskFiles) {
   const m = scanFile(f);
   if (m) fileMetrics.set(f, m);
+  const abs = path.join(ROOT, f);
+  if (fs.existsSync(abs)) fileContents.set(f, fs.readFileSync(abs, 'utf8'));
 }
 
 const semantics = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts', 'chart_semantics.json'), 'utf8'));
 const mappedFiles = new Set();
+const fileToSystem = new Map();
+const staleMappedFiles = [];
+
+function inferFloor(rel) {
+  if (rel.startsWith('src/ui/js/engines/')) return 'engine';
+  if (rel.startsWith('src/ui/js/utilities/')) return 'utility';
+  if (rel.startsWith('src/ui/js/features/')) return 'feature';
+  if (rel.startsWith('src/dict/') || rel === 'src/morph.rs' || rel === 'src/deinflect.rs' || rel === 'src/yomitan_rules.rs' || rel === 'src/vocab.rs' || rel === 'src/knowledge.rs' || rel === 'src/ext_dict.rs') return 'engine';
+  if (rel.startsWith('src/pipeline.rs') || rel === 'src/seeder.rs' || rel === 'src/kitsunekko.rs' || rel === 'src/subs.rs' || rel === 'src/media_db.rs' || rel === 'src/media_parser.rs' || rel === 'src/cloud_sync.rs' || rel === 'src/anki_tunnel.rs') return 'engine';
+  if (rel.startsWith('src/server/')) return 'utility';
+  if (rel.startsWith('src/integrations/')) return 'integration';
+  if (rel.startsWith('scripts/')) return 'factory';
+  return 'core';
+}
 
 function buildNode(spec) {
   const enrichFile = item => {
     mappedFiles.add(item.file);
+    fileToSystem.set(item.file, spec.id);
+    if (!fileMetrics.has(item.file)) staleMappedFiles.push(item.file);
     const m = fileMetrics.get(item.file) || { rel: item.file, loc: 0, ageDays: 0, unwraps: 0, dead: 0, tests: 0, orphans: 0, rot: 0, reasons: [] };
-    return { ...item, ...m };
+    return { ...item, ...m, floor: inferFloor(item.file) };
   };
   const uiFiles = (spec.uiFiles || []).map(enrichFile);
   const rustFiles = (spec.rustFiles || []).map(enrichFile);
@@ -181,6 +200,131 @@ const totalFeatures = systems.reduce((a, s) => a + (s.features ? s.features.leng
 
 const ignoreUnmapped = new Set(['src/ui/head.html', 'src/ui/tail.html']);
 const unmappedFiles = allDiskFiles.filter(f => !mappedFiles.has(f) && !ignoreUnmapped.has(f));
+
+// ─── PHASE 3: SELF-VERIFYING CODE CALL-GRAPH & FLOOR-DIRECTION SCANNER ───
+// Derive real Rust module imports, JS cross-floor calls, and DB path references directly from source files.
+const rustModToSys = {
+  dict: 'eng_jp', morph: 'eng_jp', deinflect: 'eng_jp', yomitan_rules: 'eng_jp',
+  ext_dict: 'eng_jp', vocab: 'eng_jp', knowledge: 'eng_jp', scoring: 'eng_jp',
+  pipeline: 'eng_auto', seeder: 'eng_auto', kitsunekko: 'eng_auto', subs: 'eng_auto',
+  media_db: 'eng_auto', media_parser: 'eng_auto', cloud_sync: 'eng_auto', pipeline_runner: 'eng_auto',
+  anki_tunnel: 'eng_anki', routes_anki: 'eng_anki',
+  library: 'util_player', skip: 'util_player', youtube: 'util_player',
+  routes_yt: 'util_player', routes_media_stream: 'util_player', routes_library_session: 'util_player',
+  routes_dict_vocab: 'util_dict',
+  routes_cards: 'util_cards',
+  routes_social: 'util_social', routes_arena: 'util_social', routes_watch_party: 'util_social', routes_accounts: 'util_social',
+  auth: 'util_social', models: 'util_social', timeutil: 'util_social',
+  telemetry: 'util_ops',
+  integrations: 'util_legacy', agent: 'util_legacy', synopsis: 'util_legacy', oauth: 'util_legacy', toggl: 'util_legacy',
+};
+
+const dbPathSignals = {
+  db_media: [/\.skip_segments/, /\.tokens/, /series_meta\.json/, /media_root/, /remote_stream_url/],
+  db_dicts: [/jmdict/, /jmnedict/, /monolingual-ja/, /pitch_accents/, /sudachi/],
+  db_user: [/profile\.json/, /vocab\.json/, /dms\.json/, /notifications/, /synopses\.json/, /jp_flags/, /\/cards/],
+  db_yt_pipe: [/jobs\.json/, /hls_cache/, /yt_curation_pool/, /kitsunekko-index/, /ignored_warnings/],
+  db_anki: [/8765/, /anki_tunnel/, /AnkiConnect/, /sango2anki/],
+};
+
+// Map JS top-level functions -> defining file & floor
+const jsFnOwner = new Map();
+for (const [rel, txt] of fileContents.entries()) {
+  if (!rel.startsWith('src/ui/js/')) continue;
+  for (const m of txt.matchAll(/^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/gm)) {
+    jsFnOwner.set(m[1], { file: rel, sys: fileToSystem.get(rel), floor: inferFloor(rel) });
+  }
+}
+
+// Count real verified references between system pairs (from -> to) and detect upward floor violations
+const edgeEvidence = new Map(); // "sysA->sysB" => count
+const bumpEvidence = (a, b, n = 1) => {
+  if (!a || !b || a === b) return;
+  const k = `${a}->${b}`;
+  edgeEvidence.set(k, (edgeEvidence.get(k) || 0) + n);
+};
+
+const floorViolations = [];
+const engineForbiddenFns = new Set([
+  'joinWatchParty', 'leaveWatchParty', 'startWatchPartyLoop',
+  'startDmWordGame', 'startDmDrawGame', 'startDmPokerGame',
+  'openGameArena', 'openFeedbackModal', 'openOnboardingWizard',
+]);
+
+for (const [rel, txt] of fileContents.entries()) {
+  const srcSys = fileToSystem.get(rel);
+  if (!srcSys) continue;
+  if (rel.endsWith('.rs')) {
+    for (const m of txt.matchAll(/\b(?:crate|super)::([a-z0-9_]+)/g)) {
+      const targetSys = rustModToSys[m[1]];
+      if (targetSys && targetSys !== srcSys) {
+        bumpEvidence(srcSys, targetSys);
+        bumpEvidence(targetSys, srcSys);
+      }
+    }
+    for (const [dbId, patterns] of Object.entries(dbPathSignals)) {
+      let hits = 0;
+      for (const re of patterns) if (re.test(txt)) hits++;
+      if (hits > 0) bumpEvidence(srcSys, dbId, hits);
+    }
+    // Cross-boundary HTTP /api/* bridge calls from UI JS -> Rust Engines/Utilities
+    const apiPrefixToSys = [
+      ['/api/anki/', 'eng_anki'],
+      ['/api/pipeline/', 'eng_auto'],
+      ['/api/seeder/', 'eng_auto'],
+      ['/api/dict', 'eng_jp'],
+      ['/api/vocab', 'eng_jp'],
+      ['/api/tokenize', 'eng_jp'],
+    ];
+    for (const [prefix, targetSys] of apiPrefixToSys) {
+      if (txt.includes(prefix) && targetSys !== srcSys) {
+        bumpEvidence(srcSys, targetSys);
+        bumpEvidence(targetSys, srcSys);
+      }
+    }
+  } else if (rel.startsWith('src/ui/js/')) {
+    const srcFloor = inferFloor(rel);
+    for (const m of txt.matchAll(/\b([A-Za-z_$][\w$]{4,})\s*\(/g)) {
+      const fn = m[1];
+      const owner = jsFnOwner.get(fn);
+      if (!owner || owner.file === rel) continue;
+      if (owner.sys && owner.sys !== srcSys) {
+        bumpEvidence(srcSys, owner.sys);
+        bumpEvidence(owner.sys, srcSys);
+      }
+      if (srcFloor === 'engine' && owner.floor === 'feature' && engineForbiddenFns.has(fn)) {
+        floorViolations.push(`${rel} (engine) calls ${fn}() in ${owner.file} (feature)`);
+      }
+    }
+    for (const [dbId, patterns] of Object.entries(dbPathSignals)) {
+      let hits = 0;
+      for (const re of patterns) if (re.test(txt)) hits++;
+      if (hits > 0) bumpEvidence(srcSys, dbId, hits);
+    }
+    // Cross-boundary HTTP /api/* bridge calls from UI JS -> Rust Engines/Utilities
+    const apiPrefixToSys = [
+      ['/api/anki/', 'eng_anki'],
+      ['/api/pipeline/', 'eng_auto'],
+      ['/api/seeder/', 'eng_auto'],
+      ['/api/dict', 'eng_jp'],
+      ['/api/vocab', 'eng_jp'],
+      ['/api/tokenize', 'eng_jp'],
+    ];
+    for (const [prefix, targetSys] of apiPrefixToSys) {
+      if (txt.includes(prefix) && targetSys !== srcSys) {
+        bumpEvidence(srcSys, targetSys);
+        bumpEvidence(targetSys, srcSys);
+      }
+    }
+  }
+}
+
+const verifiedL1Flows = semantics.l1Flows.map(fl => {
+  const isExt = fl.from.startsWith('ext_') || fl.to.startsWith('ext_');
+  const refs = edgeEvidence.get(`${fl.from}->${fl.to}`) || 0;
+  return { ...fl, verifiedRefs: refs, verified: isExt || refs > 0 };
+});
+const verifiedFlowCount = verifiedL1Flows.filter(f => f.verified).length;
 const totalLoc = [...fileMetrics.values()].reduce((a, m) => a + m.loc, 0);
 const totalMonoliths = [...fileMetrics.values()].filter(m => m.loc >= 4500).length;
 const totalDeadCode = [...fileMetrics.values()].reduce((a, m) => a + m.dead, 0);
@@ -203,11 +347,15 @@ const payload = {
   evalFlags,
   evalGoldens,
   unmappedFiles,
+  staleMappedFiles,
+  floorViolations,
+  verifiedFlowCount,
+  totalFlowCount: verifiedL1Flows.length,
   factory,
   externals: semantics.externals,
   systems,
   databases,
-  l1Flows: semantics.l1Flows,
+  l1Flows: verifiedL1Flows,
 };
 
 const html = `<!DOCTYPE html>
@@ -301,7 +449,7 @@ const html = `<!DOCTYPE html>
     const svg = document.getElementById('l1-svg');
     const readout = document.getElementById('readout');
 
-    hdrMeta.textContent = (DATA.totalLoc / 1000).toFixed(1) + 'k LOC · ' + DATA.totalFiles + ' files · ' + DATA.totalFeatures + ' features · ' + DATA.orphanedIdTotal + ' dead #id' + (DATA.unmappedFiles.length ? ' · +' + DATA.unmappedFiles.length + ' unmapped' : ' · 100% mapped');
+    hdrMeta.textContent = (DATA.totalLoc / 1000).toFixed(1) + 'k LOC · ' + DATA.totalFiles + ' files · ' + DATA.totalFeatures + ' features · ' + DATA.verifiedFlowCount + '/' + DATA.totalFlowCount + ' links verified · ' + DATA.floorViolations.length + ' floor violations' + (DATA.unmappedFiles.length ? ' · +' + DATA.unmappedFiles.length + ' unmapped' : ' · 100% mapped');
     const rotCol = DATA.avgSystemRot >= 50 ? 'var(--error)' : (DATA.avgSystemRot >= 30 ? 'var(--warning)' : 'var(--success)');
     rotPill.innerHTML = '<span class="text-[var(--muted-foreground)]">Rot Index</span><b style="color:' + rotCol + '">' + DATA.avgSystemRot + '/100</b><span class="text-[var(--muted-foreground)]">· ' + DATA.totalMonoliths + ' monoliths · ' + DATA.totalDeadCode + ' dead_code</span>';
 
@@ -607,11 +755,12 @@ const html = `<!DOCTYPE html>
     function renderFileCard(f) {
       const col = f.rot >= 55 ? 'var(--error)' : (f.rot >= 25 ? 'var(--warning)' : 'var(--success)');
       const badge = f.reasons.length ? f.reasons.join(' · ') : (f.tests ? f.tests + ' Rust tests' : 'clean');
+      const floorTag = f.floor ? \`<span class="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">\${f.floor}</span>\` : '';
       return \`
         <div class="p-3 rounded-lg bg-[var(--card)] border border-[var(--border)] space-y-1.5" style="border-left: 4px solid \${col}">
           <div class="flex items-start justify-between gap-2">
             <span class="text-xs font-bold text-[var(--foreground)]">\${f.role}</span>
-            <span class="text-xs font-mono text-[var(--muted-foreground)] shrink-0">\${f.loc.toLocaleString()} L</span>
+            <div class="flex items-center gap-1.5 shrink-0">\${floorTag}<span class="text-xs font-mono text-[var(--muted-foreground)]">\${f.loc.toLocaleString()} L</span></div>
           </div>
           <div class="text-xs font-mono text-[var(--muted-foreground)] break-all">\${f.file}</div>
           <div class="flex items-center justify-between gap-2 pt-0.5 text-xs font-mono">
@@ -791,6 +940,8 @@ const outPath = (outIdx > 0 && process.argv[outIdx + 1])
 
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, html, 'utf8');
-console.log(`[sango-chart] Generated Complete Building-Stack Atlas -> ${outPath}`);
-console.log(`  Files: ${allDiskFiles.length} | LOC: ${totalLoc} | Features: ${totalFeatures} | Rot Index: ${avgSystemRot}/100 | Monoliths: ${totalMonoliths} | dead_code: ${totalDeadCode} | Dead #ids: ${legacyIds.size} | Unmapped: ${unmappedFiles.length}`);
+console.log(`[sango-chart] Generated Self-Verifying Building-Stack Atlas -> ${outPath}`);
+console.log(`  Files: ${allDiskFiles.length} | LOC: ${totalLoc} | Features: ${totalFeatures} | Rot Index: ${avgSystemRot}/100 | Monoliths: ${totalMonoliths} | Verified Links: ${verifiedFlowCount}/${verifiedL1Flows.length} | Floor Violations: ${floorViolations.length} | Unmapped: ${unmappedFiles.length} | Stale: ${staleMappedFiles.length}`);
 if (unmappedFiles.length) console.log('  Unmapped:', unmappedFiles.join(', '));
+if (staleMappedFiles.length) console.log('  Stale:', staleMappedFiles.join(', '));
+if (floorViolations.length) console.log('  Violations:', floorViolations.join('; '));

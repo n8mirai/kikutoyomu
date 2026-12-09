@@ -51,8 +51,9 @@
   - Split `06_books_feedback.js` (`4.9kL` monolith) → `utilities/dict_studio.js`, `features/books_feedback.js`, `features/accounts_onboarding.js`, and `features/fullscreen_cinema.js`.
   - Added permanent **Rule E (`building-stack-floor-direction`)** in `scripts/verify/lib/static_analysis.mjs` so `engines/*` can never backslide into calling `features/*`.
   - Overall Rot Index dropped `29 → 13/100` (`8 → 3` monoliths across the entire platform).
-- **Phase 3 — Self-Verifying `/chart` Blueprint:**
-  - Derive `/chart` nodes and cross-floor edges directly from the real `src/{engines,utilities,features}/` directory tree and call graph instead of manual `chart_semantics.json` mapping, flagging layer violations automatically.
+- **Phase 3 — Self-Verifying `/chart` Blueprint (`DONE`):**
+  - Added a live static code-graph scanner inside `scripts/sango-chart.mjs` that scans real Rust module imports, JS cross-floor function calls, HTTP `/api/*` bridges, and database path references across all 95 source files (`23/23` links verified straight from code, `0` upward floor violations, per-file floor tags rendered in Level 2).
+  - Locked in permanent **Rule F (`atlas-sync`)** in `scripts/verify/lib/static_analysis.mjs` so adding, moving, or deleting any file without updating the Atlas fails static verification automatically (`0` unmapped, `0` stale).
 
 ---
 

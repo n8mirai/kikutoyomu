@@ -303,6 +303,35 @@ export function checkArchitectureRules(root) {
     }
   }
 
+  // Rule F: Self-Verifying Atlas Sync — 100% of disk files in src/, tools/, scripts/ must be mapped in chart_semantics.json (0 unmapped, 0 stale)
+  const chartSemPath = path.join(root, 'scripts', 'chart_semantics.json');
+  if (fs.existsSync(chartSemPath)) {
+    const sem = JSON.parse(fs.readFileSync(chartSemPath, 'utf8'));
+    const mapped = new Set();
+    for (const node of [sem.factory, ...(sem.systems || [])]) {
+      for (const item of [...(node?.uiFiles || []), ...(node?.rustFiles || [])]) {
+        if (item?.file) mapped.add(item.file);
+      }
+    }
+    const ignore = new Set(['src/ui/head.html', 'src/ui/tail.html']);
+    const walkCode = (relDir, depth = 0, out = []) => {
+      const abs = path.join(root, relDir);
+      if (depth > 4 || !fs.existsSync(abs)) return out;
+      for (const ent of fs.readdirSync(abs, { withFileTypes: true })) {
+        if (ent.name.startsWith('.') || ent.name === 'node_modules' || ent.name === 'target') continue;
+        const rel = path.join(relDir, ent.name).replace(/\\/g, '/');
+        if (ent.isDirectory()) walkCode(rel, depth + 1, out);
+        else if (/\.(rs|js|mjs|css|html|py)$/.test(ent.name)) out.push(rel);
+      }
+      return out;
+    };
+    const disk = [...walkCode('src'), ...walkCode('tools'), ...walkCode('scripts')];
+    const unmapped = disk.filter(f => !mapped.has(f) && !ignore.has(f));
+    const stale = [...mapped].filter(f => !fs.existsSync(path.join(root, f)));
+    if (unmapped.length) failures.push(`atlas-sync: ${unmapped.length} unmapped file(s) missing from scripts/chart_semantics.json (${unmapped.slice(0, 5).join(', ')})`);
+    if (stale.length) failures.push(`atlas-sync: ${stale.length} stale deleted file(s) still listed in scripts/chart_semantics.json (${stale.slice(0, 5).join(', ')})`);
+  }
+
   return { ok: failures.length === 0, failures };
 }
 

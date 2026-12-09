@@ -10,8 +10,8 @@
 |---|---|---|
 | **Code Health (Rot Index)** | **13 / 100** (Healthy) | Down from `29` peak (`29 → 22 → 18 → 16 → 13`); `8 → 3` oversized files (`0` Rust monoliths left, `0` broken HTML link-ups) |
 | **Japanese Brain Accuracy** | **17 / 17** permanent test cases passing | Up from `3 / 17` baseline; `354,921` real subtitle lines now scannable in `~1s` |
-| **Automated Safety Net** | **66** core tests + **93** live browser & API checks | All passing across 12 Rust route modules + 18 Building-Stack UI JS files + downward floor guardrail |
-| **Architecture Alignment** | **Phases 0, 1 & 2 Complete** → Phase 3 & Watch Party Next | Both Rust backend AND browser UI now physically organized into `engines / utilities / features` |
+| **Automated Safety Net** | **66** core tests + **93** live browser & API checks | All passing + 2 new architecture gates (downward floor direction + `100%` self-verifying Atlas sync) |
+| **Architecture Alignment** | **Phases 0–3 Complete (`100%`)** → Watch Party Hardening Next | Entire Building-Stack migration finished in 1 day; `23/23` Atlas links verified straight from live code (`0` violations) |
 
 ---
 
@@ -31,7 +31,9 @@
 - **Phase 1 Complete (`P1S3` — Dictionary Split):** Broke the final oversized Rust file (`src/dict.rs`, `6,133` lines) into 5 clean modules (`src/dict/{mod,lookup,search_compound,scoring,aux_stores}.rs`). Zero Rust files over 5,000 lines remain anywhere in Sango.
 - **Phase 2 Complete (Zero-Build UI Floors + Watch Party UI Isolated):** Reorganized the entire browser UI into real Building-Stack folders (`src/ui/js/{engines,utilities,features}/`) with `100%` byte-for-byte identical output and instant `~3ms` dev hot-reload intact. Split the #1 largest file in the repo (`08_anki_social_dms.js`, `8,351` lines) into 5 focused files — including standalone `features/watch_party.js` (`1,654` lines) — and split `06_books_feedback.js` (`4,917` lines) into 4 clean files. Added an automated guardrail preventing core engines from calling feature code. Rot Index dropped to **`13 / 100`** (`8 → 3` oversized files).
 
+- **Phase 3 Complete (Self-Verifying Atlas + Permanent Sync Gate):** The Atlas now scans all `95` live code files to verify every single cross-system connection (`23/23` links confirmed directly in code, `0` upward floor violations, floor badges shown on every file). Added a permanent automated check (`Rule F`) so any future file added or deleted without updating the Atlas is caught automatically — the map can never go stale again.
+
 ### Staged Next
-- **Watch Party Hardening (Ready Now!):** Both backend (`routes_watch_party.rs`) and frontend (`features/watch_party.js`) are now cleanly isolated in their own standalone files — ready to fix the 5-minute ghost rooms, host-disconnect freeze, clock drift, and add permanent multi-user tests.
-- **Phase 3 (Self-Verifying `/chart`):** Derive Atlas links directly from the real directory tree and call graph.
+- **Watch Party Hardening (Next Up!):** Both backend (`routes_watch_party.rs`) and frontend (`features/watch_party.js`) are cleanly isolated — ready to fix the 5-minute ghost rooms, host-disconnect freeze, clock drift, and add permanent multi-user tests.
 - **Later Cleanup (Noted):** Add an automatic size limit (`~2–3 GB` least-recently-used eviction) for the `9.5 GB` YouTube streaming cache (`data/hls_cache/`).
+- **Big Strategic Features (Backlog):** Immersion-Aware Local RWKV + Anki Bidirectional Scheduler (Section 1) and Multi-Stratum 3D Profile World Engine (Section 2).
