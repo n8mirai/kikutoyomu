@@ -1237,7 +1237,7 @@ pub fn token_cache_path(media_root: &Path, anime_id: &str, episode_id: &str) -> 
         .join(format!("{}.json", safe_ep))
 }
 
-pub const TOKEN_CACHE_VERSION: u32 = 6;
+pub const TOKEN_CACHE_VERSION: u32 = 7;
 
 pub fn load_episode_token_cache(
     media_root: &Path,

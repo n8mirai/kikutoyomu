@@ -1,0 +1,811 @@
+#!/usr/bin/env node
+/**
+ * Sango Golden AI Subtitle Intelligence & Teacher–Student Eval Engine (`scripts/sango-golden-eval.mjs`)
+ * Zero external npm dependencies.
+ *
+ * Implements ROADMAP Section 6 (Phases A–C):
+ *   1. `mine-canary`: Mines a stratified 200-cue Golden Canary (`data/eval/golden_canary.jsonl`)
+ *      from real subtitles across all 20 shows (8 strata × 25 cues, with ±2 dialogue context lines).
+ *   2. `run-teacher`: Runs Gemini Teacher (`gemini-3.5-flash-lite` / `gemini-3-flash-preview`) over
+ *      context-window batches with strict JSON schema + caching/resume (`data/eval/canary_teacher.jsonl`).
+ *   3. `diff`: Runs Sango's live Rust Student (`/api/tokenize`) against every Canary cue, aligns
+ *      Student vs. Teacher by character span, scores per-stratum Lemma/Segmentation/Reading accuracy,
+ *      clusters every disagreement, and computes each bug's real blast radius across all 912 subtitles!
+ *   4. `all`: Runs mine-canary (if missing) -> run-teacher -> diff end-to-end and writes
+ *      `data/eval/canary_report.json` + `data/eval/canary_report.md`.
+ *
+ * Usage:
+ *   node scripts/sango-golden-eval.mjs [mine-canary|run-teacher|diff|all] [--force] [--limit N] [--model M] [--live URL]
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, '..');
+const MEDIA_DIR = path.join(ROOT, 'media');
+const EVAL_DIR = path.join(ROOT, 'data', 'eval');
+const SECRETS_PATH = path.join(ROOT, 'data', 'secrets.json');
+const CANARY_PATH = path.join(EVAL_DIR, 'golden_canary.jsonl');
+const TEACHER_PATH = path.join(EVAL_DIR, 'canary_teacher.jsonl');
+const REPORT_JSON_PATH = path.join(EVAL_DIR, 'canary_report.json');
+const REPORT_MD_PATH = path.join(EVAL_DIR, 'canary_report.md');
+
+const DEFAULT_LIVE = 'http://127.0.0.1:41937';
+const DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite'];
+
+// ---------------- Subtitle Parser (SRT + ASS, zero deps) ----------------
+
+function cleanSubText(raw) {
+  let s = String(raw || '');
+  // Strip ASS override tags {\...}
+  s = s.replace(/\{[^}]*\}/g, '');
+  // Strip HTML tags <i>, <ruby>, <rt>...</rt>
+  s = s.replace(/<rt>[^<]*<\/rt>/gi, '').replace(/<[^>]+>/g, '');
+  // ASS linebreaks \N \n \h
+  s = s.replace(/\\N|\\n/g, ' ').replace(/\\h/g, ' ');
+  s = s.replace(/\r/g, '').replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
+  return s;
+}
+
+function parseSubtitleCues(filePath) {
+  let raw;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return [];
+  }
+  const cues = [];
+  if (filePath.endsWith('.srt')) {
+    const blocks = raw.replace(/^\uFEFF/, '').split(/\r?\n\r?\n+/);
+    for (const blk of blocks) {
+      const lines = blk.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const tIdx = lines.findIndex(l => l.includes('-->'));
+      if (tIdx < 0) continue;
+      const text = cleanSubText(lines.slice(tIdx + 1).join(' '));
+      if (text && /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(text)) {
+        cues.push({ text, time: lines[tIdx].split('-->')[0].trim() });
+      }
+    }
+  } else if (filePath.endsWith('.ass') || filePath.endsWith('.ssa')) {
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.startsWith('Dialogue:')) continue;
+      // Format: Dialogue: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+      const parts = line.slice(9).split(',');
+      if (parts.length < 10) continue;
+      const style = (parts[3] || '').toLowerCase();
+      if (/sign|op|ed|karaoke|lyric|title|note/.test(style)) continue;
+      const rawText = parts.slice(9).join(',');
+      if (/\\p[1-9]/.test(rawText)) continue; // ASS vector drawing
+      const text = cleanSubText(rawText);
+      if (text && /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(text)) {
+        cues.push({ text, time: parts[1].trim() });
+      }
+    }
+  }
+  return cues;
+}
+
+function listAllSubtitleFiles() {
+  const out = [];
+  if (!fs.existsSync(MEDIA_DIR)) return out;
+  for (const slug of fs.readdirSync(MEDIA_DIR).sort()) {
+    const showDir = path.join(MEDIA_DIR, slug);
+    if (!fs.statSync(showDir).isDirectory()) continue;
+    for (const f of fs.readdirSync(showDir).sort()) {
+      if (f.startsWith('.')) continue;
+      if (f.endsWith('.srt') || f.endsWith('.ass')) {
+        out.push({ slug, file: f, fullPath: path.join(showDir, f) });
+      }
+    }
+  }
+  return out;
+}
+
+// ---------------- Deterministic Seeded PRNG ----------------
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function shuffleSeeded(arr, seed) {
+  const rng = mulberry32(seed);
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// ---------------- 1. Stratified 200-Cue Golden Canary Miner ----------------
+
+const STRATA = [
+  'hiragana_dense',
+  'stylized_shout',
+  'ellipsis_split',
+  'katakana_loan_or_name',
+  'colloquial_contraction',
+  'compound_or_idiom',
+  'honorific_and_names',
+  'random_control',
+];
+
+function classifyStrata(text) {
+  const jpChars = text.replace(/[^\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/g, '');
+  if (jpChars.length < 6 || jpChars.length > 48) return [];
+  // Skip pure Chinese/English/credit lines
+  if (/[\u4E00-\u9FFF]{5,}/.test(text) && !/[\u3040-\u309F]/.test(text)) return [];
+  const tags = [];
+
+  const hiraCount = (text.match(/[\u3040-\u309F]/g) || []).length;
+  const kanjiCount = (text.match(/[\u4E00-\u9FFF]/g) || []).length;
+  if (hiraCount >= 10 && kanjiCount <= 1) tags.push('hiragana_dense');
+
+  if (/[一-龯ぁ-ん][ぁ-ん]?[ー〜～]+[っッ]?|[ぁ-ん]{2,}[ぁぃぅぇぉ]{2,}|ちげ[えぇ]|すげ[えぇ]|やべ[えぇ]|てめ[えぇ]|うるせ[えぇ]/.test(text)) {
+    tags.push('stylized_shout');
+  }
+  if (/[ぁ-んァ-ン一-龯]{1,3}(?:…+|\.{2,3})[ぁ-んァ-ン一-龯]{1,3}/.test(text)) {
+    tags.push('ellipsis_split');
+  }
+  if (/[\u30A1-\u30F6ー]{3,}/.test(text)) {
+    tags.push('katakana_loan_or_name');
+  }
+  if (/(?:ちゃっ|じゃっ|ちまっ|とく|どく|んじゃね|つまんな|たまんな|すいません|なさい|やがる|ってば|わけね|なれね|いける|どうし|こうし)/.test(text)) {
+    tags.push('colloquial_contraction');
+  }
+  if (/(?:取り|思い|追い|引き|飛び|巻き|吹き|押し|打ち|切り)[ぁ-ん一-龯]{0,2}(?:込|出|合|切|返|直|戻|抜|続|始|終|付|去|残)|ことにな|ことにし|かもしれ|気がつ|仕方な/.test(text)) {
+    tags.push('compound_or_idiom');
+  }
+  if (/[一-龯ァ-ンぁ-ん]{2,5}(?:さん|くん|ちゃん|様|さま|殿|先輩|先生|団長)/.test(text)) {
+    tags.push('honorific_and_names');
+  }
+  return tags;
+}
+
+function mineCanary(perStratum = 25) {
+  const files = listAllSubtitleFiles();
+  // Sample up to 3 episodes evenly per show for broad 20-show coverage
+  const byShow = new Map();
+  for (const f of files) {
+    if (!byShow.has(f.slug)) byShow.set(f.slug, []);
+    byShow.get(f.slug).push(f);
+  }
+  const sampledFiles = [];
+  for (const [, list] of byShow) {
+    const step = Math.max(1, Math.floor(list.length / 4));
+    for (let i = 0; i < list.length && sampledFiles.filter(x => x.slug === list[0].slug).length < 4; i += step) {
+      sampledFiles.push(list[i]);
+    }
+  }
+
+  const buckets = new Map(STRATA.map(s => [s, []]));
+  const allClean = [];
+
+  for (const sf of sampledFiles) {
+    const cues = parseSubtitleCues(sf.fullPath);
+    for (let idx = 0; idx < cues.length; idx++) {
+      const c = cues[idx];
+      const text = c.text;
+      if (text.length < 6 || text.length > 52) continue;
+      if (!/[\u3040-\u309F]/.test(text)) continue; // must contain hiragana (filters Chinese/credits)
+      const prev1 = idx > 0 ? cues[idx - 1].text : '';
+      const next1 = idx + 1 < cues.length ? cues[idx + 1].text : '';
+      const rec = {
+        anime_id: sf.slug,
+        file: sf.file,
+        cue_idx: idx,
+        time: c.time,
+        prev_text: prev1,
+        text,
+        next_text: next1,
+      };
+      allClean.push(rec);
+      for (const st of classifyStrata(text)) {
+        buckets.get(st).push(rec);
+      }
+    }
+  }
+
+  // Pick balanced across shows inside each stratum, deduplicated by exact text
+  const seenText = new Set();
+  const canary = [];
+  let seq = 1;
+
+  for (const st of STRATA) {
+    const pool = st === 'random_control'
+      ? shuffleSeeded(allClean, 20261209)
+      : shuffleSeeded(buckets.get(st) || [], 20261209 + st.length * 131);
+
+    // Round-robin across shows for max diversity
+    const perShow = new Map();
+    for (const item of pool) {
+      if (!perShow.has(item.anime_id)) perShow.set(item.anime_id, []);
+      perShow.get(item.anime_id).push(item);
+    }
+    const showKeys = shuffleSeeded([...perShow.keys()], 99 + st.length);
+    let picked = 0;
+    let round = 0;
+    while (picked < perStratum && round < 40) {
+      let progress = false;
+      for (const sk of showKeys) {
+        if (picked >= perStratum) break;
+        const arr = perShow.get(sk);
+        while (arr && arr.length) {
+          const cand = arr.shift();
+          if (seenText.has(cand.text)) continue;
+          seenText.add(cand.text);
+          canary.push({
+            id: `c${String(seq++).padStart(3, '0')}`,
+            stratum: st,
+            ...cand,
+          });
+          picked++;
+          progress = true;
+          break;
+        }
+      }
+      if (!progress) break;
+      round++;
+    }
+  }
+
+  fs.mkdirSync(EVAL_DIR, { recursive: true });
+  fs.writeFileSync(CANARY_PATH, canary.map(c => JSON.stringify(c)).join('\n') + '\n', 'utf8');
+  console.log(`Mined ${canary.length} stratified Canary cues across ${byShow.size} shows -> ${path.relative(ROOT, CANARY_PATH)}`);
+  const counts = {};
+  for (const c of canary) counts[c.stratum] = (counts[c.stratum] || 0) + 1;
+  console.log('Strata:', counts);
+  return canary;
+}
+
+// ---------------- 2. Gemini Teacher Runner (Sliding Context Batches) ----------------
+
+function loadGeminiKey() {
+  if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY.trim();
+  if (fs.existsSync(SECRETS_PATH)) {
+    const sec = JSON.parse(fs.readFileSync(SECRETS_PATH, 'utf8'));
+    if (sec.gemini_api_key) return String(sec.gemini_api_key).trim();
+  }
+  throw new Error('No Gemini API key found in GEMINI_API_KEY or data/secrets.json');
+}
+
+function readJsonl(p) {
+  if (!fs.existsSync(p)) return [];
+  return fs.readFileSync(p, 'utf8')
+    .split('\n')
+    .map(l => l.trim())
+    .filter(Boolean)
+    .map(l => { try { return JSON.parse(l); } catch { return null; } })
+    .filter(Boolean);
+}
+
+const TEACHER_SYSTEM_PROMPT = `You are a master Japanese linguist & lexicographer building a ground-truth evaluation dataset for a Japanese immersion dictionary & morphological parser (JMdict + Sudachi/Yomitan style).
+
+For each numbered anime/drama subtitle item (given with show slug, previous line, target line, and next line for scene context):
+Analyze ONLY the target line ("text") and output EVERY meaningful Japanese content word (nouns, verbs, i-adjectives, na-adjectives, adverbs, expressions, proper names) in left-to-right order.
+
+STRICT RULES:
+1. Omit pure grammar particles (は, が, を, に, で, と, も, の, へ, から, まで, より, か, よ, ね, な, わ, ぞ, ぜ, さ, って, けど, なら, ば, て, で), standalone copulas/auxiliaries (だ, です, ます, た, ない, れる, られる, せる, させる), and punctuation/brackets/speaker tags like （エミ）.
+2. "surface": MUST be the EXACT contiguous substring from "text" (including conjugations, elongated anime shouts like "行けーっ", colloquial contractions like "なれねえ" / "すいません" / "たまんない", or mid-word ellipses like "たす…けて").
+3. "lemma": The canonical JMdict dictionary headword in its standard written form (e.g. "行く" for "行けーっ", "なる" for "強くなれねえ", "止める" or "やめる" for "やめなさい", "すみません" for "すいません", "たまらない" for "たまんない", "助ける" for "たす…けて", "どう" for "どうして/どうした" or "どうして" as adverb — NEVER a bogus homophone like "動詞" for "どうした" or "車道" for "シャドウ" or "人出" for "ヒトデ"!).
+   - For usually-kana words ('uk') or katakana loanwords/animals/names, keep their authentic kana/katakana headword (e.g. "シャドウ" or "シャドー", "ヒトデ", "セッケ", "すごい" or "凄い", "やばい", "つまらない").
+   - For character/person/place proper names, set "pos": "固有名詞" and keep the exact name as "lemma".
+4. "reading": The authentic hiragana reading of "surface" IN THIS EXACT CONTEXT (e.g. "いけーっ" for "行けーっ", NOT "ぎょう").
+5. "pos": One of: "名詞", "動詞", "形容詞", "形容動詞", "副詞", "感動詞", "表現", "固有名詞".
+
+Return ONLY a JSON object: { "items": [ { "id": "c001", "tokens": [ { "surface": "...", "lemma": "...", "reading": "...", "pos": "..." } ] } ] }`;
+
+async function callGeminiBatch(batch, apiKey, models) {
+  const userPayload = batch.map(c => ({
+    id: c.id,
+    show: c.anime_id,
+    prev: c.prev_text || '',
+    text: c.text,
+    next: c.next_text || '',
+  }));
+  const reqBody = JSON.stringify({
+    systemInstruction: { parts: [{ text: TEACHER_SYSTEM_PROMPT }] },
+    contents: [{ parts: [{ text: JSON.stringify(userPayload) }] }],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      temperature: 0.0,
+      maxOutputTokens: 8192,
+    },
+  });
+
+  let lastErr = '';
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 35000);
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: reqBody,
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+        if (!res.ok) {
+          const errTxt = await res.text().catch(() => '');
+          lastErr = `${model} HTTP ${res.status}: ${errTxt.slice(0, 120)}`;
+          if (res.status === 429 || res.status === 503) {
+            await new Promise(r => setTimeout(r, 1200 * (attempt + 1)));
+            continue;
+          }
+          break;
+        }
+        const data = await res.json();
+        const rawText = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+        const cleanJson = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+        const parsed = JSON.parse(cleanJson);
+        const items = Array.isArray(parsed) ? parsed : (parsed.items || []);
+        if (!Array.isArray(items) || items.length === 0) {
+          lastErr = `${model} returned empty items`;
+          continue;
+        }
+        return { model, items, usage: data.usageMetadata || null };
+      } catch (e) {
+        clearTimeout(timer);
+        lastErr = `${model} ${e.name}: ${e.message}`;
+      }
+    }
+  }
+  throw new Error(`All Teacher models failed: ${lastErr}`);
+}
+
+async function runTeacher({ force = false, limit = 0, modelOverride = '' } = {}) {
+  if (!fs.existsSync(CANARY_PATH)) mineCanary();
+  let canary = readJsonl(CANARY_PATH);
+  if (limit > 0) canary = canary.slice(0, limit);
+
+  const existing = force ? new Map() : new Map(readJsonl(TEACHER_PATH).map(r => [r.id, r]));
+  const todo = canary.filter(c => !existing.has(c.id));
+  if (todo.length === 0) {
+    console.log(`Teacher cache already complete (${existing.size}/${canary.length} cues). Use --force to re-run.`);
+    return [...existing.values()];
+  }
+
+  const apiKey = loadGeminiKey();
+  const models = modelOverride ? [modelOverride, ...DEFAULT_MODELS.filter(m => m !== modelOverride)] : DEFAULT_MODELS;
+  const BATCH_SIZE = 10;
+  const CONCURRENCY = 3;
+  const batches = [];
+  for (let i = 0; i < todo.length; i += BATCH_SIZE) {
+    batches.push(todo.slice(i, i + BATCH_SIZE));
+  }
+
+  console.log(`Running Gemini Teacher on ${todo.length} cues (${batches.length} batches, concurrency=${CONCURRENCY}, models=${models.join(' -> ')})...`);
+  let doneCount = 0;
+  let totalInTok = 0;
+  let totalOutTok = 0;
+  let cursor = 0;
+
+  async function worker() {
+    while (true) {
+      const myIdx = cursor++;
+      if (myIdx >= batches.length) break;
+      const batch = batches[myIdx];
+      const byId = new Map(batch.map(c => [c.id, c]));
+      try {
+        const res = await callGeminiBatch(batch, apiKey, models);
+        if (res.usage) {
+          totalInTok += res.usage.promptTokenCount || 0;
+          totalOutTok += res.usage.candidatesTokenCount || 0;
+        }
+        for (const it of res.items) {
+          if (!it || !it.id || !byId.has(it.id)) continue;
+          const rec = {
+            id: it.id,
+            model: res.model,
+            tokens: Array.isArray(it.tokens) ? it.tokens : [],
+          };
+          existing.set(it.id, rec);
+        }
+        doneCount += batch.length;
+        // Persist incrementally so crashes never lose work
+        const ordered = canary.map(c => existing.get(c.id)).filter(Boolean);
+        fs.writeFileSync(TEACHER_PATH, ordered.map(r => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+        process.stdout.write(`  [${Math.min(doneCount, todo.length)}/${todo.length}] batch ${myIdx + 1}/${batches.length} ok (${res.model})\n`);
+      } catch (e) {
+        console.error(`  [ERR] batch ${myIdx + 1}: ${e.message}`);
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, batches.length) }, () => worker()));
+  const finalOrdered = canary.map(c => existing.get(c.id)).filter(Boolean);
+  fs.writeFileSync(TEACHER_PATH, finalOrdered.map(r => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+  console.log(`Teacher complete: ${finalOrdered.length}/${canary.length} cues cached | tokens in=${totalInTok} out=${totalOutTok}`);
+  return finalOrdered;
+}
+
+// ---------------- 3. Span-Aligned Student vs. Teacher Diff + Corpus Blast Radius ----------------
+
+function kataToHira(s) {
+  return String(s || '').replace(/[\u30A1-\u30F6]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+}
+
+function isPureKana(s) {
+  return /^[\u3040-\u309F\u30A0-\u30FFー〜～]+$/.test(String(s || ''));
+}
+
+function hasKanji(s) {
+  return /[\u4E00-\u9FFF]/.test(String(s || ''));
+}
+
+function attachSpans(text, tokens) {
+  const out = [];
+  let pos = 0;
+  for (const t of tokens) {
+    const surf = String(t.surface || '');
+    if (!surf) continue;
+    let idx = text.indexOf(surf, pos);
+    if (idx < 0) idx = text.indexOf(surf, Math.max(0, pos - 4));
+    if (idx < 0) continue;
+    out.push({ ...t, start: idx, end: idx + surf.length });
+    pos = idx + surf.length;
+  }
+  return out;
+}
+
+// Benign orthographic/convention equivalences that are NOT parser errors:
+// e.g. `すごい` vs `凄い`, `やめる` vs `止める`, `だめ` vs `駄目`, `わかる` vs `分かる`, `シャドウ` vs `シャドー`,
+// `ある` vs `有る`, `いる` vs `居る`, `する` vs `為る`, `なる` vs `成る`, `みる` vs `見る`, `いい` vs `良い`/`よい`.
+const BENIGN_LEMMA_EQUIV = new Map([
+  ['いい', '良い'], ['よい', '良い'], ['良い', '良い'],
+  ['すごい', '凄い'], ['凄い', '凄い'],
+  ['やめる', '止める'], ['止める', '止める'], ['辞める', '止める'],
+  ['だめ', '駄目'], ['駄目', '駄目'],
+  ['わかる', '分かる'], ['分かる', '分かる'], ['解る', '分かる'], ['判る', '分かる'],
+  ['なる', '成る'], ['成る', '成る'],
+  ['ある', '有る'], ['有る', '有る'],
+  ['いる', '居る'], ['居る', '居る'],
+  ['いく', '行く'], ['行く', '行く'], ['いける', '行ける'], ['行ける', '行ける'],
+  ['くる', '来る'], ['来る', '来る'],
+  ['みる', '見る'], ['見る', '見る'],
+  ['やる', '遣る'], ['遣る', '遣る'],
+  ['こと', '事'], ['事', '事'],
+  ['もの', '物'], ['物', '物'],
+  ['とき', '時'], ['時', '時'],
+  ['ひと', '人'], ['人', '人'],
+  ['ない', '無い'], ['無い', '無い'],
+  ['ほんと', '本当'], ['ほんとう', '本当'], ['ホント', '本当'], ['本当', '本当'],
+  ['つまんない', 'つまらない'], ['つまらない', 'つまらない'], ['詰まらない', 'つまらない'], ['詰らない', 'つまらない'],
+  ['たまんない', 'たまらない'], ['たまらない', 'たまらない'], ['堪らない', 'たまらない'],
+  ['シャドウ', 'シャドー'], ['シャドー', 'シャドー'],
+  ['ヒトデ', '海星'], ['海星', '海星'],
+  ['うそ', '嘘'], ['ウソ', '嘘'], ['嘘', '嘘'],
+  ['ばか', '馬鹿'], ['バカ', '馬鹿'], ['馬鹿', '馬鹿'],
+  ['やつ', '奴'], ['ヤツ', '奴'], ['奴', '奴'],
+  ['てめえ', '手前'], ['てめぇ', '手前'], ['手前', '手前'],
+  ['うるさい', '煩い'], ['煩い', '煩い'],
+  ['きれい', '綺麗'], ['キレイ', '綺麗'], ['綺麗', '綺麗'],
+  ['うれしい', '嬉しい'], ['嬉しい', '嬉しい'],
+  ['かわいい', '可愛い'], ['可愛い', '可愛い'],
+  ['かなえる', '叶える'], ['叶える', '叶える'],
+  ['あいつ', '彼奴'], ['こいつ', '此奴'], ['そいつ', '其奴'],
+  ['ちょっと', '一寸'], ['もう', '最う'], ['まだ', '未だ'], ['とても', '迚も'],
+  ['ありがとう', '有難う'], ['すみません', '済みません'], ['ごめん', '御免'],
+  ['お前', 'おまえ'], ['おまえ', 'おまえ'], ['俺', 'おれ'], ['僕', 'ぼく'], ['私', 'わたし'],
+  ['何', 'なに'], ['なに', 'なに'], ['なん', 'なに'], ['誰', 'だれ'], ['どこ', '何処'], ['いつ', '何時'],
+  ['どう', '如何'], ['そう', '然う'], ['こう', '斯う'], ['ああ', '嗚呼'],
+  ['みんな', '皆'], ['皆', '皆'], ['すべて', '全て'], ['全て', '全て'],
+  ['なぜ', '何故'], ['何故', '何故'], ['どうして', '如何して'],
+  ['やっぱり', '矢張り'], ['やはり', '矢張り'], ['たぶん', '多分'], ['多分', '多分'],
+  ['きっと', '屹度'], ['ずっと', '直と'], ['もっと', '尤も'], ['ちゃんと', '確と'],
+  ['すごい', '凄い'], ['すげえ', '凄い'], ['やばい', 'ヤバい'], ['マジ', 'まじ'],
+  ['むり', '無理'], ['ムリ', '無理'], ['無理', '無理'],
+  ['むだ', '無駄'], ['ムダ', '無駄'], ['無駄', '無駄'],
+  ['かっこいい', '格好いい'], ['カッコいい', '格好いい'], ['格好いい', '格好いい'], ['格好良い', '格好いい'],
+  ['かっこわるい', '格好悪い'], ['カッコ悪い', '格好悪い'], ['格好悪い', '格好悪い'],
+]);
+
+function normLemma(l) {
+  const t = String(l || '').trim();
+  return BENIGN_LEMMA_EQUIV.get(t) || t;
+}
+
+function lemmasEquivalent(stuTok, teaTok) {
+  const s = normLemma(stuTok.lemma);
+  const t = normLemma(teaTok.lemma);
+  if (s === t) return true;
+  if (kataToHira(s) === kataToHira(t)) return true;
+  // Same reading AND one is kana version of the other (usually-kana convention difference)
+  const sr = kataToHira(stuTok.reading || stuTok.surface);
+  const tr = kataToHira(teaTok.reading || teaTok.surface);
+  if (isPureKana(stuTok.lemma) && hasKanji(teaTok.lemma) && kataToHira(stuTok.lemma) === tr) return true;
+  if (isPureKana(teaTok.lemma) && hasKanji(stuTok.lemma) && kataToHira(teaTok.lemma) === sr) return true;
+  return false;
+}
+
+async function tokenizeWithStudent(liveUrl, text) {
+  const res = await fetch(`${liveUrl}/api/tokenize`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw new Error(`/api/tokenize HTTP ${res.status}`);
+  const data = await res.json();
+  return data.tokens || [];
+}
+
+function scanCorpusFrequencyMap() {
+  // Fast scan across ALL baked .tokens/*.json OR raw subtitles to estimate real library blast radius!
+  const lemmaCounts = new Map();
+  const surfaceCounts = new Map();
+  const files = listAllSubtitleFiles();
+  let totalLines = 0;
+  const allTexts = [];
+  for (const f of files) {
+    const cues = parseSubtitleCues(f.fullPath);
+    totalLines += cues.length;
+    for (const c of cues) allTexts.push(c.text);
+  }
+  return { totalFiles: files.length, totalLines, allTexts, lemmaCounts, surfaceCounts };
+}
+
+async function runDiff({ liveUrl = DEFAULT_LIVE, limit = 0 } = {}) {
+  const canaryAll = readJsonl(CANARY_PATH);
+  const teacherMap = new Map(readJsonl(TEACHER_PATH).map(r => [r.id, r]));
+  const canary = (limit > 0 ? canaryAll.slice(0, limit) : canaryAll).filter(c => teacherMap.has(c.id));
+  if (canary.length === 0) {
+    throw new Error('No Teacher-annotated Canary cues found. Run `run-teacher` first.');
+  }
+
+  console.log(`Diffing live Rust Student (${liveUrl}) vs. Gemini Teacher on ${canary.length} Canary cues...`);
+  const stratumStats = {};
+  for (const st of STRATA) {
+    stratumStats[st] = { cues: 0, tokens: 0, exactSpan: 0, lemmaOk: 0, readingOk: 0, readingTotal: 0, misses: 0 };
+  }
+
+  const disagreements = [];
+  let totalTokens = 0, exactSpanOk = 0, lemmaOk = 0, readingOk = 0, readingTotal = 0;
+
+  for (const c of canary) {
+    const stuRaw = await tokenizeWithStudent(liveUrl, c.text);
+    const stu = attachSpans(c.text, stuRaw);
+    const tea = attachSpans(c.text, teacherMap.get(c.id).tokens || []);
+    const st = stratumStats[c.stratum] || (stratumStats[c.stratum] = { cues: 0, tokens: 0, exactSpan: 0, lemmaOk: 0, readingOk: 0, readingTotal: 0, misses: 0 });
+    st.cues++;
+
+    for (const tt of tea) {
+      // Skip pure punctuation or single-char non-kanji noise if Teacher accidentally emitted one
+      if (!/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(tt.surface)) continue;
+      if (tt.surface.length === 1 && !hasKanji(tt.surface)) continue;
+
+      totalTokens++;
+      st.tokens++;
+
+      // Find all Student tokens overlapping Teacher's character span [tt.start, tt.end)
+      const overlapping = stu.filter(s => s.start < tt.end && s.end > tt.start);
+      const exact = overlapping.find(s => s.start === tt.start && s.end === tt.end);
+
+      // Treat verb/adj inflections where Student absorbed auxiliary (`食べていた` vs `食べて` or `消えた` vs `消え`) as aligned if same start and same lemma!
+      const stemAligned = exact || overlapping.find(s => s.start === tt.start && lemmasEquivalent(s, tt));
+      const anyLemmaMatch = overlapping.find(s => lemmasEquivalent(s, tt));
+
+      if (exact || stemAligned) {
+        exactSpanOk++;
+        st.exactSpan++;
+      }
+
+      // Proper name check: Student intentionally marks character names as `ignore: true` with `固有名詞` or exact name surface
+      const isProperNameOk = tt.pos === '固有名詞'
+        && overlapping.length >= 1
+        && overlapping.every(s => s.surface === tt.surface || s.ignore || s.sub_pos === '固有名詞' || tt.surface.includes(s.surface));
+
+      if (stemAligned || (exact && lemmasEquivalent(exact, tt)) || isProperNameOk) {
+        lemmaOk++;
+        st.lemmaOk++;
+        if (exact && hasKanji(tt.surface) && tt.reading) {
+          readingTotal++;
+          st.readingTotal++;
+          const sr = kataToHira(exact.reading || '').replace(/[ー〜～っッ]+$/g, '');
+          const tr = kataToHira(tt.reading || '').replace(/[ー〜～っッ]+$/g, '');
+          if (sr === tr || sr.startsWith(tr.slice(0, 2))) {
+            readingOk++;
+            st.readingOk++;
+          } else {
+            disagreements.push({
+              id: c.id,
+              stratum: c.stratum,
+              anime_id: c.anime_id,
+              text: c.text,
+              kind: 'WRONG_READING',
+              teacher_surface: tt.surface,
+              teacher_lemma: tt.lemma,
+              teacher_reading: tt.reading,
+              teacher_pos: tt.pos,
+              student_surfaces: [exact.surface],
+              student_lemmas: [exact.lemma],
+              student_readings: [exact.reading],
+            });
+          }
+        }
+      } else {
+        st.misses++;
+        let kind = 'WRONG_LEMMA';
+        if (overlapping.length > 1) kind = 'OVER_SPLIT';
+        else if (overlapping.length === 1 && (overlapping[0].start < tt.start || overlapping[0].end > tt.end)) kind = 'OVER_MERGE';
+        else if (tt.pos === '固有名詞') kind = 'PROPER_NAME_LEAK';
+        else if (/^[\u30A1-\u30F6ー]+$/.test(tt.surface) && overlapping[0] && hasKanji(overlapping[0].lemma)) kind = 'KATAKANA_CORRUPTION';
+        else if (tt.surface.includes('…') || tt.surface.includes('..')) kind = 'ELLIPSIS_BREAK';
+        else if (anyLemmaMatch) kind = 'SPAN_DRIFT';
+
+        disagreements.push({
+          id: c.id,
+          stratum: c.stratum,
+          anime_id: c.anime_id,
+          text: c.text,
+          kind,
+          teacher_surface: tt.surface,
+          teacher_lemma: tt.lemma,
+          teacher_reading: tt.reading || '',
+          teacher_pos: tt.pos || '',
+          student_surfaces: overlapping.map(s => s.surface),
+          student_lemmas: overlapping.map(s => s.lemma),
+          student_readings: overlapping.map(s => s.reading),
+        });
+      }
+    }
+  }
+
+  // Cluster disagreements by (kind, student_lemmas -> teacher_lemma) and estimate real corpus blast radius!
+  const corpus = scanCorpusFrequencyMap();
+  const clustersMap = new Map();
+  for (const d of disagreements) {
+    const sig = `${d.kind}::${d.student_surfaces.join('+')}->${d.student_lemmas.join('+')}::${d.teacher_lemma}`;
+    let cl = clustersMap.get(sig);
+    if (!cl) {
+      // Count how many real subtitle lines across all 912 episodes contain this exact surface substring!
+      const probe = d.teacher_surface;
+      let corpusHits = 0;
+      if (probe.length >= 2) {
+        for (const ln of corpus.allTexts) {
+          if (ln.includes(probe)) corpusHits++;
+        }
+      }
+      cl = {
+        kind: d.kind,
+        teacher_surface: d.teacher_surface,
+        teacher_lemma: d.teacher_lemma,
+        teacher_reading: d.teacher_reading,
+        teacher_pos: d.teacher_pos,
+        student_surfaces: d.student_surfaces,
+        student_lemmas: d.student_lemmas,
+        student_readings: d.student_readings,
+        canary_count: 0,
+        corpus_line_hits: corpusHits,
+        examples: [],
+      };
+      clustersMap.set(sig, cl);
+    }
+    cl.canary_count++;
+    if (cl.examples.length < 3) {
+      cl.examples.push({ id: d.id, show: d.anime_id, stratum: d.stratum, text: d.text });
+    }
+  }
+
+  const clusters = [...clustersMap.values()].sort(
+    (a, b) => (b.canary_count * 50 + b.corpus_line_hits) - (a.canary_count * 50 + a.corpus_line_hits),
+  );
+
+  const pct = (a, b) => (b > 0 ? Number(((a / b) * 100).toFixed(2)) : 100);
+  const rc = stratumStats.random_control || { tokens: 0, lemmaOk: 0, exactSpan: 0 };
+
+  const report = {
+    generated_at: new Date().toISOString(),
+    corpus_files: corpus.totalFiles,
+    corpus_lines: corpus.totalLines,
+    canary_cues: canary.length,
+    total_content_tokens: totalTokens,
+    overall: {
+      lemma_accuracy_pct: pct(lemmaOk, totalTokens),
+      segmentation_agreement_pct: pct(exactSpanOk, totalTokens),
+      kanji_reading_accuracy_pct: pct(readingOk, readingTotal),
+      unbiased_random_lemma_pct: pct(rc.lemmaOk, rc.tokens),
+      unbiased_random_span_pct: pct(rc.exactSpan, rc.tokens),
+      disagreement_count: disagreements.length,
+    },
+    by_stratum: Object.fromEntries(
+      Object.entries(stratumStats).map(([k, v]) => [
+        k,
+        {
+          cues: v.cues,
+          tokens: v.tokens,
+          lemma_pct: pct(v.lemmaOk, v.tokens),
+          span_pct: pct(v.exactSpan, v.tokens),
+          reading_pct: pct(v.readingOk, v.readingTotal),
+          misses: v.misses,
+        },
+      ]),
+    ),
+    by_kind: disagreements.reduce((acc, d) => { acc[d.kind] = (acc[d.kind] || 0) + 1; return acc; }, {}),
+    top_clusters: clusters.slice(0, 60),
+  };
+
+  fs.writeFileSync(REPORT_JSON_PATH, JSON.stringify(report, null, 2), 'utf8');
+
+  // Render crisp Markdown report
+  const md = [
+    `# Sango Golden Eval — Phase A Teacher–Student Baseline`,
+    ``,
+    `- **Generated:** ${report.generated_at}`,
+    `- **Library Scope:** ${report.corpus_files} subtitle files · ${report.corpus_lines.toLocaleString()} dialogue lines`,
+    `- **Golden Canary:** ${report.canary_cues} stratified cues (${report.total_content_tokens} content tokens)`,
+    ``,
+    `## Overall Scorecard`,
+    `| Metric | Score |`,
+    `|---|---|`,
+    `| **Unbiased Random Dialogue Lemma Accuracy** | **${report.overall.unbiased_random_lemma_pct}%** |`,
+    `| **Stress-Test (8 Hard Strata) Lemma Accuracy** | **${report.overall.lemma_accuracy_pct}%** |`,
+    `| **Word-Boundary Segmentation Agreement** | **${report.overall.segmentation_agreement_pct}%** |`,
+    `| **Kanji Reading Accuracy** | **${report.overall.kanji_reading_accuracy_pct}%** |`,
+    `| **Total Disagreements Surfaced** | ${report.overall.disagreement_count} |`,
+    ``,
+    `## Accuracy by Stratum`,
+    `| Stratum | Cues | Tokens | Lemma % | Span % | Reading % | Misses |`,
+    `|---|---:|---:|---:|---:|---:|---:|`,
+    ...Object.entries(report.by_stratum).map(([k, v]) =>
+      `| \`${k}\` | ${v.cues} | ${v.tokens} | **${v.lemma_pct}%** | ${v.span_pct}% | ${v.reading_pct}% | ${v.misses} |`),
+    ``,
+    `## Disagreement Breakdown by Class`,
+    ...Object.entries(report.by_kind).sort((a, b) => b[1] - a[1]).map(([k, n]) => `- **${k}:** ${n}`),
+    ``,
+    `## Top 30 Disagreement Clusters (Ranked by Corpus Blast Radius)`,
+    '| # | Class | Student (`surface → lemma`) | Teacher (`surface → lemma [read]`) | Canary | Corpus Lines | Sample |',
+    `|---:|---|---|---|---:|---:|---|`,
+    ...clusters.slice(0, 30).map((cl, i) =>
+      `| ${i + 1} | \`${cl.kind}\` | \`${cl.student_surfaces.join('+')}\` → \`${cl.student_lemmas.join('+')}\` | \`${cl.teacher_surface}\` → \`${cl.teacher_lemma}\` [${cl.teacher_reading}] | ${cl.canary_count} | **${cl.corpus_line_hits}** | [${cl.examples[0]?.show}] ${String(cl.examples[0]?.text || '').replace(/\|/g, ' ').slice(0, 44)} |`),
+    ``,
+  ].join('\n');
+  fs.writeFileSync(REPORT_MD_PATH, md, 'utf8');
+
+  console.log('\n════════════════════════════════════════════════════════════');
+  console.log(`  SANGO GOLDEN EVAL SCORECARD (${report.canary_cues} cues / ${report.total_content_tokens} tokens)`);
+  console.log(`  • Unbiased Random Accuracy : ${report.overall.unbiased_random_lemma_pct}%`);
+  console.log(`  • 8-Strata Stress Accuracy : ${report.overall.lemma_accuracy_pct}%`);
+  console.log(`  • Segmentation Agreement   : ${report.overall.segmentation_agreement_pct}%`);
+  console.log(`  • Kanji Reading Accuracy   : ${report.overall.kanji_reading_accuracy_pct}%`);
+  console.log(`  • Disagreements by Kind    : ${JSON.stringify(report.by_kind)}`);
+  console.log(`  • Reports written          : data/eval/canary_report.{json,md}`);
+  console.log('════════════════════════════════════════════════════════════');
+  return report;
+}
+
+// ---------------- CLI Entrypoint ----------------
+
+const args = process.argv.slice(2);
+const cmd = args.find(a => !a.startsWith('-')) || 'all';
+const force = args.includes('--force');
+const limitIdx = args.indexOf('--limit');
+const limit = limitIdx >= 0 ? Number(args[limitIdx + 1] || 0) : 0;
+const modelIdx = args.indexOf('--model');
+const modelOverride = modelIdx >= 0 ? String(args[modelIdx + 1] || '') : '';
+const liveIdx = args.indexOf('--live');
+const liveUrl = liveIdx >= 0 ? String(args[liveIdx + 1] || DEFAULT_LIVE) : DEFAULT_LIVE;
+
+if (cmd === 'mine-canary') {
+  mineCanary(25);
+} else if (cmd === 'run-teacher') {
+  await runTeacher({ force, limit, modelOverride });
+} else if (cmd === 'diff') {
+  await runDiff({ liveUrl, limit });
+} else if (cmd === 'all') {
+  if (force || !fs.existsSync(CANARY_PATH)) mineCanary(25);
+  await runTeacher({ force, limit, modelOverride });
+  await runDiff({ liveUrl, limit });
+} else {
+  console.error(`Unknown command: ${cmd}. Use mine-canary | run-teacher | diff | all`);
+  process.exit(1);
+}

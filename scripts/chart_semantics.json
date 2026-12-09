@@ -9,6 +9,7 @@
       { "file": "scripts/sango-cli.mjs", "role": "Lint, Map, Chart, Eval, Deploy & Rollback CLI" },
       { "file": "scripts/sango-chart.mjs", "role": "Living 2-Level Building-Stack Blueprint Generator" },
       { "file": "scripts/sango-eval.mjs", "role": "354k-Cue Japanese Subtitle & Brain Corpus Evaluator" },
+      { "file": "scripts/sango-golden-eval.mjs", "role": "Golden AI Teacher-Student Canary & Disagreement Miner" },
       { "file": "scripts/verify/runner.mjs", "role": "8-Tier Verification Orchestrator" },
       { "file": "scripts/verify/lib/static_analysis.mjs", "role": "tsc, CSS, DOM, Arch & Terse-Chrome Gates" },
       { "file": "scripts/verify/lib/cdp.mjs", "role": "Zero-Dep Chrome DevTools Driver" },

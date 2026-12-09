@@ -1280,6 +1280,26 @@ pub(super) fn handle(
         );
     }
 
+    // GET /api/eval/canary — return latest Teacher-Student Golden Canary scorecard (data/eval/canary_report.json)
+    if method == Method::Get && path_only == "/api/eval/canary" {
+        let p = { state_arc.lock().unwrap().app_root.join("data").join("eval").join("canary_report.json") };
+        match std::fs::read_to_string(&p) {
+            Ok(raw) => {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    return respond_json(req, 200, &v);
+                }
+                return respond_err(req, 500, "Invalid canary_report.json");
+            }
+            Err(_) => {
+                return respond_json(
+                    req,
+                    200,
+                    &serde_json::json!({ "ok": false, "error": "No Golden Canary report yet — run `node scripts/sango-golden-eval.mjs all`" }),
+                );
+            }
+        }
+    }
+
     // GET /api/eval/report — fast live corpus summary (shows, episodes, cues, flags, goldens)
     if method == Method::Get && path_only == "/api/eval/report" {
         let (media_dir, data_dir) = {

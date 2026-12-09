@@ -3836,7 +3836,7 @@ async function runEngineCliCommand(rawCmd) {
   };
 
   if (cmd === 'help' || cmd === '?') {
-    pushEngineCliLine('info', 'cli', 'Commands: status | ls | select <slug|all> | atlas [rot|refresh|<node>] | eval [golden|flags|test <jp>|rebake [slug|all]] | match | refetch | resync | retry <stage> | repair <slug|all> | audit | health | import | clear');
+    pushEngineCliLine('info', 'cli', 'Commands: status | ls | select <slug|all> | atlas [rot|refresh|<node>] | eval [canary|golden|flags|test <jp>|rebake [slug|all]] | match | refetch | resync | retry <stage> | repair <slug|all> | audit | health | import | clear');
   } else if (cmd === 'atlas' || cmd === 'chart') {
     const sub = (parts[1] || '').toLowerCase();
     if (sub === 'close' || sub === 'exit') {
@@ -3869,7 +3869,18 @@ async function runEngineCliCommand(rawCmd) {
     const sub = (parts[1] || 'report').toLowerCase();
     const subArg = parts.slice(2).join(' ').trim();
     try {
-      if (sub === 'golden' || sub === 'goldens' || sub === 'g') {
+      if (sub === 'canary' || sub === 'c') {
+        const res = await api('/api/eval/canary');
+        if (!res.overall) {
+          pushEngineCliLine('warn', 'eval', res.error || 'No Golden Canary report yet');
+        } else {
+          const ov = res.overall;
+          pushEngineCliLine('info', 'eval', `GOLDEN CANARY (${res.canary_cues} cues / ${res.total_content_tokens} toks): Random=${ov.unbiased_random_lemma_pct}% · Stress=${ov.lemma_accuracy_pct}% · Span=${ov.segmentation_agreement_pct}% · Reading=${ov.kanji_reading_accuracy_pct}%`);
+          for (const cl of (res.top_clusters || []).slice(0, 6)) {
+            pushEngineCliLine('warn', 'eval', `[${cl.kind}] (${cl.corpus_line_hits} corpus lines) ${cl.student_surfaces.join('+')}->${cl.student_lemmas.join('+')} vs Teacher ${cl.teacher_surface}->${cl.teacher_lemma}`);
+          }
+        }
+      } else if (sub === 'golden' || sub === 'goldens' || sub === 'g') {
         const res = await api('/api/eval/golden', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         pushEngineCliLine(res.failed ? 'error' : 'info', 'eval', `GOLDEN ${res.passed}/${res.total} passed (${res.failed} failed)`);
         for (const f of (res.failures || []).slice(0, 8)) {
