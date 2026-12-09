@@ -272,11 +272,23 @@ pub(super) fn handle(
                 format!("{}:{}", m.len(), mt)
             })
             .unwrap_or_default();
+        let oracle_path = crate::oracle::episode_oracle_path(&mr, &anime_id, &episode_id);
+        let oracle_sig = fs::metadata(&oracle_path)
+            .map(|m| {
+                let mt = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                format!(":o{}:{}", m.len(), mt)
+            })
+            .unwrap_or_default();
         static SUB_RESP_CACHE: OnceLock<RwLock<HashMap<(String, String, String, u64), CachedJsonPayload>>> =
             OnceLock::new();
         let cache_key = (
             format!("{}::{}", anime_id, episode_id),
-            sub_sig,
+            format!("{}{}", sub_sig, oracle_sig),
             caller_acct_id.clone(),
             vocab_rev,
         );
@@ -288,7 +300,8 @@ pub(super) fn handle(
         match subs::load_subtitles(&p) {
             Ok(cues) => {
                 let sn = series_name_set(&mr, &anime_id);
-                let rich_cues = tokenize_cues(
+                let ep_oracle = crate::oracle::load_episode_oracle(&mr, &anime_id, &episode_id);
+                let (rich_cues, oracle_applied) = tokenize_cues_with_oracle(
                     &cues,
                     &morph_arc,
                     &jmdict_arc,
@@ -296,8 +309,17 @@ pub(super) fn handle(
                     &freq_arc,
                     if sn.is_empty() { None } else { Some(&sn) },
                     &vocab_snap,
+                    ep_oracle.as_ref(),
                 );
-                let payload = CachedJsonPayload::from_value(&serde_json::json!({ "cues": rich_cues }));
+                let timing_markers = ep_oracle
+                    .as_ref()
+                    .map(|o| o.timing_markers.clone())
+                    .unwrap_or_default();
+                let payload = CachedJsonPayload::from_value(&serde_json::json!({
+                    "cues": rich_cues,
+                    "oracle_overrides": oracle_applied,
+                    "oracle_timing_markers": timing_markers,
+                }));
                 if !rich_cues.is_empty() && morph_arc.lock().unwrap().is_some() {
                     let mut w = sub_cache.write().unwrap();
                     if w.len() >= 48 {

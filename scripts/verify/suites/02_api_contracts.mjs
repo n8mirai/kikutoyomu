@@ -346,5 +346,17 @@ export async function runApiContractsSuite(ctx) {
     guardFails.length === 0 ? `all ${guardCases.length}/${guardCases.length} clean` : `FAILED: ${guardFails.join(', ')}`,
   );
 
+  // 14. Zero-Latency `.oracle/` Contextual Sidecar API contract
+  const [orRes, canRes] = await Promise.all([
+    httpRaw(`${baseUrl}/api/eval/oracle`),
+    httpRaw(`${baseUrl}/api/eval/canary`),
+  ]);
+  reporter.check(
+    'Golden Eval Phase C `.oracle/` & Canary APIs live and schema-valid',
+    orRes.status === 200 && orRes.json?.ok === true && typeof orRes.json?.episodes === 'number' &&
+    canRes.status === 200 && canRes.json?.overall?.unbiased_random_lemma_pct > 0,
+    `oracle=(shows:${orRes.json?.shows ?? 0}, eps:${orRes.json?.episodes ?? 0}, ov:${orRes.json?.overrides ?? 0}, breaks:${orRes.json?.timing_markers ?? 0}), canary=${canRes.json?.overall?.unbiased_random_lemma_pct ?? '?'}%`,
+  );
+
   reporter.endTier();
 }

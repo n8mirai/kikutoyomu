@@ -62,6 +62,7 @@
       ],
       "rustFiles": [
         { "file": "src/morph.rs", "role": "Vibrato / Sudachi JP Tokenizer & Ellipsis/Slang" },
+      { "file": "src/oracle.rs", "role": "Zero-Latency .oracle/ Contextual Sidecar Engine" },
         { "file": "src/deinflect.rs", "role": "Yomitan Verb/Adj Deinflector" },
         { "file": "src/yomitan_rules.rs", "role": "Grammar Inflection Rule Tables" },
         { "file": "src/dict/mod.rs", "role": "JMdict Core Index, Loader & Canonicalizer" },

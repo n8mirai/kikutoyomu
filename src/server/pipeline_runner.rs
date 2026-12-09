@@ -314,6 +314,7 @@ pub(super) fn tokenize_and_cache_episode(
     let cues = subs::load_subtitles(spath)?;
     let sn = series_name_set(media_root, anime_id);
     let sn_opt = if sn.is_empty() { None } else { Some(&sn) };
+    let ep_oracle = crate::oracle::load_episode_oracle(media_root, anime_id, episode_id);
 
     let mut lemma_map: HashMap<(String, bool, bool), (String, u32)> = HashMap::new();
     let mut sentences: Vec<crate::pipeline::CachedExampleSentence> = Vec::new();
@@ -321,7 +322,10 @@ pub(super) fn tokenize_and_cache_episode(
     let mut total_tokens = 0usize;
 
     for cue in &cues {
-        let toks = mp.tokenize_line_full(&cue.text, jmdict, jmnedict, sn_opt);
+        let mut toks = mp.tokenize_line_full(&cue.text, jmdict, jmnedict, sn_opt);
+        if let Some(ref or) = ep_oracle {
+            let _ = or.apply_to_tokens(&cue.text, &mut toks);
+        }
         let mut cue_lemmas: Vec<String> = Vec::new();
         let mut cue_seen: HashSet<String> = HashSet::new();
         for tk in toks {

@@ -14,6 +14,7 @@ mod media_db;
 mod media_parser;
 mod models;
 mod morph;
+mod oracle;
 mod pipeline;
 mod seeder;
 mod server;

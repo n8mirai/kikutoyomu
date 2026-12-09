@@ -363,6 +363,29 @@ pub(super) fn tokenize_cues(
     series_names: Option<&HashSet<String>>,
     vocab: &VocabStore,
 ) -> Vec<serde_json::Value> {
+    tokenize_cues_with_oracle(
+        cues,
+        morph_arc,
+        jmdict_arc,
+        jmnedict_arc,
+        freq_arc,
+        series_names,
+        vocab,
+        None,
+    )
+    .0
+}
+
+pub(super) fn tokenize_cues_with_oracle(
+    cues: &[subs::SubtitleCue],
+    morph_arc: &Arc<SharedStore<MorphAnalyzer>>,
+    jmdict_arc: &Arc<SharedStore<LocalJmDict>>,
+    jmnedict_arc: &Arc<SharedStore<LocalNameDict>>,
+    freq_arc: &Arc<SharedStore<FreqStore>>,
+    series_names: Option<&HashSet<String>>,
+    vocab: &VocabStore,
+    oracle: Option<&crate::oracle::EpisodeOracle>,
+) -> (Vec<serde_json::Value>, usize) {
     let dict_guard = jmdict_arc.lock().unwrap();
     let name_guard = jmnedict_arc.lock().unwrap();
     let freq_guard = freq_arc.lock().unwrap();
@@ -371,13 +394,25 @@ pub(super) fn tokenize_cues(
     let name_ref = name_guard.as_ref();
     let freq_ref = freq_guard.as_ref();
     let known_engine = crate::knowledge::KnownWordEngine::new(vocab, dict_ref, freq_ref);
-    cues.iter()
+    let mut total_oracle_applied = 0usize;
+    let out: Vec<serde_json::Value> = cues.iter()
         .map(|c| {
             let tokens: Vec<serde_json::Value> = if let Some(ref analyzer) = *guard {
-                analyzer
-                    .tokenize_line_full(&c.text, dict_ref, name_ref, series_names)
+                let mut raw_toks = analyzer.tokenize_line_full(&c.text, dict_ref, name_ref, series_names);
+                let oracle_notes: Vec<Option<(String, String)>> = if let Some(or) = oracle {
+                    let (applied, notes) = or.apply_to_tokens(&c.text, &mut raw_toks);
+                    total_oracle_applied += applied;
+                    notes
+                        .into_iter()
+                        .map(|n| n.map(|(r, nt)| (r.to_string(), nt.to_string())))
+                        .collect()
+                } else {
+                    vec![None; raw_toks.len()]
+                };
+                raw_toks
                     .into_iter()
-                    .map(|mut tk: MorphToken| {
+                    .enumerate()
+                    .map(|(ti, mut tk): (usize, MorphToken)| {
                         let (st, resolved_key) = known_engine.resolve_status(&tk.lemma, &tk.reading, tk.ignore);
                         // One-time auto-ignore rule: if the user explicitly tracked or un-ignored this word,
                         // NEVER re-ignore it even if the parser flagged `tk.ignore`!
@@ -411,7 +446,7 @@ pub(super) fn tokenize_cues(
                         } else {
                             0.0
                         };
-                        serde_json::json!({
+                        let mut obj = serde_json::json!({
                             "surface": tk.surface,
                             "lemma": tk.lemma,
                             "reading": tk.reading,
@@ -422,7 +457,17 @@ pub(super) fn tokenize_cues(
                             "annotation": tk.annotation,
                             "likely": likely,
                             "dict_stars": dict_stars,
-                        })
+                        });
+                        if let Some(Some((reason, note))) = oracle_notes.get(ti) {
+                            obj["oracle"] = serde_json::Value::Bool(true);
+                            if !reason.is_empty() {
+                                obj["oracle_reason"] = serde_json::Value::String(reason.clone());
+                            }
+                            if !note.is_empty() {
+                                obj["oracle_note"] = serde_json::Value::String(note.clone());
+                            }
+                        }
+                        obj
                     })
                     .collect()
             } else {
@@ -435,7 +480,8 @@ pub(super) fn tokenize_cues(
                 "tokens": tokens,
             })
         })
-        .collect()
+        .collect();
+    (out, total_oracle_applied)
 }
 
 pub(super) fn collect_calibration_words(

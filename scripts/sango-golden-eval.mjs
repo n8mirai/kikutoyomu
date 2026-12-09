@@ -941,11 +941,273 @@ async function runDiff({ setName = 'canary', liveUrl = DEFAULT_LIVE, limit = 0 }
   return report;
 }
 
+// ---------------- 4. Phase C: `.oracle/` Zero-Latency Contextual Sidecar Baker ----------------
+
+function parseSubTimesSec(filePath) {
+  let raw;
+  try { raw = fs.readFileSync(filePath, 'utf8'); } catch { return []; }
+  const out = [];
+  if (filePath.endsWith('.srt')) {
+    for (const m of raw.matchAll(/(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})/g)) {
+      const s = +m[1] * 3600 + +m[2] * 60 + +m[3] + +m[4] / 1000;
+      const e = +m[5] * 3600 + +m[6] * 60 + +m[7] + +m[8] / 1000;
+      out.push([s, e]);
+    }
+  } else if (filePath.endsWith('.ass') || filePath.endsWith('.ssa')) {
+    for (const m of raw.matchAll(/^Dialogue:\s*\d+,(\d+):(\d{2}):(\d{2})\.(\d{2}),(\d+):(\d{2}):(\d{2})\.(\d{2}),/gm)) {
+      const s = +m[1] * 3600 + +m[2] * 60 + +m[3] + +m[4] / 100;
+      const e = +m[5] * 3600 + +m[6] * 60 + +m[7] + +m[8] / 100;
+      out.push([s, e]);
+    }
+  }
+  out.sort((a, b) => a[0] - b[0]);
+  return out;
+}
+
+function detectEyecatchMarkers(filePath) {
+  const times = parseSubTimesSec(filePath);
+  if (times.length < 30) return [];
+  const dur = times[times.length - 1][1];
+  const markers = [];
+  for (let i = 1; i < times.length; i++) {
+    const gap = times[i][0] - times[i - 1][1];
+    if (gap >= 18 && times[i][0] > dur * 0.2 && times[i][0] < dur * 0.82) {
+      markers.push({
+        cue_idx: i,
+        start_secs: Number(times[i][0].toFixed(2)),
+        gap_secs: Number(gap.toFixed(2)),
+        kind: 'eyecatch_break_candidate',
+      });
+    }
+  }
+  return markers;
+}
+
+function writeEpisodeOracleFile(animeId, epId, overrides, timingMarkers, model) {
+  const dir = path.join(MEDIA_DIR, animeId, '.oracle');
+  fs.mkdirSync(dir, { recursive: true });
+  const fp = path.join(dir, `${epId}.json`);
+  let prevOv = [];
+  if (fs.existsSync(fp)) {
+    try {
+      const existing = JSON.parse(fs.readFileSync(fp, 'utf8'));
+      if (Array.isArray(existing.overrides)) prevOv = existing.overrides;
+    } catch {}
+  }
+  // Merge overrides deduplicated by (cue_text, surface)
+  const ovMap = new Map();
+  for (const ov of [...prevOv, ...overrides]) {
+    const k = `${String(ov.cue_text || '').replace(/\s+/g, ' ').trim()}::${ov.surface}`;
+    ovMap.set(k, ov);
+  }
+  const finalOv = [...ovMap.values()];
+  if (!finalOv.length && !timingMarkers.length) return { written: false, overrides: 0, markers: 0 };
+  const doc = {
+    version: 1,
+    anime_id: animeId,
+    episode_id: epId,
+    model: model || 'gemini-3.5-flash-lite',
+    generated_at: new Date().toISOString(),
+    overrides: finalOv,
+    timing_markers: timingMarkers,
+  };
+  const tmp = `${fp}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(doc, null, 2), 'utf8');
+  fs.renameSync(tmp, fp);
+  return { written: true, overrides: finalOv.length, markers: timingMarkers.length };
+}
+
+async function extractContextualOverridesFromPairs(liveUrl, pairs) {
+  const byEp = new Map(); // `${anime_id}::${ep_id}` -> OracleOverride[]
+  for (const { anime_id, ep_id, text, teacherTokens } of pairs) {
+    const stuRaw = await tokenizeWithStudent(liveUrl, text);
+    const stu = attachSpans(text, stuRaw);
+    const tea = attachSpans(text, teacherTokens || []);
+    for (const tt of tea) {
+      if (!tt.surface || !/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(tt.surface)) continue;
+      const exact = stu.find(s => s.start === tt.start && s.end === tt.end && !s.annotation);
+      if (!exact) continue;
+
+      let ov = null;
+      // 1. Contextual Kanji reading override (e.g. `何か` -> `なんか`, `好き` -> `ずき`, character name reading)
+      if (hasKanji(tt.surface) && tt.reading && /^[\u3040-\u309Fー]+$/.test(tt.reading)) {
+        const sr = kataToHira(exact.reading || '').replace(/[ー〜～っッ]+$/g, '');
+        const tr = kataToHira(tt.reading).replace(/[ー〜～っッ]+$/g, '');
+        if (sr && tr && sr !== tr && !sr.startsWith(tr.slice(0, 2))) {
+          ov = {
+            cue_text: text,
+            surface: tt.surface,
+            lemma: '',
+            reading: tt.reading,
+            pos: '',
+            ignore: null,
+            reason: 'contextual_reading',
+            note: `Context reading ${tt.reading} (was ${exact.reading})`,
+          };
+        }
+      }
+      // 2. Context-only proper name leak (Student marked a character/place name as a regular content word!)
+      if (!ov && tt.pos === '固有名詞' && !exact.ignore && exact.sub_pos !== '固有名詞') {
+        ov = {
+          cue_text: text,
+          surface: tt.surface,
+          lemma: tt.surface,
+          reading: tt.reading && /^[\u3040-\u309Fー]+$/.test(tt.reading) ? tt.reading : '',
+          pos: '固有名詞',
+          ignore: true,
+          reason: 'proper_name',
+          note: 'Show-specific proper name',
+        };
+      }
+      // 3. Context-only homograph sense (exact span, same reading, distinct real kanji lemma e.g. `あった` -> `遭う` vs `ある`)
+      if (!ov && !lemmasEquivalent(exact, tt) && tt.lemma && tt.lemma !== exact.lemma && hasKanji(tt.lemma)) {
+        const sr = kataToHira(exact.reading || exact.surface);
+        const tr = kataToHira(tt.reading || tt.surface);
+        if (sr === tr) {
+          ov = {
+            cue_text: text,
+            surface: tt.surface,
+            lemma: tt.lemma,
+            reading: tt.reading && /^[\u3040-\u309Fー]+$/.test(tt.reading) ? tt.reading : '',
+            pos: tt.pos || '',
+            ignore: false,
+            reason: 'homograph_sense',
+            note: `Context sense ${tt.lemma} (was ${exact.lemma})`,
+          };
+        }
+      }
+
+      if (ov) {
+        const k = `${anime_id}::${ep_id}`;
+        if (!byEp.has(k)) byEp.set(k, []);
+        byEp.get(k).push(ov);
+      }
+    }
+  }
+  return byEp;
+}
+
+async function bakeOracle({ liveUrl = DEFAULT_LIVE, showFilter = '', limitEps = 0, fromCacheOnly = false, modelOverride = '' } = {}) {
+  const stRes = await fetch(`${liveUrl}/api/state`);
+  if (!stRes.ok) throw new Error(`/api/state HTTP ${stRes.status}`);
+  const st = await stRes.json();
+  const library = st.library || [];
+
+  // Map (anime_id, subtitle_file) -> episode_id
+  const subToEp = new Map();
+  for (const a of library) {
+    for (const ep of (a.episodes || [])) {
+      if (ep.subtitle_file) {
+        subToEp.set(`${a.id}::${ep.subtitle_file}`, ep.id);
+      }
+    }
+  }
+
+  let filesWritten = 0;
+  let totalOverrides = 0;
+  let totalMarkers = 0;
+
+  // Step 1: Distill all genuine context-only overrides from our cached Teacher sets (Canary + Hard-1K) at $0.00!
+  const cachedPairs = [];
+  for (const sn of ['canary', 'hard']) {
+    const p = setPaths(sn);
+    const cues = readJsonl(p.cuesPath);
+    const tmap = new Map(readJsonl(p.teacherPath).map(r => [r.id, r]));
+    for (const c of cues) {
+      if (showFilter && c.anime_id !== showFilter) continue;
+      const t = tmap.get(c.id);
+      const epId = subToEp.get(`${c.anime_id}::${c.file}`);
+      if (!t || !epId) continue;
+      cachedPairs.push({ anime_id: c.anime_id, ep_id: epId, text: c.text, teacherTokens: t.tokens || [] });
+    }
+  }
+  console.log(`Harvesting context-only .oracle/ overrides from ${cachedPairs.length} cached Teacher annotations...`);
+  const ovByEp = await extractContextualOverridesFromPairs(liveUrl, cachedPairs);
+
+  // Step 2: If --show <slug> (and not --from-cache), also run targeted active-learning Teacher pass on episodes of that show!
+  if (showFilter && !fromCacheOnly) {
+    const series = library.find(a => a.id === showFilter);
+    if (!series) throw new Error(`Series not found in library: ${showFilter}`);
+    const apiKey = loadGeminiKey();
+    const models = modelOverride ? [modelOverride, ...DEFAULT_MODELS.filter(m => m !== modelOverride)] : DEFAULT_MODELS;
+    const eps = (series.episodes || []).filter(e => e.subtitle_file).slice(0, limitEps || 3);
+    for (const ep of eps) {
+      const sp = path.join(MEDIA_DIR, series.id, ep.subtitle_file);
+      const cues = parseSubtitleCues(sp);
+      // Select only the top ~24 genuinely context-ambiguous lines in this episode (~$0.002/ep!)
+      const cands = [];
+      for (let idx = 0; idx < cues.length; idx++) {
+        const text = cues[idx].text;
+        if (text.length < 6 || text.length > 52 || !/[\u3040-\u309F]/.test(text)) continue;
+        if (/何か|好き|ひどい目|橋|箸|飴|雨|神|紙|髪|今日|明日|昨日|大人|上手|下手|人気|一人|二人|日本|何|方|時|間|[\u30A1-\u30F6]{3,}/.test(text)) {
+          cands.push({
+            id: `${ep.id}_${idx}`,
+            anime_id: series.id,
+            prev_text: idx > 0 ? cues[idx - 1].text : '',
+            text,
+            next_text: idx + 1 < cues.length ? cues[idx + 1].text : '',
+          });
+        }
+      }
+      const picked = cands.slice(0, 24);
+      if (!picked.length) continue;
+      console.log(`  Running targeted episode Oracle on ${series.id}/${ep.id} (${picked.length} ambiguous cues)...`);
+      const epPairs = [];
+      for (let i = 0; i < picked.length; i += 12) {
+        const batch = picked.slice(i, i + 12);
+        const byId = new Map(batch.map(x => [x.id, x]));
+        try {
+          const res = await callGeminiBatch(batch, apiKey, models);
+          for (const it of res.items) {
+            const src = byId.get(it.id);
+            if (!src) continue;
+            epPairs.push({ anime_id: series.id, ep_id: ep.id, text: src.text, teacherTokens: it.tokens || [] });
+          }
+        } catch (e) {
+          console.error(`  [ERR] ${series.id}/${ep.id}: ${e.message}`);
+        }
+      }
+      const newOv = await extractContextualOverridesFromPairs(liveUrl, epPairs);
+      for (const [k, arr] of newOv) {
+        if (!ovByEp.has(k)) ovByEp.set(k, []);
+        ovByEp.get(k).push(...arr);
+      }
+    }
+  }
+
+  // Step 3: Write .oracle/<ep_id>.json combining contextual overrides + break-cut eyecatch timing markers!
+  for (const a of library) {
+    if (showFilter && a.id !== showFilter) continue;
+    for (const ep of (a.episodes || [])) {
+      if (!ep.subtitle_file) continue;
+      const sp = path.join(MEDIA_DIR, a.id, ep.subtitle_file);
+      const markers = detectEyecatchMarkers(sp);
+      const ovs = ovByEp.get(`${a.id}::${ep.id}`) || [];
+      if (!ovs.length && !markers.length) continue;
+      const r = writeEpisodeOracleFile(a.id, ep.id, ovs, markers, modelOverride || 'gemini-3.5-flash-lite');
+      if (r.written) {
+        filesWritten++;
+        totalOverrides += r.overrides;
+        totalMarkers += r.markers;
+      }
+    }
+  }
+
+  console.log('\n════════════════════════════════════════════════════════════');
+  console.log(`  SANGO .oracle/ SIDECAR BAKE COMPLETE`);
+  console.log(`  • Sidecar files written   : ${filesWritten}`);
+  console.log(`  • Contextual overrides    : ${totalOverrides}`);
+  console.log(`  • Break-cut timing markers: ${totalMarkers}`);
+  console.log('════════════════════════════════════════════════════════════');
+  return { filesWritten, totalOverrides, totalMarkers };
+}
+
 // ---------------- CLI Entrypoint ----------------
 
 const args = process.argv.slice(2);
 const cmd = args.find(a => !a.startsWith('-')) || 'all';
 const force = args.includes('--force');
+const fromCacheOnly = args.includes('--from-cache');
 const limitIdx = args.indexOf('--limit');
 const limit = limitIdx >= 0 ? Number(args[limitIdx + 1] || 0) : 0;
 const modelIdx = args.indexOf('--model');
@@ -954,6 +1216,8 @@ const liveIdx = args.indexOf('--live');
 const liveUrl = liveIdx >= 0 ? String(args[liveIdx + 1] || DEFAULT_LIVE) : DEFAULT_LIVE;
 const setIdx = args.indexOf('--set');
 const setName = setIdx >= 0 ? String(args[setIdx + 1] || 'canary') : 'canary';
+const showIdx = args.indexOf('--show');
+const showFilter = showIdx >= 0 ? String(args[showIdx + 1] || '') : '';
 
 if (cmd === 'mine-canary') {
   mineCanary(25);
@@ -963,6 +1227,8 @@ if (cmd === 'mine-canary') {
   await runTeacher({ setName, force, limit, modelOverride });
 } else if (cmd === 'diff') {
   await runDiff({ setName, liveUrl, limit });
+} else if (cmd === 'bake-oracle') {
+  await bakeOracle({ liveUrl, showFilter, limitEps: limit, fromCacheOnly, modelOverride });
 } else if (cmd === 'all') {
   const paths = setPaths(setName);
   if (force || !fs.existsSync(paths.cuesPath)) {
@@ -972,6 +1238,6 @@ if (cmd === 'mine-canary') {
   await runTeacher({ setName, force, limit, modelOverride });
   await runDiff({ setName, liveUrl, limit });
 } else {
-  console.error(`Unknown command: ${cmd}. Use mine-canary | mine-hard | run-teacher | diff | all`);
+  console.error(`Unknown command: ${cmd}. Use mine-canary | mine-hard | run-teacher | diff | bake-oracle | all`);
   process.exit(1);
 }

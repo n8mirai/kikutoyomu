@@ -1280,6 +1280,13 @@ pub(super) fn handle(
         );
     }
 
+    // GET /api/eval/oracle — zero-latency .oracle/ contextual sidecar coverage across media/*/.oracle/*.json
+    if method == Method::Get && path_only == "/api/eval/oracle" {
+        let media_dir = { state_arc.lock().unwrap().media_root.clone() };
+        let summary = crate::oracle::scan_library_oracle_stats(&media_dir);
+        return respond_json(req, 200, &summary);
+    }
+
     // GET /api/eval/canary — return latest Teacher-Student Golden Canary scorecard (data/eval/canary_report.json)
     if method == Method::Get && path_only == "/api/eval/canary" {
         let p = { state_arc.lock().unwrap().app_root.join("data").join("eval").join("canary_report.json") };

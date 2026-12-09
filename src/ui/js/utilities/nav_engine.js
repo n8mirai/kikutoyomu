@@ -3836,7 +3836,7 @@ async function runEngineCliCommand(rawCmd) {
   };
 
   if (cmd === 'help' || cmd === '?') {
-    pushEngineCliLine('info', 'cli', 'Commands: status | ls | select <slug|all> | atlas [rot|refresh|<node>] | eval [canary|golden|flags|test <jp>|rebake [slug|all]] | match | refetch | resync | retry <stage> | repair <slug|all> | audit | health | import | clear');
+    pushEngineCliLine('info', 'cli', 'Commands: status | ls | select <slug|all> | atlas [rot|refresh|<node>] | eval [canary|oracle|golden|flags|test <jp>|rebake [slug|all]] | match | refetch | resync | retry <stage> | repair <slug|all> | audit | health | import | clear');
   } else if (cmd === 'atlas' || cmd === 'chart') {
     const sub = (parts[1] || '').toLowerCase();
     if (sub === 'close' || sub === 'exit') {
@@ -3869,7 +3869,13 @@ async function runEngineCliCommand(rawCmd) {
     const sub = (parts[1] || 'report').toLowerCase();
     const subArg = parts.slice(2).join(' ').trim();
     try {
-      if (sub === 'canary' || sub === 'c') {
+      if (sub === 'oracle' || sub === 'o') {
+        const res = await api('/api/eval/oracle');
+        pushEngineCliLine('info', 'eval', `.ORACLE SIDECARS: ${res.shows || 0} shows · ${res.episodes || 0} eps · ${res.overrides || 0} contextual overrides · ${res.timing_markers || 0} break-cut markers`);
+        for (const s of (res.per_show || []).slice(0, 8)) {
+          pushEngineCliLine('info', 'eval', `  ${s.anime_id}: ${s.episodes} eps · ${s.overrides} overrides · ${s.timing_markers} break markers`);
+        }
+      } else if (sub === 'canary' || sub === 'c') {
         const res = await api('/api/eval/canary');
         if (!res.overall) {
           pushEngineCliLine('warn', 'eval', res.error || 'No Golden Canary report yet');
