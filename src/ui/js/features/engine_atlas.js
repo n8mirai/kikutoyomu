@@ -7,11 +7,17 @@ let engineAtlasSelectedId = null;
 let engineAtlasSelectedFeat = null;
 let engineAtlasRotXray = false;
 let engineAtlasHoverId = null;
+let engineAtlasHoverFeatKey = '';
 let engineAtlasSvgBuiltAt = '';
 const engineAtlasEdgeMeta = [];
 
 const EA_W = 1360;
 const EA_H = 820;
+const EA_MIN_ZOOM = 0.55;
+const EA_MAX_ZOOM = 6.0;
+const engineAtlasCam = { x: 0, y: 0, w: EA_W, h: EA_H };
+let engineAtlasDrag = null;
+let engineAtlasSuppressClick = false;
 const EA_U_W = 176;
 const EA_U_GAP = 10;
 const EA_U_START = 34;
@@ -165,7 +171,7 @@ function eaBuildL1SvgOnce(d) {
 
   const factoryFrame = `
     <g>
-      <rect x="14" y="10" width="${EA_W - 28}" height="${EA_H - 20}" rx="16" fill="none" stroke="#4ADE80" stroke-opacity="0.34" stroke-width="1.5" stroke-dasharray="8 6" />
+      <rect x="14" y="10" width="${EA_W - 28}" height="${EA_H - 20}" rx="16" fill="none" stroke="#4ADE80" stroke-opacity="0.34" stroke-width="1.5" stroke-dasharray="8 6" pointer-events="none" />
       <g class="bp-node" data-l1="${esc(d.factory.id)}" data-open="${esc(d.factory.id)}">
         <rect class="bp-card-bg" x="28" y="18" width="${EA_W - 56}" height="28" rx="8" fill="#09130D" stroke="#4ADE80" stroke-opacity="0.45" stroke-width="1.1" />
         <text x="44" y="36" font-size="11.5" font-weight="800" letter-spacing="0.08em" fill="#4ADE80" font-family="ui-monospace, monospace">00 · SOFTWARE FACTORY</text>
@@ -332,7 +338,7 @@ function eaUpdateReadout(hoverId = null, featObj = null) {
     return;
   }
   if (!hoverId) {
-    el.innerHTML = `<span>Hover any node or feature chip to inspect details &amp; trace live data flows · Click to open files</span><span class="ea-readout-hint">Esc closes Atlas</span>`;
+    el.innerHTML = `<span>Hover any node or feature to trace flows · Scroll to zoom · Drag to pan · Click to open</span><span class="ea-readout-hint">0 resets zoom · Esc closes</span>`;
     return;
   }
   if (featObj) {
@@ -361,42 +367,182 @@ function eaUpdateReadout(hoverId = null, featObj = null) {
   }
 }
 
+function eaApplyCamera() {
+  const svg = $('#engine-atlas-svg');
+  if (!svg) return;
+  svg.setAttribute(
+    'viewBox',
+    `${engineAtlasCam.x.toFixed(2)} ${engineAtlasCam.y.toFixed(2)} ${engineAtlasCam.w.toFixed(2)} ${engineAtlasCam.h.toFixed(2)}`
+  );
+  const pctEl = $('#engine-atlas-zoom-reset');
+  if (pctEl) {
+    const z = Math.round((EA_W / engineAtlasCam.w) * 100);
+    pctEl.textContent = `${z}%`;
+  }
+}
+
+function eaResetCamera() {
+  engineAtlasCam.x = 0;
+  engineAtlasCam.y = 0;
+  engineAtlasCam.w = EA_W;
+  engineAtlasCam.h = EA_H;
+  eaApplyCamera();
+}
+
+function eaClientToSvg(svg, clientX, clientY) {
+  const ctm = svg.getScreenCTM();
+  if (ctm && typeof DOMPoint !== 'undefined') {
+    const pt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
+    return { x: pt.x, y: pt.y };
+  }
+  const rect = svg.getBoundingClientRect();
+  const rx = rect.width ? (clientX - rect.left) / rect.width : 0.5;
+  const ry = rect.height ? (clientY - rect.top) / rect.height : 0.5;
+  return {
+    x: engineAtlasCam.x + rx * engineAtlasCam.w,
+    y: engineAtlasCam.y + ry * engineAtlasCam.h,
+  };
+}
+
+function eaZoomAt(factor, anchorSvgX = null, anchorSvgY = null) {
+  const curZoom = EA_W / engineAtlasCam.w;
+  const nextZoom = Math.min(EA_MAX_ZOOM, Math.max(EA_MIN_ZOOM, curZoom * factor));
+  const nextW = EA_W / nextZoom;
+  const nextH = EA_H / nextZoom;
+  const ax = anchorSvgX === null ? (engineAtlasCam.x + engineAtlasCam.w / 2) : anchorSvgX;
+  const ay = anchorSvgY === null ? (engineAtlasCam.y + engineAtlasCam.h / 2) : anchorSvgY;
+  const rx = (ax - engineAtlasCam.x) / engineAtlasCam.w;
+  const ry = (ay - engineAtlasCam.y) / engineAtlasCam.h;
+  engineAtlasCam.w = nextW;
+  engineAtlasCam.h = nextH;
+  engineAtlasCam.x = ax - rx * nextW;
+  engineAtlasCam.y = ay - ry * nextH;
+  eaApplyCamera();
+}
+
+function eaClearHover() {
+  if (engineAtlasHoverId === null && !engineAtlasHoverFeatKey) return;
+  engineAtlasHoverId = null;
+  engineAtlasHoverFeatKey = '';
+  eaApplyL1Highlights();
+  eaUpdateReadout(null, null);
+}
+
 function eaBindSvgEvents(svg) {
   if (!svg || svg._eaBound) return;
   svg._eaBound = true;
-  svg.addEventListener('mouseover', e => {
+
+  svg.addEventListener('pointermove', e => {
     if (engineAtlasSelectedId || !engineAtlasData) return;
-    const featEl = e.target.closest('.bp-feat');
+    if (engineAtlasDrag) {
+      const dx = e.clientX - engineAtlasDrag.startX;
+      const dy = e.clientY - engineAtlasDrag.startY;
+      if (!engineAtlasDrag.moved && Math.hypot(dx, dy) > 4) {
+        engineAtlasDrag.moved = true;
+        engineAtlasSuppressClick = true;
+        svg.classList.add('is-panning');
+        try { svg.setPointerCapture(e.pointerId); } catch (_) {}
+        eaClearHover();
+      }
+      if (engineAtlasDrag.moved) {
+        const rect = svg.getBoundingClientRect();
+        const scale = Math.min(rect.width / engineAtlasDrag.camW, rect.height / engineAtlasDrag.camH) || 1;
+        engineAtlasCam.x = engineAtlasDrag.camX - dx / scale;
+        engineAtlasCam.y = engineAtlasDrag.camY - dy / scale;
+        eaApplyCamera();
+      }
+      return;
+    }
+
+    const featEl = e.target && e.target.closest ? e.target.closest('.bp-feat') : null;
     if (featEl && svg.contains(featEl)) {
       const sid = featEl.dataset.l1;
       const idx = Number(featEl.dataset.featIdx);
-      const sys = (engineAtlasData.systems || []).find(s => s.id === sid);
-      const feat = sys?.features?.[idx] || null;
-      if (engineAtlasHoverId !== sid) {
+      const featKey = `${sid}::${idx}`;
+      if (engineAtlasHoverId !== sid || engineAtlasHoverFeatKey !== featKey) {
+        const sys = (engineAtlasData.systems || []).find(s => s.id === sid);
+        const feat = sys?.features?.[idx] || null;
+        const idChanged = engineAtlasHoverId !== sid;
         engineAtlasHoverId = sid;
-        eaApplyL1Highlights();
+        engineAtlasHoverFeatKey = featKey;
+        if (idChanged) eaApplyL1Highlights();
+        eaUpdateReadout(sid, feat);
       }
-      eaUpdateReadout(sid, feat);
       return;
     }
-    const nodeEl = e.target.closest('.bp-node');
+
+    const nodeEl = e.target && e.target.closest ? e.target.closest('.bp-node') : null;
     if (nodeEl && svg.contains(nodeEl)) {
       const nid = nodeEl.dataset.l1;
-      if (nid && engineAtlasHoverId !== nid) {
+      if (nid && (engineAtlasHoverId !== nid || engineAtlasHoverFeatKey !== '')) {
+        const idChanged = engineAtlasHoverId !== nid;
         engineAtlasHoverId = nid;
-        eaApplyL1Highlights();
+        engineAtlasHoverFeatKey = '';
+        if (idChanged) eaApplyL1Highlights();
+        eaUpdateReadout(nid, null);
       }
-      eaUpdateReadout(nid, null);
+      return;
     }
+
+    // Mouse moved onto empty canvas outside all boxes: clear hover immediately
+    eaClearHover();
   });
-  svg.addEventListener('mouseleave', () => {
+
+  svg.addEventListener('pointerdown', e => {
+    if (engineAtlasSelectedId || e.button !== 0) return;
+    engineAtlasDrag = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      camX: engineAtlasCam.x,
+      camY: engineAtlasCam.y,
+      camW: engineAtlasCam.w,
+      camH: engineAtlasCam.h,
+      moved: false,
+    };
+    engineAtlasSuppressClick = false;
+  });
+
+  const endPan = e => {
+    if (!engineAtlasDrag) return;
+    const pid = engineAtlasDrag.pointerId;
+    const moved = engineAtlasDrag.moved;
+    engineAtlasDrag = null;
+    svg.classList.remove('is-panning');
+    try { if (svg.hasPointerCapture && svg.hasPointerCapture(pid)) svg.releasePointerCapture(pid); } catch (_) {}
+    if (moved) {
+      setTimeout(() => { engineAtlasSuppressClick = false; }, 0);
+    }
+  };
+  svg.addEventListener('pointerup', endPan);
+  svg.addEventListener('pointercancel', endPan);
+
+  svg.addEventListener('pointerleave', () => {
+    if (engineAtlasSelectedId || engineAtlasDrag) return;
+    eaClearHover();
+  });
+
+  svg.addEventListener('wheel', e => {
+    if (engineAtlasSelectedId || !engineAtlasData) return;
+    e.preventDefault();
+    const pt = eaClientToSvg(svg, e.clientX, e.clientY);
+    const dy = Math.max(-180, Math.min(180, e.deltaY));
+    const factor = Math.exp(-dy * (e.ctrlKey ? 0.008 : 0.0022));
+    eaZoomAt(factor, pt.x, pt.y);
+  }, { passive: false });
+
+  svg.addEventListener('dblclick', e => {
     if (engineAtlasSelectedId) return;
-    engineAtlasHoverId = null;
-    eaApplyL1Highlights();
-    eaUpdateReadout(null, null);
+    const hit = e.target && e.target.closest ? e.target.closest('[data-open]') : null;
+    if (!hit) eaResetCamera();
   });
+
   svg.addEventListener('click', e => {
-    const featEl = e.target.closest('.bp-feat');
+    if (engineAtlasSuppressClick) {
+      engineAtlasSuppressClick = false;
+      return;
+    }
+    const featEl = e.target && e.target.closest ? e.target.closest('.bp-feat') : null;
     if (featEl && svg.contains(featEl)) {
       e.stopPropagation();
       const sid = featEl.dataset.open;
@@ -404,16 +550,18 @@ function eaBindSvgEvents(svg) {
       const sys = (engineAtlasData?.systems || []).find(s => s.id === sid);
       const feat = sys?.features?.[idx] || null;
       if (sys && feat) {
+        eaClearHover();
         engineAtlasSelectedId = sid;
         engineAtlasSelectedFeat = feat;
         renderEngineAtlas(true);
       }
       return;
     }
-    const openEl = e.target.closest('[data-open]');
+    const openEl = e.target && e.target.closest ? e.target.closest('[data-open]') : null;
     if (openEl && svg.contains(openEl)) {
       const tid = openEl.dataset.open;
       if (tid) {
+        eaClearHover();
         engineAtlasSelectedId = tid;
         engineAtlasSelectedFeat = null;
         renderEngineAtlas(true);
@@ -508,6 +656,7 @@ function renderEngineAtlas(_force = false) {
     l2Wrap.hidden = true;
     l1Wrap.hidden = false;
     eaBuildL1SvgOnce(d);
+    eaApplyCamera();
     eaApplyL1Highlights();
     eaUpdateReadout(engineAtlasHoverId, null);
     return;
@@ -653,8 +802,24 @@ if ($('#engine-atlas-rot')) {
 if ($('#engine-atlas-refresh')) {
   $('#engine-atlas-refresh').onclick = () => loadEngineAtlas(true);
 }
+if ($('#engine-atlas-zoom-in')) {
+  $('#engine-atlas-zoom-in').onclick = () => eaZoomAt(1.28);
+}
+if ($('#engine-atlas-zoom-out')) {
+  $('#engine-atlas-zoom-out').onclick = () => eaZoomAt(1 / 1.28);
+}
+if ($('#engine-atlas-zoom-reset')) {
+  $('#engine-atlas-zoom-reset').onclick = () => eaResetCamera();
+}
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || curTab !== 'seed' || !engineAtlasOpen) return;
+  if (curTab !== 'seed' || !engineAtlasOpen) return;
+  if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (!engineAtlasSelectedId) {
+    if (e.key === '+' || e.key === '=') { e.preventDefault(); eaZoomAt(1.25); return; }
+    if (e.key === '-' || e.key === '_') { e.preventDefault(); eaZoomAt(1 / 1.25); return; }
+    if (e.key === '0') { e.preventDefault(); eaResetCamera(); return; }
+  }
+  if (e.key !== 'Escape') return;
   if (engineAtlasSelectedFeat) {
     engineAtlasSelectedFeat = null;
     renderEngineAtlas();

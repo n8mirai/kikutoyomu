@@ -54,6 +54,7 @@
 - **Phase 3 — Self-Verifying `/chart` Blueprint (`DONE`):**
   - Added a live static code-graph scanner inside `scripts/sango-chart.mjs` that scans real Rust module imports, JS cross-floor function calls, HTTP `/api/*` bridges, and database path references across all 95 source files (`23/23` links verified straight from code, `0` upward floor violations, per-file floor tags rendered in Level 2).
   - Locked in permanent **Rule F (`atlas-sync`)** in `scripts/verify/lib/static_analysis.mjs` so adding, moving, or deleting any file without updating the Atlas fails static verification automatically (`0` unmapped, `0` stale).
+  - **Future Evolution (Backlog):** Radial / Orbital circular Atlas layout mode (concentric rings: Brain Engines core → Utilities & Feature petals → Entry & Databases outer ring inside Software Factory halo) built atop the vector pan/zoom engine.
 
 ---
 
