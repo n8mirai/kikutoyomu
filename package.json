@@ -7,6 +7,7 @@
     "lint": "node scripts/sango-cli.mjs lint",
     "typecheck": "tsc --noEmit",
     "verify": "node scripts/sango-cli.mjs verify",
+    "verify:candidate": "cargo build --locked --release && node scripts/sango-cli.mjs verify --candidate",
     "verify:quick": "node scripts/sango-cli.mjs verify --quick --tunnel=off",
     "deploy": "node scripts/sango-cli.mjs deploy"
   },

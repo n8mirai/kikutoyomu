@@ -41,6 +41,32 @@ export async function runArena3dSuite(ctx) {
     `scale=${worldState.fujiScale}, pos=[${worldState.fujiPos.join(',')}], opaque=${worldState.fujiOpaque}`,
   );
 
+  const finish = await cdp.eval(`(() => {
+    const ranks = [...document.querySelectorAll('#arena-3d-ranks .arena-3d-rank-emblem')];
+    const ridges = arena3d.sanctuary.children;
+    const normals = arena3d.fujiMesh.geometry.getAttribute('normal');
+    let upward = 0;
+    for (let i = 0; i < normals.count; i++) {
+      if (normals.getY(i) > 0) upward++;
+    }
+    return {
+      fade: ranks.length === 7 && ranks.every(el => {
+        const style = getComputedStyle(el);
+        return style.maskImage.includes('linear-gradient') && style.backgroundImage === 'none' &&
+          style.fontStyle === 'italic' && parseFloat(style.opacity) < 0.6;
+      }),
+      fuji: upward > normals.count * 0.99 &&
+        ['uBlueNoise', 'uDither', 'uBrush', 'uBrushScale', 'uSunDir'].every(key =>
+          arena3d.fujiUniforms[key] && arena3d.fujiUniforms[key] === arena3d.pillarFxUniforms[key]),
+      lit: ridges.length === 2 && ridges.every(mesh =>
+        mesh.material.isMeshStandardMaterial && mesh.geometry.hasAttribute('normal') &&
+        mesh.geometry.hasAttribute('aLamp') && mesh.material.customProgramCacheKey().startsWith('marbleLookDev')),
+    };
+  })()`);
+  reporter.check('Sky ranks retain the original unboxed altitude fade', finish.fade);
+  reporter.check('Fuji faces upward and shares the arena lighting, brush and grain controls', finish.fuji);
+  reporter.check('Ridge landmarks share the podium lighting and grain shader', finish.lit);
+
   // 2. WebGL Optimization Invariants + Metal GPU FPS Budget (Day 13:45)
   await cdp.eval(`window.__setArenaDev({ hour: 13.75 })`);
   await sleep(550);

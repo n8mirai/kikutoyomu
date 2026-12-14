@@ -2689,38 +2689,46 @@ pub(super) fn handle(
                 let rev = st.vocab_rev(&caller_acct_id);
                 (st.user_ref(&caller_acct_id).vocab.clone(), clean_w, rev)
             } else {
-                let was_known = st.user_ref(&caller_acct_id).vocab.known.contains(&clean_w);
-                if raw_w != clean_w && !raw_w.is_empty() {
-                    st.user_mut(&caller_acct_id).vocab.set_status(&raw_w, "unknown");
-                }
-                // Only remove verified same-entry spelling variants when explicitly unmarking ("unknown");
-                // NEVER delete an unrelated kanji word that happened to appear as a dictionary popup sense!
-                if parsed.status == "unknown" {
-                    if alt_is_same_entry {
-                        st.user_mut(&caller_acct_id).vocab.set_status(&alt_w, "unknown");
+                let rev = match st.edit_vocab(&caller_acct_id, |user| {
+                    let was_known = user.vocab.known.contains(&clean_w);
+                    if raw_w != clean_w && !raw_w.is_empty() {
+                        user.vocab.set_status(&raw_w, "unknown");
                     }
-                    for al in &extra_unmark_aliases {
-                        st.user_mut(&caller_acct_id).vocab.set_status(al, "unknown");
-                    }
-                }
-                st.user_mut(&caller_acct_id).vocab.set_status_with_override(
-                    &clean_w,
-                    &parsed.status,
-                    parsed.was_auto_ignored,
-                );
-                if let Some(ref mut sess) = st.user_mut(&caller_acct_id).active_session {
-                    if parsed.status == "known" && !was_known && !clean_w.is_empty() {
-                        if !sess.known_words.contains(&clean_w) {
-                            sess.known_words.push(clean_w.clone());
-                            sess.words_marked_known = sess.known_words.len() as u32;
+                    // Only remove verified same-entry spelling variants when explicitly unmarking ("unknown");
+                    // NEVER delete an unrelated kanji word that happened to appear as a dictionary popup sense!
+                    if parsed.status == "unknown" {
+                        if alt_is_same_entry {
+                            user.vocab.set_status(&alt_w, "unknown");
                         }
-                    } else if parsed.status == "learning" && !clean_w.is_empty() {
-                        if !sess.learning_words.contains(&clean_w) {
-                            sess.learning_words.push(clean_w.clone());
+                        for al in &extra_unmark_aliases {
+                            user.vocab.set_status(al, "unknown");
                         }
                     }
-                }
-                let rev = st.save_vocab_and_profile_for(&caller_acct_id);
+                    user.vocab.set_status_with_override(
+                        &clean_w,
+                        &parsed.status,
+                        parsed.was_auto_ignored,
+                    );
+                    if let Some(ref mut sess) = user.active_session {
+                        if parsed.status == "known" && !was_known && !clean_w.is_empty() {
+                            if !sess.known_words.contains(&clean_w) {
+                                sess.known_words.push(clean_w.clone());
+                                sess.words_marked_known = sess.known_words.len() as u32;
+                            }
+                        } else if parsed.status == "learning" && !clean_w.is_empty() {
+                            if !sess.learning_words.contains(&clean_w) {
+                                sess.learning_words.push(clean_w.clone());
+                            }
+                        }
+                    }
+                }) {
+                    Ok(rev) => rev,
+                    Err(e) => {
+                        drop(st);
+                        eprintln!("[sango] Vocabulary save failed: {e}");
+                        return respond_err(req, 500, "Could not save vocabulary. Please retry.");
+                    }
+                };
                 (st.user_ref(&caller_acct_id).vocab.clone(), clean_w, rev)
             }
         };
@@ -2759,21 +2767,29 @@ pub(super) fn handle(
             }
             let mut st = state_arc.lock().unwrap();
             let _ = st.ensure_loaded_account(&caller_acct_id);
-            // Union-merge the imported words into live st.user_ref(&caller_acct_id).vocab so concurrent clicks during import aren't lost!
-            for w in imported_v.known {
-                st.user_mut(&caller_acct_id).vocab.set_status(&w, "known");
-            }
-            for w in imported_v.learning {
-                if !st.user_ref(&caller_acct_id).vocab.known.contains(&w) && !st.user_ref(&caller_acct_id).vocab.ignored.contains(&w) {
-                    st.user_mut(&caller_acct_id).vocab.set_status(&w, "learning");
+            let rev = match st.edit_vocab(&caller_acct_id, |user| {
+                // Union-merge the imported words into live user.vocab so concurrent clicks during import aren't lost!
+                for w in imported_v.known {
+                    user.vocab.set_status(&w, "known");
                 }
-            }
-            for w in imported_v.ignored {
-                if !st.user_ref(&caller_acct_id).vocab.known.contains(&w) {
-                    st.user_mut(&caller_acct_id).vocab.set_status(&w, "ignore");
+                for w in imported_v.learning {
+                    if !user.vocab.known.contains(&w) && !user.vocab.ignored.contains(&w) {
+                        user.vocab.set_status(&w, "learning");
+                    }
                 }
-            }
-            let rev = st.save_vocab_and_profile_for(&caller_acct_id);
+                for w in imported_v.ignored {
+                    if !user.vocab.known.contains(&w) {
+                        user.vocab.set_status(&w, "ignore");
+                    }
+                }
+            }) {
+                Ok(rev) => rev,
+                Err(e) => {
+                    drop(st);
+                    eprintln!("[sango] Vocabulary save failed: {e}");
+                    return respond_err(req, 500, "Could not save vocabulary. Please retry.");
+                }
+            };
             (c, st.user_ref(&caller_acct_id).vocab.clone(), rev)
         };
         trigger_cloud_sync_async(&state_arc, &caller_acct_id);

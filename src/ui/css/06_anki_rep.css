@@ -693,6 +693,58 @@ body.anki-reviewing #s2a-today-chip {
 [data-theme="washi"] .s2a-cmd-box { background: rgba(45,35,28,.06); border-color: rgba(45,35,28,.14); }
 [data-theme="washi"] .s2a-cmd-code { color: #1d4ed8; }
 
+/* SentenceTranslation Eye Visibility Toggle parity (Dark Obsidian + Washi Paper) */
+#v-anki .sg-trans-toggle {
+  position: relative;
+  z-index: 1;
+  border-bottom: 1px solid rgba(255,255,255,.10);
+  text-align: left;
+}
+#v-anki .sg-trans-toggle:last-child { border-bottom: 0; }
+#v-anki .sg-trans-eye {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 24px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: rgba(235,222,248,.68);
+  transition: color .15s ease, background .15s ease;
+}
+#v-anki .sg-trans-eye::-webkit-details-marker,
+#v-anki .sg-trans-eye::marker { display: none; content: ""; }
+#v-anki .sg-trans-eye:hover { color: #FFF7FA; background: rgba(255,255,255,.04); }
+#v-anki .sg-eye-ic { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; }
+#v-anki .sg-eye-ic svg { width: 15px; height: 15px; display: block; }
+#v-anki .sg-trans-toggle:not([open]) .sg-eye-on { display: none; }
+#v-anki .sg-trans-toggle[open] .sg-eye-off { display: none; }
+#v-anki .sg-trans-toggle[open] .sg-trans-eye { color: #FF94A8; }
+#v-anki .sg-trans-body {
+  padding: 12px 24px 15px;
+  font-size: 17px;
+  font-weight: 550;
+  line-height: 1.55;
+  color: #FFF7FA;
+  background: linear-gradient(90deg, rgba(255,154,77,.14) 0%, rgba(244,43,94,.10) 55%, rgba(244,43,94,.02) 100%);
+  border-left: 4px solid #FF5B79;
+  border-top: 1px solid rgba(255,255,255,.08);
+}
+[data-theme="washi"] #v-anki .sg-trans-toggle { border-bottom-color: rgba(28,25,23,.09); }
+[data-theme="washi"] #v-anki .sg-trans-eye { color: #73657A; }
+[data-theme="washi"] #v-anki .sg-trans-eye:hover { color: #18131A; background: rgba(28,25,23,.035); }
+[data-theme="washi"] #v-anki .sg-trans-toggle[open] .sg-trans-eye { color: #E11D48; }
+[data-theme="washi"] #v-anki .sg-trans-body {
+  color: #18131A;
+  background: linear-gradient(90deg, rgba(255,154,77,.16) 0%, rgba(244,43,94,.08) 60%, rgba(255,255,255,.10) 100%);
+  border-left-color: #E11D48;
+  border-top-color: rgba(28,25,23,.08);
+}
+
 @media (max-width: 1120px) {
   body.anki-browse-mode main { padding: 0 !important; }
   #v-anki { height: calc(100dvh - 64px); }

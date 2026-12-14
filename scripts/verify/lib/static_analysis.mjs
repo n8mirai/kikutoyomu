@@ -354,6 +354,33 @@ export function checkArchitectureRules(root) {
     }
   }
 
+  // Rule H: Anki SentenceTranslation Eye Visibility Toggle Ratchet (all users, host + peer tunnel)
+  const ankiSyncSrc = fs.readFileSync(path.join(root, 'src', 'ui', 'js', 'utilities', 'anki_sync.js'), 'utf8');
+  const ankiRevSrc = fs.readFileSync(path.join(root, 'src', 'ui', 'js', 'utilities', 'anki_reviewer.js'), 'utf8');
+  const tplVerMatch = ankiSyncSrc.match(/const\s+SANGO_ANKI_TEMPLATE_VER\s*=\s*(\d+)/);
+  if (!tplVerMatch || Number(tplVerMatch[1]) < 5) {
+    failures.push('anki-translation-eye-toggle: SANGO_ANKI_TEMPLATE_VER must be >= 5');
+  }
+  if (
+    !ankiSyncSrc.includes('<details class="sg-trans-toggle">')
+    || !ankiSyncSrc.includes('class="sg-trans-eye"')
+    || !ankiSyncSrc.includes('sg-eye-off')
+    || !ankiSyncSrc.includes('sg-eye-on')
+    || !ankiSyncSrc.includes('<div class="sg-trans-body">{{SentenceTranslation}}</div>')
+  ) {
+    failures.push('anki-translation-eye-toggle: SANGO_ANKI_BACK must wrap {{SentenceTranslation}} inside <details class="sg-trans-toggle"> with eye-off/eye-on toggle');
+  }
+  if (!ankiRevSrc.includes('ankiUpgradeSangoModelIfNeeded')) {
+    failures.push('anki-translation-eye-toggle: anki_reviewer.js must auto-upgrade Sango Mining template for peer tunnel users on connect');
+  }
+
+  // Rule I: RWKV Zero-Button Automatic UX Ratchet — no manual checkpoint/resume banners or duplicate per-deck RWKV buttons
+  for (const banned of ['s2a-rwkv-bar', 's2a-deck-rwkv-btn', 'Build Checkpoint', 'data-s2a-rwkv-build', 'data-s2a-rwkv-resume']) {
+    if (ankiRevSrc.includes(banned)) {
+      failures.push(`rwkv-zero-button-ux: manual RWKV UI chrome "${banned}" must not appear in anki_reviewer.js`);
+    }
+  }
+
   return { ok: failures.length === 0, failures };
 }
 

@@ -50,6 +50,10 @@
           <span>Cards</span>
           <span class="dm-nav-badge cs-nav-badge" id="cs-nav-badge" hidden></span>
         </button>
+        <button class="icon-btn" id="nav-autopilot-btn" data-nav-id="nav-autopilot-btn" data-nav-group="misc" aria-pressed="true" title="Autopilot (On)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.1 5.1L19.2 10.2l-5.1 2.1L12 17.4l-2.1-5.1-5.1-2.1 5.1-2.1L12 3z"/><path d="M19 3v3M17.5 4.5h3"/></svg>
+          <span class="ap-nav-dot" id="ap-nav-dot" aria-hidden="true"></span>
+        </button>
         <button class="icon-btn" id="b-media-mode" hidden title="Video Mode (archived until Book Mode)">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2.5"/><polygon points="22 8 16 12 22 16 22 8"/></svg>
         </button>
@@ -1001,6 +1005,26 @@
 
   <!-- APP: DICTIONARY STUDIO (Modeled 1:1 after Card Creator — JMdict + 国語辞典 + Sudachi + Immersion Sentences) -->
   <section id="v-books" class="view-pane" hidden>
+    <div class="dg-mode-strip" id="dict-mode-strip">
+      <div class="dg-mode-left">
+        <div class="cs-seg-group dg-view-seg" id="dg-view-seg" role="tablist" aria-label="Grammar view">
+          <button type="button" class="cs-seg-btn dg-view-seg-btn" id="dg-map-toggle" data-dg-view-mode="chapters" role="tab" aria-selected="false" aria-pressed="false" title="Chapters &amp; Glossary (M)" aria-label="Chapters &amp; Glossary">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="12" y2="6"/><circle cx="17.5" cy="6" r="2"/><line x1="4" y1="12" x2="12" y2="12"/><circle cx="17.5" cy="12" r="2"/><line x1="4" y1="18" x2="12" y2="18"/><circle cx="17.5" cy="18" r="2"/></svg>
+          </button>
+          <button type="button" class="cs-seg-btn dg-view-seg-btn on" id="dg-view-cinema" data-dg-view-mode="cinema" role="tab" aria-selected="true" title="Cinema Mode" aria-label="Cinema Mode">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="2.2"/><polygon points="10 9.2 15.5 12 10 14.8 10 9.2" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <button type="button" class="cs-seg-btn dg-view-seg-btn" id="dg-view-textbook" data-dg-view-mode="notes" role="tab" aria-selected="false" title="Textbook Mode" aria-label="Textbook Mode">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11a3 3 0 0 1 3 3v14a2 2 0 0 0-2-2H4.5A2.5 2.5 0 0 1 2 15.5v-10z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H13a3 3 0 0 0-3 3v14a2 2 0 0 1 2-2h7.5A2.5 2.5 0 0 0 22 15.5v-10z"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="cs-seg-group dg-mode-seg" id="dict-mode-bar" role="tablist" aria-label="Dictionary mode">
+        <button type="button" class="cs-seg-btn dg-mode-btn on" id="dict-mode-words" data-dict-mode="words" role="tab" aria-selected="true">Words</button>
+        <button type="button" class="cs-seg-btn dg-mode-btn" id="dict-mode-grammar" data-dict-mode="grammar" role="tab" aria-selected="false">Grammar</button>
+      </div>
+      <div class="dg-mode-spacer" aria-hidden="true"></div>
+    </div>
     <div class="ds-port-search">
       <input id="ds-port-search-inp" type="text" placeholder="Search kanji, kana, romaji, or English…" autocomplete="off" spellcheck="false">
       <button type="button" class="ds-search-clr" id="ds-port-search-clr" hidden aria-label="Clear search">×</button>
@@ -1046,12 +1070,23 @@
               <div class="ds-pitch-box" id="ds-pitch-box" hidden></div>
             </div>
             <div class="ds-meta-strip" id="ds-meta-strip"></div>
-            <div class="ds-status-bar" id="ds-status-bar">
-              <button type="button" class="ds-st-btn" data-ds-st="known">✓ Known</button>
-              <button type="button" class="ds-st-btn" data-ds-st="learning"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>Learning</button>
-              <button type="button" class="ds-st-btn" data-ds-st="priority">★ Priority</button>
-              <button type="button" class="ds-st-btn" data-ds-st="unknown">? Unknown</button>
-              <button type="button" class="ds-st-btn" data-ds-st="ignore">— Ignore</button>
+            <div class="ds-status-bar is-fused-bar" id="ds-status-bar">
+              <div class="dict-cont-bar is-fused in-studio band-unknown" id="ds-cont-capsule" data-cont-word="" data-cont-prob="0.00">
+                <div class="dict-cont-track" role="slider" tabindex="0" aria-label="Knowledge continuum" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0.00" title="Click a status or drag 0.00–1.00">
+                  <div class="dict-cont-fill" style="width:0%"></div>
+                  <span class="dict-cont-tick t30" aria-hidden="true"></span>
+                  <span class="dict-cont-tick t70" aria-hidden="true"></span>
+                  <span class="dict-cont-thumb" style="left:0%" aria-hidden="true"></span>
+                  <div class="dict-cont-segs">
+                    <button type="button" class="ds-st-btn" data-ds-st="unknown">? Unknown</button>
+                    <button type="button" class="ds-st-btn" data-ds-st="learning"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>Learning</button>
+                    <button type="button" class="ds-st-btn" data-ds-st="known">✓ Known</button>
+                  </div>
+                  <span class="dict-cont-val">0.00</span>
+                </div>
+              </div>
+              <button type="button" class="ds-st-btn ds-st-side" data-ds-st="priority" title="Priority" aria-label="Priority">★</button>
+              <button type="button" class="ds-st-btn ds-st-side" data-ds-st="ignore" title="Ignore" aria-label="Ignore">—</button>
             </div>
           </div>
 
@@ -1102,12 +1137,52 @@
         <div class="cs-rail-list" id="ds-rail-list"></div>
       </aside>
     </div>
+
+    <div class="dg-stage" id="dict-grammar-stage" hidden>
+      <aside class="dg-spine" id="dg-spine" aria-label="Grammar progress">
+        <div class="dg-spine-top">
+          <div class="dg-spine-head" id="dg-spine-head">
+            <span class="dg-spine-count" id="dg-settled-count">0 settled</span>
+          </div>
+          <div class="dg-search-wrap">
+            <input id="dg-search-inp" type="text" placeholder="Filter grammar…" autocomplete="off" spellcheck="false" aria-label="Filter grammar">
+            <button type="button" class="dg-search-clr" id="dg-search-clr" hidden aria-label="Clear filter">×</button>
+          </div>
+        </div>
+        <div class="dg-spine-list" id="dg-spine-list" role="list"></div>
+      </aside>
+
+      <div class="dg-stream" id="dg-stream" tabindex="0" aria-label="Grammar reading stream">
+        <div class="dg-stream-track" id="dg-stream-track"></div>
+      </div>
+
+      <aside class="dg-jlpt-rail" id="dg-jlpt-rail" aria-label="JLPT N5 to N1 progress"></aside>
+
+      <div class="dg-map" id="dg-map" hidden aria-label="Grammar Chapters and Progress">
+        <div class="dg-map-index" id="dg-map-index" aria-label="Grammar chapters"></div>
+      </div>
+    </div>
   </section>
 
-  <!-- APP: CPU-CORE PIPELINE ENGINE & LIVE CLI WORKSTATION -->
+  <!-- APP: UNIFIED SANGO IDE (ENGINE | ATLAS | FORGE) BEHIND PADLOCK -->
   <section id="v-seed" class="view-pane" hidden>
+    <div class="ef-ide-strip" id="engine-ide-strip">
+      <div class="ef-ide-spacer" aria-hidden="true"></div>
+      <div class="cs-seg-group ef-ide-seg" id="engine-ide-bar" role="tablist" aria-label="Sango IDE view">
+        <button type="button" class="cs-seg-btn ef-ide-btn on" id="engine-ide-engine" data-ide-view="engine" role="tab" aria-selected="true">Engine</button>
+        <button type="button" class="cs-seg-btn ef-ide-btn" id="seed-atlas-btn" data-ide-view="atlas" role="tab" aria-selected="false">Atlas</button>
+        <button type="button" class="cs-seg-btn ef-ide-btn" id="engine-ide-forge" data-ide-view="forge" role="tab" aria-selected="false">Forge<span class="ef-nav-cnt" id="forge-nav-cnt" hidden>0</span></button>
+      </div>
+      <div class="ef-ide-actions">
+        <button type="button" class="ef-lock-btn" id="seed-lock-btn" title="Lock Sango IDE (PIN required to re-enter)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span>Lock</span>
+        </button>
+      </div>
+    </div>
+
     <div class="seed-shell">
-      <div class="seed-head">
+      <div class="seed-head" id="seed-head">
         <span class="seed-dot" id="seed-dot"></span>
         <span class="cli-prompt">sango://engine</span>
         <span class="seed-metric" id="seed-engine-lbl">Checking engine…</span>
@@ -1119,14 +1194,6 @@
         <span class="seed-metric" id="seed-r2-stat" hidden></span>
         <button class="seed-btn sec sm" id="seed-start-btn" hidden>start aria2</button>
         <button class="seed-btn sec sm" id="lg-clear-done-btn" hidden>clear done</button>
-        <button type="button" class="seed-btn glass-accent sm" id="seed-atlas-btn" title="Open Full-Width Architecture Atlas" style="display:inline-flex;align-items:center;gap:5px">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-          <span>Atlas</span>
-        </button>
-        <button class="seed-btn sec sm" id="seed-lock-btn" title="Lock Pipeline Engine (PIN required to re-enter)" style="display:inline-flex;align-items:center;gap:5px">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <span>Lock</span>
-        </button>
         <button class="icon-btn" id="seed-refresh-btn" title="Refresh Engine" style="width:26px;height:26px">↻</button>
       </div>
 
@@ -1192,14 +1259,32 @@
           </div>
           <div class="ea-nav-right">
             <span class="ea-kpi-inline" id="engine-atlas-kpi">Scanning…</span>
+            <button type="button" class="seed-btn sec xs" id="engine-atlas-bp" title="Toggle proposed Blueprint overlays">✦ Blueprints: On</button>
             <button type="button" class="seed-btn sec xs" id="engine-atlas-rot" title="Highlight structural rot hotspots">Rot X-Ray: Off</button>
             <button type="button" class="seed-btn sec xs" id="engine-atlas-refresh" title="Re-scan live codebase">↻ Scan</button>
             <button type="button" class="seed-btn sec xs" id="engine-atlas-close" title="Return to Engine Cores (Esc)">✕ Close Atlas</button>
           </div>
         </div>
         <div class="ea-canvas-wrap" id="engine-atlas-l1">
-          <svg id="engine-atlas-svg" viewBox="0 0 1360 820" preserveAspectRatio="xMidYMid meet"></svg>
+          <svg id="engine-atlas-svg" viewBox="0 0 1840 1200" preserveAspectRatio="xMidYMid meet"></svg>
+          <div class="ea-bp-hud" id="engine-atlas-bp-hud" hidden></div>
+          <div class="ea-code-lens" id="engine-atlas-code-lens" hidden>
+            <div class="ea-code-hd">
+              <div class="ea-code-meta">
+                <span class="ea-code-path" id="engine-atlas-code-path"></span>
+                <span class="ea-code-stats" id="engine-atlas-code-stats"></span>
+              </div>
+              <div class="ea-code-actions">
+                <input type="text" class="ea-code-find" id="engine-atlas-code-find" placeholder="Filter lines…" autocomplete="off" spellcheck="false">
+                <button type="button" class="seed-btn sec xs" id="engine-atlas-code-ask" title="Attach this file to Swarmandeer">→ Swarmandeer</button>
+                <button type="button" class="seed-btn sec xs" id="engine-atlas-code-more" hidden>+ More lines</button>
+                <button type="button" class="seed-btn sec xs" id="engine-atlas-code-close" title="Zoom back out (Esc)">← Back</button>
+              </div>
+            </div>
+            <div class="ea-code-body" id="engine-atlas-code-body"></div>
+          </div>
           <div class="ea-zoom-hud" aria-label="Atlas zoom controls">
+            <span class="ea-lod-badge" id="engine-atlas-lod">MACHINE</span>
             <button type="button" class="ea-zoom-btn" id="engine-atlas-zoom-out" title="Zoom out (-)">−</button>
             <button type="button" class="ea-zoom-pct" id="engine-atlas-zoom-reset" title="Reset zoom &amp; pan (0)">100%</button>
             <button type="button" class="ea-zoom-btn" id="engine-atlas-zoom-in" title="Zoom in (+)">+</button>
@@ -1210,6 +1295,97 @@
           <span>Hover any node or feature for details · Click to inspect files</span>
           <span class="ea-readout-hint">Esc steps back</span>
         </div>
+      </div>
+
+      <!-- FORGE VIEW: LIVE SUBAGENT SILICON CUBES + INTER-AGENT SIGNALS + HUMAN FEEDBACK TRIAGE -->
+      <div class="engine-forge-view" id="engine-forge-view" hidden>
+        <div class="ef-workspace">
+          <!-- LEFT / MAIN CANVAS: AGENT CUBES & INTER-AGENT SIGNAL ARCS -->
+          <div class="ef-swarm-col" id="forge-swarm-col">
+            <div class="ef-col-hd">
+              <div class="ef-title-grp">
+                <span class="ef-live-dot" id="forge-live-dot"></span>
+                <h2 class="ef-title" id="forge-swarm-title">Sango Forge</h2>
+                <span class="ef-meta" id="forge-swarm-meta">Connecting to swarm…</span>
+              </div>
+              <div class="ef-hd-ctrls">
+                <button type="button" class="ef-chip-btn" id="forge-show-killed-btn" aria-pressed="false" title="Show finished / killed swarm workers">Show finished</button>
+                <button type="button" class="ef-icon-btn" id="forge-refresh-btn" title="Refresh Forge state" aria-label="Refresh Forge state">↻</button>
+              </div>
+            </div>
+
+            <div class="ef-goal-bar" id="forge-goal-bar" hidden></div>
+
+            <div class="ef-cubes-stage" id="forge-cubes-stage">
+              <svg class="ef-arcs-svg" id="forge-arcs-svg" aria-hidden="true"></svg>
+              <div class="ef-cubes-grid" id="forge-cubes-grid">
+                <div class="ef-empty">Inspecting active swarm…</div>
+              </div>
+            </div>
+
+            <div class="ef-xray" id="forge-xray" hidden></div>
+
+            <div class="ef-signals-wrap">
+              <div class="ef-sub-hd">
+                <span>Inter-Agent Signals</span>
+                <span class="ef-sub-cnt" id="forge-signals-cnt">0</span>
+              </div>
+              <div class="ef-signals-list" id="forge-signals-list">
+                <div class="ef-empty-inline">Waiting for @mention signals…</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT RAIL: HIGH-EMPHASIS HUMAN FEEDBACK & BUG-FLAG TRIAGE -->
+          <aside class="ef-triage-col" id="forge-triage" aria-label="Human feedback and bug-flag triage">
+            <div class="ef-col-hd ef-triage-hd">
+              <div class="ef-title-grp">
+                <h3 class="ef-title">Human Triage</h3>
+                <span class="ef-triage-badge" id="forge-triage-open-cnt">0</span>
+              </div>
+            </div>
+            <div class="ef-triage-tabs" id="forge-triage-tabs" role="tablist" aria-label="Triage status filter">
+              <button type="button" class="ef-triage-tab on" data-triage-filter="open" role="tab" aria-selected="true">Open <span class="ef-tf-cnt" id="forge-tf-open">0</span></button>
+              <button type="button" class="ef-triage-tab" data-triage-filter="dispatched" role="tab" aria-selected="false">Dispatched <span class="ef-tf-cnt" id="forge-tf-dispatched">0</span></button>
+              <button type="button" class="ef-triage-tab" data-triage-filter="resolved" role="tab" aria-selected="false">Resolved <span class="ef-tf-cnt" id="forge-tf-resolved">0</span></button>
+            </div>
+            <div class="ef-triage-list" id="forge-triage-list">
+              <div class="ef-empty-inline">Loading human feedback &amp; flags…</div>
+            </div>
+          </aside>
+        </div>
+      </div>
+
+      <!-- PERSISTENT BOTTOM-CENTER LIQUID-GLASS SWARMANDEER COMMAND PILL (FLOATS ACROSS ENGINE, ATLAS & FORGE) -->
+      <div class="ef-cmd-dock" id="forge-cmd-dock" hidden>
+        <div class="ef-thread-tray" id="forge-thread-tray" hidden>
+          <div class="ef-tray-hd">
+            <div class="ef-tray-tabs" id="forge-tray-tabs" role="tablist">
+              <button type="button" class="ef-tray-tab on" data-tray-tab="thread" role="tab" aria-selected="true">Thread</button>
+              <button type="button" class="ef-tray-tab" data-tray-tab="board" role="tab" aria-selected="false">Live Board</button>
+            </div>
+            <span class="ef-dispatch-badge" id="forge-dispatch-badge">Swarmandeer</span>
+            <button type="button" class="ef-tray-close" id="forge-tray-close" title="Close tray (Esc)" aria-label="Close tray">✕</button>
+          </div>
+          <div class="ef-tray-body" id="forge-tray-body">
+            <div class="ef-empty-inline">Send a prompt to start a 1:1 Swarmandeer thread.</div>
+          </div>
+        </div>
+        <form class="ef-cmd-pill" id="forge-cmd-pill" autocomplete="off">
+          <span class="ef-pill-dot" id="forge-pill-dot" title="Swarmandeer ready"></span>
+          <div class="ef-ctx-chip" id="forge-ctx-chip" hidden>
+            <span class="ef-ctx-lbl" id="forge-ctx-lbl"></span>
+            <button type="button" class="ef-ctx-clr" id="forge-ctx-clr" title="Remove attached context" aria-label="Remove attached context">×</button>
+          </div>
+          <input type="text" class="ef-cmd-inp" id="forge-cmd-inp" placeholder="Talk to Swarmandeer…" autocomplete="off" spellcheck="false" aria-label="Talk to Swarmandeer">
+          <button type="button" class="ef-pill-btn ef-thread-btn" id="forge-thread-btn" title="Toggle Swarmandeer thread &amp; live board" aria-expanded="false">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span class="ef-thread-cnt" id="forge-thread-cnt" hidden>0</span>
+          </button>
+          <button type="submit" class="ef-send-btn" id="forge-send-btn" title="Send to Swarmandeer" aria-label="Send to Swarmandeer">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+          </button>
+        </form>
       </div>
 
       <!-- IMPORT / UPLOAD POPUP (Triggered by clicking the + CPU Core square) -->
@@ -1319,6 +1495,14 @@
             <input type="checkbox" id="cs-trans-chk">
             <span><b>Sentence translation (EN)</b><br><span class="cs-opt-sub">Auto-fill target sentence translation from English subtitles (or AI fallback)</span></span>
           </label>
+          <div class="cs-opt-ap-row">
+            <span style="font-size:12px;font-weight:700;color:var(--text)">Autopilot Cap <span class="cs-ap-budget" id="cs-ap-budget">0/10</span></span>
+            <div class="cs-ap-stepper" title="Daily Autopilot card cap (0–50/day)">
+              <button type="button" class="cs-ap-step-btn" id="cs-ap-cap-dec" aria-label="Decrease daily cap">−</button>
+              <input type="number" class="cs-ap-cap-inp" id="cs-ap-cap-inp" min="0" max="50" step="1" value="10" aria-label="Daily Autopilot card cap">
+              <button type="button" class="cs-ap-step-btn" id="cs-ap-cap-inc" aria-label="Increase daily cap">+</button>
+            </div>
+          </div>
           <div class="cs-opts-img-row" id="cs-opts-img-row">
             <button type="button" class="cs-mini-pill" id="cs-up-img">Replace Image</button>
             <button type="button" class="cs-mini-pill danger" id="cs-clr-img" hidden>Clear</button>

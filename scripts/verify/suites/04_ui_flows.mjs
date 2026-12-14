@@ -16,6 +16,13 @@ export async function runUiFlowsSuite(ctx) {
   const bootMs = await cdp.navigate('/profile', 'nathan');
   reporter.check('Cold page boot & interactive SLA (< 3000ms)', bootMs < 3000, `${bootMs}ms`);
 
+  if (ctx.flags.candidate) {
+    reporter.check('Profile boots without downloading the 3D renderer', await cdp.eval(String.raw`
+      !!document.querySelector('script[data-arena-src]') && typeof loadArenaData === 'undefined' &&
+      !performance.getEntriesByType('resource').some(e => /\/ui\/arena-|three\.module/.test(e.name))
+    `));
+  }
+
   // 1. Persistent social chrome 0px drift across 5 states
   const rectOf = () => cdp.eval(`(() => {
     const n = document.getElementById('fr-prof-notif-btn')?.getBoundingClientRect();
@@ -37,6 +44,11 @@ export async function runUiFlowsSuite(ctx) {
   for (const fold of ['dms', 'arena', 'notifs']) {
     await cdp.gotoView('profile', fold);
     states.push({ name: fold, ...(await rectOf()) });
+  }
+  if (ctx.flags.candidate) {
+    reporter.check('Arena is loaded once on first use', await cdp.eval(`
+      typeof loadArenaData === 'function' && document.querySelectorAll('script[src^="/ui/arena-"]').length === 1
+    `));
   }
   const base = states[0];
   let maxDrift = 0;
@@ -141,20 +153,26 @@ export async function runUiFlowsSuite(ctx) {
     `${subOpenMs}ms, tokens=${await cdp.eval(`document.querySelectorAll('.sub-row .tok[data-word]').length`)}`,
   );
 
-  // Shift+Hover a Japanese content token -> verify #dict-pop opens with monolingual box -> click mono token -> verify #dict-sub-pop opens aligned with full controls!
+  // Shift+Hover a Japanese content token -> verify #dict-pop opens with monolingual box & 0.xx continuum bar -> click mono token -> verify #dict-sub-pop opens aligned with full controls!
   const dictFlow = await cdp.eval(`(async () => {
     const toks = [...document.querySelectorAll('.sub-row .tok[data-word]')].filter(t => t.dataset.autoign !== '1' && t.dataset.annot !== '1' && (t.dataset.word || '').length >= 2);
     let popOpened = false, hasMono = false, nestedOpened = false, nestedAligned = false, nestedBtnCount = 0, mainBtnCount = 0;
+    let contBarPresent = false, contText = '';
     let triedWord = '';
     for (const tk of toks.slice(0, 12)) {
       triedWord = tk.dataset.word || '';
       const r = tk.getBoundingClientRect();
       tk.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, shiftKey: true, pointerType: 'mouse', clientX: r.left + 6, clientY: r.top + 6 }));
-      await new Promise(res => setTimeout(res, 420));
+      await new Promise(res => setTimeout(res, 520));
       const pop = document.getElementById('dict-pop');
       if (pop && pop.classList.contains('open')) {
         popOpened = true;
         mainBtnCount = pop.querySelectorAll('button').length;
+        const cb = pop.querySelector('.dict-cont-bar');
+        if (cb) {
+          contBarPresent = true;
+          contText = (cb.textContent || '').trim();
+        }
         const monoTok = pop.querySelector('.dict-mono-tok[data-mono-tok="1"][data-autoign="0"]');
         if (monoTok) {
           hasMono = true;
@@ -223,12 +241,13 @@ export async function runUiFlowsSuite(ctx) {
     // Cleanly stop video/audio playback so background media decoder doesn't steal GPU/CPU from later Arena 3D FPS check!
     if (typeof clearLocalMedia === 'function') clearLocalMedia();
     await new Promise(res => setTimeout(res, 120));
-    return { triedWord, popOpened, hasMono, nestedOpened, nestedAligned, mainBtnCount, nestedBtnCount, holdHeld, holdAnchorAttached, holdSnappedOnClose, compCount, compDrilledWord, compNoVocabCollision };
+    return { triedWord, popOpened, contBarPresent, contText, hasMono, nestedOpened, nestedAligned, mainBtnCount, nestedBtnCount, holdHeld, holdAnchorAttached, holdSnappedOnClose, compCount, compDrilledWord, compNoVocabCollision };
   })()`);
+  const contBarOk = dictFlow.contBarPresent && /\b[01]\.\d{2}\b/.test(dictFlow.contText) && /(Unknown|Learning|Known)/i.test(dictFlow.contText);
   reporter.check(
-    'Dictionary Lookup (Shift+Hover) & Nested Monolingual Lookup (click-to-open, aligned, full controls)',
-    dictFlow.popOpened && (!dictFlow.hasMono || (dictFlow.nestedOpened && dictFlow.nestedAligned && dictFlow.nestedBtnCount >= 4)),
-    `word="${dictFlow.triedWord}", pop=${dictFlow.popOpened}, mono=${dictFlow.hasMono}, nested=${dictFlow.nestedOpened}, aligned=${dictFlow.nestedAligned}, btns(main=${dictFlow.mainBtnCount}, nested=${dictFlow.nestedBtnCount})`,
+    'Dictionary Lookup (Shift+Hover), 0.xx Continuum Meter & Nested Monolingual Lookup (aligned, full controls)',
+    dictFlow.popOpened && contBarOk && (!dictFlow.hasMono || (dictFlow.nestedOpened && dictFlow.nestedAligned && dictFlow.nestedBtnCount >= 4)),
+    `word="${dictFlow.triedWord}", pop=${dictFlow.popOpened}, cont="${dictFlow.contText}", mono=${dictFlow.hasMono}, nested=${dictFlow.nestedOpened}, aligned=${dictFlow.nestedAligned}, btns(main=${dictFlow.mainBtnCount}, nested=${dictFlow.nestedBtnCount})`,
   );
   reporter.check(
     'Dictionary Stage Lookup holds frozen through incoming subtitles & compound pills never collide with Known',
@@ -264,6 +283,7 @@ export async function runUiFlowsSuite(ctx) {
 
   // 7. Engine / Seeder Mission Control: media-type tags (no C##), no 4-core split on click
   await cdp.eval(`(async () => {
+    window._sangoEnginePin = ${JSON.stringify(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(cdp.baseUrl).hostname) ? process.env.SANGO_TEST_ENGINE_PIN || '' : '')};
     if (typeof engineUnlocked !== 'undefined') engineUnlocked = true;
     setTab('seed');
     if (typeof renderSeedView === 'function') renderSeedView();
@@ -296,7 +316,7 @@ export async function runUiFlowsSuite(ctx) {
     `cores=${engCheck.coreCount}, tabs=[${(engCheck.filterTabs || []).join(',')}], modSel=${engCheck.hasModSel}, termBar=${engCheck.hasTermStatus}, hints=${engCheck.diagHints}`,
   );
 
-  // 7b. Full-Width Top-Header SVG Engine Atlas (faithful connecting lines, breadcrumb navigation, zero softlock, 0px page scroll & bottom-anchored CLI)
+  // 7b. Cartographic Living Vector Atlas (3-Island, spacious biomes, circular features, dot-free code squares + live source inspector)
   const cliBottomOk = await cdp.eval(`(() => {
     const el = document.getElementById('seed-list');
     if (!el) return false;
@@ -310,29 +330,41 @@ export async function runUiFlowsSuite(ctx) {
     const svg = document.getElementById('engine-atlas-svg');
     const l1Nodes = svg ? svg.querySelectorAll('.bp-node').length : 0;
     const l1Edges = svg ? svg.querySelectorAll('.bp-edge').length : 0;
-    const l1Feats = svg ? svg.querySelectorAll('.bp-feat').length : 0;
+    const l1FeatCircles = svg ? svg.querySelectorAll('.bp-feat circle').length : 0;
+    const macDotsInFiles = svg ? svg.querySelectorAll('.ea-wafer circle').length : 99;
+    const hasCloudflare = !!svg?.querySelector('#ea-cloudflare-island');
     const overflowL1 = document.documentElement.scrollWidth - window.innerWidth;
     const pageOverYL1 = document.documentElement.scrollHeight - window.innerHeight;
-    const socialNode = svg?.querySelector('[data-open="util_social"]');
-    if (socialNode) socialNode.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await new Promise(r => setTimeout(r, 140));
-    const hasL2 = !document.getElementById('engine-atlas-l2')?.hidden;
-    const pageOverYL2 = document.documentElement.scrollHeight - window.innerHeight;
+    // Ratchet: verify bottom Biome title never overlaps top Biome circle!
+    const topRing = svg?.querySelector('.ea-biome-ring[data-l1="biome_jp"]');
+    const botLabel = svg?.querySelector('.ea-biome-title[data-biome-label="biome_3d"]');
+    const topBottomY = topRing ? (Number(topRing.getAttribute('cy')) + Number(topRing.getAttribute('r'))) : 0;
+    const botLabelY = botLabel ? Number(botLabel.getAttribute('y')) : 9999;
+    const biomeGapPx = Math.round(botLabelY - topBottomY);
+    // Zoom into Dictionary -> click real source code square -> verify live source lines load!
+    if (typeof eaFocusTarget === 'function') eaFocusTarget('util_dict');
+    await new Promise(r => setTimeout(r, 420));
     const crumbBtns = document.querySelectorAll('#engine-atlas-crumb .ea-crumb-btn').length;
     const backVisible = !document.getElementById('engine-atlas-back')?.hidden;
-    document.getElementById('engine-atlas-back')?.click();
-    await new Promise(r => setTimeout(r, 120));
-    const returnedL1 = !document.getElementById('engine-atlas-l1')?.hidden;
+    const firstFileId = svg?.querySelector('[data-zoom-target^="file::util_dict::"]')?.dataset.zoomTarget || '';
+    if (firstFileId && typeof eaFocusTarget === 'function') eaFocusTarget(firstFileId);
+    await new Promise(r => setTimeout(r, 520));
+    const lensOpen = !document.getElementById('engine-atlas-code-lens')?.hidden;
+    const codeRows = document.querySelectorAll('#engine-atlas-code-body .ea-code-row').length;
+    const pageOverYCode = document.documentElement.scrollHeight - window.innerHeight;
+    document.getElementById('engine-atlas-code-close')?.click();
+    await new Promise(r => setTimeout(r, 140));
     document.getElementById('engine-atlas-close')?.click();
     await new Promise(r => setTimeout(r, 120));
     const closedCleanly = !!document.getElementById('engine-atlas-view')?.hidden && !document.getElementById('engine-workbench')?.hidden;
     if (typeof engineUnlocked !== 'undefined') engineUnlocked = false;
-    return { wbHidden, l1Nodes, l1Edges, l1Feats, overflowL1, pageOverYL1, pageOverYL2, hasL2, crumbBtns, backVisible, returnedL1, closedCleanly };
+    window._sangoEnginePin = '';
+    return { wbHidden, l1Nodes, l1Edges, l1FeatCircles, macDotsInFiles, hasCloudflare, biomeGapPx, overflowL1, pageOverYL1, pageOverYCode, crumbBtns, backVisible, lensOpen, codeRows, closedCleanly };
   })()`);
   reporter.check(
-    'Engine Top-Header Full-Width SVG Atlas (lines, L1<->L2 breadcrumbs, zero softlock, 0px page scroll) & CLI bottom-pin',
-    cliBottomOk && wbPageOverY <= 2 && atlasUi.pageOverYL1 <= 2 && atlasUi.pageOverYL2 <= 2 && atlasUi.wbHidden && atlasUi.l1Nodes >= 12 && atlasUi.l1Edges >= 20 && atlasUi.l1Feats >= 25 && atlasUi.hasL2 && atlasUi.crumbBtns >= 1 && atlasUi.backVisible && atlasUi.returnedL1 && atlasUi.closedCleanly && atlasUi.overflowL1 <= 2,
-    `cliBottom=${cliBottomOk}, pageOverY=(wb:${wbPageOverY},L1:${atlasUi.pageOverYL1},L2:${atlasUi.pageOverYL2}), nodes=${atlasUi.l1Nodes}, edges=${atlasUi.l1Edges}, L2=${atlasUi.hasL2}, close=${atlasUi.closedCleanly}`,
+    'Cartographic Vector Atlas (Cloudflare island, spacious biomes, circular features, dot-free code squares & live source viewer)',
+    cliBottomOk && wbPageOverY <= 2 && atlasUi.pageOverYL1 <= 2 && atlasUi.pageOverYCode <= 2 && atlasUi.wbHidden && atlasUi.hasCloudflare && atlasUi.l1Nodes >= 12 && atlasUi.l1Edges >= 20 && atlasUi.l1FeatCircles >= 25 && atlasUi.macDotsInFiles === 0 && atlasUi.biomeGapPx >= 36 && atlasUi.crumbBtns >= 1 && atlasUi.backVisible && atlasUi.lensOpen && atlasUi.codeRows >= 50 && atlasUi.closedCleanly && atlasUi.overflowL1 <= 2,
+    `cliBottom=${cliBottomOk}, cf=${atlasUi.hasCloudflare}, biomeGap=${atlasUi.biomeGapPx}px, featCircles=${atlasUi.l1FeatCircles}, macDots=${atlasUi.macDotsInFiles}, codeRows=${atlasUi.codeRows}, overY=(${wbPageOverY},${atlasUi.pageOverYL1},${atlasUi.pageOverYCode})`,
   );
 
   // 7c. Native Liquid Glass Watch Party Pill & Popover (Zero legacy orbit rings or SVG tethers!)
@@ -366,15 +398,45 @@ export async function runUiFlowsSuite(ctx) {
     `pill=${partyUi.pillVisible}, pop=${partyUi.popVisible}, inViewport=${partyUi.inViewport}, tether=${partyUi.hasTether}`,
   );
 
-  // 8. DMs & Cards Studio render without errors or overflow
+  // 8. DMs & Cards Studio (native highlighted .is-autopilot queue rows + #nav-autopilot-btn + daily cap in Card Settings)
   await cdp.gotoView('cards');
-  const cardsOverflow = await cdp.eval(`document.documentElement.scrollWidth - window.innerWidth`);
+  await cdp.waitFor(`typeof autopilotState !== 'undefined' && autopilotState.loaded`, 6000);
+  await sleep(250);
+  const cardsAutopilot = await cdp.eval(`(() => {
+    const overflow = document.documentElement.scrollWidth - window.innerWidth;
+    const oldStrip = document.getElementById('cs-ap-strip');
+    const oldMonsters = document.querySelectorAll('#cs-rail-list .cs-ap-card').length;
+    const navBtn = document.getElementById('nav-autopilot-btn');
+    const navBtnRect = navBtn ? navBtn.getBoundingClientRect() : null;
+    const navBtnOk = !!navBtn && !navBtn.hidden && !!navBtnRect && navBtnRect.width >= 28 && navBtnRect.height >= 28;
+    const budgetText = (document.getElementById('cs-ap-budget')?.textContent || '').trim();
+    const capInp = document.getElementById('cs-ap-cap-inp');
+    const capDec = !!document.getElementById('cs-ap-cap-dec');
+    const capInc = !!document.getElementById('cs-ap-cap-inc');
+    const capVal = capInp ? Number(capInp.value) : -1;
+    const apRows = [...document.querySelectorAll('#cs-rail-list .cs-deck-item.is-autopilot')];
+    const apActionsOk = apRows.every(c => !!c.querySelector('[data-ap-mine]') && !!c.querySelector('[data-ap-dismiss]'));
+    const candCount = (typeof autopilotState !== 'undefined' && Array.isArray(autopilotState.candidates)) ? autopilotState.candidates.length : 0;
+    const hasTelemetryPush = typeof window.__sangoPushAttention === 'function';
+    const hasAutopilotLoader = typeof loadAutopilotQueue === 'function';
+    const hasSetProb = typeof setWordContinuumProb === 'function';
+    return {
+      overflow, hasOldStrip: !!oldStrip, oldMonsters, navBtnOk, budgetText, capVal, capDec, capInc,
+      candCount, renderedRows: apRows.length, apActionsOk,
+      hasTelemetryPush, hasAutopilotLoader, hasSetProb,
+    };
+  })()`);
   await cdp.gotoView('profile', 'dms');
   const dmsOk = await cdp.eval(`!!document.getElementById('dm-msgs') && !!document.getElementById('dm-stage-hd') && (document.documentElement.scrollWidth - window.innerWidth) <= 2`);
   reporter.check(
-    'Anki Cards Studio & Direct Messages panes render cleanly (0 overflow)',
-    cardsOverflow <= 2 && dmsOk,
-    `cardsOverflow=${cardsOverflow}px, dmsOk=${dmsOk}`,
+    'Anki Cards Studio (native .is-autopilot rows + #nav-autopilot-btn + Card Settings cap) & DMs (0 overflow)',
+    cardsAutopilot.overflow <= 2 && dmsOk &&
+    !cardsAutopilot.hasOldStrip && cardsAutopilot.oldMonsters === 0 &&
+    cardsAutopilot.navBtnOk && cardsAutopilot.capDec && cardsAutopilot.capInc &&
+    cardsAutopilot.capVal >= 0 && cardsAutopilot.capVal <= 50 &&
+    cardsAutopilot.hasTelemetryPush && cardsAutopilot.hasAutopilotLoader && cardsAutopilot.hasSetProb &&
+    (cardsAutopilot.candCount === 0 || (cardsAutopilot.renderedRows === cardsAutopilot.candCount && cardsAutopilot.apActionsOk)),
+    `cardsOverflow=${cardsAutopilot.overflow}px, navBtn=${cardsAutopilot.navBtnOk}, cap=${cardsAutopilot.capVal} (${cardsAutopilot.budgetText}), apRows=${cardsAutopilot.renderedRows}/${cardsAutopilot.candCount}, setProb=${cardsAutopilot.hasSetProb}, dmsOk=${dmsOk}`,
   );
 
   // 8b. 3-Way Liquid Glass Toggle Pill (Anime | YT | Anki) & sango2anki Native Reviewer

@@ -11,6 +11,7 @@
  *   ui          — Live Chrome E2E flows (chrome drift, Anime filters, Subs+Dict+Nested lookup, YT, Engine, Nathan Dev icon)
  *   arena3d     — WebGL2 Arena, SangoWorldEngine, Mt. Fuji locked composition, GPU FPS, off-tab suspend, week scrubber, comet hover
  *   responsive  — 1440 / 768 / 390 multi-viewport & Dark/Washi dual-theme overflow & layout audit
+ *   ux          — UI/UX aesthetic restraint, pill-density cap, invisible intelligence, 4-viewport overlap, Shift+Hover parity & Dark/Washi/corner contrast
  *   visual      — Deterministic golden screenshot capture + pure-JS perceptual pixel diffing
  *
  * Usage:
@@ -18,6 +19,7 @@
  *                                  [--update-goldens] [--tunnel=off] [--url=http://127.0.0.1:41937] [--json]
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ChromeDriver } from './lib/cdp.mjs';
@@ -29,15 +31,16 @@ import { runUiFlowsSuite } from './suites/04_ui_flows.mjs';
 import { runArena3dSuite } from './suites/05_arena3d.mjs';
 import { runResponsiveSuite } from './suites/06_responsive.mjs';
 import { runVisualSuite } from './suites/07_visual.mjs';
-import { runSandboxWritesSuite } from './suites/08_sandbox_writes.mjs';
+import { runSandboxWritesSuite, resolveKikuBinary, startSandboxServer, stopSandboxServer } from './suites/08_sandbox_writes.mjs';
+import { runUxAestheticSuite } from './suites/09_ux_aesthetic.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..', '..');
 
-const ALL_TIERS = ['static', 'api', 'perf', 'sandbox', 'ui', 'arena3d', 'responsive', 'visual'];
-const QUICK_TIERS = ['static', 'api', 'perf', 'sandbox', 'ui', 'arena3d'];
-const BROWSER_TIERS = new Set(['ui', 'arena3d', 'responsive', 'visual']);
+const ALL_TIERS = ['static', 'api', 'perf', 'sandbox', 'ui', 'arena3d', 'responsive', 'ux', 'visual'];
+const QUICK_TIERS = ['static', 'api', 'perf', 'sandbox', 'ui', 'arena3d', 'ux'];
+const BROWSER_TIERS = new Set(['ui', 'arena3d', 'responsive', 'ux', 'visual']);
 
 function parseFlags(argv) {
   const flags = {};
@@ -121,6 +124,7 @@ function renderHtmlReport(report, outDir) {
     <div class="badge ${overallOk ? 'ok' : 'fail'}">${overallOk ? '✓ ALL GATES GREEN' : `✕ ${totals.fail} FAILURE(S)`} · ${totals.pass}/${totals.total} PASS</div>
   </div>
 
+  ${meta.candidate ? '<p class="sub">Local release build for browser UI and sandbox writes. API contracts and latency use the running server. Synthetic messages and visual fixtures are enabled.</p>' : ''}
   <div class="tiers">
     ${tiers.map(t => `
       <div class="tcard ${t.fail > 0 ? 'fail' : ''}">
@@ -194,7 +198,13 @@ function renderHtmlReport(report, outDir) {
 export async function runVerificationSuite(rawArgs = process.argv.slice(2)) {
   const flags = parseFlags(rawArgs);
   const baseUrl = String(flags.url || 'http://127.0.0.1:41937').replace(/\/$/, '');
-  const tunnelUrl = flags.tunnel === 'off'
+  if (flags.candidate) {
+    if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(baseUrl)) {
+      throw new Error('--candidate requires a local API on a loopback port');
+    }
+    flags['sandbox-release'] = true;
+  }
+  const tunnelUrl = flags.candidate || flags.tunnel === 'off'
     ? null
     : String(flags.tunnel || 'https://sango.n8kako-mingo.workers.dev').replace(/\/$/, '');
 
@@ -213,7 +223,7 @@ export async function runVerificationSuite(rawArgs = process.argv.slice(2)) {
 
   const reporter = new VerifyReporter({ quiet: !!flags.json });
   const needsBrowser = selected.some(t => BROWSER_TIERS.has(t));
-  let cdp = null;
+  let cdp = null, candidate = null, candidateDir = null;
 
   if (!flags.json) {
     console.log(`\x1b[1mSango Verification Suite\x1b[0m · tiers=[${selected.join(', ')}] · target=${baseUrl}`);
@@ -228,7 +238,15 @@ export async function runVerificationSuite(rawArgs = process.argv.slice(2)) {
     if (selected.includes('sandbox')) await runSandboxWritesSuite(ctx);
 
     if (needsBrowser) {
-      cdp = new ChromeDriver({ baseUrl });
+      // Use release HTML and scripts alongside the running local catalog.
+      // No second copy of the account database, no tunnel and no binary swap.
+      if (flags.candidate) {
+        const bin = resolveKikuBinary(ROOT, true);
+        if (!bin) throw new Error('Build the candidate with cargo build --release first');
+        candidateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sango-candidate-'));
+        candidate = await startSandboxServer(bin, candidateDir);
+      }
+      cdp = new ChromeDriver({ baseUrl, candidateUrl: candidate?.url });
       await cdp.launch(1440, 900, 2);
       ctx.cdp = cdp;
       // If UI flows tier wasn't selected, still boot the app once onto /profile for Arena/Responsive/Visual tiers
@@ -238,10 +256,16 @@ export async function runVerificationSuite(rawArgs = process.argv.slice(2)) {
       if (selected.includes('ui')) await runUiFlowsSuite(ctx);
       if (selected.includes('arena3d')) await runArena3dSuite(ctx);
       if (selected.includes('responsive')) await runResponsiveSuite(ctx);
+      if (selected.includes('ux')) await runUxAestheticSuite(ctx);
       if (selected.includes('visual')) await runVisualSuite(ctx);
     }
   } finally {
-    if (cdp) await cdp.close();
+    try {
+      if (cdp) await cdp.close();
+    } finally {
+      if (candidate) await stopSandboxServer(candidate.child);
+      if (candidateDir) fs.rmSync(candidateDir, { recursive: true, force: true });
+    }
   }
 
   const totals = reporter.totals();
@@ -250,6 +274,7 @@ export async function runVerificationSuite(rawArgs = process.argv.slice(2)) {
   const reportObj = {
     meta: {
       timestamp: new Date().toISOString(),
+      candidate: !!flags.candidate,
       baseUrl,
       tunnelUrl,
       tiers: selected,

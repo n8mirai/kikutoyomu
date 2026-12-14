@@ -24,6 +24,22 @@ const s2aState = {
   doneCount: 0,
   activeAudio: null,
   tunnelTab: 'node', // 'node' | 'python'
+  rwkv: {
+    available: false,
+    installed: false,
+    fsrs_enabled: false,
+    has_checkpoint: false,
+    checkpoint_status: 'unknown',
+    model: '',
+    live_session: { active: false, deck_name: '- RWKV Live Session', source_deck_name: '', reviews_done: 0, remaining: null },
+  },
+  rwkvLive: false,
+  rwkvSourceDeck: '',
+  rwkvSummary: null,
+  rwkvSyncInFlight: false,
+  rwkvLastFullSyncMs: 0,
+  rwkvLastLightSyncMs: 0,
+  rwkvPendingCardIds: new Set(),
 };
 
 async function s2aRpc(action, params = {}) {
@@ -148,9 +164,91 @@ function s2aRewriteAnkiHtml(rawHtml, card) {
   return html;
 }
 
+const S2A_TRANS_FIELD_NAMES = [
+  'SentenceTranslation',
+  'Sentence Translation',
+  'SentenceEnglish',
+  'Sentence English',
+  'Sentence-English',
+  'Sentence_Translation',
+  'SentenceMeaning',
+  'Sentence Meaning',
+  'Translation',
+  'EnglishSentence',
+  'English Sentence',
+];
+
+function s2aCleanFieldHtmlText(raw) {
+  return String(raw || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function s2aExtractSentenceTranslation(card) {
+  if (!card || !card.fields || typeof card.fields !== 'object') return '';
+  const entries = Object.entries(card.fields);
+  for (const name of S2A_TRANS_FIELD_NAMES) {
+    const hit = entries.find(([k]) => k.toLowerCase() === name.toLowerCase());
+    if (!hit) continue;
+    const raw = String(hit[1]?.value || '').trim();
+    if (!raw) continue;
+    if (s2aCleanFieldHtmlText(raw)) return raw;
+  }
+  return '';
+}
+
+function s2aBuildTransToggleHtml(transHtml, extraCls = '') {
+  const cls = extraCls ? `sg-trans-toggle ${extraCls}` : 'sg-trans-toggle';
+  return `<details class="${cls}"><summary class="sg-trans-eye" title="Show/hide sentence translation (T)" aria-label="Toggle sentence translation"><span class="sg-eye-ic sg-eye-off" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg></span><span class="sg-eye-ic sg-eye-on" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></span><span class="sg-trans-lbl">Translation</span></summary><div class="sg-trans-body">${transHtml}</div></details>`;
+}
+
+function s2aEnsureTransToggleHtml(html, card) {
+  const src = String(html || '');
+  // If the Anki card template already rendered <details class="sg-trans-toggle">, keep it untouched
+  if (/<details\b[^>]*\bsg-trans-toggle\b/i.test(src)) return src;
+  const transHtml = s2aExtractSentenceTranslation(card);
+  if (!transHtml) return src;
+
+  const isSangoCard = /<div\b[^>]*class=["'][^"']*\bsg-(?:answer|sent|wrap)\b/i.test(src)
+    || /sango/i.test(String(card?.modelName || ''));
+
+  // On Sango cards whose template has not been upgraded yet, inject right inside .sg-answer (under .sg-sent)
+  if (isSangoCard) {
+    const answerOpenRe = /(<div\b[^>]*class=["'][^"']*\bsg-answer\b[^"']*["'][^>]*>)/i;
+    if (answerOpenRe.test(src)) {
+      return src.replace(answerOpenRe, `$1${s2aBuildTransToggleHtml(transHtml)}`);
+    }
+    const sentRe = /(<div\b[^>]*class=["'][^"']*\bsg-sent\b[^"']*["'][^>]*>[\s\S]*?<\/div>)/i;
+    if (sentRe.test(src)) {
+      return src.replace(sentRe, `$1${s2aBuildTransToggleHtml(transHtml, 's2a-trans-standalone')}`);
+    }
+    return `${src}${s2aBuildTransToggleHtml(transHtml, 's2a-trans-standalone')}`;
+  }
+
+  // On non-Sango decks, avoid duplicating a sentence translation the template already visibly prints
+  const plainTrans = s2aCleanFieldHtmlText(transHtml).toLowerCase();
+  if (plainTrans.length >= 3 && s2aCleanFieldHtmlText(src).toLowerCase().includes(plainTrans)) {
+    return src;
+  }
+
+  const toggleHtml = s2aBuildTransToggleHtml(transHtml, 's2a-trans-standalone');
+  const hrRe = /(<hr\b[^>]*id=["']?answer["']?[^>]*\/?>)/i;
+  if (hrRe.test(src)) {
+    return src.replace(hrRe, `$1${toggleHtml}`);
+  }
+  return `${src}${toggleHtml}`;
+}
+
 function s2aBuildCardIframeDoc(card, showAnswer) {
   const rawHtml = showAnswer ? (card.answer || card.question || '') : (card.question || '');
-  const rewritten = s2aRewriteAnkiHtml(rawHtml, card);
+  let rewritten = s2aRewriteAnkiHtml(rawHtml, card);
+  if (showAnswer) {
+    rewritten = s2aEnsureTransToggleHtml(rewritten, card);
+  }
   const isWashi = document.documentElement.dataset.theme === 'washi';
   const isRounded = document.documentElement.getAttribute('data-corners') === 'rounded';
   const cardOrd = Number(card.ord || 0) + 1;
@@ -177,6 +275,47 @@ function s2aBuildCardIframeDoc(card, showAnswer) {
   a.replay-button svg.playImage path { fill: #414141; }
   body.nightMode a.replay-button svg.playImage circle { fill: #2c2c2e; stroke: #8e8e93; }
   body.nightMode a.replay-button svg.playImage path { fill: #f2f2f7; }
+  /* Guaranteed SentenceTranslation eye visibility toggle styles (Dark Obsidian + Washi Paper) */
+  .sg-trans-toggle { position: relative; z-index: 1; border-bottom: 1px solid rgba(255,255,255,.10); text-align: left; }
+  .sg-trans-toggle:last-child { border-bottom: 0; }
+  .sg-trans-toggle.s2a-trans-standalone {
+    max-width: 660px; margin: 12px auto 0; border-radius: 14px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,.12);
+    background: linear-gradient(168deg, rgba(31,20,44,.76) 0%, rgba(18,12,28,.82) 100%);
+  }
+  .sg-trans-eye {
+    list-style: none; display: flex; align-items: center; gap: 8px;
+    padding: 11px 24px; cursor: pointer; user-select: none;
+    font-size: 12.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    color: rgba(235,222,248,.68); transition: color .15s ease, background .15s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .sg-trans-eye::-webkit-details-marker, .sg-trans-eye::marker { display: none; content: ""; }
+  .sg-trans-eye:hover { color: #FFF7FA; background: rgba(255,255,255,.04); }
+  .sg-eye-ic { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; }
+  .sg-eye-ic svg { width: 15px; height: 15px; display: block; }
+  .sg-trans-toggle:not([open]) .sg-eye-on { display: none; }
+  .sg-trans-toggle[open] .sg-eye-off { display: none; }
+  .sg-trans-toggle[open] .sg-trans-eye { color: #FF94A8; }
+  .sg-trans-body {
+    padding: 12px 24px 15px; font-size: 17px; font-weight: 550; line-height: 1.55; color: #FFF7FA;
+    background: linear-gradient(90deg, rgba(255,154,77,.14) 0%, rgba(244,43,94,.10) 55%, rgba(244,43,94,.02) 100%);
+    border-left: 4px solid #FF5B79; border-top: 1px solid rgba(255,255,255,.08);
+  }
+  body:not(.nightMode):not(.night_mode) .sg-trans-toggle { border-bottom-color: rgba(28,25,23,.09); }
+  body:not(.nightMode):not(.night_mode) .sg-trans-toggle.s2a-trans-standalone {
+    border-color: rgba(28,25,23,.12);
+    background: linear-gradient(165deg, rgba(255,255,255,.84) 0%, rgba(255,251,248,.76) 100%);
+    box-shadow: 0 8px 22px rgba(180,68,94,.08);
+  }
+  body:not(.nightMode):not(.night_mode) .sg-trans-eye { color: #73657A; }
+  body:not(.nightMode):not(.night_mode) .sg-trans-eye:hover { color: #18131A; background: rgba(28,25,23,.035); }
+  body:not(.nightMode):not(.night_mode) .sg-trans-toggle[open] .sg-trans-eye { color: #E11D48; }
+  body:not(.nightMode):not(.night_mode) .sg-trans-body {
+    color: #18131A;
+    background: linear-gradient(90deg, rgba(255,154,77,.16) 0%, rgba(244,43,94,.08) 60%, rgba(255,255,255,.10) 100%);
+    border-left-color: #E11D48; border-top-color: rgba(28,25,23,.08);
+  }
 </style>
 </head>
 <body class="${bodyCls}">
@@ -200,6 +339,14 @@ ${rewritten}
     if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
     var tag = (ev.target && ev.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea') return;
+    if (ev.key === 't' || ev.key === 'T') {
+      var det = document.querySelector('details.sg-trans-toggle');
+      if (det) {
+        ev.preventDefault();
+        det.open = !det.open;
+        return;
+      }
+    }
     if ([' ', 'Enter', '1', '2', '3', '4', 'r', 'R', 'z', 'Z', 'Escape'].indexOf(ev.key) >= 0) {
       ev.preventDefault();
       window.parent.postMessage({ type: 's2a-key', key: ev.key }, '*');
@@ -219,10 +366,17 @@ function s2aUpdateTopBarUI() {
     dot.classList.toggle('warn', !s2aState.connected);
   }
   if (lbl) {
+    const rwkvReady = !!(s2aState.rwkv && s2aState.rwkv.available && s2aState.rwkv.installed && s2aState.rwkv.has_checkpoint);
+    const rwkvWarm = !!(s2aState.rwkv && s2aState.rwkv.available && s2aState.rwkv.installed && !s2aState.rwkv.has_checkpoint && s2aState.rwkv.building_checkpoint);
     if (s2aState.connected && s2aState.mode === 'tunnel') {
-      lbl.textContent = `sango2anki · ${s2aState.agentName || 'Tunnel'}`;
+      const hasUniRwkv = !!(s2aState.rwkvSummary && s2aState.rwkvSummary.has_data);
+      lbl.textContent = hasUniRwkv
+        ? `sango2anki · ${s2aState.agentName || 'Tunnel'} · RWKV`
+        : `sango2anki · ${s2aState.agentName || 'Tunnel'}`;
     } else if (s2aState.connected && s2aState.mode === 'host-local') {
-      lbl.textContent = `sango2anki · Local ${s2aState.version || 'v6'}`;
+      lbl.textContent = rwkvReady
+        ? 'sango2anki · RWKV'
+        : (rwkvWarm ? 'sango2anki · RWKV warming…' : `sango2anki · Local ${s2aState.version || 'v6'}`);
     } else {
       lbl.textContent = 'Connect sango2anki';
     }
@@ -429,8 +583,9 @@ function s2aRenderDecksView() {
   }
 
   const nodes = s2aBuildDeckTree(s2aState.decks, s2aState.deckStats);
-  const visibleNodes = nodes.filter(n => !s2aIsDeckIgnored(n.full));
-  const ignoredList = [...s2aState.ignoredDecks].filter(d => s2aState.decks.includes(d));
+  // Always hide RWKV4Anki's internal scratch deck from the user's deck list
+  const visibleNodes = nodes.filter(n => n.full !== '- RWKV Live Session' && !s2aIsDeckIgnored(n.full));
+  const ignoredList = [...s2aState.ignoredDecks].filter(d => d !== '- RWKV Live Session' && s2aState.decks.includes(d));
 
   const eyeOffSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
 
@@ -534,7 +689,12 @@ function s2aRenderActiveCard() {
   s2aSyncReviewOverlayState(true);
   s2aUpdateTopBarUI();
 
-  if (crumb) crumb.textContent = s2aState.currentCard?.deckName || s2aState.activeDeck || 'Anki';
+  if (crumb) {
+    const baseName = s2aState.currentCard?.deckName || s2aState.activeDeck || 'Anki';
+    crumb.textContent = s2aState.rwkvLive
+      ? `RWKV · ${s2aState.rwkvSourceDeck || baseName}`
+      : baseName;
+  }
   if (countsEl) {
     // Show active deck remaining counts from deckStats
     const stEntry = Object.values(s2aState.deckStats || {}).find(
@@ -629,16 +789,203 @@ async function s2aLoadCurrentCard() {
   s2aRenderActiveCard();
 }
 
+function s2aExtractWordForRwkv(ci) {
+  if (!ci || !ci.fields) return '';
+  if (typeof extractJpWordFromAnkiFields === 'function') {
+    const customWord = (typeof getAnkiConfig === 'function' ? getAnkiConfig()?.field_map?.word : '') || '';
+    const w = extractJpWordFromAnkiFields(ci.fields, customWord, ci.modelName || '', ci.deckName || '');
+    if (w) return w;
+  }
+  const preferred = ['Word', 'Expression', 'Vocab', 'Vocabulary', 'Target', 'TargetWord', 'Front', '単語', '見出し語'];
+  const entries = Object.entries(ci.fields);
+  const pickField = (name) => {
+    const f = entries.find(([k]) => k.toLowerCase() === name.toLowerCase());
+    return f ? String(f[1]?.value || '') : '';
+  };
+  let raw = '';
+  for (const name of preferred) {
+    const v = pickField(name);
+    if (v && /[\u3040-\u30ff\u3400-\u9fff]/.test(v)) { raw = v; break; }
+  }
+  if (!raw) {
+    const ordered = Object.values(ci.fields).sort((a, b) => Number(a?.order ?? 999) - Number(b?.order ?? 999));
+    for (const f of ordered) {
+      const v = String(f?.value || '');
+      if (v && /[\u3040-\u30ff\u3400-\u9fff]/.test(v)) { raw = v; break; }
+    }
+  }
+  if (!raw) return '';
+  const cleaned = raw
+    .replace(/\[sound:[^\]]+\]/gi, ' ')
+    .replace(/<rt[^>]*>[\s\S]*?<\/rt>/gi, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .trim();
+  const m = cleaned.match(/[\u3040-\u30ff\u3400-\u9fff々〆ヶー]{1,20}/);
+  return m ? m[0] : '';
+}
+
+async function s2aSyncUniversalRwkv(opts = {}) {
+  if (!s2aState.connected || s2aState.rwkvSyncInFlight) return null;
+  const light = !!opts.light;
+  const force = !!opts.force;
+  const now = Date.now();
+  if (!force) {
+    if (light && (now - s2aState.rwkvLastLightSyncMs) < 45000) return null;
+    if (!light && (now - s2aState.rwkvLastFullSyncMs) < 300000) return null;
+  }
+  s2aState.rwkvSyncInFlight = true;
+  try {
+    const rawByDay = await s2aRpc('getNumCardsReviewedByDay', {}).catch(() => null);
+    const reviewsByDay = Array.isArray(rawByDay)
+      ? rawByDay
+          .filter(row => Array.isArray(row) && row.length >= 2 && typeof row[0] === 'string')
+          .slice(0, 30)
+          .map(row => [String(row[0]).slice(0, 10), Math.max(0, Number(row[1]) || 0)])
+      : [];
+
+    /** @type {number[]} */
+    let cardIds = [];
+    if (Array.isArray(opts.cardIds) && opts.cardIds.length) {
+      cardIds = opts.cardIds.map(Number).filter(n => Number.isFinite(n) && n > 0).slice(0, 60);
+    } else if (!light) {
+      const visibleDecks = (s2aState.decks || []).filter(
+        d => d && d !== '- RWKV Live Session' && !s2aIsDeckIgnored(d)
+      );
+      if (visibleDecks.length) {
+        const [recentIds, studiedIds] = await Promise.all([
+          s2aRpc('findCards', { query: 'rated:30 -is:suspended' }).catch(() => []),
+          s2aRpc('findCards', { query: '-is:new -is:suspended' }).catch(() => []),
+        ]);
+        const idSet = new Set();
+        if (Array.isArray(recentIds)) {
+          for (const id of recentIds) {
+            if (idSet.size >= 500) break;
+            idSet.add(Number(id));
+          }
+        }
+        if (Array.isArray(studiedIds)) {
+          for (const id of studiedIds) {
+            if (idSet.size >= 500) break;
+            idSet.add(Number(id));
+          }
+        }
+        cardIds = [...idSet].filter(n => Number.isFinite(n) && n > 0);
+      }
+    }
+
+    const cards = [];
+    const lastRevMs = Number(opts.lastReviewedAtMs || 0);
+    for (let i = 0; i < cardIds.length; i += 200) {
+      const batch = cardIds.slice(i, i + 200);
+      const infos = await s2aRpc('cardsInfo', { cards: batch }).catch(() => null);
+      if (!Array.isArray(infos)) continue;
+      for (const ci of infos) {
+        if (!ci || (ci.deckName && s2aIsDeckIgnored(ci.deckName))) continue;
+        const word = s2aExtractWordForRwkv(ci);
+        if (!word) continue;
+        /** @type {Record<string, any>} */
+        const entry = {
+          word,
+          note_id: Number(ci.note) || 0,
+          interval: Number(ci.interval) || 0,
+          reps: Number(ci.reps) || 0,
+          lapses: Number(ci.lapses) || 0,
+          due: Number(ci.due) || 0,
+        };
+        if (lastRevMs > 0) entry.last_review_ms = lastRevMs;
+        cards.push(entry);
+      }
+    }
+
+    if (!reviewsByDay.length && !cards.length) return null;
+
+    const res = await api('/api/anki/rwkv/sync-revlog', {
+      method: 'POST',
+      body: JSON.stringify({
+        source: s2aState.mode === 'tunnel' ? 'sango2anki' : (s2aState.mode || 'sango2anki'),
+        now_ms: Date.now(),
+        reviews_by_day: reviewsByDay,
+        cards,
+      }),
+    });
+    if (res && res.ok) {
+      s2aState.rwkvSummary = res.summary || res;
+      const doneMs = Date.now();
+      s2aState.rwkvLastLightSyncMs = doneMs;
+      if (!light) s2aState.rwkvLastFullSyncMs = doneMs;
+      s2aUpdateTopBarUI();
+    }
+    return res;
+  } catch {
+    return null;
+  } finally {
+    s2aState.rwkvSyncInFlight = false;
+  }
+}
+
+async function s2aLoadRwkvStatus() {
+  try {
+    const [st, sum] = await Promise.all([
+      api('/api/anki/rwkv/status').catch(() => null),
+      api('/api/anki/rwkv/summary').catch(() => null),
+    ]);
+    if (sum && sum.ok) {
+      s2aState.rwkvSummary = sum.summary || sum;
+    }
+    if (st && st.ok) {
+      s2aState.rwkv = {
+        available: !!st.available,
+        installed: !!st.installed,
+        fsrs_enabled: !!st.fsrs_enabled,
+        has_checkpoint: !!st.has_checkpoint,
+        building_checkpoint: !!st.building_checkpoint,
+        checkpoint_status: String(st.checkpoint_status || 'unknown'),
+        model: String(st.model || ''),
+        live_session: st.live_session || { active: false, deck_name: '- RWKV Live Session', source_deck_name: '', reviews_done: 0, remaining: null },
+      };
+      s2aUpdateTopBarUI();
+      return s2aState.rwkv;
+    }
+  } catch {}
+  s2aState.rwkv.available = false;
+  s2aUpdateTopBarUI();
+  return s2aState.rwkv;
+}
+
 async function s2aStartDeck(deckName) {
   if (s2aState.busy) return;
   s2aState.busy = true;
+  s2aState.rwkvLive = false;
+  s2aState.rwkvSourceDeck = '';
   s2aState.activeDeck = deckName;
   s2aState.doneCount = 0;
   try {
-    await s2aRpc('guiDeckReview', { name: deckName });
+    // Transparently use RWKV4Anki whenever available & ready — zero extra buttons!
+    const rwkvReady = !!(s2aState.rwkv && s2aState.rwkv.available && s2aState.rwkv.installed && s2aState.rwkv.has_checkpoint);
+    let startedWithRwkv = false;
+    if (rwkvReady && deckName !== '- RWKV Live Session') {
+      try {
+        const res = await api('/api/anki/rwkv/start', {
+          method: 'POST',
+          body: JSON.stringify({ deck: deckName }),
+        });
+        if (res && res.ok && res.ready) {
+          s2aState.rwkvLive = true;
+          s2aState.rwkvSourceDeck = deckName;
+          s2aState.activeDeck = (res.status?.live_session?.deck_name) || '- RWKV Live Session';
+          startedWithRwkv = true;
+        }
+      } catch {}
+    }
+    if (!startedWithRwkv) {
+      await s2aRpc('guiDeckReview', { name: deckName });
+    }
     await s2aLoadCurrentCard();
   } catch (err) {
     toast(`Could not start Anki deck: ${err?.message || err}`);
+    s2aState.rwkvLive = false;
     s2aState.activeDeck = null;
     s2aRenderDecksView();
   } finally {
@@ -657,6 +1004,7 @@ async function s2aFlipAnswer() {
 
 async function s2aAnswerCard(ease) {
   if (!s2aState.currentCard || s2aState.busy) return;
+  const answeredCardId = Number(s2aState.currentCard.cardId || 0);
   s2aState.busy = true;
   s2aStopAudio();
   try {
@@ -669,8 +1017,20 @@ async function s2aAnswerCard(ease) {
     } else {
       s2aState.doneCount++;
       s2aState.todayReviewed++;
+      if (answeredCardId > 0) s2aState.rwkvPendingCardIds.add(answeredCardId);
     }
     await s2aLoadCurrentCard();
+    // Quietly sync revlog & answered card state to Universal RWKV hub (owner & peers, non-blocking)
+    if (ok !== false && (s2aState.rwkvPendingCardIds.size >= 3 || !s2aState.currentCard)) {
+      const batchIds = [...s2aState.rwkvPendingCardIds];
+      s2aState.rwkvPendingCardIds.clear();
+      s2aSyncUniversalRwkv({
+        light: true,
+        force: !s2aState.currentCard,
+        cardIds: batchIds,
+        lastReviewedAtMs: Date.now(),
+      }).catch(() => {});
+    }
     // Refresh deck stats quietly in background
     if (s2aState.decks.length) {
       s2aRpc('getDeckStats', { decks: s2aState.decks }).then(st => {
@@ -719,7 +1079,7 @@ async function s2aSuspendCard() {
   try {
     await s2aRpc('suspend', { cards: [s2aState.currentCard.cardId] });
     toast('Suspended card in Anki');
-    if (s2aState.activeDeck) {
+    if (s2aState.activeDeck && !s2aState.rwkvLive) {
       await s2aRpc('guiDeckReview', { name: s2aState.activeDeck });
     }
     await s2aLoadCurrentCard();
@@ -754,11 +1114,28 @@ async function s2aSyncAnkiWeb(silent = false) {
 async function s2aExitReview() {
   s2aStopAudio();
   const hadReps = s2aState.doneCount > 0;
+  const wasRwkv = !!s2aState.rwkvLive;
   s2aState.activeDeck = null;
+  s2aState.rwkvLive = false;
+  s2aState.rwkvSourceDeck = '';
   s2aState.currentCard = null;
   s2aState.showAnswer = false;
-  await s2aLoadDecksAndStats();
+  if (wasRwkv) {
+    // Quietly tear down temporary `- RWKV Live Session` deck in background
+    await api('/api/anki/rwkv/stop', { method: 'POST', body: '{}' }).catch(() => {});
+  }
+  await Promise.all([s2aLoadDecksAndStats(), s2aLoadRwkvStatus()]);
   s2aRenderDecksView();
+  if (hadReps || s2aState.rwkvPendingCardIds.size > 0) {
+    const batchIds = [...s2aState.rwkvPendingCardIds];
+    s2aState.rwkvPendingCardIds.clear();
+    s2aSyncUniversalRwkv({
+      light: true,
+      force: true,
+      cardIds: batchIds,
+      lastReviewedAtMs: Date.now(),
+    }).catch(() => {});
+  }
   if (hadReps && s2aState.autoSync) {
     s2aSyncAnkiWeb(true);
   }
@@ -790,7 +1167,12 @@ async function s2aRefreshAll(force = false) {
     s2aRenderTunnelModal();
 
     if (s2aState.connected) {
-      await s2aLoadDecksAndStats();
+      if (typeof ankiUpgradeSangoModelIfNeeded === 'function') {
+        ankiUpgradeSangoModelIfNeeded(false, s2aRpc).catch(() => {});
+      }
+      await Promise.all([s2aLoadDecksAndStats(), s2aLoadRwkvStatus()]);
+      // Silent, throttled Universal RWKV sync for BOTH owner & remote sango2anki peers (zero buttons!)
+      s2aSyncUniversalRwkv({ light: false, force: !!force }).catch(() => {});
       if (s2aState.activeDeck && !force) {
         s2aRenderActiveCard();
       } else {
@@ -834,6 +1216,15 @@ function s2aHandleReviewKey(key) {
     return true;
   }
   if (!s2aState.currentCard) return false;
+  if ((key === 't' || key === 'T') && s2aState.showAnswer) {
+    const frame = /** @type {HTMLIFrameElement | null} */ ($('#s2a-card-frame'));
+    const det = frame?.contentDocument?.querySelector('details.sg-trans-toggle');
+    if (det) {
+      /** @type {HTMLDetailsElement} */ (det).open = !(/** @type {HTMLDetailsElement} */ (det).open);
+      return true;
+    }
+    return false;
+  }
   if (!s2aState.showAnswer) {
     if (key === ' ' || key === 'Enter') {
       s2aFlipAnswer();
@@ -909,4 +1300,22 @@ function s2aHandleReviewKey(key) {
     if (tag === 'input' || tag === 'textarea') return;
     if (s2aHandleReviewKey(ev.key)) ev.preventDefault();
   });
+
+  // Live Dark Obsidian <-> Washi Paper & corner-mode sync inside active Anki card iframe
+  if (typeof MutationObserver !== 'undefined') {
+    const themeObs = new MutationObserver(() => {
+      const frame = /** @type {HTMLIFrameElement | null} */ ($('#s2a-card-frame'));
+      const doc = frame?.contentDocument;
+      if (!doc || !doc.body) return;
+      const isWashi = document.documentElement.dataset.theme === 'washi';
+      doc.body.classList.toggle('nightMode', !isWashi);
+      doc.body.classList.toggle('night_mode', !isWashi);
+      const qa = doc.getElementById('qa');
+      if (qa) {
+        const isRounded = document.documentElement.getAttribute('data-corners') === 'rounded';
+        qa.style.padding = isRounded ? '64px 0 92px' : '0';
+      }
+    });
+    themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-corners'] });
+  }
 })();

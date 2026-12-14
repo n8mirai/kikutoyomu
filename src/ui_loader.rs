@@ -4,8 +4,53 @@ use std::path::{Path, PathBuf};
 
 use crate::auth;
 
-/// Single-binary compiled UI assembled deterministically by `build.rs` from `src/ui/*`.
-pub const UI_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/ui.html"));
+use std::io::Read;
+use std::sync::OnceLock;
+
+/// Only compressed bytes live in the executable. Identity responses share
+/// one lazy, thread-safe decode, even under concurrent requests.
+pub struct UiAsset {
+    pub path: &'static str,
+    pub content_type: &'static str,
+    pub etag: &'static str,
+    gzip: &'static [u8],
+    raw: OnceLock<Vec<u8>>,
+}
+
+impl UiAsset {
+    pub fn bytes(&self, gzip: bool) -> &[u8] {
+        if gzip {
+            return self.gzip;
+        }
+        self.raw.get_or_init(|| {
+            let mut data = Vec::new();
+            flate2::read::GzDecoder::new(self.gzip)
+                .read_to_end(&mut data)
+                .expect("invalid embedded UI asset");
+            data
+        })
+    }
+}
+
+macro_rules! asset {
+    ($name:literal, $path:expr, $mime:literal) => {
+        UiAsset {
+            path: $path,
+            content_type: concat!($mime, "; charset=utf-8"),
+            etag: concat!("W/\"sango-", env!(concat!("SANGO_", $name, "_HASH")), "\""),
+            gzip: include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".gz")),
+            raw: OnceLock::new(),
+        }
+    };
+}
+
+pub static SHELL: UiAsset = asset!("SHELL", "/", "text/html");
+pub static THREE: UiAsset = asset!("THREE", "/vendor/three.module.min.js", "application/javascript");
+pub static BUNDLES: [UiAsset; 3] = [
+    asset!("STYLE", concat!("/ui/style-", env!("SANGO_STYLE_HASH"), ".css"), "text/css"),
+    asset!("APP", concat!("/ui/app-", env!("SANGO_APP_HASH"), ".js"), "application/javascript"),
+    asset!("ARENA", concat!("/ui/arena-", env!("SANGO_ARENA_HASH"), ".js"), "application/javascript"),
+];
 
 /// Returns true when `SANGO_DEV_UI=1` (or `true`/`yes`/`on`) is set, enabling instant
 /// hot-assembly of `src/ui/*` straight from disk on every SPA page request (~3ms, zero Cargo rebuild).
@@ -74,37 +119,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_disk_modular_ui_matches_embedded_build_artifact() {
-        let ui_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("src")
-            .join("ui");
-        let assembled = assemble_ui_from_dir(&ui_dir).expect("assemble src/ui");
-        assert_eq!(
-            assembled.len(),
-            UI_HTML.len(),
-            "Disk-assembled src/ui/* length must match build.rs embedded UI_HTML"
-        );
-        assert_eq!(
-            assembled, UI_HTML,
-            "Disk-assembled src/ui/* must match build.rs embedded UI_HTML byte-for-byte"
-        );
-    }
-
-    #[test]
-    fn test_ui_structural_invariants() {
-        assert!(UI_HTML.starts_with("<!doctype html>") || UI_HTML.starts_with("<!DOCTYPE html>"));
-        assert!(UI_HTML.contains("<style>"));
-        assert!(UI_HTML.contains("</style>"));
-        assert!(UI_HTML.contains("<script>"));
-        assert!(UI_HTML.contains("</script>"));
-        assert!(UI_HTML.contains("id=\"yt-stage-sub-btn\""));
-        assert!(UI_HTML.contains("id=\"yt-stage-ch-pill\""));
-        assert!(UI_HTML.contains("function getActivePopWord()"));
-
-        // Also verify SANGO_DEV_UI hot-loader produces valid bytes + ETag matching UI_HTML
-        let (dev_bytes, dev_etag) = load_dev_ui_bytes().expect("load_dev_ui_bytes");
-        assert!(dev_etag.starts_with("W/\"sango-dev-"));
-        assert_eq!(dev_bytes, UI_HTML.as_bytes());
+    fn release_matches_dev_manifest_and_fingerprints() {
+        let inline = assemble_ui_from_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/ui")).unwrap();
+        let shell = std::str::from_utf8(SHELL.bytes(false)).unwrap();
+        assert!(shell.starts_with("<!doctype html>"));
+        assert!(shell.contains("id=\"yt-stage-sub-btn\""));
+        assert!(shell.contains("id=\"yt-stage-ch-pill\""));
+        assert!(shell.contains("data-arena-src="));
+        assert!(!shell.contains("function getActivePopWord()"));
+        for asset in BUNDLES.iter().chain([&SHELL, &THREE]) {
+            let raw = asset.bytes(false);
+            let hash: String = auth::sha256(raw).iter().map(|b| format!("{b:02x}")).collect();
+            assert!(asset.etag.contains(&hash));
+            assert!(asset.bytes(true).len() < raw.len());
+        }
+        for asset in &BUNDLES {
+            assert!(shell.contains(asset.path));
+            let code = std::str::from_utf8(asset.bytes(false)).unwrap();
+            assert!(code.starts_with("'use strict';") || asset.path.ends_with(".css"));
+        }
+        let [style, app, arena] = &BUNDLES;
+        let css = std::str::from_utf8(style.bytes(false)).unwrap();
+        let js = std::str::from_utf8(app.bytes(false)).unwrap();
+        let engine = std::str::from_utf8(arena.bytes(false)).unwrap().strip_prefix("'use strict';\n").unwrap();
+        assert!(inline.contains(css));
+        assert!(inline.contains(engine));
+        assert!(inline.replacen(engine, "", 1).contains(js));
+        assert!(js.contains("function getActivePopWord()"));
+        assert!(!js.contains("function loadArenaData("));
+        let (dev_bytes, etag) = load_dev_ui_bytes().unwrap();
+        assert!(etag.starts_with("W/\"sango-dev-"));
+        assert_eq!(dev_bytes, inline.as_bytes());
     }
 
     fn collect_files_by_ext(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {

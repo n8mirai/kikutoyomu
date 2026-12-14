@@ -94,3 +94,24 @@
    - **Pass #1 (`200`-cue Canary):** Eliminated 8 Teacher-discovered bugs (`そうです`/`どうかな`, `何`→`なに`, inline ruby `小浜(こはま)`, `そりゃないっしょ`≠`一緒`, `あかん`, `よ～し`/`な～に`, `お願いします`→`お願い`, `どうして`/`そんなに`), lifting unbiased accuracy `92.94% → 94.12%` and `stylized_shout` `78.67% → 84.00%`.
    - **Pass #2 (`924`-cue Active-Learning Hard-1K Sweep, ~\$0.09):** Pre-scored 4,400 lines across all 20 shows through live Rust Student, mined the 1,000 highest-uncertainty cues, verified **0 katakana corruptions & 0 standalone wrong-lemma errors** across 3,585 hardest tokens, and distilled 7 more structural fixes (`何` full phonological `なん` vs `なに` rule, `ことしな〜い`≠`今年`, `何とかなった`≠`叶う`, `おお…メシ`≠`大飯` script-switch ellipsis guard, `浜田といい勝負`≠`といい`, `ようになる`≠`様に`, `じゃねえ` grammar auxiliary; `TOKEN_CACHE_VERSION = 8`), lifting Hard-1K kanji reading accuracy `95.45% → 97.32%` (`61 → 36` misses) and Canary reading accuracy to `96.92%`.
 3. **Phase C — `.oracle/` Sidecar, Full-Catalog Bake & Auto-Ingest Integration (`DONE`):** Built pure-Rust zero-latency `src/oracle.rs` (`media/<slug>/.oracle/<ep_id>.json`, re-sync resilient matching on `(cue_text, surface)`, auto-invalidated `SUB_RESP_CACHE`), wired identically into BOTH live `/api/subtitles/{anime}/{ep}` playback AND `.tokens/` Word-Map baking (`tokenize_and_cache_episode`), added automatic non-blocking background `.oracle/` baking on every future Engine Stage 3 ingest (`pipeline_runner.rs`) and manual 1-click subtitle upload (`routes_library_session.rs`), plus resumable full-catalog baking (`bake-oracle --all --only-missing`), `GET /api/eval/oracle`, and `$ eval oracle` in Engine CLI.
+
+---
+
+## 7. Unified Grammar Continuum & Layer 2 Grammar Span Overlay
+
+**Concept:** Put all 517 grammar constructions onto the **exact same `0.00–1.00` Bayesian / RWKV Acquisition Continuum** as words (`Unknown | Learning | Known`), while connecting Grammar Book cleanly to Sango's subtitle parser and `#dict-pop` via a **non-destructive Layer 2 Grammar Span Overlay** — never corrupting Layer 1 word-level tokenization (`src/morph.rs`).
+
+### First-Principles Guardrails (from `/sharpen`)
+- **Layer 1 vs. Layer 2 separation:** Keep `src/morph.rs` (Sudachi/UniDic + JMdict) pure for crisp lexical words so pitch accent, furigana, word lookup, and literal parses (`火曜日に決まっている`) never break. Attach lightweight `grammar_spans: [{ grammar_id, start_tok, end_tok }]` *on top* of the token stream.
+- **Compositional vs. Non-Compositional calibration:** Restrict strong lexical auto-settle boosts (`direct_simple_core_known`) to truly compositional lexical grammar (`〜わけだ`, `〜はずだ`, `〜つもりだ`). Never auto-settle non-compositional `に/と + V-て` constructions (`〜に関して`, `〜に決まっている`, `〜にとって`, `〜に対して`, `〜として`) just because the base verb (`決まる`, `取る`, `する`) is known.
+- **Specificity-gated bi-directional feedback:** Marking a grammar point unknown drops `P(g)` immediately and applies a soft negative `lookup_delta` nudge to a component word `w` **only when `w` is tightly bound to `g`** (e.g. `関する` for `〜に関して`, `訳` for `〜わけだ`, `筈` for `〜はずだ`) — never punishing high-frequency polysemous verbs (`する`, `取る`, `決まる`, `言う`, `ある`, `いる`).
+
+### Phased Delivery Plan
+1. **Phase A — Unified Grammar Continuum & Honest Calibration:**
+   - Tighten `predict_grammar_prob` in `src/grammar.rs` to distinguish compositional lexical grammar from non-compositional verbal MWEs.
+   - Persist per-grammar continuum evidence (`override_prob`, `passive_delta`, `lookup_delta`, optional `rwkv_r`) and wire specificity-gated downward punishment when a grammar point is set to unknown.
+   - Surface the exact same haptic `0.xx` continuum slider in Grammar Book (superimposed on or docked cleanly beneath the grammar pill/header, synced 1:1 with the settled checkmark threshold `>= 0.82`).
+2. **Phase B — Non-Destructive Layer 2 Span Overlay & Dual-Aware `#dict-pop`:**
+   - Emit lightweight `grammar_spans` alongside parsed subtitle tokens using `src/grammar.rs` matchers + negative guards (with optional Golden Oracle disambiguation for ambiguous literal vs. idiomatic lines).
+   - When Shift+Hovering any token inside a matched grammar span, show both the lexical word entry/continuum AND a compact **Grammar Construction bar** (`〜に関して · 0.38` + continuum slider + 1-click jump to its Cinema lesson).
+   - Log passive watched-cue exposure and lookup friction directly onto `grammar_id` so the Grammar Continuum learns live from anime & ImmersionTube watching.

@@ -33,12 +33,17 @@
 :root[data-theme="sumi"]{
   --bg:#09090D;--bg1:#12131C;--bg2:#1A1C28;--bg3:#252839;
   --line:rgba(255,255,255,.10);--line2:rgba(255,255,255,.17);--line3:rgba(255,255,255,.28);
-  --text:#F5F7FB;--muted:#C3CCD9;--faint:#99A5BA;--onacc:#FFFFFF;
-  --acc:#4C8DF6;--acc2:#93C5FD;--accsoft:rgba(76,141,246,.16);
-  --cool2:#B4C2FF;--coolsoft:rgba(165,180,252,.17);
+  --text:#F5F7FB;--muted:#C3CCD9;--faint:#99A5BA;--onacc:#0B0D14;
+  --acc:#E8EEF8;--acc2:#FFFFFF;--accsoft:rgba(255,255,255,.13);
+  --cool2:#D6DFEC;--coolsoft:rgba(255,255,255,.12);
   --g:#34D399;--g2:#6EE7B7;--gsoft:rgba(52,211,153,.16);
-  --split:linear-gradient(135deg,#A5B4FC 0%,#4C8DF6 100%);
-  --flame:linear-gradient(90deg,#4C8DF6,#A5B4FC);
+  --split:linear-gradient(135deg,rgba(255,255,255,.46) 0%,rgba(255,255,255,.14) 100%);
+  --flame:linear-gradient(90deg,rgba(255,255,255,.92),rgba(226,232,240,.58));
+}
+/* Universal Liquid Glass Regime: NEVER allow flat blue (#3B82F6 / #4C8DF6) accents when Liquid Glass is active! */
+:root[data-theme="sumi"][data-glass="off"]{
+  --onacc:#0B0D14;
+  --acc:#E2E8F0;--acc2:#FFFFFF;--accsoft:rgba(226,232,240,.14);
 }
 :root[data-theme="matcha"]{
   --bg:#0C1411;--bg1:#13201B;--bg2:#1B2E26;--bg3:#253E34;

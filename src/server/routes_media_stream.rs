@@ -1137,12 +1137,15 @@ pub(super) fn handle(
             .unwrap_or_else(|_| raw_eid.to_string());
         let mut start_s: f64 = 0.0;
         let mut end_s: f64 = 0.0;
+        let mut is_hd = false;
         for kv in query.split('&') {
             if let Some((k, v)) = kv.split_once('=') {
                 if k == "start" {
                     start_s = v.parse::<f64>().unwrap_or(0.0).max(0.0);
                 } else if k == "end" {
                     end_s = v.parse::<f64>().unwrap_or(0.0).max(0.0);
+                } else if k == "hd" {
+                    is_hd = v == "1" || v == "true";
                 }
             }
         }
@@ -1180,7 +1183,8 @@ pub(super) fn handle(
         let clip_dir = app_root.join("data").join("clip_cache");
         let _ = fs::create_dir_all(&clip_dir);
         let mut h: u64 = 14695981039346656037;
-        for b in format!("v3|{}|{}|{:.2}|{:.2}", anime_id, ep_id, clip_start, clip_dur).bytes() {
+        let cache_ver = if is_hd { "v3hd" } else { "v3" };
+        for b in format!("{}|{}|{}|{:.2}|{:.2}", cache_ver, anime_id, ep_id, clip_start, clip_dur).bytes() {
             h ^= b as u64;
             h = h.wrapping_mul(1099511628211);
         }
@@ -1215,19 +1219,25 @@ pub(super) fn handle(
             if fine_ss > 0.001 {
                 cmd.args(["-ss", &format!("{:.3}", fine_ss)]);
             }
+            let vf_clip = if is_hd {
+                "scale='min(1280,iw)':-2,format=yuv420p,setpts=PTS-STARTPTS"
+            } else {
+                "scale=640:-2,format=yuv420p,setpts=PTS-STARTPTS"
+            };
+            let crf_clip = if is_hd { "20" } else { "24" };
             cmd.args([
                 "-t", &format!("{:.3}", clip_dur),
                 "-map", "0:v:0",
                 "-map", &jpn_audio_map,
                 "-sn", "-dn", "-map_chapters", "-1",
-                "-vf", "scale=640:-2,format=yuv420p,setpts=PTS-STARTPTS",
+                "-vf", vf_clip,
                 "-fps_mode", "cfr",
                 "-af", "asetpts=PTS-STARTPTS,aresample=async=1:min_hard_comp=0.100000,afade=t=in:st=0:d=0.012",
                 "-c:v", "libx264",
                 "-preset", "veryfast",
                 "-profile:v", "main",
                 "-level", "3.1",
-                "-crf", "24",
+                "-crf", crf_clip,
                 "-bf", "0",
                 "-g", "24",
                 "-c:a", "aac",

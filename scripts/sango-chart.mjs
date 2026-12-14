@@ -233,7 +233,7 @@ const rustModToSys = {
   ext_dict: 'eng_jp', vocab: 'eng_jp', knowledge: 'eng_jp', scoring: 'eng_jp',
   pipeline: 'eng_auto', seeder: 'eng_auto', kitsunekko: 'eng_auto', subs: 'eng_auto',
   media_db: 'eng_auto', media_parser: 'eng_auto', cloud_sync: 'eng_auto', pipeline_runner: 'eng_auto',
-  anki_tunnel: 'eng_anki', routes_anki: 'eng_anki',
+  anki_tunnel: 'eng_anki', routes_anki: 'eng_anki', routes_tql: 'eng_anki',
   library: 'util_player', skip: 'util_player', youtube: 'util_player',
   routes_yt: 'util_player', routes_media_stream: 'util_player', routes_library_session: 'util_player',
   routes_dict_vocab: 'util_dict',
@@ -357,6 +357,32 @@ const totalUnwraps = [...fileMetrics.values()].reduce((a, m) => a + m.unwraps, 0
 const weightedNodes = systems.filter(s => s.loc > 0);
 const avgSystemRot = Math.round(weightedNodes.reduce((a, s) => a + s.rotScore, 0) / Math.max(1, weightedNodes.length));
 
+// Load optional Live Blueprint Workspace Overlay (`scripts/atlas_blueprints.json`)
+// Strictly separate from `chart_semantics.json` so unshipped ideas never pollute reality / Rule F.
+let blueprints = [];
+const bpPath = path.join(ROOT, 'scripts', 'atlas_blueprints.json');
+if (fs.existsSync(bpPath)) {
+  try {
+    const rawBp = JSON.parse(fs.readFileSync(bpPath, 'utf8'));
+    const list = Array.isArray(rawBp?.blueprints) ? rawBp.blueprints : [];
+    blueprints = list.map(bp => ({
+      ...bp,
+      nodes: (bp.nodes || []).map(n => ({
+        ...n,
+        touchFiles: (n.touchFiles || []).map(tf => {
+          const isNew = String(tf).startsWith('new:');
+          const rel = isNew ? String(tf).slice(4) : String(tf);
+          return {
+            path: rel,
+            isNew,
+            exists: fs.existsSync(path.join(ROOT, rel)),
+          };
+        }),
+      })),
+    }));
+  } catch {}
+}
+
 const payload = {
   generatedAt: new Date().toISOString().slice(0, 16).replace('T', ' ') + 'Z',
   totalFiles: allDiskFiles.length,
@@ -381,10 +407,13 @@ const payload = {
   systems,
   databases,
   l1Flows: verifiedL1Flows,
+  blueprints,
 };
 
 if (process.argv.includes('--json')) {
-  process.stdout.write(JSON.stringify(payload));
+  await new Promise((resolve, reject) => {
+    process.stdout.write(JSON.stringify(payload), err => (err ? reject(err) : resolve()));
+  });
   process.exit(0);
 }
 

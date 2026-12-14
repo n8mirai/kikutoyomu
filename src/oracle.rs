@@ -303,8 +303,67 @@ pub fn spawn_background_oracle_bake(app_root: &Path, anime_id: &str) {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
+        // Also catalogue Golden Oracle grammar scenes incrementally for this series when available
+        run_grammar_oracle_cataloguer(&root, &aid, None);
         if let Some(s) = IN_FLIGHT.get() {
             s.lock().unwrap().remove(&aid);
+        }
+    });
+}
+
+fn run_grammar_oracle_cataloguer(app_root: &Path, anime_id: &str, ep_id: Option<&str>) {
+    let script = app_root.join("scripts").join("bake_grammar_oracle.mjs");
+    let secrets = app_root.join("data").join("secrets.json");
+    let corpus = app_root.join("data").join("grammar_corpus.json");
+    if !script.is_file() || !secrets.is_file() || !corpus.is_file() || anime_id.is_empty() {
+        return;
+    }
+    let mut cmd = std::process::Command::new("node");
+    cmd.arg(&script)
+        .arg("--anime")
+        .arg(anime_id);
+    if let Some(ep) = ep_id.filter(|e| !e.trim().is_empty()) {
+        cmd.arg("--ep").arg(ep.trim());
+    }
+    let _ = cmd
+        .current_dir(app_root)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// Non-blocking background hook to incrementally catalogue Golden Oracle grammar scenes into
+/// `data/grammar_oracle.json` (`scripts/bake_grammar_oracle.mjs --anime <id> [--ep <ep>]`).
+/// Silently no-ops when the script, corpus, or `data/secrets.json` is unavailable, and deduplicates
+/// concurrent requests per `(anime_id, ep_id)`.
+#[allow(dead_code)]
+pub fn spawn_background_grammar_oracle_bake(app_root: &Path, anime_id: &str, ep_id: Option<&str>) {
+    let script = app_root.join("scripts").join("bake_grammar_oracle.mjs");
+    let secrets = app_root.join("data").join("secrets.json");
+    let corpus = app_root.join("data").join("grammar_corpus.json");
+    if !script.is_file() || !secrets.is_file() || !corpus.is_file() || anime_id.is_empty() {
+        return;
+    }
+    let key = match ep_id.filter(|e| !e.trim().is_empty()) {
+        Some(ep) => format!("{}::{}", anime_id, ep.trim()),
+        None => anime_id.to_string(),
+    };
+    static GRAMMAR_IN_FLIGHT: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    let set = GRAMMAR_IN_FLIGHT.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    {
+        let mut g = set.lock().unwrap();
+        if !g.insert(key.clone()) {
+            return;
+        }
+    }
+    let root = app_root.to_path_buf();
+    let aid = anime_id.to_string();
+    let eid = ep_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    std::thread::spawn(move || {
+        run_grammar_oracle_cataloguer(&root, &aid, eid.as_deref());
+        if let Some(s) = GRAMMAR_IN_FLIGHT.get() {
+            s.lock().unwrap().remove(&key);
         }
     });
 }
@@ -443,6 +502,17 @@ mod tests {
         assert_eq!(stats.shows, 1);
         assert_eq!(stats.episodes, 1);
         assert_eq!(stats.overrides, 1);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_grammar_oracle_bake_hook_noop_when_prereqs_missing() {
+        let tmp = std::env::temp_dir().join(format!("sango_grammar_hook_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("create tmp");
+        // Must silently no-op (no panic, no spawn) when script/secrets/corpus are absent
+        spawn_background_grammar_oracle_bake(&tmp, "steins-gate", Some("ep-01"));
+        spawn_background_grammar_oracle_bake(&tmp, "", None);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

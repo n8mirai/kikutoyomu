@@ -2,14 +2,16 @@
   "factory": {
     "id": "sys_factory",
     "name": "Software Factory",
-    "tagline": "93 Checks · tsc · clippy · proptest · Sandbox · Goldens · 354k-Cue JP Corpus Eval",
-    "what": "Outer governing frame wrapping all of Sango: enforces zero dead #ids, Terse Chrome, latency SLAs, sandbox write isolation, 3D FPS, pixel goldens & the 354k-cue Japanese Brain corpus eval harness.",
+    "tagline": "9-Tier UX Aesthetic Gate (UX-1..8) · 134 Checks · Rust · Sandbox · Goldens",
+    "what": "Outer governing frame wrapping all of Sango: 9-Tier UX Aesthetic Gate (09_ux_aesthetic.mjs UX-1..UX-8), zero dead #ids, Terse Chrome, latency SLAs, sandbox write isolation, 3D FPS, pixel goldens & 354k-cue JP Brain corpus eval.",
     "uiFiles": [],
     "rustFiles": [
       { "file": "scripts/sango-cli.mjs", "role": "Lint, Map, Chart, Eval, Deploy & Rollback CLI" },
       { "file": "scripts/sango-chart.mjs", "role": "Living 2-Level Building-Stack Blueprint Generator" },
       { "file": "scripts/sango-eval.mjs", "role": "354k-Cue Japanese Subtitle & Brain Corpus Evaluator" },
       { "file": "scripts/sango-golden-eval.mjs", "role": "Golden AI Teacher-Student Canary & Disagreement Miner" },
+      { "file": "scripts/build_grammar_corpus.mjs", "role": "Exhaustive Grammar Corpus Curator & .tokens/ Rarity Indexer" },
+      { "file": "scripts/bake_grammar_oracle.mjs", "role": "Golden Oracle Grammar Scene Cataloguer (Targeted & Post-Ingest)" },
       { "file": "scripts/verify/runner.mjs", "role": "8-Tier Verification Orchestrator" },
       { "file": "scripts/verify/lib/static_analysis.mjs", "role": "tsc, CSS, DOM, Arch & Terse-Chrome Gates" },
       { "file": "scripts/verify/lib/cdp.mjs", "role": "Zero-Dep Chrome DevTools Driver" },
@@ -22,7 +24,8 @@
       { "file": "scripts/verify/suites/05_arena3d.mjs", "role": "Tier 5: WebGL2 Arena, Fuji & FPS" },
       { "file": "scripts/verify/suites/06_responsive.mjs", "role": "Tier 6: 1440/768/390 & Dark/Washi" },
       { "file": "scripts/verify/suites/07_visual.mjs", "role": "Tier 7: Deterministic Golden Screenshots" },
-      { "file": "scripts/verify/suites/08_sandbox_writes.mjs", "role": "Tier 8: Ephemeral Sandbox Write E2E" }
+      { "file": "scripts/verify/suites/08_sandbox_writes.mjs", "role": "Tier 8: Ephemeral Sandbox Write E2E" },
+      { "file": "scripts/verify/suites/09_ux_aesthetic.mjs", "role": "Tier 9: UI/UX Aesthetic & App-Wide JP Brain Gate" }
     ],
     "dbs": []
   },
@@ -54,9 +57,9 @@
       "id": "eng_jp",
       "layer": "engine",
       "name": "Japanese Engine",
-      "tagline": "Sudachi · Deinflector · Dict Index · KnownWord SSoT",
+      "tagline": "Sudachi · Bayesian 0.xx Continuum · 517 Grammar · SSoT",
       "importance": 1.0,
-      "what": "Core linguistic brain: Vibrato/Sudachi tokenization, mid-word ellipsis & stylized spelling normalization, Yomitan deinflection, JMdict/monolingual lookup, compound breakdown, 100%-truth scoring & Known/Purple/Flex SSoT.",
+      "what": "Core linguistic brain: Vibrato/Sudachi tokenization, Yomitan deinflection, JMdict/monolingual lookup, Bayesian 0.xx Continuum, 517-point Grammar Engine (g+1 ranker), 100%-truth scoring & Known/Purple/Flex SSoT.",
       "uiFiles": [
         { "file": "src/ui/js/engines/core_vocab.js", "role": "Client Vocab Sets, Theme & API Core" }
       ],
@@ -73,7 +76,8 @@
         { "file": "src/ext_dict.rs", "role": "Yomitan ZIP & MDX Importer" },
         { "file": "src/server/scoring.rs", "role": "Monolingual 100%-Truth Scorer" },
         { "file": "src/vocab.rs", "role": "Atomic Disjoint Vocab Store" },
-        { "file": "src/knowledge.rs", "role": "KnownWordEngine SSoT & Bayes Purple" }
+        { "file": "src/knowledge.rs", "role": "KnownWordEngine SSoT & Bayes Purple" },
+        { "file": "src/grammar.rs", "role": "Exhaustive Grammar Engine, g+1 Ranker & Progress Store" }
       ],
       "dbs": ["db_dicts", "db_user"]
     },
@@ -97,9 +101,9 @@
       "id": "eng_auto",
       "layer": "engine",
       "name": "Autonomous Engine",
-      "tagline": "9-Stage Ingest · Sub Matcher · Sync · aria2c · R2",
+      "tagline": "9-Stage Ingest · Attention & Poker Sus · Sync · R2",
       "importance": 0.95,
-      "what": "Self-healing media ingestion & curation engine: aria2c downloads, Anime/Live/Movie metadata, human JP sub matching, break-cut audio sync, auto-heal & R2 offload.",
+      "what": "Self-healing media ingestion & curation engine plus Engineered Attention Telemetry & Poker Sus priming: aria2c downloads, metadata, human JP sub matching, break-cut audio sync, auto-heal & R2 offload.",
       "uiFiles": [],
       "rustFiles": [
         { "file": "src/server/pipeline_runner.rs", "role": "9-Stage Coordinator & Auto-Heal Loop" },
@@ -110,7 +114,8 @@
         { "file": "src/subs.rs", "role": "SRT/ASS/VTT Parser & Break-Cut Audio Sync" },
         { "file": "src/media_db.rs", "role": "Unified Anime/Live/Movie Metadata DB" },
         { "file": "src/media_parser.rs", "role": "Episode / Season / OVA Parser" },
-        { "file": "src/cloud_sync.rs", "role": "Cloudflare R2 Offload & Profile Merge" }
+        { "file": "src/cloud_sync.rs", "role": "Cloudflare R2 Offload & Profile Merge" },
+        { "file": "src/attention.rs", "role": "Engineered Attention Telemetry & Poker Sus Priming" }
       ],
       "dbs": ["db_media", "db_yt_pipe"]
     },
@@ -118,13 +123,15 @@
       "id": "eng_anki",
       "layer": "engine",
       "name": "Anki Engine",
-      "tagline": "sango2anki Tunnel · Live Scheduler · Media Proxy",
+      "tagline": "Universal RWKV Hub · sango2anki · Zero-Button Sync",
       "importance": 0.84,
-      "what": "Reverse long-poll bridge connecting any user's local Anki Desktop (:8765) for live deck scheduling, vocab maturity sync & zero-copy media proxying.",
+      "what": "Universal per-user RWKV retrievability pool + reverse long-poll bridge connecting any user's local Anki Desktop (:8765) for live deck scheduling, vocab maturity sync & zero-copy media proxying.",
       "uiFiles": [],
       "rustFiles": [
         { "file": "src/anki_tunnel.rs", "role": "Multi-User Reverse Long-Poll Broker" },
+        { "file": "src/rwkv_pool.rs", "role": "Universal Per-User RWKV Retrievability & Retention Pool" },
         { "file": "src/server/routes_anki.rs", "role": "Anki Sync, Proxy, Tunnel & Media Routes" },
+        { "file": "src/server/routes_tql.rs", "role": "Owner-Only TQL Ops, RWKV Study & Anki Push Routes" },
         { "file": "tools/sango2anki.mjs", "role": "Zero-Dep Node AnkiConnect Bridge" },
         { "file": "tools/sango2anki.py", "role": "Zero-Dep Python AnkiConnect Bridge" }
       ],
@@ -135,19 +142,25 @@
       "id": "util_dict",
       "layer": "utility",
       "name": "Dictionary",
-      "tagline": "Hover · Compounds · ⚑ Flag · Books",
+      "tagline": "0.xx Continuum · Shizumu Grammar (517) · SVG Map · Hover",
       "importance": 0.86,
-      "what": "Interactive Japanese dictionary surface powering hover lookups, subtitle hold-through, compound breakdowns, 100%-truth monolingual definitions, 1-click parser flags & Books/Dict Studio.",
+      "what": "Interactive Japanese dictionary & Grammar Book surface: Bayesian 0.xx Continuum scrubber, 517-point Shizumu/Ukabu Grammar stream, monochrome SVG Constellation Map, hover lookups, compounds & 100%-truth monolingual.",
       "uiFiles": [
         { "file": "src/ui/js/utilities/subtitles_dict.js", "role": "Subtitle Harness, Hold-Through & Hover Dict" },
         { "file": "src/ui/js/utilities/dict_studio.js", "role": "Dict Studio Search, Rail & Clip Pop" },
         { "file": "src/ui/js/features/books_feedback.js", "role": "Books Reader, Dict Settings & Feedback Bin" },
-        { "file": "src/ui/css/02_subtitles_dict.css", "role": "Player & Dictionary Stylesheet" }
+        { "file": "src/ui/js/features/grammar_book.js", "role": "Shizumu/Ukabu Grammar Stream, Spine & Knowledge Map" },
+        { "file": "src/ui/css/02_subtitles_dict.css", "role": "Player & Dictionary Stylesheet" },
+        { "file": "src/ui/css/07_grammar_shizumu.css", "role": "Shizumu/Ukabu Grammar Book & Overview Map CSS" }
       ],
       "rustFiles": [
-        { "file": "src/server/routes_dict_vocab.rs", "role": "Dict, Subtitles, Eval & Vocab Routes" }
+        { "file": "src/server/routes_dict_vocab.rs", "role": "Dict, Subtitles, Eval & Vocab Routes" },
+        { "file": "src/server/routes_grammar.rs", "role": "Grammar Stream, Map, Point, Search & Progress API" }
       ],
       "features": [
+        { "name": "Bayesian 0.xx Continuum", "detail": "Continuous 0.00-1.00 acquisition probability fusing prior, kanji, RWKV R(t), attention & Poker sus inside a fused ?/👓/✓ haptic capsule." },
+        { "name": "Shizumu Grammar Cinema", "detail": "4-beat 60fps Scrollytelling Grammar Cinema across 517 points, non-linear N5-N1/Spoken chapters & 86 Golden Oracle watched-scene breakdowns." },
+        { "name": "SVG Constellation Map", "detail": "Interactive pan/zoom monochrome ink-and-coral SVG map across all 7 constellations & 517 points with semantic label culling." },
         { "name": "Hover Popup & Hold", "detail": "Shift+hover lookup freezes active stage cue even with pause-on-hover OFF and snaps live on close." },
         { "name": "Compound Breakdown Pills", "detail": "Clickable sub-elements (取り→取る + 込む) drilling down with ← Back stack and zero Known collision." },
         { "name": "Monolingual 100% Truth", "detail": "Nested Japanese-only definitions gated strictly by KnownWordEngine so unknown tokens never claim 100%." },
@@ -192,11 +205,11 @@
       "id": "util_social",
       "layer": "utility",
       "name": "Social & Runtime",
-      "tagline": "Arena · Profile · DMs · Games · Auth",
+      "tagline": "Arena · Retention Grade · Attention & Sus · Atomic Store",
       "importance": 0.88,
-      "what": "Single-binary HTTP core, HMAC multi-user isolation, 3D Arena analytics, Profiles & Peer Flex, Watch Party, Notifications & multiplayer DM games.",
+      "what": "Single-binary HTTP core, fail-closed atomic persistence (D1-D7), 3D Arena with 20pt Retention Grade, Attention & Poker Sus priming, Watch Party, DMs & multiplayer games.",
       "uiFiles": [
-        { "file": "src/ui/body.html", "role": "SPA HTML Shell (709 Unique IDs)" },
+        { "file": "src/ui/body.html", "role": "SPA HTML Shell (808 Unique IDs)" },
         { "file": "src/ui/css/01_tokens_glass.css", "role": "Design Tokens, Glass & Washi Theme" },
         { "file": "src/ui/css/03_dock_yt_apps.css", "role": "Dock, Engine & App Shell CSS" },
         { "file": "src/ui/js/features/accounts_onboarding.js", "role": "Accounts, PIN Lock, Profile Editor & Onboarding" },
@@ -214,12 +227,15 @@
         { "file": "src/server/routes_watch_party.rs", "role": "Hardened Watch Party Rooms, Auto-Handover & Unit Tests" },
         { "file": "src/server/routes_social.rs", "role": "Presence, DMs, Sus/Draw/Poker Games & Notifs" },
         { "file": "src/server/routes_arena.rs", "role": "3D Arena, Public Profile & Peer Compare API" },
+        { "file": "src/digest.rs", "role": "SHA-256 for sessions and UI asset fingerprints" },
         { "file": "src/auth.rs", "role": "HMAC-SHA256 Sessions & Isolation" },
         { "file": "src/models.rs", "role": "Shared Rust Serde Domain Structs" },
         { "file": "src/timeutil.rs", "role": "UTC/Local Week & Day Math" }
       ],
       "features": [
-        { "name": "3D Arena (Fuji & Oni)", "detail": "Competitive weekly leaderboard, Mt. Fuji horizon, Oni/Circus modes, week scrubber & NASDAQ ticker." },
+        { "name": "3D Arena (Fuji & Oni)", "detail": "Competitive weekly leaderboard with 20pt Consistency+Retention Immersion Grade, Mt. Fuji horizon, Oni/Circus modes & NASDAQ ticker." },
+        { "name": "Attention & Poker Sus", "detail": "Anti-zoning-out playback/lookup telemetry & Sango Poker larp_pct bluff scrutiny feeding live delta-logits into the 0.xx Continuum." },
+        { "name": "Fail-Closed Atomic Storage", "detail": "Unique-temp + fsync + .bak rotation, fail-closed corrupt-file refusal, 7-day rotating backups & >30% shrink-guard snapshots across D1-D7." },
         { "name": "Profile & Peer Flex", "detail": "Known/Purple vocab frontiers, streak heatmaps & disjoint word-overlap comparison with friends." },
         { "name": "DMs & Sharing", "detail": "Direct messages, Sudachi-tokenized card artifacts & chat bubbles, live watching presence & 1-click sharing." },
         { "name": "Watch Party", "detail": "Hardened multi-person synced playback rooms (24s drop reaper, automatic host handover, native liquid-glass rail popover & 6 unit tests)." },
@@ -232,9 +248,9 @@
       "id": "util_cards",
       "layer": "utility",
       "name": "Card Creator",
-      "tagline": "Audio/Frame Mining · Card Studio",
+      "tagline": "Native Autopilot Queue · Audio/Frame · Card Studio",
       "importance": 0.78,
-      "what": "1-click sentence card mining with sample-accurate ffmpeg audio/frame extraction, monolingual fill, optional translation & peer card cloning.",
+      "what": "1-click sentence card mining and Native Autopilot Queue with exact scene frames, playable clip audio, pitch accent contours, monolingual fill, EN translation & peer cloning.",
       "uiFiles": [
         { "file": "src/ui/js/utilities/cards_compare.js", "role": "Card Studio, Mining & Peer Compare UI" },
         { "file": "src/ui/js/utilities/anki_sync.js", "role": "AnkiConnect Vocab Sync & Card Push UI" }
@@ -243,6 +259,7 @@
         { "file": "src/server/routes_cards.rs", "role": "Card Vault CRUD, Audio Clip & Clone Routes" }
       ],
       "features": [
+        { "name": "Native Autopilot Queue", "detail": "Strict i+1 candidates rendered as native highlighted queue rows with exact scene frame, playable clip audio, pitch contour & EN sub parity + nav toggle." },
         { "name": "1-Click Audio/Frame Mine", "detail": "Sample-accurate ffmpeg audio clip & scene frame capture straight from Anime or YouTube." },
         { "name": "Card Studio Editor", "detail": "Inspect mined cards, tweak definitions/clips & push directly to your Anki deck." },
         { "name": "Sentence Translate Bar", "detail": "Optional on-demand cached English sentence translation inside Card Studio." },
@@ -254,19 +271,21 @@
       "id": "util_anki",
       "layer": "utility",
       "name": "Anki Reviewer",
-      "tagline": "Deck Hub · Native Card Iframe",
+      "tagline": "Universal RWKV · Zero-Button Sync · Anki Eye Toggle",
       "importance": 0.78,
-      "what": "Scroll-locked 100dvh Anki deck hub, ignored-deck filtering & native-styled card reviewer backed live by each user's real desktop Anki.",
+      "what": "Scroll-locked 100dvh Anki deck hub, Universal RWKV zero-button peer sync, closed-by-default SentenceTranslation eye toggle & native card reviewer backed live by each user's real desktop Anki.",
       "uiFiles": [
         { "file": "src/ui/js/utilities/anki_reviewer.js", "role": "Deck Hub, Ignore Decks & Iframe Reviewer" },
         { "file": "src/ui/css/06_anki_rep.css", "role": "100dvh Scroll-Locked Reviewer CSS" }
       ],
       "rustFiles": [],
       "features": [
+        { "name": "Universal RWKV Hub", "detail": "Per-user RWKV retrievability R(t) & 20pt Consistency+Retention Immersion Grade syncing silently for owner and remote peers." },
+        { "name": "Zero-Button RWKV", "detail": "Silent non-blocking revlog & maturity sync piggybacked on review flows with zero extra chrome or manual buttons." },
+        { "name": "Anki Eye Toggle", "detail": "Closed-by-default SentenceTranslation eye toggle (T shortcut) on card backs across Obsidian Dark & Washi Paper (102/103 notes backfilled)." },
         { "name": "100dvh Deck Hub", "detail": "Zero-scroll full-height deck list inside the Anime | YT | Anki liquid glass pill." },
         { "name": "Ignore Decks Filter", "detail": "Hide non-Japanese or archived decks cleanly from your daily review queue." },
-        { "name": "Native Card Iframe", "detail": "Renders your real Anki CSS, fonts, audio & rounded card styling verbatim." },
-        { "name": "sango2anki Live Sync", "detail": "Every review grades your real Anki desktop SQLite & syncs maturity back to Sango Vocab." }
+        { "name": "Native Card Iframe", "detail": "Renders your real Anki CSS, fonts, audio & rounded card styling verbatim." }
       ],
       "dbs": ["db_anki"]
     },
@@ -274,19 +293,25 @@
       "id": "util_ops",
       "layer": "utility",
       "name": "Engine Console",
-      "tagline": "Mission Control · Eval CLI · Auto-Heal",
+      "tagline": "Engine | Atlas | Forge · Swarmandeer · 9-Tier UX Gate",
       "importance": 0.80,
-      "what": "Terminal-first `/engine` control deck powering self-healing media ingestion, episode triage, and the Japanese Brain corpus eval CLI.",
+      "what": "Padlock-gated unified IDE (Engine | Atlas | Forge) powering self-healing media ingestion, live Cartographic Atlas, Agent Silicon Cubes, Human Feedback Triage & persistent Swarmandeer Command Pill.",
       "uiFiles": [
         { "file": "src/ui/js/utilities/nav_engine.js", "role": "Router, Engine Core Matrix & True CLI" },
-        { "file": "src/ui/js/features/engine_atlas.js", "role": "Native Engine-Reskinned Architecture Atlas & Rot X-Ray UI" }
+        { "file": "src/ui/js/features/engine_atlas.js", "role": "Native Engine-Reskinned Architecture Atlas & Rot X-Ray UI" },
+        { "file": "src/ui/js/features/engine_forge.js", "role": "Sango Forge Agent Cubes, @Mention Arcs, Feedback Triage & Swarmandeer Pill" },
+        { "file": "src/ui/css/08_engine_forge.css", "role": "Unified Engine/Atlas/Forge IDE & Swarmandeer Pill CSS" }
       ],
       "rustFiles": [
-        { "file": "src/server/telemetry.rs", "role": "Client JS Error Beacon & Route Latency Rings" }
+        { "file": "src/server/telemetry.rs", "role": "Client JS Error Beacon & Route Latency Rings" },
+        { "file": "src/server/routes_forge.rs", "role": "Padlock-Gated Forge Swarm Tail, Prompt Tunnel & Feedback Triage API" }
       ],
       "features": [
+        { "name": "Sango Forge IDE", "detail": "Padlock-gated live Agent Silicon Cubes, curved @mention signal arcs, transcript X-Ray & persistent liquid-glass Swarmandeer Command Pill across Engine | Atlas | Forge." },
+        { "name": "Human Feedback Triage", "detail": "Unified Open/Dispatched/Resolved rail merging feedback.json & jp_flags.jsonl with 1-click Swarmandeer dispatch." },
+        { "name": "Live Architecture Atlas", "detail": "Native Engine-reskinned 3-Island living blueprint with live /api/engine/atlas code-graph scan, Mission Dashboard, Rot X-Ray & CLI commands." },
+        { "name": "9-Tier UX Aesthetic Gate", "detail": "Automated 09_ux_aesthetic.mjs gate enforcing UX-1..UX-8 (anti-neon, pill cap, invisible intelligence, 0-overlap, Shift+Hover, 0px drift & sibling parity)." },
         { "name": "All | Active | Attention", "detail": "Streamlined core matrix with modality filtering and per-episode retry/ignore/delete." },
-        { "name": "Live Architecture Atlas", "detail": "Native Engine-reskinned 2-level Building-Stack blueprint with live /api/engine/atlas code-graph scan, Rot X-Ray & CLI commands." },
         { "name": "Auto-Heal Supervisor", "detail": "Silent background repair loop for transient failures + dup-hash quarantine escalation." },
         { "name": "Break-Cut Audio Sync", "detail": "Dual-window VAD alignment across commercial breaks for Anime, Live Action & Movies." },
         { "name": "Engine Eval CLI", "detail": "True CLI with ↑/↓ history: eval, eval golden, eval flags, eval test <jp>, eval rebake & atlas." },
@@ -334,9 +359,9 @@
       "name": "Japanese Dict Corpus",
       "kind": "Read-Only Disk DBs",
       "importance": 0.92,
-      "scanPaths": ["data/jmdict-eng.json", "data/jmnedict.json", "data/monolingual-ja.tsv", "data/pitch_accents.tsv", "data/jlpt.tsv", "data/sudachi", "data/dictionaries"],
-      "what": "Static linguistic databases loaded into Rust RAM on startup: JMdict, JMnedict, monolingual Kokugo, pitch accents, JLPT & Sudachi.",
-      "stores": ["jmdict-eng.json (113 MB)", "jmnedict.json (159 MB)", "monolingual-ja.tsv (31 MB)", "pitch_accents.tsv + sudachi/"]
+      "scanPaths": ["data/jmdict-eng.json", "data/jmnedict.json", "data/monolingual-ja.tsv", "data/pitch_accents.tsv", "data/jlpt.tsv", "data/grammar_corpus.json", "data/grammar_oracle.json", "data/sudachi", "data/dictionaries"],
+      "what": "Static linguistic databases loaded into Rust RAM on startup: JMdict, JMnedict, monolingual Kokugo, pitch accents, JLPT, 517-point Grammar Corpus & Sudachi.",
+      "stores": ["jmdict-eng.json (113 MB)", "jmnedict.json (159 MB)", "monolingual-ja.tsv + grammar_corpus.json", "pitch_accents.tsv + sudachi/"]
     },
     {
       "id": "db_user",

@@ -1,11 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod anki_tunnel;
+mod attention;
 mod auth;
+mod digest;
 mod cloud_sync;
 mod deinflect;
 mod dict;
 mod ext_dict;
+mod grammar;
 mod integrations;
 mod kitsunekko;
 mod knowledge;
@@ -16,6 +19,7 @@ mod models;
 mod morph;
 mod oracle;
 mod pipeline;
+mod rwkv_pool;
 mod seeder;
 mod server;
 mod skip;

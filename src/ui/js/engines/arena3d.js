@@ -136,10 +136,13 @@ function getArenaMetricInfo(u, metric) {
   if (metric === 'night_owl_secs') return { val: Number(u.night_owl_secs || 0), text: fmtHoursShort(u.night_owl_secs || 0), sub: 'after 10 PM' };
   if (metric === 'game_wins') return { val: Number(u.game_wins || 0), text: `${Number(u.game_wins || 0)}W`, sub: `${u.game_played || 0} matches` };
   if (metric === 'larp_count') return { val: Number(u.larp_count || 0), text: `${Number(u.larp_count || 0)}`, sub: 'bluffs busted' };
+  const bd = u.grade_breakdown;
+  const hasRet = !!(bd && bd.has_anki_data && Number(bd.retention_pct || 0) > 0);
+  const retTag = hasRet ? ` · ${Math.round(Number(bd.retention_pct))}% R` : '';
   return {
     val: Number(u.immersion_score || 0),
     text: `${u.immersion_grade || 'C'}`,
-    sub: `${fmtHoursShort(u.week_secs || 0)} / 7d`,
+    sub: `${fmtHoursShort(u.week_secs || 0)}/7d${retTag}`,
     isGrade: true,
   };
 }
@@ -272,7 +275,7 @@ function stepArenaTicker(dt) {
   track.style.transform = `translate3d(${(-arenaTicker.offset).toFixed(2)}px,0,0)`;
 }
 
-// Pre-Baked 2x Retina Painterly 2.5D Imperial Roman Vexillum Bitmap Sprite Cache (ZERO inline SVGs -> locked 60/120fps!)
+// Shared 2x silk and metallic trim textures for the awards ticker.
 const ARENA_VEX_PALETTES = {
   day:         { metHi: '#F3E2B7', metMid: '#BE9F63', metLo: '#5D4829', clothHi: '#7D1E29', clothMid: '#59121C', clothLo: '#370912', goldHi: '#FCE9B0', goldMid: '#D4AE5B', goldLo: '#8A6A2C' },
   dawn:        { metHi: '#F6DFB0', metMid: '#C4A265', metLo: '#614828', clothHi: '#8A2532', clothMid: '#621623', clothLo: '#3D0B16', goldHi: '#FDEAB4', goldMid: '#D9B362', goldLo: '#8E6D2F' },
@@ -287,224 +290,42 @@ const arenaVexSpriteCache = new Map();
 let arenaVexActivePalKey = '';
 
 function renderVexillumSpriteDataUrl(pal, isActive) {
-  const W = 248, H = 166, dpr = 2;
+  // Silk standard with clipped corners, double piping and repeating seigaiha waves.
   const cv = document.createElement('canvas');
-  cv.width = W * dpr;
-  cv.height = H * dpr;
+  cv.width = 432; cv.height = 156;
   const ctx = cv.getContext('2d');
-  ctx.scale(dpr, dpr);
-
-  const gradH = (y0, y1, hi, mid, lo) => {
-    const g = ctx.createLinearGradient(0, y0, 0, y1);
-    g.addColorStop(0, hi); g.addColorStop(0.5, mid); g.addColorStop(1, lo);
-    return g;
-  };
-  const gradV = (x0, x1, lo, hi, mid) => {
-    const g = ctx.createLinearGradient(x0, 0, x1, 0);
-    g.addColorStop(0, lo); g.addColorStop(0.38, hi); g.addColorStop(0.68, mid); g.addColorStop(1, lo);
-    return g;
-  };
-  const goldG = gradH(34, 140, pal.goldHi, pal.goldMid, pal.goldLo);
-  const bronzeH = gradH(33, 39, pal.metHi, pal.metMid, pal.metLo);
-  const bronzeV = gradV(121, 127, pal.metLo, pal.metHi, pal.metMid);
-
-  // 1) Grounded lower bronze staff extending proudly down into the clouds below
-  const staffG = ctx.createLinearGradient(0, 124, 0, H);
-  staffG.addColorStop(0, pal.metMid);
-  staffG.addColorStop(0.55, pal.metHi);
-  staffG.addColorStop(1, 'rgba(90,70,40,0)');
-  ctx.fillStyle = staffG;
-  ctx.fillRect(121.4, 124, 5.2, 42);
-  ctx.fillStyle = 'rgba(255,250,232,0.34)';
-  ctx.fillRect(123.0, 124, 1.3, 30);
-
-  // 2) Upper bronze shaft & gilded faceted spearhead (cuspis)
-  ctx.fillStyle = bronzeV;
-  ctx.fillRect(122, 19, 4, 17);
-  ctx.beginPath();
-  ctx.moveTo(124, 1.5); ctx.lineTo(129.6, 15.8); ctx.lineTo(126.2, 21.4); ctx.lineTo(124, 20.4);
-  ctx.lineTo(121.8, 21.4); ctx.lineTo(118.4, 15.8); ctx.closePath();
-  const spG = ctx.createLinearGradient(118.4, 0, 129.6, 0);
-  spG.addColorStop(0, pal.metLo); spG.addColorStop(0.47, pal.metHi); spG.addColorStop(0.53, pal.metMid); spG.addColorStop(1, pal.metLo);
-  ctx.fillStyle = spG; ctx.fill();
-  ctx.strokeStyle = 'rgba(40,24,10,0.55)'; ctx.lineWidth = 0.7; ctx.stroke();
-  ctx.fillStyle = bronzeH;
-  ctx.fillRect(120, 20.8, 8, 2.3);
-
-  // 3) Braided gold suspension cords
-  ctx.beginPath();
-  ctx.moveTo(124, 23.5); ctx.lineTo(29, 35.5);
-  ctx.moveTo(124, 23.5); ctx.lineTo(219, 35.5);
-  ctx.strokeStyle = goldG; ctx.lineWidth = 1.1; ctx.globalAlpha = 0.85; ctx.stroke();
-  ctx.globalAlpha = 1;
-
-  // 4) Sculpted bronze crossbar + center boss + Ionic volutes
-  ctx.fillStyle = bronzeH;
-  ctx.beginPath(); ctx.roundRect(21, 33.8, 206, 4.4, 2.2); ctx.fill();
-  ctx.strokeStyle = 'rgba(40,24,10,0.45)'; ctx.lineWidth = 0.6; ctx.stroke();
-  ctx.fillStyle = bronzeV;
-  ctx.beginPath(); ctx.roundRect(119.5, 32.5, 9, 7, 1.5); ctx.fill(); ctx.stroke();
-  for (const vx of [17.5, 230.5]) {
-    ctx.beginPath(); ctx.arc(vx, 39.2, 5.4, 0, Math.PI * 2);
-    ctx.strokeStyle = bronzeH; ctx.lineWidth = 2.6; ctx.stroke();
-    ctx.beginPath(); ctx.arc(vx, 39.2, 2.1, 0, Math.PI * 2);
-    ctx.fillStyle = goldG; ctx.fill();
-  }
-
-  // 5) Dangling Roman phalerae side ribbons with specular gold discs & diamond finials
-  const ribbonG = gradH(46, 98, pal.clothHi, pal.clothMid, pal.clothLo);
-  for (const rx of [17.5, 230.5]) {
-    ctx.fillStyle = ribbonG;
-    ctx.fillRect(rx - 2.8, 46.5, 5.6, 47);
-    ctx.strokeStyle = 'rgba(42,20,12,0.45)'; ctx.lineWidth = 0.5;
-    ctx.strokeRect(rx - 2.8, 46.5, 5.6, 47);
-    ctx.fillStyle = bronzeH;
-    ctx.fillRect(rx - 4, 45.2, 8, 2.1);
-    ctx.fillRect(rx - 4, 93.4, 8, 2.1);
-    for (let dy = 53; dy <= 87; dy += 8) {
-      ctx.beginPath(); ctx.arc(rx, dy, 2.15, 0, Math.PI * 2);
-      ctx.fillStyle = goldG; ctx.fill();
-    }
+  ctx.scale(2,2);
+  const rim = ctx.createLinearGradient(0,0,180,70);
+  [pal.goldMid,pal.goldHi,pal.metLo,pal.goldHi,pal.goldMid].forEach((color,i)=>rim.addColorStop(i/4,color));
+  const silk = ctx.createLinearGradient(0,0,0,78);
+  silk.addColorStop(0,isActive ? '#a23e35' : '#25304d');
+  silk.addColorStop(1,isActive ? pal.clothMid : '#0b1429');
+  const frame = n => {
     ctx.beginPath();
-    ctx.moveTo(rx, 96.5); ctx.lineTo(rx + 4.4, 102.2); ctx.lineTo(rx, 108); ctx.lineTo(rx - 4.4, 102.2); ctx.closePath();
-    ctx.fillStyle = goldG; ctx.fill();
-    ctx.strokeStyle = 'rgba(40,24,10,0.52)'; ctx.lineWidth = 0.6; ctx.stroke();
-  }
-
-  // 6) Baked 2.5D Trapezoid Silk Banner Cloth (slightly narrower at crossbar -> wider at fringe = authentic 2.5D tilt, 100% FLUSH color!)
-  const clothPath = (pad = 0) => {
-    ctx.beginPath();
-    ctx.moveTo(33.5 + pad, 36.2 + pad);
-    ctx.quadraticCurveTo(124, 40.4 + pad, 214.5 - pad, 36.2 + pad);
-    ctx.lineTo(219.5 - pad, 124.2 - pad);
-    ctx.lineTo(28.5 + pad, 124.2 - pad);
+    ctx.moveTo(10+n,n);
+    for(const [x,y] of [[206-n,n],[216-n,10+n],[216-n,68-n],[206-n,78-n],[10+n,78-n],[n,68-n],[n,n+10]]) ctx.lineTo(x,y);
     ctx.closePath();
   };
-  // Soft 2.5D drop shadow behind cloth
-  ctx.save();
-  ctx.translate(0, 4.5);
-  clothPath(-1);
-  ctx.fillStyle = 'rgba(14,5,10,0.28)';
-  ctx.fill();
-  ctx.restore();
-
-  // Flush imperial silk gradient fill (ZERO horizontal band seam!)
-  clothPath(0);
-  const clothG = gradH(36, 125, pal.clothHi, pal.clothMid, pal.clothLo);
-  ctx.fillStyle = clothG;
-  ctx.fill();
-
-  // Seamless diagonal 2.5D drapery folds & soft under-bar gather shadow clipped inside cloth
-  ctx.save();
-  clothPath(0);
+  frame(1);
+  ctx.fillStyle=silk; ctx.fill();
   ctx.clip();
-  const drapeG = ctx.createLinearGradient(28, 36, 220, 126);
-  drapeG.addColorStop(0.00, 'rgba(255,245,220,0.13)');
-  drapeG.addColorStop(0.24, 'rgba(0,0,0,0.13)');
-  drapeG.addColorStop(0.48, 'rgba(255,245,220,0.11)');
-  drapeG.addColorStop(0.75, 'rgba(0,0,0,0.16)');
-  drapeG.addColorStop(1.00, 'rgba(255,245,220,0.08)');
-  ctx.fillStyle = drapeG;
-  ctx.fillRect(26, 34, 196, 92);
-
-  // Subtle soft gather shadow directly under the bronze crossbar (smoothly blends into flush silk!)
-  const barShadow = ctx.createLinearGradient(0, 36, 0, 45);
-  barShadow.addColorStop(0, 'rgba(10,2,6,0.34)');
-  barShadow.addColorStop(1, 'rgba(10,2,6,0)');
-  ctx.fillStyle = barShadow;
-  ctx.fillRect(26, 36, 196, 10);
-
-  // 7) Ornate Greek-key gold brocade borders following the exact 2.5D trapezoid slope!
-  ctx.strokeStyle = pal.goldMid;
-  ctx.lineWidth = 0.9;
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    const xTop = side < 0 ? 39.5 : 208.5;
-    const xBot = side < 0 ? 34.8 : 213.2;
-    ctx.fillStyle = 'rgba(218,176,92,0.18)';
-    ctx.moveTo(xTop - 3, 37); ctx.lineTo(xTop + 3, 37);
-    ctx.lineTo(xBot + 3, 124); ctx.lineTo(xBot - 3, 124); ctx.closePath();
-    ctx.fill();
-    for (let s = 0; s < 10; s++) {
-      const f = (s + 0.5) / 10;
-      const y = 39 + f * 82;
-      const cx = xTop + (xBot - xTop) * f;
-      ctx.beginPath();
-      ctx.moveTo(cx - 1.8, y - 2.6); ctx.lineTo(cx + 1.8, y - 2.6);
-      ctx.lineTo(cx + 1.8, y + 1.4); ctx.lineTo(cx - 0.8, y + 1.4);
-      ctx.lineTo(cx - 0.8, y - 0.8); ctx.lineTo(cx + 0.6, y - 0.8);
-      ctx.stroke();
-    }
-  }
-
-  // 8) Rich Golden-Embroidered Double-Leaf Imperial Laurel Wreath (actual pointed laurel leaves + dark stitched underside!)
-  const drawLaurelSide = (dir) => {
-    const pts = [
-      [124 + dir * 52, 114], [124 + dir * 61, 104], [124 + dir * 67, 92],
-      [124 + dir * 68, 79], [124 + dir * 65, 66], [124 + dir * 56, 56],
-    ];
-    // Stitched dark shadow first for tactile 3D embroidery relief
-    for (let pass = 0; pass < 2; pass++) {
-      const ox = pass === 0 ? 0.9 : 0;
-      const oy = pass === 0 ? 1.2 : 0;
-      ctx.strokeStyle = pass === 0 ? 'rgba(24,5,10,0.68)' : goldG;
-      ctx.fillStyle = pass === 0 ? 'rgba(24,5,10,0.62)' : goldG;
-      ctx.lineWidth = pass === 0 ? 1.8 : 1.45;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(pts[0][0] + ox, pts[0][1] + oy);
-      ctx.bezierCurveTo(124 + dir * 74 + ox, 100 + oy, 124 + dir * 74 + ox, 68 + oy, pts[5][0] + ox, pts[5][1] + oy);
-      ctx.stroke();
-      for (let i = 0; i < pts.length; i++) {
-        const [px, py] = pts[i];
-        const baseAng = dir > 0 ? (-1.25 - i * 0.14) : (-1.89 + i * 0.14);
-        for (const spread of [-0.42, 0.42]) {
-          ctx.save();
-          ctx.translate(px + ox, py + oy);
-          ctx.rotate(baseAng + spread);
-          ctx.beginPath();
-          ctx.ellipse(3.8, 0, 4.2, 1.55, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
+  ctx.strokeStyle=rim; ctx.lineWidth=isActive ? 3 : 1.4; ctx.stroke();
+  ctx.lineWidth=0.6; frame(4); ctx.stroke();
+  ctx.globalAlpha=isActive ? 0.16 : 0.09;
+  ctx.strokeStyle=pal.goldHi;
+  for(let i=0;i<5;i++){
+    for(let x=8+(i%2)*14;x<240;x+=28){
+      for(let r=4;r<=14;r+=3){
+        ctx.beginPath();ctx.arc(x,47+i*10,r,Math.PI,2*Math.PI);ctx.stroke();
       }
     }
-  };
-  drawLaurelSide(-1);
-  drawLaurelSide(1);
-
-  if (isActive) {
-    // Active golden silk inner brocade trim + subtle warm imperial glow
-    clothPath(1.8);
-    ctx.strokeStyle = pal.goldHi;
-    ctx.lineWidth = 1.9;
-    ctx.stroke();
-    const glowG = ctx.createRadialGradient(124, 82, 6, 124, 82, 88);
-    glowG.addColorStop(0, 'rgba(254,240,138,0.16)');
-    glowG.addColorStop(1, 'rgba(254,240,138,0)');
-    ctx.fillStyle = glowG;
-    ctx.fillRect(28, 36, 192, 90);
   }
-  ctx.restore();
-
-  // Crisp gold rim edge around silk cloth
-  clothPath(0);
-  ctx.strokeStyle = isActive ? pal.goldHi : 'rgba(232,199,120,0.44)';
-  ctx.lineWidth = isActive ? 1.2 : 0.9;
-  ctx.stroke();
-
-  // 9) Woven 3D Gold Bullion Fringe along bottom hem (48 crisp golden bullion tassels!)
-  ctx.fillStyle = goldG;
-  ctx.fillRect(28.5, 123.8, 191, 2.2);
-  const fGrad = gradH(126, 139, pal.goldHi, pal.goldMid, pal.goldLo);
-  for (let fx = 29; fx <= 217; fx += 4) {
-    ctx.fillStyle = fGrad;
-    ctx.fillRect(fx, 126, 2.5, 12.6);
-    ctx.fillStyle = 'rgba(38,22,8,0.42)';
-    ctx.fillRect(fx + 2.5, 126, 1.2, 12.6);
+  ctx.globalAlpha=1;
+  ctx.fillStyle=rim;
+  for(const x of [4,212]){
+    ctx.beginPath();ctx.moveTo(x,32);ctx.lineTo(x+3,39);ctx.lineTo(x,46);ctx.lineTo(x-3,39);ctx.fill();
   }
-
-  return cv.toDataURL('image/png');
+  return cv.toDataURL();
 }
 
 function syncArenaVexillumSprites(palKey) {
@@ -2311,7 +2132,7 @@ function createCelestialSkyDome(THREE) {
         // 1. Astronomical Night Sky (+ Seamless 24h Oni Eclipse <-> Blood Moon Omen With Zero Dawn/Dusk Dead-Zone!)
         float moonAng = acos(clamp(muMoon, -1.0, 1.0));
         // Smaller realistic angular radius (0.032) so the Moon genuinely feels 238,900 miles away in deep space!
-        float moonR = 0.032;
+        float moonR = 0.043;
         float moonMask = smoothstep(moonR + 0.0020, moonR - 0.0012, moonAng);
         float oniActive   = uOniOmen * (1.0 - uCircus);
         float eclipseAmt  = oniActive * uSunVis;
@@ -2320,9 +2141,9 @@ function createCelestialSkyDome(THREE) {
 
         // Continuous 24h Oni atmosphere: seamlessly crossfades between Eclipse totality (Day) & Blood Moon crimson (Night) with ZERO twilight gap!
         if (oniActive > 0.01) {
-          vec3 eclZen = vec3(0.014, 0.012, 0.042);
-          vec3 eclMid = vec3(0.085, 0.036, 0.095);
-          vec3 eclHor = vec3(0.42, 0.14, 0.12);
+          vec3 eclZen = vec3(0.018, 0.043, 0.143);
+          vec3 eclMid = vec3(0.126, 0.19, 0.39);
+          vec3 eclHor = vec3(0.89, 0.37, 0.29);
           vec3 eclSky = mix(eclHor, eclMid, smoothstep(0.0, 0.42, h));
           eclSky = mix(eclSky, eclZen, smoothstep(0.30, 0.94, h));
 
@@ -2330,10 +2151,10 @@ function createCelestialSkyDome(THREE) {
           vec3 bldSky = sky * 0.58 + bldTint * 0.90;
 
           vec3 oniSky = mix(bldSky, eclSky, oniDayShare);
-          sky = mix(sky, oniSky, oniActive * 0.84);
+          sky = mix(sky, oniSky, oniActive * 0.97);
         }
 
-        float effStars = max(uStars, oniActive * mix(0.85, 0.65, oniDayShare));
+        float effStars = max(uStars, oniActive * mix(1.0, 0.85, oniDayShare));
         if (effStars > 0.02 && d.y > -0.24 && uCircus < 0.98) {
           float skyVis = smoothstep(-0.24, -0.05, d.y) * (1.0 - uCircus);
           vec3 galNormal = normalize(vec3(0.56, 0.78, -0.26));
@@ -2351,7 +2172,7 @@ function createCelestialSkyDome(THREE) {
           float riftCarve = 1.0 - dustRift * 0.68 * exp(-galLat * galLat * 46.0);
           vec3 nebula = (mwCore * galBand * smoothstep(0.20, 0.72, neb1) * 0.56 + hAlpha * 0.38 + oThree * 0.34 + goldDust * 0.32) * riftCarve;
           nebula = mix(nebula, nebula * vec3(1.35, 0.55, 0.55), bloodAmt * 0.65);
-          sky += nebula * uStars * skyVis * (1.0 - moonMask * uMoon);
+          sky += nebula * effStars * skyVis * (1.0 - moonMask * uMoon);
 
           float lunarGlare = exp(-moonAng * 9.5) * uMoon;
           float starVis = skyVis * (1.0 - moonMask * uMoon) * (1.0 - lunarGlare * 0.75);
@@ -2375,13 +2196,14 @@ function createCelestialSkyDome(THREE) {
             vec3 sUp = cross(sDir, sRight);
             vec2 eUv = vec2(dot(d - sDir, sRight), dot(d - sDir, sUp));
             float eAng = atan(eUv.y, eUv.x);
-            float occR = 0.042;
+            float occR = 0.052;
             float blackDisc = smoothstep(occR + 0.0014, occR - 0.0010, sunAng);
             float ringDist = max(0.0, sunAng - occR * 0.96);
             float streamer = 0.65 + 0.35 * sin(eAng * 4.0 + uTime * 0.18) * cos(eAng * 7.0 - uTime * 0.12)
                            + 0.25 * sin(eAng * 13.0 + uTime * 0.24);
-            float innerRing = exp(-pow((sunAng - occR * 1.02) / 0.0042, 2.0));
-            float corona = exp(-ringDist * 20.0) * streamer * 0.85 + exp(-ringDist * 6.5) * 0.22;
+            float ringX = (sunAng - occR * 1.02) / 0.0027;
+            float innerRing = exp(-ringX*ringX);
+            float corona = exp(-ringDist * 20.0) * streamer * 0.60 + exp(-ringDist * 9.5) * 0.14;
             // Diamond-ring flare perched on upper-right rim!
             vec2 diamOff = eUv - vec2(occR * 0.72, occR * 0.68);
             float diam = exp(-length(diamOff) * 72.0) * 1.65;
@@ -2432,6 +2254,32 @@ function createCelestialSkyDome(THREE) {
           }
         }
 
+        // Receding alpine folds, separated by illuminated banks of valley mist.
+        float az = atan(d.x,-d.z);
+        float daylight = (1.0-uStars)*(1.0-oniActive*0.85);
+        vec3 mist = mix(vec3(0.48,0.51,0.84),uHoriz,daylight);
+        mist = mix(mist,mix(vec3(0.98,0.46,0.49),vec3(1.0,0.61,0.39),oniDayShare),oniActive);
+        float sunsetBand = exp(-abs(d.y+0.035)*12.0);
+        sky = mix(sky,mist,sunsetBand*0.72);
+        if (d.y < 0.105 && d.y > -0.32) {
+          // Aerial perspective softens far ridges more than the broken foreground rock.
+          float grit = hash31(vec3(gl_FragCoord.xy, 19.0)) - 0.5;
+          float strata = skyNoise3(vec3(az*114.0,d.y*48.0,6.1)) - 0.5;
+          for (int i=0;i<3;i++) {
+            float layer=float(i);
+            float a=az*(9.0+layer*2.0)+layer*43.7;
+            float ridge=0.013*sin(a*2.3)+0.018*cos(a*1.2)
+              +0.009*sin(a*4.6+sin(a*6.1))+0.005*cos(a*16.3)+0.002*sin(a*49.0);
+            float altitude = ridge-0.026-layer*0.028+0.022*abs(az)+0.008*sin(az*53.+layer*5.2);
+            float bank = smoothstep(-0.002,0.002,altitude-d.y);
+            vec3 indigo = mix(vec3(0.055,0.09,0.22),vec3(0.21,0.34,0.54),daylight);
+            float air = 0.56-0.20*layer+0.24*smoothstep(0.0,0.052,altitude-d.y);
+            float face = skyNoise3(vec3((az+d.y*0.37)*250.0, d.y*51.0, layer*37.0))-0.5;
+            air += (face*0.12 + strata*0.1)*(0.4+layer*0.3);
+            sky = mix(sky,mix(indigo,mist,air)+grit*(0.02+0.016*layer),bank);
+          }
+        }
+
         // Biggest LARPer Big-Top Tent Sunburst (sRGB calibrated!)
         float ang = atan(d.y + 0.26, d.x) + uTime * 0.04;
         float stripe = smoothstep(-0.05, 0.05, sin(ang * 14.0));
@@ -2446,7 +2294,163 @@ function createCelestialSkyDome(THREE) {
 }
 
 /* ================= PROCEDURAL MT. FUJI HORIZON LANDMARK (CENTER-ALIGNED STRATOVOLCANO + PHOTOREAL ALPENGLOW SHADER) ================= */
-function createMountFujiHorizon(THREE) {
+// Two distant cedar ridges. Bake the roofs, lanterns and foliage into one vertex-colored
+// mesh per shore, drawn only when the sky cache is refreshed. No shadow casters.
+function buildArenaSanctuary(THREE, east) {
+  const pos = [], colors = [], lamps = [];
+  const ink = new THREE.Color('#192443'), tile = new THREE.Color('#313e62');
+  const wood = new THREE.Color('#a64334'), brass = new THREE.Color('#b8894e');
+  const light = new THREE.Color('#ffdc98'), stone = new THREE.Color('#344568');
+  const tri = (a,b,c,col) => {
+    pos.push(...a,...b,...c);
+    for (let k = 0; k < 3; k++) {
+      colors.push(col.r,col.g,col.b);
+      lamps.push(col === light ? 1 : 0);
+    }
+  };
+  const quad = (a,b,c,d,col) => { tri(a,b,c,col); tri(c,d,a,col); };
+  function box(x,y,z,w,h,d,col) {
+    const a=x-w/2, b=x+w/2, l=z-d/2, r=z+d/2;
+    quad([a,y,r],[b,y,r],[b,y+h,r],[a,y+h,r],col);
+    quad([b,y,l],[a,y,l],[a,y+h,l],[b,y+h,l],col);
+    quad([a,y,l],[a,y,r],[a,y+h,r],[a,y+h,l],col);
+    quad([b,y,r],[b,y,l],[b,y+h,l],[b,y+h,r],col);
+    quad([a,y+h,r],[b,y+h,r],[b,y+h,l],[a,y+h,l],col);
+    quad([a,y,l],[b,y,l],[b,y,r],[a,y,r],col);
+  }
+  let seed = east ? 47 : 71;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // Stepped basalt and irregular, tiered cryptomeria silhouettes.
+  for (let i=-52; i<=52; i++) {
+    const x=i*0.48;
+    const y= -Math.max(0,Math.abs(x)-3)*0.35 + rnd()*0.9 - 0.6;
+    box(x,-16,0,0.62,16+y,4+rnd()*3,stone.clone().multiplyScalar(0.42+rnd()*0.48));
+    if (Math.abs(x)<4 || rnd()<0.21) continue;
+    const z=1+rnd()*2, h=1.2+Math.pow(rnd(),2)*4.6;
+    const leaf=ink.clone().multiplyScalar(0.68+rnd()*0.72);
+    box(x,y,z,0.1,h,0.1,leaf);
+    for(let j=0;j<6;j++){
+      const r=(0.166-j*0.021)*h*(0.61+rnd()*0.58), t=y+h*(0.15+0.129*j);
+      // Uneven whorls give each bough a lit face and a shaded underside.
+      const tip = [x,t+h*0.24,z];
+      const branch = k => {
+        const a = k*Math.PI/5 + j*1.4;
+        const dr = r*(k%2 ? 0.57 : 1.0);
+        return [x+dr*Math.cos(a),t+(k%2 ? h*0.055 : 0),z+dr*Math.sin(a)];
+      };
+      for(let k=0;k<10;k++) tri(branch(k+1),branch(k),tip,leaf);
+    }
+  }
+  box(0,-1,0,7,1.35,5,ink);
+  if (east) {
+    for(let i=0;i<5;i++){
+      const y=i*2.05+0.25, r=4.75-i*0.46, w=r*0.52;
+      box(0,y,0,w*2,1.4,w*2,wood);
+      box(0,y+0.24,0,w*2.6,0.17,w*2.6,ink);
+      box(0,y+0.98,0,w*2.26,0.12,w*2.26,brass);
+      for(let j=-3;j<=3;j++){
+        const x=j*w/4;
+        box(x,y+0.48,w+0.03,w*0.16,0.53,0.06,rnd()<0.24 ? brass : light);
+        box(-w-0.03,y+0.48,x,0.06,0.53,w*0.16,brass);
+      }
+      // Four curved, upturned eaves with a narrow gilt fascia.
+      for(let side=0;side<4;side++){
+        const angle=side*Math.PI/2;
+        const pt=(u,t,lip=0)=>{
+          const v=r*(1-0.72*t);
+          return [v*(u*Math.cos(angle)-Math.sin(angle)),
+            y+1.22+t*1.15+0.56*Math.pow(u,4)*(1-t)+lip,
+            v*(Math.cos(angle)+u*Math.sin(angle))];
+        };
+        for(let j=-10;j<10;j++){
+          const a=j/10,b=(j+1)/10;
+          quad(pt(a,0),pt(b,0),pt(b,1),pt(a,1),side===1 ? tile : ink);
+          quad(pt(a,0),pt(b,0),pt(b,0,-0.13),pt(a,0,-0.13),brass);
+        }
+      }
+    }
+    box(0,10,0,0.16,4,0.16,ink);
+    for(let k=0;k<8;k++) box(0,11+k*0.27,0,0.96-k*0.08,0.12,0.52,brass);
+  } else {
+    for(const x of [-3.1,3.1]){
+      box(x,0,0,0.64,7.9,0.64,wood);
+      box(x,1.36,0,0.79,0.14,0.79,brass);
+      box(x,0,0,0.85,1.4,0.85,ink);
+      box(x,6.94,0,1.05,0.36,1.05,ink);
+      box(x*0.72,4.4,0,0.12,1.6,0.12,ink);
+      box(x*0.72,4.2,0,0.56,0.8,0.56,light);
+      for (const y of [4.1,5]) box(x*0.72,y,0,0.73,0.12,0.73,ink);
+    }
+    box(0,5.7,0,9.6,0.42,0.42,wood);
+    box(0,5.8,0.18,0.84,1.7,0.38,ink);
+    // Continuous curved cap and underbeam, with the outer lip catching the key light.
+    for (const [base,height,depth,col] of [[7.25,0.48,0.40,wood],[7.73,0.34,0.54,ink]]) {
+      const edge = (x,h,z) => [x,base + h + 0.76*Math.pow(x/5.88,4),z];
+      for (let j=-24; j<24; j++) {
+        const a=j*0.245, b=(j+1)*0.245;
+        quad(edge(a,0,depth),edge(b,0,depth),edge(b,height,depth),edge(a,height,depth),col);
+        quad(edge(a,height,depth),edge(b,height,depth),edge(b,height,-depth),edge(a,height,-depth),col);
+        quad(edge(a,0,-depth),edge(b,0,-depth),edge(b,0,depth),edge(a,0,depth),col);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  geometry.setAttribute('aLamp', new THREE.Float32BufferAttribute(lamps, 1));
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+    vertexColors: true, side: THREE.DoubleSide, roughness: 0.88, metalness: 0.04,
+  }));
+  mesh.position.set(0,10,-58);
+  mesh.rotation.y=east ? -0.51 : 0.54;
+  return mesh;
+}
+
+// Share the world-space brush and screen-space grain across the summit, ridges and podiums.
+const arenaSurfaceGLSL = `
+  uniform vec3 uSunDir;
+  uniform sampler2D uBlueNoise;
+  uniform float uBrush, uBrushScale, uDither;
+  float pHash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
+  float pNoise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = pHash31(i);
+    float n100 = pHash31(i + vec3(1.0, 0.0, 0.0));
+    float n010 = pHash31(i + vec3(0.0, 1.0, 0.0));
+    float n110 = pHash31(i + vec3(1.0, 1.0, 0.0));
+    float n001 = pHash31(i + vec3(0.0, 0.0, 1.0));
+    float n101 = pHash31(i + vec3(1.0, 0.0, 1.0));
+    float n011 = pHash31(i + vec3(0.0, 1.0, 1.0));
+    float n111 = pHash31(i + vec3(1.0, 1.0, 1.0));
+    return mix(
+      mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+      mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
+      f.z
+    );
+  }
+
+  float arenaBrush(vec3 pos) {
+    vec3 coord = pos * vec3(uBrushScale * 1.4, uBrushScale * 0.45, uBrushScale * 1.4);
+    float broad = pNoise3(coord);
+    float fine = pNoise3(coord * 2.4 + vec3(broad * 1.6, broad * 0.8, 0.0));
+    return broad * 0.55 + fine * 0.45 - 0.5;
+  }
+
+  vec3 arenaFinish(vec3 c) {
+    c = (c / (1.0 + c * 0.26)) * 1.15;
+    float bn = texture2D(uBlueNoise, mod(gl_FragCoord.xy, 64.0) / 64.0).r;
+    return c + (bn - 0.5) * uDither;
+  }
+`;
+
+function createMountFujiHorizon(THREE, surfaceUniforms) {
   // High-res polar stratovolcano mesh: 208 angular × 80 radial rings (~16.8k verts, <6ms build)
   const segA = 208;
   const segR = 80;
@@ -2479,7 +2483,6 @@ function createMountFujiHorizon(THREE) {
   const positions = new Float32Array(vertCount * 3);
   const heights = new Float32Array(vertCount);
   const gullies = new Float32Array(vertCount);
-  const uvs = new Float32Array(vertCount * 2);
 
   let ptr = 0;
   for (let ir = 0; ir <= segR; ir++) {
@@ -2530,8 +2533,6 @@ function createMountFujiHorizon(THREE) {
       positions[ptr * 3 + 2] = z;
       heights[ptr] = finalH;
       gullies[ptr] = rawGully * gullyEnv;
-      uvs[ptr * 2] = u;
-      uvs[ptr * 2 + 1] = r;
       ptr++;
     }
   }
@@ -2543,8 +2544,9 @@ function createMountFujiHorizon(THREE) {
       const b = a + 1;
       const c = (ir + 1) * (segA + 1) + ia;
       const d = c + 1;
-      indices.push(a, c, b);
-      indices.push(b, c, d);
+      // Angular × radial points up. Cull the far side, leaving the near slopes lit.
+      indices.push(a, b, c);
+      indices.push(b, d, c);
     }
   }
 
@@ -2552,7 +2554,6 @@ function createMountFujiHorizon(THREE) {
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geom.setAttribute('aHeight', new THREE.BufferAttribute(heights, 1));
   geom.setAttribute('aGully', new THREE.BufferAttribute(gullies, 1));
-  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geom.setIndex(indices);
   geom.computeVertexNormals();
 
@@ -2564,6 +2565,7 @@ function createMountFujiHorizon(THREE) {
     uOniOmen:     { value: 0.0 },
     uOniDay:      { value: 1.0 },
     uCircus:      { value: 0.0 },
+    ...surfaceUniforms,
     uSnowLine:    { value: arenaDev.fujiSnowLine },
     uHaze:        { value: arenaDev.fujiHaze },
     uSkyBlend:    { value: arenaDev.fujiSkyBlend },
@@ -2582,7 +2584,7 @@ function createMountFujiHorizon(THREE) {
     depthWrite: true,
     side: THREE.FrontSide,
   });
-  mat.customProgramCacheKey = () => 'fuji-pbr-opaque-v3';
+  mat.customProgramCacheKey = () => 'fuji-pbr-opaque-v4';
 
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
@@ -2596,8 +2598,7 @@ function createMountFujiHorizon(THREE) {
         varying vec3 vFujiWorldPos;
         varying vec3 vFujiNormalW;
         varying float vFujiH;
-        varying float vFujiGully;
-        varying vec2 vFujiUv;`
+        varying float vFujiGully;`
       )
       .replace(
         '#include <begin_vertex>',
@@ -2605,7 +2606,6 @@ function createMountFujiHorizon(THREE) {
         vFujiLocalPos = position;
         vFujiH = aHeight;
         vFujiGully = aGully;
-        vFujiUv = uv;
         vec4 fWp = modelMatrix * vec4(position, 1.0);
         vFujiWorldPos = fWp.xyz;
         vFujiNormalW = normalize(mat3(modelMatrix) * normal);`
@@ -2620,7 +2620,6 @@ function createMountFujiHorizon(THREE) {
         varying vec3 vFujiNormalW;
         varying float vFujiH;
         varying float vFujiGully;
-        varying vec2 vFujiUv;
         uniform vec3 uSkyHoriz;
         uniform vec3 uSkyMid;
         uniform float uTwilight;
@@ -2633,26 +2632,11 @@ function createMountFujiHorizon(THREE) {
         uniform float uSkyBlend;
         uniform float uRelief;
 
-        float fHash3(vec3 p) {
-          p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
-          p *= 17.0;
-          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-        }
-        float fNoise3(vec3 p) {
-          vec3 i = floor(p);
-          vec3 f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(mix(fHash3(i + vec3(0,0,0)), fHash3(i + vec3(1,0,0)), f.x),
-                mix(fHash3(i + vec3(0,1,0)), fHash3(i + vec3(1,1,0)), f.x), f.y),
-            mix(mix(fHash3(i + vec3(0,0,1)), fHash3(i + vec3(1,0,1)), f.x),
-                mix(fHash3(i + vec3(0,1,1)), fHash3(i + vec3(1,1,1)), f.x), f.y), f.z
-          );
-        }
+        ${arenaSurfaceGLSL}
         float fFbm(vec3 p) {
           float v = 0.0, a = 0.5;
           for (int i = 0; i < 4; i++) {
-            v += a * fNoise3(p);
+            v += a * pNoise3(p);
             p = p * 2.13 + vec3(13.7, 7.3, 5.1);
             a *= 0.5;
           }
@@ -2661,7 +2645,7 @@ function createMountFujiHorizon(THREE) {
         float fRidged(vec3 p) {
           float sum = 0.0, amp = 0.54, w = 1.0;
           for (int i = 0; i < 4; i++) {
-            float n = 1.0 - abs(fNoise3(p) * 2.0 - 1.0);
+            float n = 1.0 - abs(pNoise3(p) * 2.0 - 1.0);
             n = n * n * w;
             w = clamp(n * 1.75, 0.28, 1.0);
             sum += n * amp;
@@ -2669,46 +2653,27 @@ function createMountFujiHorizon(THREE) {
             amp *= 0.5;
           }
           return sum;
-        }
-        float fujiReliefField(vec3 lp) {
-          float ang = atan(lp.z / 0.62, lp.x);
-          float rad = length(vec2(lp.x, lp.z / 0.62)) / 72.0;
-          vec3 pMacro = lp * vec3(0.085, 0.12, 0.085);
-          vec3 pMed   = lp * vec3(0.18, 0.25, 0.18);
-          float crags = fRidged(pMacro) * 0.72 + fRidged(pMed) * 0.28;
-          float ribs = (1.0 - abs(sin(ang * 21.0 + crags * 1.35))) * 0.54
-                     + (1.0 - abs(sin(ang * 41.0 - crags * 1.25))) * 0.28;
-          float ribEnv = smoothstep(0.05, 0.16, rad) * (1.0 - smoothstep(0.54, 0.82, rad));
-          float strata = sin(lp.y * 0.95 + crags * 1.8) * 0.12 * (1.0 - smoothstep(0.52, 0.84, lp.y / 26.8));
-          return crags * 0.78 + ribs * ribEnv + strata;
         }`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         if (uCircus > 0.99) discard;
-        float fAng = vFujiUv.x * 6.2831853;
-        float fRad = vFujiUv.y;
-        vec3 fSpM = vFujiLocalPos * vec3(0.085, 0.12, 0.085);
-        vec3 fSpD = vFujiLocalPos * vec3(0.19, 0.26, 0.19);
-        float fDet = fFbm(fSpM);
-        float fCrg = fRidged(fSpM);
-        float fMed = fFbm(fSpD + vec3(4.2, 1.9, 6.1));
-
-        // Authentic jagged radial snowcap & deep white snow couloirs fanning down dark volcanic basalt flanks!
-        float fRadRibs = (1.0 - abs(sin(fAng * 21.0 + fDet * 1.5))) * 0.62
-                       + (1.0 - abs(sin(fAng * 41.0 - fMed * 1.3))) * 0.38;
-        float fRibSgn = fRadRibs * 2.0 - 1.0;
-        float fRibMsk = smoothstep(0.04, 0.16, fRad) * (1.0 - smoothstep(0.54, 0.82, fRad));
-        float fSnowTh = uSnowLine + vFujiGully * 0.28 + fRibSgn * 0.085 * fRibMsk + (fDet - 0.5) * 0.11;
-        float fMainSnow = smoothstep(fSnowTh - 0.025, fSnowTh + 0.022, vFujiH);
-        float fRockyRib = smoothstep(0.64, 0.88, fRadRibs * 0.56 + fCrg * 0.50)
-                        * (1.0 - smoothstep(0.80, 0.95, vFujiH))
-                        * smoothstep(0.36, 0.70, fDet);
-        float fChute = smoothstep(-0.12, -0.54, vFujiGully + fRibSgn * 0.14)
-                     * smoothstep(uSnowLine - 0.26, uSnowLine + 0.02, vFujiH)
-                     * smoothstep(0.28, 0.64, fDet);
-        float fSnowMask = clamp(max(fMainSnow * (1.0 - fRockyRib * 0.75), fChute * 0.94), 0.0, 1.0);
+        // Use a continuous polar field so snow gullies fan out without a UV seam.
+        vec2 slope = vFujiLocalPos.xz / vec2(1.0, 0.62);
+        float radius = length(slope);
+        vec2 direction = slope / max(4.0, radius);
+        float warp = fFbm(vFujiLocalPos * 0.36);
+        vec3 flow = vec3(direction * 14.0, radius * 0.23) + (warp - 0.47) * 1.65;
+        float fCrg = fRidged(flow);
+        float channel = fFbm(flow * 1.65 + 4.1);
+        float chips = pNoise3(vFujiLocalPos * 2.6);
+        float relief = (channel - 0.47) * 0.65 + (fCrg - 0.35) * 0.35 + (chips - 0.5) * 0.09;
+        // The base is below the cloud deck. Place the snowline within the exposed slope.
+        float exposed = (vFujiH - 0.48) / 0.52;
+        float fSnowTh = uSnowLine + vFujiGully * 0.36 + relief * 1.9 + (warp - 0.47) * 0.42;
+        float fSnowMask = smoothstep(-0.085, 0.075, exposed - fSnowTh);
+        fSnowMask = mix(fSnowMask, 1.0, smoothstep(0.90, 0.99, vFujiH));
 
         // Deep matte volcanic basalt flanks + crisp high-albedo alpine snow (lit by unified PBR scene lights!)
         vec3 fRockDay = mix(vec3(0.06, 0.09, 0.18), vec3(0.16, 0.20, 0.31), fCrg);
@@ -2717,8 +2682,7 @@ function createMountFujiHorizon(THREE) {
         vec3 fRockAlb = mix(mix(fRockDay, fRockTw, uTwilight), fRockNi, uNight);
 
         vec3 fSnowAlb = mix(mix(vec3(1.00, 1.00, 1.00), vec3(1.00, 0.82, 0.76), uTwilight), vec3(0.76, 0.84, 1.00), uNight);
-        float fH0 = fujiReliefField(vFujiLocalPos);
-        float fAO = clamp(0.68 + 0.34 * fH0 + vFujiGully * 0.24, 0.46, 1.06);
+        float fAO = clamp(0.84 + relief + vFujiGully * 0.28, 0.42, 1.06);
         diffuseColor.rgb = mix(fRockAlb, fSnowAlb, fSnowMask) * mix(fAO, 1.0, fSnowMask * 0.28);
         diffuseColor.a = 1.0;`
       )
@@ -2727,15 +2691,12 @@ function createMountFujiHorizon(THREE) {
         `#include <normal_fragment_maps>
         vec3 fWorldN = normalize(vFujiNormalW);
         {
-          float fEps = 0.62;
-          float fHx = fujiReliefField(vFujiLocalPos + vec3(fEps, 0.0, 0.0));
-          float fHy = fujiReliefField(vFujiLocalPos + vec3(0.0, fEps, 0.0));
-          float fHz = fujiReliefField(vFujiLocalPos + vec3(0.0, 0.0, fEps));
-          vec3 fGrad = vec3(fHx - fH0, fHy - fH0, fHz - fH0) / fEps;
-          vec3 fGeomN = normalize(vFujiNormalW);
-          vec3 fSurfGrad = fGrad - fGeomN * dot(fGrad, fGeomN);
-          float fBumpAmt = mix(0.68, 0.34, fSnowMask) * uRelief;
-          fWorldN = normalize(fGeomN - fSurfGrad * fBumpAmt);
+          // Differentiate the same erosion field used by the snow, once per fragment.
+          vec3 dx = dFdx(vFujiLocalPos), dy = dFdy(vFujiLocalPos);
+          vec3 tx = cross(dy, fWorldN), ty = cross(fWorldN, dx);
+          float det = dot(dx, tx);
+          vec3 grad = (tx * dFdx(relief) + ty * dFdy(relief)) * sign(det) / max(abs(det), 0.00001);
+          fWorldN = normalize(fWorldN - grad * mix(0.72, 0.38, fSnowMask) * uRelief);
           normal = normalize((viewMatrix * vec4(fWorldN, 0.0)).xyz);
         }`
       )
@@ -2745,7 +2706,7 @@ function createMountFujiHorizon(THREE) {
         // Multi-scatter alpine snow skylight & directional cross-lit snow facets (compensates 1/PI Lambertian darkening
         // so snow stays luminous & crisp against atmospheric blue-indigo volcanic flanks at Day, Blue Hour, AND Night!)
         {
-          vec3 fCrossL = normalize(vec3(-0.82, 0.34, 0.36));
+          vec3 fCrossL = normalize(vec3(-0.82, 0.34, 0.36) + uSunDir * 0.65);
           float fFacet = smoothstep(-0.18, 0.62, dot(fWorldN, fCrossL) * 0.55 + dot(normalize(vFujiNormalW), fCrossL) * 0.45);
           vec3 fSnowLitD  = vec3(0.52, 0.53, 0.55);
           vec3 fSnowShdD  = vec3(0.11, 0.21, 0.42);
@@ -2770,20 +2731,23 @@ function createMountFujiHorizon(THREE) {
           // True Rayleigh sky scatter color: deep cobalt/indigo sky-blue at dusk & night, crisp alpine sky-blue in daytime!
           vec3 fAtmosCol = mix(uSkyHoriz, uSkyMid, clamp(0.34 + 0.44 * vFujiH, 0.0, 0.86));
           // Volcanic rock absorbs far-distance aerial haze strongly (soft distant mountain look), while snowcap stays crisp!
-          float fMatHaze = mix(1.0, 0.30, fSnowMask);
+          float fMatHaze = mix(1.0, 0.52, fSnowMask);
+          float dab = arenaBrush(vFujiWorldPos * 0.23);
+          gl_FragColor.rgb *= 1.0 + dab * 0.34 * uBrush * 0.85;
           gl_FragColor.rgb = mix(gl_FragColor.rgb, fAtmosCol, clamp(fAerial * uSkyBlend * fMatHaze, 0.0, 0.92));
 
           // Soft lower-flank cloud-sea mist veil so the foothills melt effortlessly into the clouds
-          float fCloudMist = (1.0 - smoothstep(0.24, 0.56, vFujiH)) * clamp(uHaze * 0.90, 0.0, 0.88);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, uSkyHoriz, fCloudMist * 0.68);
+          float fCloudMist = (1.0 - smoothstep(0.55, 0.80, vFujiH)) * clamp(uHaze * 0.90, 0.0, 0.88);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, uSkyHoriz, fCloudMist * 0.78);
 
           // S+ Oni Eclipse / Blood Moon ominous volcanic rim
           if (uOniOmen > 0.01) {
             vec3 fOniRim = mix(vec3(0.98, 0.22, 0.18), vec3(1.00, 0.54, 0.24), uOniDay);
             gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * vec3(0.72, 0.56, 0.62), uOniOmen * 0.58);
             float fRim = pow(1.0 - max(0.0, normal.z), 2.1) * smoothstep(0.36, 0.95, vFujiH);
-            gl_FragColor.rgb += fOniRim * fRim * 0.48 * uOniOmen;
+            gl_FragColor.rgb += fOniRim * fRim * 0.28 * uOniOmen;
           }
+          gl_FragColor.rgb = arenaFinish(gl_FragColor.rgb);
         }
         #include <dithering_fragment>`
       );
@@ -2920,7 +2884,8 @@ function createLeoawenCloudVolumeMesh(THREE, volumeTex, blueNoiseTex) {
 
       // Low-frequency macro cumulus billowing contour drifting smoothly (exact 1/4 harmonic period -> 0.0 seam mod 4.0!)
       float macro = texture(uVolumeTexture, worldPos * 0.011 + vec3(0.17, 0.31, 0.43) + uTextureOffset * 0.25).r;
-      float topLimitY = mix(8.1, 11.25, macro);
+      // Let the cloud deck fall below the capitals in the near field.
+      float topLimitY = mix(8.1, 11.25, macro) - 4.5*smoothstep(-11.0,1.5,worldPos.z);
       float botFade = smoothstep(0.6, 3.6, deckY);
       float topFade = smoothstep(topLimitY, topLimitY - 3.6, deckY);
       return edgeMask * botFade * topFade;
@@ -3270,6 +3235,9 @@ function ensureArenaThree() {
     arena3d.threePromise = import('/vendor/three.module.min.js').then(mod => {
       arena3d.THREE = mod;
       return mod;
+    }).catch(err => {
+      arena3d.threePromise = null;
+      throw err;
     });
   }
   return arena3d.threePromise;
@@ -3394,9 +3362,23 @@ function initArena3D() {
   arena3d.skyUniforms = sky.uniforms;
 
   // Center-Aligned Procedural Mt. Fuji Horizon Landmark (renders right over sky dome, behind cloud sea & pillars!)
-  const fuji = createMountFujiHorizon(THREE);
-  scene.add(fuji.mesh);
+  const surfaceUniforms = {
+    uSunDir: { value: new THREE.Vector3(-0.22, 0.65, -0.72).normalize() },
+    uBlueNoise: { value: blueNoiseTex },
+    uBrush: { value: 1.6 },
+    uBrushScale: { value: 5.0 },
+    uDither: { value: 0.14 },
+  };
+  const fuji = createMountFujiHorizon(THREE, surfaceUniforms);
+  // Keep the summit in frame on tall displays without changing its model transform.
+  arena3d.horizon = new THREE.Group();
+  arena3d.horizon.add(fuji.mesh);
+  scene.add(arena3d.horizon);
   arena3d.fujiMesh = fuji.mesh;
+  arena3d.sanctuary = new THREE.Group();
+  arena3d.sanctuary.add(buildArenaSanctuary(THREE, false), buildArenaSanctuary(THREE, true));
+  arena3d.sanctuary.visible = false;
+  scene.add(arena3d.sanctuary);
   arena3d.fujiUniforms = fuji.uniforms;
 
   // Natural Physical Sunlight Rig
@@ -3766,46 +3748,55 @@ function initArena3D() {
   // Baked User-Dialed Fine-Art Painterly Marble & Cloud-Atmosphere Shader Injection:
   // {"painterly":0,"brush":1.6,"brushScale":5,"shadowTint":1,"warmBloom":1.6,"cloudBlend":1,"soften":1,"dither":0.14,"flare":0.4,"cloudSun":3.1}
   const pillarFxUniforms = {
-    uBlueNoise:   { value: blueNoiseTex },
+    ...surfaceUniforms,
     uSunColor:    { value: new THREE.Color('#FFE8BE') },
-    uSunDir:      { value: new THREE.Vector3(-0.22, 0.65, -0.72).normalize() },
     uCloudBounce: { value: new THREE.Color('#FFF4DE') },
     uHazeColor:   { value: new THREE.Color('#E8DEC8') },
     uShadowCol:   { value: new THREE.Color('#6F7CA6') },
     uTermCol:     { value: new THREE.Color('#E8C37A') },
     uPainterly:   { value: 0.0 },
-    uBrush:       { value: 1.6 },
-    uBrushScale:  { value: 5.0 },
     uShadowTint:  { value: 1.0 },
     uWarmBloom:   { value: 1.6 },
     uCloudBlend:  { value: 1.0 },
     uSoften:      { value: 1.0 },
-    uDither:      { value: 0.14 },
     uTime:        { value: 0.0 },
     uAuraInt:     { value: 0.65 },
   };
   arena3d.pillarFxUniforms = pillarFxUniforms;
 
   const applyCinematicMarbleLookDev = (mat, grainScale = 1.0, opts = {}) => {
+    const distant = !!opts.distant;
     const shockMode = opts.shockMode || 0; // 0=none, 1=Rank A blue static breakdown, 2=Rank A+ electric blue static storm
     const preserveChroma = opts.preserveChroma ? 1.0 : 0.0;
-    mat.customProgramCacheKey = () => `marbleLookDev_g${grainScale}_s${shockMode}_c${preserveChroma}`;
+    mat.customProgramCacheKey = () => `marbleLookDev_g${grainScale}_s${shockMode}_c${preserveChroma}_d${distant}`;
     mat.onBeforeCompile = shader => {
-      shader.uniforms.uBlueNoise   = pillarFxUniforms.uBlueNoise;
+      if (distant) {
+        for (const key of ['uNight','uOniOmen','uTwilight','uHaze','uSkyBlend','uSkyHoriz','uSkyMid']) {
+          shader.uniforms[key] = fuji.uniforms[key];
+        }
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nattribute float aLamp; varying float vLamp;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLamp = aLamp;');
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', `#include <common>
+            varying float vLamp;
+            uniform float uNight, uTwilight, uOniOmen, uHaze, uSkyBlend;
+            uniform vec3 uSkyHoriz, uSkyMid;`)
+          .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+            float lampStrength = 0.18 + 1.15 * max(max(uNight,uTwilight),uOniOmen);
+            totalEmissiveRadiance += vec3(1.0,0.43,0.09) * lampStrength * vLamp;`);
+      }
+      Object.assign(shader.uniforms, surfaceUniforms);
       shader.uniforms.uSunColor    = pillarFxUniforms.uSunColor;
-      shader.uniforms.uSunDir      = pillarFxUniforms.uSunDir;
       shader.uniforms.uCloudBounce = pillarFxUniforms.uCloudBounce;
       shader.uniforms.uHazeColor   = pillarFxUniforms.uHazeColor;
       shader.uniforms.uShadowCol   = pillarFxUniforms.uShadowCol;
       shader.uniforms.uTermCol     = pillarFxUniforms.uTermCol;
       shader.uniforms.uPainterly   = pillarFxUniforms.uPainterly;
-      shader.uniforms.uBrush       = pillarFxUniforms.uBrush;
-      shader.uniforms.uBrushScale  = pillarFxUniforms.uBrushScale;
       shader.uniforms.uShadowTint  = pillarFxUniforms.uShadowTint;
       shader.uniforms.uWarmBloom   = pillarFxUniforms.uWarmBloom;
       shader.uniforms.uCloudBlend  = pillarFxUniforms.uCloudBlend;
       shader.uniforms.uSoften      = pillarFxUniforms.uSoften;
-      shader.uniforms.uDither      = pillarFxUniforms.uDither;
       shader.uniforms.uTime        = pillarFxUniforms.uTime;
       shader.uniforms.uAuraInt     = pillarFxUniforms.uAuraInt;
       shader.vertexShader = shader.vertexShader
@@ -3825,46 +3816,19 @@ function initArena3D() {
         .replace('#include <common>', `#include <common>
           varying vec3 vPillarWPos;
           varying vec3 vPillarWNorm;
-          uniform sampler2D uBlueNoise;
           uniform vec3 uSunColor;
-          uniform vec3 uSunDir;
           uniform vec3 uCloudBounce;
           uniform vec3 uHazeColor;
           uniform vec3 uShadowCol;
           uniform vec3 uTermCol;
           uniform float uPainterly;
-          uniform float uBrush;
-          uniform float uBrushScale;
           uniform float uShadowTint;
           uniform float uWarmBloom;
           uniform float uCloudBlend;
           uniform float uSoften;
-          uniform float uDither;
           uniform float uTime;
           uniform float uAuraInt;
-          float pHash31(vec3 p) {
-            p = fract(p * 0.1031);
-            p += dot(p, p.yzx + 33.33);
-            return fract((p.x + p.y) * p.z);
-          }
-          float pNoise3(vec3 p) {
-            vec3 i = floor(p);
-            vec3 f = fract(p);
-            f = f * f * (3.0 - 2.0 * f);
-            float n000 = pHash31(i);
-            float n100 = pHash31(i + vec3(1.0, 0.0, 0.0));
-            float n010 = pHash31(i + vec3(0.0, 1.0, 0.0));
-            float n110 = pHash31(i + vec3(1.0, 1.0, 0.0));
-            float n001 = pHash31(i + vec3(0.0, 0.0, 1.0));
-            float n101 = pHash31(i + vec3(1.0, 0.0, 1.0));
-            float n011 = pHash31(i + vec3(0.0, 1.0, 1.0));
-            float n111 = pHash31(i + vec3(1.0, 1.0, 1.0));
-            return mix(
-              mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
-              mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
-              f.z
-            );
-          }
+          ${arenaSurfaceGLSL}
           float pRidgedFbm(vec3 p) {
             float v = 0.0;
             float amp = 0.56;
@@ -3880,16 +3844,14 @@ function initArena3D() {
         .replace('#include <dithering_fragment>', `
           {
             vec3 pN = normalize(vPillarWNorm);
+            ${distant ? 'if (!gl_FrontFacing) pN = -pN;' : ''}
             vec3 pV = normalize(cameraPosition - vPillarWPos);
             vec3 pL = normalize(uSunDir);
             vec3 c = gl_FragColor.rgb;
             float pChroma = ${preserveChroma.toFixed(1)};
 
             // 1. Directional Painterly Oil-Brushstroke & Canvas Impasto Variation
-            vec3 bCoord = vPillarWPos * vec3(uBrushScale * 1.4, uBrushScale * 0.45, uBrushScale * 1.4);
-            float stroke1 = pNoise3(bCoord);
-            float stroke2 = pNoise3(bCoord * 2.4 + vec3(stroke1 * 1.6, stroke1 * 0.8, 0.0));
-            float dab = (stroke1 * 0.55 + stroke2 * 0.45) - 0.5;
+            float dab = arenaBrush(vPillarWPos);
             c *= 1.0 + dab * 0.34 * uBrush * ${grainScale.toFixed(2)};
 
             // 2. Soft Stepped Painterly Value Grouping
@@ -3921,7 +3883,18 @@ function initArena3D() {
             c += uCloudBounce * cloudProx * (0.12 + 0.18 * downCatch) * uCloudBlend * mix(1.0, 0.45, pChroma);
             float camD = length(cameraPosition - vPillarWPos);
             float depthHaze = (smoothstep(18.0, 42.0, camD) * 0.38 + cloudProx * 0.34) * uCloudBlend * mix(1.0, 0.26, pChroma);
-            c = mix(c, uHazeColor, clamp(depthHaze, 0.0, 0.68));
+            ${distant ? `
+            // Use Fuji's live horizon tint and lift the foot of each ridge into cloud.
+            float altitude = smoothstep(8.0,24.0,vPillarWPos.y);
+            vec3 air = mix(uSkyHoriz,uSkyMid,0.34+0.44*altitude);
+            // Cold sky fill keeps shaded eaves distinct from their silhouette at night.
+            air += vec3(0.13,0.11,0.22) * uNight;
+            float grazing = pow(max(0.0,1.0-abs(dot(pN,pV))), 3.0);
+            c += uSunColor * (0.05 + 0.13*grazing) * max(0.0,pN.y);
+            float mist = (0.10 + 0.27*cloudProx + 0.05*dab) * uHaze * uSkyBlend;
+            c = mix(c,uHazeColor,depthHaze*0.36);
+            c = mix(c,air,clamp(mist,0.0,0.66)*(1.0-0.72*vLamp));
+            ` : 'c = mix(c, uHazeColor, clamp(depthHaze, 0.0, 0.68));'}
 
             ${shockMode > 0 ? `
             // 6B. SLEEK BRUSHED SILVER + RHYTHMIC TEMPO-PULSED TRAVELING WAVE OF ELECTRICITY SWEEPING DOWN THE PILLAR!
@@ -3969,10 +3942,7 @@ function initArena3D() {
             }` : ''}
 
             // 7. Filmic Shoulder Rolloff + 64x64 Leoawen Blue-Noise Tactile Dithering
-            c = (c / (1.0 + c * 0.26)) * 1.15;
-            float bn = texture2D(uBlueNoise, mod(gl_FragCoord.xy, 64.0) / 64.0).r;
-            c += (bn - 0.5) * uDither;
-            gl_FragColor.rgb = c;
+            gl_FragColor.rgb = arenaFinish(c);
           }
           #include <dithering_fragment>`);
     };
@@ -3989,6 +3959,9 @@ function initArena3D() {
   }
   for (const m of [arena3d.silverAPlus.mat, arena3d.silverAPlus.shaft, arena3d.silverAPlus.leaf]) {
     applyCinematicMarbleLookDev(m, 0.55, { shockMode: 2 });
+  }
+  for (const ridge of arena3d.sanctuary.children) {
+    applyCinematicMarbleLookDev(ridge.material, 0.85, { distant: true });
   }
   applyCinematicMarbleLookDev(arena3d.sPlusLacquerMat, 0.45, { preserveChroma: true });
   applyCinematicMarbleLookDev(arena3d.sPlusGoldMat, 0.45, { preserveChroma: true });
@@ -4242,7 +4215,7 @@ function syncArenaTimeAndTheme(isCircus) {
   const hasOniBanner = !isCircus && arena3d.pillarSlots.some(sl => sl.visible && sl.grade === 'S+');
   const oniDayShareBanner = tod.sunVis / Math.max(0.001, tod.sunVis + tod.moonVis);
   if (hero) {
-    const isNight = !isCircus && tod.moon > 0.45;
+    const isNight = !isCircus && tod.moonVis > 0.45;
     const isDawn = !isCircus && !isNight && tod.hour >= 4.5 && tod.hour < 8.5;
     const isSunset = !isCircus && !isNight && tod.hour >= 16.5 && tod.hour < 20.0;
     hero.classList.toggle('is-tod-night', isNight);
@@ -4320,22 +4293,22 @@ function syncArenaTimeAndTheme(isCircus) {
     let pKeyCol, pKeyI, pHemiSky, pHemiGnd, pHemiI, pRimCol, pRimI, pBounce, pShd, pHaze, pTerm, pSoften;
     if (hasOni) {
       // Smooth continuous blend between Blood Moon (oniDayShare=0) and Total Solar Eclipse (oniDayShare=1) — ZERO 5:30/19:15 snap!
-      cU.uSunColor.value.copy(mixCol('#E0342C', '#EA944E', oniDayShare));
-      cU.uSunIntensity.value = 1.56 - 0.14 * oniDayShare;
-      cU.uAmbientColor.value.copy(mixCol('#38101C', '#2B2542', oniDayShare));
-      cU.uAmbientIntensity.value = 0.46 + 0.04 * oniDayShare;
-      cU.uHorizonColor.value.copy(mixCol('#2A0812', '#4D2224', oniDayShare));
+      cU.uSunColor.value.copy(mixCol('#ff9caa', '#ffceb2', oniDayShare));
+      cU.uSunIntensity.value = 1.38 + 0.4 * oniDayShare;
+      cU.uAmbientColor.value.copy(mixCol('#243e90', '#374d9f', oniDayShare));
+      cU.uAmbientIntensity.value = 0.64 + 0.08 * oniDayShare;
+      cU.uHorizonColor.value.copy(mixCol('#835394', '#ad789b', oniDayShare));
 
-      pKeyCol  = mixCol('#E63B32', '#F09448', oniDayShare);
-      pKeyI    = 1.05 - 0.08 * oniDayShare;
-      pHemiSky = mixCol('#4A1422', '#3B2E52', oniDayShare);
+      pKeyCol  = mixCol('#ffafab', '#ffd59d', oniDayShare);
+      pKeyI    = 1.72 + 0.28 * oniDayShare;
+      pHemiSky = mixCol('#818ace', '#aabfff', oniDayShare);
       pHemiGnd = mixCol('#1A060C', '#28141A', oniDayShare);
-      pHemiI   = 0.42 + 0.04 * oniDayShare;
+      pHemiI   = 0.95 + 0.16 * oniDayShare;
       pRimCol  = mixCol('#FF4436', '#FFB05A', oniDayShare);
       pRimI    = 1.72;
-      pBounce  = mixCol('#941E22', '#8F482B', oniDayShare);
+      pBounce  = mixCol('#635099', '#8174ac', oniDayShare);
       pShd     = mixCol('#1C060E', '#1E142B', oniDayShare);
-      pHaze    = mixCol('#3E0E18', '#4A2426', oniDayShare);
+      pHaze    = mixCol('#3a335d', '#4b537d', oniDayShare);
       pTerm    = mixCol('#D93228', '#E87A38', oniDayShare);
       pSoften  = 0.34;
     } else if (nightAmt > 0.5) {
@@ -4368,12 +4341,12 @@ function syncArenaTimeAndTheme(isCircus) {
       pSoften  = 0.48 - 0.14 * nT;
     } else {
       cU.uSunColor.value.setRGB(tod.cLit[0], tod.cLit[1], tod.cLit[2]);
-      cU.uSunIntensity.value = 3.10 - 0.45 * tw;
+      cU.uSunIntensity.value = 2.46 - 0.31 * tw;
       const ambR = Math.min(1, tod.cShd[0] * 0.34 + tod.cLit[0] * 0.66);
       const ambG = Math.min(1, tod.cShd[1] * 0.34 + tod.cLit[1] * 0.66);
       const ambB = Math.min(1, tod.cShd[2] * 0.34 + tod.cLit[2] * 0.66);
-      cU.uAmbientColor.value.setRGB(ambR, ambG, ambB);
-      cU.uAmbientIntensity.value = (isLight ? 0.88 : 0.84) - 0.14 * tw;
+      cU.uAmbientColor.value.setRGB(ambR*0.54, ambG*0.68, ambB);
+      cU.uAmbientIntensity.value = (isLight ? 0.75 : 0.71) - 0.14 * tw;
       cU.uHorizonColor.value.setRGB(
         Math.min(1, horS[0] * 0.78 + tod.cLit[0] * 0.22),
         Math.min(1, horS[1] * 0.78 + tod.cLit[1] * 0.22),
@@ -4517,6 +4490,46 @@ function rebuildPillarRankFx(isCircus) {
   if (!THREE || !arena3d.pillarFxGroup) return;
   disposeGroupChildren(arena3d.pillarFxGroup);
   arena3d.rankFxAnimators = [];
+
+  // Wind carries individual sparks up from below the deck. A single depth-tested
+  // draw call keeps the particles behind the marble, including during week changes.
+  if (!isCircus && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const seeds = new Float32Array(360 * 3);
+    for (let i=0; i<seeds.length; i++) seeds[i] = (i * 0.754877666 + Math.sin(i * 33.1) + 1) % 1;
+    const dust = new THREE.BufferGeometry();
+    dust.setAttribute('position', new THREE.BufferAttribute(seeds, 3));
+    const glow = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { clockSec: { value: 0 } },
+      vertexShader: `
+        uniform float clockSec;
+        varying float strength;
+        void main(){
+          float t = clockSec * (0.044 + position.z * 0.018);
+          float phase = fract(position.y + t);
+          vec3 pos = vec3((position.x-0.5)*43., 4.+phase*14., position.z*19.-4.);
+          pos.x += 1.25*sin(phase*4.+position.z*21.) + phase*1.8;
+          vec4 eye = modelViewMatrix * vec4(pos,1.);
+          gl_Position = projectionMatrix*eye;
+          gl_PointSize = clamp((6.+position.y*16.)*15./max(5.,-eye.z),4.,28.);
+          strength = sin(phase*3.14159) * (0.65+0.32*sin(clockSec*1.9+position.x*53.));
+        }
+      `,
+      fragmentShader: `
+        varying float strength;
+        void main(){
+          vec2 p = gl_PointCoord-0.5;
+          float r = dot(p,p);
+          float bloom = 0.22*exp(-r*18.) + 0.95*exp(-r*255.);
+          gl_FragColor = vec4(1.,0.73,0.36,bloom*strength);
+        }
+      `,
+    });
+    const sparks = new THREE.Points(dust,glow);
+    sparks.frustumCulled = false;
+    arena3d.pillarFxGroup.add(sparks);
+    arena3d.rankFxAnimators.push({update(tSec){glow.uniforms.clockSec.value=tSec;}});
+  }
 
   // Shared 3D pointed ivy leaf + lush botanical fern frond geometries for Rank B overgrowth!
   const ivyLeafShape = new THREE.Shape();
@@ -5062,9 +5075,9 @@ function updateArenaPillarsForData(dataOverride = null, rebuildPillarDom = true)
     if (slot.place === 1) {
       slot.targetTopY = 13.6 + Math.pow(ratio, 0.85) * 1.95;
     } else if (slot.place <= 3) {
-      slot.targetTopY = 11.4 + Math.pow(ratio, 0.85) * 1.85;
+      slot.targetTopY = 11.55 + Math.pow(ratio, 0.85) * 1.85;
     } else {
-      slot.targetTopY = 9.8 + Math.pow(ratio, 0.85) * 1.55;
+      slot.targetTopY = 7.5 + Math.pow(ratio, 0.85) * 1.55;
     }
     if (!slot.hasPositioned) {
       slot.curTopY = slot.targetTopY;
@@ -5098,10 +5111,14 @@ function updateArenaPillarsForData(dataOverride = null, rebuildPillarDom = true)
         const plusRk = grLtr.includes('+') ? '<span class="rk-plus">+</span>' : '';
         const realGr = mi.isGrade ? (u.immersion_grade || 'D') : tierGradeForMetric(arenaMetric, mi.val);
         const expN = tierSubNumberForMetric(arenaMetric, mi.val, grLtr, realGr);
-        const subTxt = mi.isGrade ? `${fmtHoursShort(u.week_secs || 0)}/7d` : mi.sub;
+        const subTxt = mi.sub;
+        const gbd = mi.isGrade ? u.grade_breakdown : null;
+        const plaqueTitle = gbd
+          ? `Hrs ${gbd.hours_pts || 0}/${gbd.hours_max || 40} · Streak ${gbd.streak_pts || 0}/${gbd.streak_max || 15} · Ret ${gbd.retention_pts || 0}/${gbd.retention_max || 20}${gbd.has_anki_data ? ` (${Math.round(Number(gbd.retention_pct || 0))}% · ${gbd.review_days_7d || 0}/7d)` : ''} · Growth ${gbd.growth_pts || 0}/${gbd.growth_max || 15} · Rank ${gbd.rank_pts || 0}/${gbd.rank_max || 10}`
+          : '';
 
         const wrap = document.createElement('div');
-        wrap.innerHTML = `<div class="arena-3d-pfp-node is-pillar-top" data-arena-peer="${esc(u.id)}" data-arena-inspect="${esc(u.id)}" data-place="${slot.place}" data-grade="${esc(grLtr)}" style="display:none;--u-col:${esc(u.avatar_color || '#F59E0B')};--aura-c:${esc(pal.c1)};--aura-c2:${esc(pal.c2)};--gr-c:${esc(pal.c1)};--gr-hi:${esc(pal.c3)}">
+        wrap.innerHTML = `<div class="arena-3d-pfp-node is-pillar-top" data-arena-peer="${esc(u.id)}" data-arena-inspect="${esc(u.id)}" data-place="${slot.place}" data-grade="${esc(grLtr)}"${plaqueTitle ? ` title="${esc(plaqueTitle)}"` : ''} style="display:none;--u-col:${esc(u.avatar_color || '#F59E0B')};--aura-c:${esc(pal.c1)};--aura-c2:${esc(pal.c2)};--gr-c:${esc(pal.c1)};--gr-hi:${esc(pal.c3)}">
           <div class="arena-pod-av-wrap">
             <span class="arena-pod-aura-ring" aria-hidden="true"></span>
             ${arenaRegaliaHtml(slot.place, isCircus, grLtr)}
@@ -5194,7 +5211,7 @@ function buildArenaSkyWeekLayer(weekData, opts = {}) {
   // Edge-to-edge [0.0, 1.0] week span so Sunday close (u=1.0) of week N welds seamlessly into previous-Sunday open (u=0.0) of week N+1!
   const uLeft = 0.0;
   const uRight = 1.0;
-  const vBase = 0.594, vTop = 0.926;
+  const vBase = 0.594, vTop = viewWpx < 1000 ? Math.min(0.89, 1 - 100 / viewHpx) : 0.926;
   const { yAt: vAt, guides } = makeUnifiedTierYScale3D(arenaMetric, rawMax, vBase, vTop);
 
   const deltaHits = [];
@@ -6257,7 +6274,14 @@ function checkArena3DRaycast(clientX, clientY) {
       hitUid = bestLine.uid;
       arena3d.hoveredLineUid = bestLine.uid;
       const valLbl = fmtArenaDayMetricVal(arenaMetric, bestInterpVal);
-      tipKey = `l:${bestLine.uid}:${bestDayLbl}:${valLbl}`;
+      const uObj = arenaMetric === 'grade' && arenaData && Array.isArray(arenaData.users)
+        ? arenaData.users.find(x => x && x.id === bestLine.uid)
+        : null;
+      const gbd = uObj && uObj.grade_breakdown ? uObj.grade_breakdown : null;
+      const bdLine = gbd
+        ? `Hrs ${gbd.hours_pts || 0}/${gbd.hours_max || 40} · Streak ${gbd.streak_pts || 0}/${gbd.streak_max || 15} · Ret ${gbd.retention_pts || 0}/${gbd.retention_max || 20}${gbd.has_anki_data ? ` (${Math.round(Number(gbd.retention_pct || 0))}%)` : ''} · Growth ${gbd.growth_pts || 0}/${gbd.growth_max || 15}`
+        : '';
+      tipKey = `l:${bestLine.uid}:${bestDayLbl}:${valLbl}:${bdLine}`;
       tipHtml = `
         <div class="arena-tip-peer-row">
           ${renderArenaTipAvatarHtml(bestLine)}
@@ -6266,7 +6290,7 @@ function checkArena3DRaycast(clientX, clientY) {
             <span class="arena-tip-date">#${bestLine.place} · ${esc(bestDayLbl)}</span>
           </div>
           <span class="arena-tip-peer-val">${esc(valLbl)}</span>
-        </div>`;
+        </div>${bdLine ? `<div class="arena-tip-reasons"><div class="arena-tip-reason">${esc(bdLine)}</div></div>` : ''}`;
     }
   }
 
@@ -6370,6 +6394,21 @@ function tickArena3D(now) {
       arena3d.camera.aspect = W / H;
       arena3d.camera.fov = W < 900 ? 70 : 64;
       arena3d.camera.updateProjectionMatrix();
+      hero.classList.toggle('compact-podium', W < 840);
+      const span = W / H * 2 * Math.tan(arena3d.camera.fov * Math.PI / 360);
+      arena3d.horizon.position.x = Math.max(0,60 - span * 166 * 0.205);
+      arena3d.sanctuary.children[0].position.x = -span * 81 * 0.366;
+      arena3d.sanctuary.children[1].position.x = span * 81 * 0.302;
+      for (const slot of arena3d.pillarSlots) {
+        const outer = slot.place > 3;
+        const side = slot.place === 1 ? 0 : slot.place % 2 ? 1 : -1;
+        // Place the farther pair beyond the frustum on narrow screens.
+        const fraction = W < 840 ? (outer ? 0.78 : 0.315) : (outer ? 0.374 : 0.203);
+        slot.x = side * span * (outer ? 25.5 : 19.5) * fraction;
+        slot.root.position.x = slot.x;
+        const inset = Math.min(1, Math.max(0.55, span / 0.92));
+        slot.root.scale.set(inset,1,inset);
+      }
       arena3d.depthDirty = true;
       arena3d.shadowDirty = true;
       arena3d.backdropDirty = true;
@@ -6416,7 +6455,10 @@ function tickArena3D(now) {
       arena3d.shadowDirty = true;
     }
     if (arena3d.rankFxAnimators && arena3d.rankFxAnimators.length) {
-      for (const fx of arena3d.rankFxAnimators) fx.update(tSec, dt);
+      for (const fx of arena3d.rankFxAnimators) {
+        if (fx.slot && fx.group) fx.group.scale.copy(fx.slot.root.scale);
+        fx.update(tSec, dt);
+      }
     }
 
     if (arena3d.cloudVol) {
@@ -6485,8 +6527,10 @@ function tickArena3D(now) {
         arena3d.renderer.clearDepth();
         if (arena3d.skyMesh) arena3d.skyMesh.visible = false;
         arena3d.fujiMesh.visible = true;
+        arena3d.sanctuary.visible = W >= 720 && arenaMetric !== 'larp_count';
         arena3d.renderer.render(arena3d.scene, arena3d.camera);
         arena3d.fujiMesh.visible = false;
+        arena3d.sanctuary.visible = false;
       }
       if (arena3d.backdropTex && arena3d.backdropW === rw && arena3d.backdropH === rh) {
         arena3d.renderer.copyFramebufferToTexture(arena3d.backdropTex);
@@ -6580,7 +6624,8 @@ function tickArena3D(now) {
       }
       const sx = +((projVec.x * 0.5 + 0.5) * W).toFixed(1);
       const sy = +((-projVec.y * 0.5 + 0.5) * H).toFixed(1);
-      const sc = +Math.max(b.minScale, Math.min(b.maxScale, b.baseDist / Math.max(10, dist))).toFixed(3);
+      const sc = Math.min(W < 540 ? Math.min(0.8,W/480) : 1.08, H / 735,
+        Math.max(b.slot?.place > 3 ? 0.86 : 0.92, Math.min(b.maxScale, b.baseDist / Math.max(10, dist))));
       if (b._vis !== true || b._lx !== sx || b._ly !== sy || b._ls !== sc) {
         b._vis = true; b._lx = sx; b._ly = sy; b._ls = sc;
         b.el.style.display = '';
@@ -6694,15 +6739,16 @@ function updateArenaAwardsTickerOnly() {
       const icSvg = ARENA_AWARD_ICONS[aw.iconKey] || ARENA_AWARD_ICONS.dedicated;
       return `
       <div class="arena-award-card${aw.metric === arenaMetric ? ' is-active' : ''}" data-arena-select-metric="${esc(aw.metric)}"${dup ? ' aria-hidden="true"' : ''} title="${esc(aw.title)} · ${esc(aw.display_name)} (${esc(aw.value_label)})">
-        <div class="arena-award-bg-ic" aria-hidden="true"><span class="aw-ic-shadow">${icSvg}</span><span class="aw-ic-gold">${icSvg}</span></div>
+        <div class="arena-award-bg-ic" aria-hidden="true">${icSvg}</div>
         <div class="arena-award-fg">
           <span class="arena-award-title">${esc(aw.title)}</span>
           ${renderCompareAvatarHtml({ display_name: aw.display_name, avatar_url: aw.avatar_url, avatar_color: aw.avatar_color }, 'arena-award-av')}
+          <span class="arena-award-winner">${esc(aw.display_name)}</span>
         </div>
       </div>`;
     }).join('');
     if (superlatives.length) {
-      const cardStride = 276;
+      const cardStride = 230;
       const halfReps = Math.max(1, Math.ceil(2200 / Math.max(cardStride, superlatives.length * cardStride)));
       let halfA = '', halfB = '';
       for (let r = 0; r < halfReps; r++) {
@@ -6731,6 +6777,7 @@ function renderArenaView() {
   updateArenaAwardsTickerOnly();
   startArena3DLoop();
   ensureArenaThree().then(() => {
+    if (curTab !== 'profile' || profFold !== 'arena') return;
     if (!arena3d.inited) {
       arena3d.pendingSceneSync = true;
       initArena3D();
@@ -6933,6 +6980,7 @@ async function loadArenaData(force = false) {
       if (arenaWeekOffset < arenaMinWeekOffset) arenaWeekOffset = arenaMinWeekOffset;
     }
   }
+  if (curTab !== 'profile' || profFold !== 'arena') return arenaData;
   renderArenaView();
   syncArenaDevNavIcon();
   prefetchAdjacentArenaWeeks(arenaWeekOffset);
@@ -6940,31 +6988,6 @@ async function loadArenaData(force = false) {
 }
 
 /* ================= ARENA LOOK-DEV LAB (NATHAN-ONLY NAV ICON DRAWER) ================= */
-let arenaDevPanelOpen = false;
-
-function isNathanProfile() {
-  const acct = state.active_account || (state.accounts || []).find(a => a.id === state.active_account_id);
-  if (!acct) return false;
-  const id = String(acct.id || '').toLowerCase();
-  const u = String(acct.username || '').toLowerCase();
-  const dn = String(acct.display_name || '').toLowerCase();
-  return id === 'default' || u === 'nathan' || dn === 'nathan';
-}
-
-function syncArenaDevNavIcon() {
-  const btn = $('#b-dev-lab');
-  const panel = $('#arena-dev-panel');
-  const allowed = isNathanProfile();
-  if (btn) {
-    btn.hidden = !allowed;
-    btn.setAttribute('aria-selected', allowed && arenaDevPanelOpen ? 'true' : 'false');
-  }
-  if (!allowed && arenaDevPanelOpen) {
-    arenaDevPanelOpen = false;
-    if (panel) panel.hidden = true;
-  }
-}
-
 function formatDevHour(h) {
   const norm = ((Number(h) || 0) % 24 + 24) % 24;
   const hh = Math.floor(norm);
@@ -7166,6 +7189,3 @@ function toggleArenaDevPanel() {
   }
   renderArenaDevPanel();
 }
-
-const devLabNavBtn = $('#b-dev-lab');
-if (devLabNavBtn) devLabNavBtn.onclick = () => toggleArenaDevPanel();

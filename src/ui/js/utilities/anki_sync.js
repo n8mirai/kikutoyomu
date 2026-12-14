@@ -1,7 +1,7 @@
 /* ================= PHASE 2: INSTANT ANKI CONNECT INTEGRATION ================= */
 const SANGO_ANKI_MODEL = 'Sango Mining';
 const SANGO_ANKI_TEMPLATE_NAME = 'Sango Immersion Card';
-const SANGO_ANKI_TEMPLATE_VER = 4;
+const SANGO_ANKI_TEMPLATE_VER = 5;
 const SANGO_ANKI_FIELDS = ['Word', 'Reading', 'Pitch', 'Sentence', 'SentenceTranslation', 'Definitions', 'Picture', 'SentenceAudio', 'Source', 'Notes'];
 const SANGO_LOGO_SVG_URI = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Cdefs%3E%3ClinearGradient id='g' gradientUnits='userSpaceOnUse' x1='16' y1='8' x2='48' y2='58'%3E%3Cstop offset='0%25' stop-color='%23FF9A4D'/%3E%3Cstop offset='38%25' stop-color='%23FF5B5B'/%3E%3Cstop offset='76%25' stop-color='%23F42B5E'/%3E%3Cstop offset='100%25' stop-color='%23C81854'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M11 49.5 C21 57.5 43 57.5 53 49.5' stroke='url(%23g)' stroke-width='4.5' stroke-linecap='round'/%3E%3Cpath d='M32 54 C32 45 31.5 39 26.5 32.5 C21.5 26 20 20 23.5 11.5' stroke='url(%23g)' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M24 27.5 C19.5 24 16 21.5 13 19.5' stroke='url(%23g)' stroke-width='4.3' stroke-linecap='round'/%3E%3Cpath d='M27.5 33.5 C30 27 31.5 22 30.5 16' stroke='url(%23g)' stroke-width='4.3' stroke-linecap='round'/%3E%3Cpath d='M32 51 C33.5 42 36.5 36.5 41.5 31.5 C46 27 49 23.5 49.5 18.5' stroke='url(%23g)' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M39 33 C39 25 38.5 19.5 39.5 12' stroke='url(%23g)' stroke-width='4.4' stroke-linecap='round'/%3E%3Cpath d='M23.5 53 C23 45 20.5 39 15.5 35.5' stroke='url(%23g)' stroke-width='4.3' stroke-linecap='round'/%3E%3Cpath d='M40.5 53 C41 45.5 43.5 40 48.5 36.5' stroke='url(%23g)' stroke-width='4.3' stroke-linecap='round'/%3E%3C/svg%3E")`;
 const SANGO_ANKI_CSS = `
@@ -148,15 +148,33 @@ body,.card{
   background-repeat:no-repeat;background-position:center;background-size:contain;
   opacity:.09;
 }
-.sg-trans{
+.sg-trans-toggle{
   position:relative;z-index:1;
-  padding:15px 24px;
+  border-bottom:1px solid rgba(255,255,255,.10);
+}
+.sg-trans-toggle:last-child{border-bottom:0}
+.sg-trans-eye{
+  list-style:none;display:flex;align-items:center;gap:8px;
+  padding:11px 24px;cursor:pointer;user-select:none;
+  font-size:12.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;
+  color:rgba(235,222,248,.68);
+  transition:color .15s ease,background .15s ease;
+  -webkit-tap-highlight-color:transparent;
+}
+.sg-trans-eye::-webkit-details-marker,.sg-trans-eye::marker{display:none;content:""}
+.sg-trans-eye:hover{color:#FFF7FA;background:rgba(255,255,255,.04)}
+.sg-eye-ic{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none}
+.sg-eye-ic svg{width:15px;height:15px;display:block}
+.sg-trans-toggle:not([open]) .sg-eye-on{display:none}
+.sg-trans-toggle[open] .sg-eye-off{display:none}
+.sg-trans-toggle[open] .sg-trans-eye{color:#FF94A8}
+.sg-trans-body{
+  padding:12px 24px 15px;
   font-size:17px;font-weight:550;line-height:1.55;color:#FFF7FA;
   background:linear-gradient(90deg,rgba(255,154,77,.14) 0%,rgba(244,43,94,.10) 55%,rgba(244,43,94,.02) 100%);
   border-left:4px solid #FF5B79;
-  border-bottom:1px solid rgba(255,255,255,.10);
+  border-top:1px solid rgba(255,255,255,.08);
 }
-.sg-trans:last-child{border-bottom:0}
 .sg-defs{
   position:relative;z-index:1;flex:1 1 auto;
   padding:20px 24px;font-size:16.5px;line-height:1.65;color:#F1EAF8;
@@ -246,10 +264,14 @@ body,.card{
 .card:not(.nightMode):not(.night_mode) .sg-sent{color:#1F1A22;border-top-color:rgba(28,25,23,.09)}
 .card:not(.nightMode):not(.night_mode) .sg-sent ruby rt{color:#6B6275}
 .card:not(.nightMode):not(.night_mode) .sg-hl{color:#E11D48;text-shadow:none}
-.card:not(.nightMode):not(.night_mode) .sg-trans{
+.card:not(.nightMode):not(.night_mode) .sg-trans-toggle{border-bottom-color:rgba(28,25,23,.09)}
+.card:not(.nightMode):not(.night_mode) .sg-trans-eye{color:#73657A}
+.card:not(.nightMode):not(.night_mode) .sg-trans-eye:hover{color:#18131A;background:rgba(28,25,23,.035)}
+.card:not(.nightMode):not(.night_mode) .sg-trans-toggle[open] .sg-trans-eye{color:#E11D48}
+.card:not(.nightMode):not(.night_mode) .sg-trans-body{
   color:#18131A;
   background:linear-gradient(90deg,rgba(255,154,77,.16) 0%,rgba(244,43,94,.08) 60%,rgba(255,255,255,.10) 100%);
-  border-left-color:#E11D48;border-bottom-color:rgba(28,25,23,.09);
+  border-left-color:#E11D48;border-top-color:rgba(28,25,23,.08);
 }
 .card:not(.nightMode):not(.night_mode) .sg-defs,
 .card:not(.nightMode):not(.night_mode) .sg-def-item,
@@ -273,7 +295,7 @@ body,.card{
   .sg-core{padding:16px 16px 18px}
   .sg-word{font-size:40px}
   .sg-sent{font-size:19px}
-  .sg-trans,.sg-defs{padding-left:16px;padding-right:16px}
+  .sg-trans-eye,.sg-trans-body,.sg-defs{padding-left:16px;padding-right:16px}
 }
 `;
 const SANGO_ANKI_FRONT = `<div class="sg-wrap">
@@ -304,7 +326,7 @@ const SANGO_ANKI_BACK = `<div class="sg-wrap">
     </div>
   </div>
   <div class="sg-answer">
-    {{#SentenceTranslation}}<div class="sg-trans">{{SentenceTranslation}}</div>{{/SentenceTranslation}}
+    {{#SentenceTranslation}}<details class="sg-trans-toggle"><summary class="sg-trans-eye" title="Show/hide sentence translation" aria-label="Toggle sentence translation"><span class="sg-eye-ic sg-eye-off" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg></span><span class="sg-eye-ic sg-eye-on" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></span><span class="sg-trans-lbl">Translation</span></summary><div class="sg-trans-body">{{SentenceTranslation}}</div></details>{{/SentenceTranslation}}
     {{#Definitions}}<div class="sg-defs">{{Definitions}}</div>{{/Definitions}}
     {{#Notes}}<div class="sg-notes">{{Notes}}</div>{{/Notes}}
   </div>
@@ -1034,6 +1056,7 @@ function syncCardAnkiButtons(card) {
     syncAllBtn.hidden = unsynced < 2;
     syncAllBtn.textContent = `Create All (${unsynced})`;
   }
+  if (typeof syncAutopilotRailUi === 'function') syncAutopilotRailUi();
 }
 
 async function ankiConnectAndDiscover(silent = false, skipSrsSync = false) {
@@ -1085,43 +1108,50 @@ async function ankiConnectAndDiscover(silent = false, skipSrsSync = false) {
   }
 }
 
-let ankiModelUpgradeDone = false;
-async function ankiUpgradeSangoModelIfNeeded(force = false) {
-  if (!ankiLiveState.connected) return false;
-  if (!force && ankiModelUpgradeDone) return false;
-  const storedVer = Number(localStorage.getItem('sango.anki.tpl.v') || 0);
+let ankiModelUpgradeDoneAcct = '';
+async function ankiUpgradeSangoModelIfNeeded(force = false, customInvoke = null) {
+  const invoke = typeof customInvoke === 'function' ? customInvoke : ankiInvoke;
+  if (!customInvoke && !ankiLiveState.connected) return false;
+  const acctKey = (typeof activeClientAccountId !== 'undefined' && activeClientAccountId)
+    || state.active_account?.id
+    || 'default';
+  const verKey = `sango.anki.tpl.v.${acctKey}`;
+  if (!force && ankiModelUpgradeDoneAcct === acctKey) return false;
+  const storedVer = Number(localStorage.getItem(verKey) || 0);
   if (!force && storedVer >= SANGO_ANKI_TEMPLATE_VER) {
-    ankiModelUpgradeDone = true;
+    ankiModelUpgradeDoneAcct = acctKey;
     return false;
   }
-  const models = ankiLiveState.models.length ? ankiLiveState.models : (await ankiInvoke('modelNames') || []);
+  const models = (!customInvoke && ankiLiveState.models.length)
+    ? ankiLiveState.models
+    : (await invoke('modelNames', {}) || []);
   if (!Array.isArray(models) || !models.includes(SANGO_ANKI_MODEL)) return false;
 
   // 1. Add missing SentenceTranslation field cleanly without disturbing existing notes!
-  let fields = await ankiInvoke('modelFieldNames', { modelName: SANGO_ANKI_MODEL });
+  let fields = await invoke('modelFieldNames', { modelName: SANGO_ANKI_MODEL });
   fields = Array.isArray(fields) ? fields : [];
   if (!fields.includes('SentenceTranslation')) {
     const idx = fields.indexOf('Sentence');
-    await ankiInvoke('modelFieldAdd', {
+    await invoke('modelFieldAdd', {
       modelName: SANGO_ANKI_MODEL,
       fieldName: 'SentenceTranslation',
       index: idx >= 0 ? idx + 1 : fields.length,
     });
-    fields = await ankiInvoke('modelFieldNames', { modelName: SANGO_ANKI_MODEL }) || fields;
+    fields = await invoke('modelFieldNames', { modelName: SANGO_ANKI_MODEL }) || fields;
   }
   ankiLiveState.modelFields[SANGO_ANKI_MODEL] = fields;
 
   // 2. Discover exact existing template name (handles any renamed template cleanly!)
   let tplName = SANGO_ANKI_TEMPLATE_NAME;
   try {
-    const existing = await ankiInvoke('modelTemplates', { modelName: SANGO_ANKI_MODEL });
+    const existing = await invoke('modelTemplates', { modelName: SANGO_ANKI_MODEL });
     if (existing && typeof existing === 'object') {
       const keys = Object.keys(existing);
       if (keys.length && !existing[tplName]) tplName = keys[0];
     }
   } catch {}
 
-  await ankiInvoke('updateModelTemplates', {
+  await invoke('updateModelTemplates', {
     model: {
       name: SANGO_ANKI_MODEL,
       templates: {
@@ -1132,14 +1162,17 @@ async function ankiUpgradeSangoModelIfNeeded(force = false) {
       },
     },
   });
-  await ankiInvoke('updateModelStyling', {
+  await invoke('updateModelStyling', {
     model: {
       name: SANGO_ANKI_MODEL,
       css: SANGO_ANKI_CSS,
     },
   });
-  try { localStorage.setItem('sango.anki.tpl.v', String(SANGO_ANKI_TEMPLATE_VER)); } catch {}
-  ankiModelUpgradeDone = true;
+  try {
+    localStorage.setItem(verKey, String(SANGO_ANKI_TEMPLATE_VER));
+    localStorage.setItem('sango.anki.tpl.v', String(SANGO_ANKI_TEMPLATE_VER));
+  } catch {}
+  ankiModelUpgradeDoneAcct = acctKey;
   return true;
 }
 
@@ -1163,8 +1196,14 @@ async function ankiEnsureModelAndDeck(cfg) {
       });
       ankiLiveState.models.push(SANGO_ANKI_MODEL);
       ankiLiveState.modelFields[SANGO_ANKI_MODEL] = [...SANGO_ANKI_FIELDS];
-      try { localStorage.setItem('sango.anki.tpl.v', String(SANGO_ANKI_TEMPLATE_VER)); } catch {}
-      ankiModelUpgradeDone = true;
+      const acctKey = (typeof activeClientAccountId !== 'undefined' && activeClientAccountId)
+        || state.active_account?.id
+        || 'default';
+      try {
+        localStorage.setItem(`sango.anki.tpl.v.${acctKey}`, String(SANGO_ANKI_TEMPLATE_VER));
+        localStorage.setItem('sango.anki.tpl.v', String(SANGO_ANKI_TEMPLATE_VER));
+      } catch {}
+      ankiModelUpgradeDoneAcct = acctKey;
     } else {
       await ankiUpgradeSangoModelIfNeeded(false).catch(() => {});
     }
@@ -1221,6 +1260,15 @@ function formatCardFieldsForAnki(card, imgFilename, audFilename) {
     source: esc(card.source_title || ''),
     notes: esc(card.notes || '').replace(/\n/g, '<br>'),
   };
+}
+
+function isAutopilotAnkiCard(card) {
+  if (!card || typeof card !== 'object') return false;
+  if (card._fromAutopilot || card.from_autopilot || card.autopilot) return true;
+  if (card.source_kind === 'autopilot') return true;
+  if (/autopilot/i.test(String(card.source_title || ''))) return true;
+  if (typeof isTrackedAutopilotCardId === 'function' && isTrackedAutopilotCardId(card.id)) return true;
+  return false;
 }
 
 async function pushCardToAnki(card, silent = false) {
@@ -1315,9 +1363,13 @@ async function pushCardToAnki(card, silent = false) {
     }
 
     let noteId = card.anki_note_id || null;
+    const isApCard = isAutopilotAnkiCard(card);
     if (noteId) {
       try {
         await ankiInvoke('updateNoteFields', { note: { id: noteId, fields } });
+        if (isApCard) {
+          await ankiInvoke('addTags', { notes: [noteId], tags: 'sango-autopilot' }).catch(() => {});
+        }
       } catch (updErr) {
         if (updErr?.isAnkiNetworkError) throw updErr;
         // Note may have been deleted inside Anki -> recreate cleanly
@@ -1329,6 +1381,7 @@ async function pushCardToAnki(card, silent = false) {
         ...(cfg.tags || ['sango']),
         `sango::${cMode}`,
         `sango::${cScope}`,
+        isApCard ? 'sango-autopilot' : '',
         card.source_id ? card.source_id.replace(/\s+/g, '_') : '',
       ].filter(Boolean))];
       noteId = await ankiInvoke('addNote', {

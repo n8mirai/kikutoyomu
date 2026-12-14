@@ -35,6 +35,25 @@ export async function runResponsiveSuite(ctx) {
         const pr = pane ? pane.getBoundingClientRect() : { width: 0, height: 0 };
         return { overflow, paneW: Math.round(pr.width), paneH: Math.round(pr.height) };
       })()`);
+      if (view.id === 'arena') {
+        const layout = await cdp.eval(`(() => {
+          const hero = document.getElementById('arena-hero').getBoundingClientRect();
+          const cards = [...document.querySelectorAll('.arena-award-card')];
+          const podium = [...document.querySelectorAll('.is-pillar-top .arena-3d-plaque')]
+            .map(el => el.getBoundingClientRect()).filter(r => r.width).sort((a,b) => a.left - b.left);
+          const nav = document.querySelector('nav').getBoundingClientRect();
+          const bottom = nav.width > innerWidth * 0.8 ? nav.top : innerHeight;
+          const count = Math.min(arena3d.pillarSlots.filter(s => s.visible).length, hero.width < 840 ? 3 : 5);
+          return {
+            plaques: count > 0 && podium.length === count && podium.every((r,i) =>
+              r.left >= hero.left && r.right <= hero.right && (!i || r.left > podium[i-1].right)),
+            awards: cards.length > 0 && cards.every(c => c.querySelector('.arena-award-winner')?.textContent.trim()
+              && c.getBoundingClientRect().bottom <= bottom + 1),
+            skyline: arena3d.sanctuary?.children.length === 2,
+          };
+        })()`);
+        for (const [key, ok] of Object.entries(layout)) if (!ok) issues.push('arena: ' + key);
+      }
       if (res.overflow > 2) issues.push(`${view.id}: +${res.overflow}px overflow`);
       if (res.paneW < 200 || res.paneH < 200) issues.push(`${view.id}: collapsed pane (${res.paneW}x${res.paneH})`);
     }

@@ -2277,8 +2277,9 @@ function toggleCardAudio(cardId, url, btn) {
   }
   if ($('#cs-aud-play')) {
     $('#cs-aud-play').onclick = () => {
-      const card = getSelectedCard();
-      if (card?.audio_url) toggleCardAudio(card.id, card.audio_url, $('#cs-aud-play'));
+      const card = (typeof apPreviewCard !== 'undefined' && apPreviewCard && !selectedCardId) ? apPreviewCard : getSelectedCard();
+      const cid = card?.id || (card?._apWord ? `ap:${card._apWord}` : '');
+      if (card?.audio_url) toggleCardAudio(cid, card.audio_url, $('#cs-aud-play'));
     };
   }
   if ($('#cs-clr-img')) $('#cs-clr-img').onclick = () => saveActiveCard(true, { clear_image: true });

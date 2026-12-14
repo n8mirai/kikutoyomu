@@ -1955,6 +1955,30 @@ async function openSubDictPop(tokEl, pinned = false) {
   if (subPopData !== null) return;
 
   try {
+    const pushFn = window['__sangoPushAttention'];
+    if (typeof pushFn === 'function') {
+      const isYtCtx = curTab === 'yt-play' && !!ytCurrentVideo;
+      const mediaId = isYtCtx ? (ytCurrentVideo.channel_id || ytCurrentVideo.id || '') : (currentTrack?.anime?.id || '');
+      const epKey = isYtCtx ? `yt/${ytCurrentVideo.id || ''}` : (currentTrack?.anime?.id && currentTrack?.ep?.id ? `${currentTrack.anime.id}/${currentTrack.ep.id}` : '');
+      const enHiddenFn = window['__sangoEnHidden'];
+      pushFn({
+        kind: 'lookup',
+        word,
+        media_id: mediaId,
+        ep_key: epKey,
+        active_playing: isYtCtx ? ytAdapter.isPlaying() : !audio.paused,
+        tab_visible: document.visibilityState === 'visible',
+        en_hidden: typeof enHiddenFn === 'function' ? enHiddenFn(audio) : true,
+        hover_ms: 0,
+        sentence: (sent || '').slice(0, 240),
+        start_sec: 0,
+        end_sec: 0,
+        ts_ms: Date.now(),
+      });
+    }
+  } catch {}
+
+  try {
     const qs = new URLSearchParams({ q: surf || word, lemma: word });
     if (read) qs.set('read', read);
     const res = await api(`/api/dict?${qs.toString()}`);
@@ -2358,6 +2382,7 @@ function renderDictPop() {
     pipDict.style.position = 'relative';
     pipDict.innerHTML = `<button type="button" class="pip-dict-close" data-pop-close="1" title="Close">×</button>` + bodyHtml + tagsHtml;
     pipDict.hidden = false;
+    if (typeof attachContinuumBarToPop === 'function') attachContinuumBarToPop(pipDict);
     syncFlipCardHeight(pipDict.querySelector('[data-dict-flip-inner]'), true);
     syncMobileBackdrop();
     requestAnimationFrame(() => { syncFlipCardHeight(pipDict.querySelector('[data-dict-flip-inner]'), true); applyPipPos(); });
@@ -2367,6 +2392,7 @@ function renderDictPop() {
   if (pipDict) { pipDict.hidden = true; pipDict.innerHTML = ''; }
   pop.innerHTML = `<div class="dict-sheet-handle" aria-hidden="true"></div>` + bodyHtml + tagsHtml;
   pop.classList.add('open');
+  if (typeof attachContinuumBarToPop === 'function') attachContinuumBarToPop(pop);
   syncFlipCardHeight(pop.querySelector('[data-dict-flip-inner]'), true);
   syncMobileBackdrop();
 }
@@ -2529,6 +2555,35 @@ async function openDictPop(tokEl, evt = null) {
       ctxOpen: false,
       ctxLoading: false,
     };
+    try {
+      const pushFn = window['__sangoPushAttention'];
+      if (typeof pushFn === 'function') {
+        const hoverMsFn = window['__sangoTokHoverMs'];
+        const enHiddenFn = window['__sangoEnHidden'];
+        const isYtCtx = !!videoId || (curTab === 'yt-play' && !!ytCurrentVideo);
+        const effMediaId = isYtCtx
+          ? (ytCurrentVideo?.channel_id || videoId || ytCurrentVideo?.id || '')
+          : (animeId || currentTrack?.anime?.id || '');
+        const effEpKey = isYtCtx
+          ? ((videoId || ytCurrentVideo?.id) ? `yt/${videoId || ytCurrentVideo?.id}` : '')
+          : ((currentTrack?.anime?.id && currentTrack?.ep?.id) ? `${currentTrack.anime.id}/${currentTrack.ep.id}` : animeId);
+        const stSec = typeof ctxInfo.ts === 'number' && Number.isFinite(ctxInfo.ts) ? ctxInfo.ts : 0;
+        pushFn({
+          kind: 'lookup',
+          word: popWord || word,
+          media_id: effMediaId,
+          ep_key: effEpKey,
+          active_playing: isYtCtx ? ytAdapter.isPlaying() : !audio.paused,
+          tab_visible: document.visibilityState === 'visible',
+          en_hidden: typeof enHiddenFn === 'function' ? enHiddenFn(audio) : true,
+          hover_ms: typeof hoverMsFn === 'function' ? hoverMsFn(tokEl) : 0,
+          sentence: (sentence || '').slice(0, 240),
+          start_sec: stSec,
+          end_sec: stSec,
+          ts_ms: Date.now(),
+        });
+      }
+    } catch {}
   }
 
   if (!isPipTok) positionDictPop(tokEl);
@@ -3221,6 +3276,10 @@ audio.addEventListener('pause', () => {
   syncMediaSessionPosition();
   syncLocalCinemaBar();
   renderDock();
+  try {
+    const flushFn = window['__sangoFlushAttention'];
+    if (typeof flushFn === 'function') flushFn(false);
+  } catch {}
 });
 audio.addEventListener('ratechange', () => syncMediaSessionPosition());
 initMediaSessionHandlers();
@@ -3330,5 +3389,130 @@ window.addEventListener('beforeunload', () => {
     episode_id: meta?.episode_id || null,
     playlist_id: meta?.playlist_id || null,
   })], { type: 'application/json' }));
+  try {
+    const flushFn = window['__sangoFlushAttention'];
+    if (typeof flushFn === 'function') flushFn(true);
+  } catch {}
 });
+
+/* ================= ENGINEERED HUMAN ATTENTION TELEMETRY QUEUE ================= */
+(function initSangoAttentionTelemetry() {
+  if (window['__sangoPushAttention']) return;
+  const queue = [];
+  const MAX_Q = 160;
+  const BATCH_MAX = 64;
+  let lastHoverEl = null;
+  let lastHoverStartMs = 0;
+
+  document.addEventListener('pointerover', e => {
+    const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
+    const tok = target ? target.closest('.tok') : null;
+    if (tok && tok !== lastHoverEl) {
+      lastHoverEl = tok;
+      lastHoverStartMs = Date.now();
+    }
+  }, { passive: true, capture: true });
+
+  function getTokHoverMs(tokEl) {
+    if (tokEl && tokEl === lastHoverEl && lastHoverStartMs > 0) {
+      return Math.max(0, Math.min(30000, Date.now() - lastHoverStartMs));
+    }
+    return 0;
+  }
+
+  function isEnSubHidden(mediaEl) {
+    try {
+      if (typeof userPrefs !== 'undefined' && userPrefs && userPrefs.show_en_subs === true) return false;
+      const el = mediaEl || (typeof audio !== 'undefined' ? audio : null);
+      if (el && el.textTracks && el.textTracks.length) {
+        for (let i = 0; i < el.textTracks.length; i++) {
+          const tr = el.textTracks[i];
+          if (tr && tr.mode === 'showing') {
+            const lang = String(tr.language || '').toLowerCase();
+            const label = String(tr.label || '').toLowerCase();
+            if (lang.startsWith('en') || label.includes('english') || label === 'en') {
+              return false;
+            }
+          }
+        }
+      }
+      if (document.body.classList.contains('en-subs-visible')) return false;
+    } catch {}
+    return true;
+  }
+
+  function extractCueWords(cue) {
+    if (!cue) return [];
+    const seen = new Set();
+    const out = [];
+    const addWord = (raw, autoIgn) => {
+      if (!raw || autoIgn) return;
+      const w = String(raw).trim();
+      if (!w || w.length > 24 || seen.has(w)) return;
+      if (!/[\u3040-\u30FF\u4E00-\u9FFF々]/.test(w)) return;
+      if (typeof isAutoIgnoredToken === 'function' && isAutoIgnoredToken(w, true)) return;
+      seen.add(w);
+      out.push(w);
+    };
+    if (Array.isArray(cue.tokens) && cue.tokens.length) {
+      for (let i = 0; i < cue.tokens.length && out.length < 24; i++) {
+        const tk = cue.tokens[i];
+        if (!tk || tk.auto_ignore) continue;
+        addWord(tk.lemma || tk.surface || '', false);
+      }
+    } else if (cue.text && typeof segmentJapanese === 'function') {
+      const segs = segmentJapanese(cue.text);
+      for (let i = 0; i < segs.length && out.length < 24; i++) {
+        const s = segs[i];
+        if (!s || !s.isWordLike) continue;
+        addWord(s.segment, false);
+      }
+    }
+    return out;
+  }
+
+  function flushAttention(useBeacon = false) {
+    if (!queue.length) return;
+    const events = queue.splice(0, BATCH_MAX);
+    const body = JSON.stringify({ events });
+    const acctId = (typeof activeClientAccountId !== 'undefined' && activeClientAccountId) ? activeClientAccountId : '';
+    const url = acctId ? `/api/autopilot/telemetry?acct=${encodeURIComponent(acctId)}` : '/api/autopilot/telemetry';
+    if (useBeacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      try {
+        if (navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }))) return;
+      } catch {}
+    }
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (acctId) headers['X-Mingo-Account'] = acctId;
+      fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body,
+        keepalive: !!useBeacon,
+      }).catch(() => {});
+    } catch {}
+  }
+
+  function pushAttention(ev) {
+    if (!ev || typeof ev !== 'object' || !ev.kind) return;
+    const item = Object.assign({ ts_ms: Date.now() }, ev);
+    queue.push(item);
+    if (queue.length > MAX_Q) queue.splice(0, queue.length - MAX_Q);
+    if (queue.length >= 24) flushAttention(false);
+  }
+
+  setInterval(() => flushAttention(false), 15000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushAttention(true);
+  }, { passive: true });
+  window.addEventListener('pagehide', () => flushAttention(true), { passive: true });
+
+  window['__sangoPushAttention'] = pushAttention;
+  window['__sangoFlushAttention'] = flushAttention;
+  window['__sangoAttentionCueWords'] = extractCueWords;
+  window['__sangoEnHidden'] = isEnSubHidden;
+  window['__sangoTokHoverMs'] = getTokHoverMs;
+})();
 

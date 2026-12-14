@@ -14,12 +14,20 @@ start-sango-tunnel.sh
 
 # Machine-local secrets, user profiles & runtime caches (NEVER commit!)
 data/secrets.json
+data/secrets.json.*
 data/session_secret.key
 data/state.json
 data/vocab.json
 data/vocab.json.bak
+data/vocab.json*.tmp
 data/dms.json
+data/dms.json.*
 data/feedback.json
+data/feedback.json.*
+data/autopilot_media/
+data/forge_inbox.jsonl
+data/forge_triage.json
+data/forge_triage.json.*
 data/dict_cache.json
 data/dict_context_cache.json
 data/en_trans_cache.json
@@ -43,8 +51,18 @@ data/remux_cache/
 data/clip_cache/
 data/seeder/
 data/verify/
+data/eval/*.jsonl
+data/eval/*_report.json
+data/eval/*_report.md
+data/tql/
 profile/accounts.json
+profile/accounts.json.*
+profile/profile.json
 profile/profile.json.*
+profile/attention_*.json*
+profile/grammar_*.json*
+profile/rwkv_stats_*.json*
+profile/backups/
 profile/users/
 
 # Large downloadable dictionaries, Whisper models & portable Node/Gemini CLI (run setup.ps1 to fetch)

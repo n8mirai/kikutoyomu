@@ -7,7 +7,7 @@
  *   lint    — Fast (<1s) mechanical UI/manifest/DOM/CSS/JS guardrails
  *   shot    — Targeted headless Chrome screenshots + JS error check
  *   check   — Fast smoke check (lint + health + chrome drift + Arena ticker)
- *   verify  — Full 7-tier verification suite (static, api, perf, ui, arena3d, responsive, visual + HTML report)
+ *   verify  — Full 8-tier verification suite (static, api, perf, ui, arena3d, responsive, visual + HTML report)
  *   map     — Generate/verify compact machine-checked FEATURE_MAP.md
  *   deploy  — lint -> cargo test --release -> cargo build --release -> AMFI-safe install -> health check
  *
@@ -82,7 +82,8 @@ function parseArgs(argv) {
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 function countLines(filePath) {
-  return fs.readFileSync(filePath, 'utf8').split('\n').length;
+  const contents = fs.readFileSync(filePath, 'utf8');
+  return contents ? contents.split('\n').length - Number(contents.endsWith('\n')) : 0;
 }
 
 function listFiles(dir, ext) {
@@ -240,7 +241,7 @@ function runLint() {
 
   // Gardener radar: flag mega-files > 5,000 LOC as advisory
   const megaFiles = [];
-  for (const f of [...cssFiles, ...jsFiles, ...listFiles(path.join(ROOT, 'src'), '.rs'), ...listFiles(path.join(ROOT, 'src', 'server'), '.rs')]) {
+  for (const f of [...cssFiles, ...jsFiles, ...listFiles(path.join(ROOT, 'src'), '.rs')]) {
     const lines = countLines(f);
     if (lines >= 5000) megaFiles.push(`${path.relative(ROOT, f)} (${lines} LOC)`);
   }
@@ -695,27 +696,28 @@ async function runCheck(flags) {
 // 4. MAP — Auto-Generate Machine-Verified Compact FEATURE_MAP.md
 // ============================================================================
 function buildFeatureMap() {
-  const uiCss = listFiles(path.join(UI_DIR, 'css'), '.css').map(f => ({ name: path.relative(ROOT, f), loc: countLines(f) }));
-  const uiJs = listFiles(path.join(UI_DIR, 'js'), '.js').map(f => ({ name: path.relative(ROOT, f), loc: countLines(f) }));
-  const rustFiles = [
-    ...listFiles(path.join(ROOT, 'src'), '.rs'),
-    ...listFiles(path.join(ROOT, 'src', 'server'), '.rs'),
-  ].map(f => ({ name: path.relative(ROOT, f), loc: countLines(f) }))
+  const parts = fs.readFileSync(path.join(UI_DIR, 'manifest.txt'), 'utf8')
+    .split(/\r?\n/).map(s => s.trim()).filter(s => s && !s.startsWith('#'))
+    .map(name => ({ name, loc: countLines(path.join(UI_DIR, name)) }));
+  const uiCss = parts.filter(f => f.name.endsWith('.css'));
+  const uiJs = parts.filter(f => f.name.endsWith('.js'));
+  const rustFiles = listFiles(path.join(ROOT, 'src'), '.rs')
+    .map(f => ({ name: path.relative(ROOT, f).replace(/\\/g, '/'), loc: countLines(f) }))
     .sort((a, b) => b.loc - a.loc);
-
-  const totalUi = uiCss.reduce((a, b) => a + b.loc, 0) + uiJs.reduce((a, b) => a + b.loc, 0) + countLines(path.join(UI_DIR, 'body.html'));
+  const totalUi = parts.reduce((a, b) => a + b.loc, 0);
   const totalRs = rustFiles.reduce((a, b) => a + b.loc, 0);
 
   return `# Sango Feature Map (Machine-Generated)
 
 > Auto-generated via \`node scripts/sango-cli.mjs map --write\`. Do not add prose speculation — keep facts verified from code.
-> Codebase snapshot: **${totalRs.toLocaleString()} LOC Rust** + **${totalUi.toLocaleString()} LOC UI** (\`src/ui/manifest.txt\`).
+> Codebase snapshot: **${totalRs.toLocaleString('en-US')} LOC Rust** + **${totalUi.toLocaleString('en-US')} LOC UI** (\`src/ui/manifest.txt\`).
 
 ## 1. Fast Inner Loop (Zero-Rebuild UI Iteration)
 - **Instant UI Hot-Reload (~3ms, no Cargo build):** Run server with \`SANGO_DEV_UI=1 ./kiku --no-open\`. Verify header \`X-Sango-Ui: dev-hot\`.
 - **Static Guardrails (<1s):** \`node scripts/sango-cli.mjs lint\`
 - **Targeted Screenshots:** \`node scripts/sango-cli.mjs shot <view> --theme dark,washi [--metric grade,larp_count] [--user schoenin] [--viewport 1440x900]\`
 - **Fast Smoke Check:** \`node scripts/sango-cli.mjs check\`
+- **Test a local release with tunnel disabled:** \`npm run verify:candidate\`
 - **Full 8-Tier Verification Suite (required before shipping):** \`node scripts/sango-cli.mjs verify\` (\`--quick\`, \`--tier=...\`, \`--update-goldens\`)
 - **Release Deploy (macOS AMFI-safe + \`kiku.prev\` backup):** \`node scripts/sango-cli.mjs deploy\` (never kills \`cloudflared\`)
 - **Instant Binary Rollback:** \`node scripts/sango-cli.mjs rollback\` (AMFI-safe fresh-inode restore from \`./kiku.prev\`)
@@ -746,7 +748,7 @@ function buildFeatureMap() {
   - \`larp_count\` toggles \`#arena-hero.is-circus-mode\`.
 
 ## 4. Backend Domain Map (Top Rust Modules)
-${rustFiles.slice(0, 12).map(f => `- \`${f.name}\` (${f.loc.toLocaleString()} LOC)`).join('\n')}
+${rustFiles.slice(0, 12).map(f => `- \`${f.name}\` (${f.loc.toLocaleString('en-US')} LOC)`).join('\n')}
 
 ## 5. UI Bundle Manifest Order (\`src/ui/manifest.txt\`)
 - **CSS:** ${uiCss.map(f => `\`${path.basename(f.name)}\` (${f.loc})`).join(', ')}
@@ -828,7 +830,7 @@ Usage:
   node scripts/sango-cli.mjs lint
   node scripts/sango-cli.mjs shot <view> [--theme dark,washi] [--metric grade,larp_count] [--user schoenin] [--viewport 1440x900] [--scroll 0] [--out /tmp/sango-shots]
   node scripts/sango-cli.mjs check [--url http://127.0.0.1:41937] [--tunnel https://sango.n8kako-mingo.workers.dev|off]
-  node scripts/sango-cli.mjs verify [--quick] [--tier=static,api,perf,sandbox,ui,arena3d,responsive,visual] [--skip-rust] [--update-goldens] [--tunnel=off] [--json]
+  node scripts/sango-cli.mjs verify [--quick] [--tier=static,api,perf,sandbox,ui,arena3d,responsive,visual] [--candidate] [--sandbox-release] [--skip-rust] [--update-goldens] [--init-fixture-goldens] [--tunnel=off] [--json]
   node scripts/sango-cli.mjs map [--write]
   node scripts/sango-cli.mjs chart [--out /path/to/chart.html]
   node scripts/sango-cli.mjs eval [--json] [--golden] [--live http://127.0.0.1:41937]

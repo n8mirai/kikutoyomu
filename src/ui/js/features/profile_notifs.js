@@ -748,7 +748,41 @@ function syncProfileDeepPanes(pub) {
   }
 }
 
-// Competitive Arena 3D engine extracted to src/ui/js/08c_arena3d.js
+// Release shells reference a classic script so it shares the application's
+// global bindings. In hot mode the manifest already includes the engine.
+let arenaScriptPromise = null;
+function ensureArenaScript() {
+  if (typeof loadArenaData === 'function') return Promise.resolve();
+  if (arenaScriptPromise) return arenaScriptPromise;
+  const src = document.querySelector('script[data-arena-src]')?.getAttribute('data-arena-src');
+  if (!src) return Promise.reject(new Error('Missing Arena bundle'));
+  arenaScriptPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = src;
+    script.onload = () => resolve(undefined);
+    script.onerror = () => {
+      script.remove();
+      arenaScriptPromise = null;
+      reject(new Error('Arena unavailable. Reload to retry.'));
+    };
+    document.head.appendChild(script);
+  });
+  return arenaScriptPromise;
+}
+
+const devLabNavBtn = $('#b-dev-lab');
+if (devLabNavBtn) devLabNavBtn.onclick = async () => {
+  if (!isNathanProfile() || devLabNavBtn.disabled) return;
+  devLabNavBtn.disabled = true;
+  try {
+    await ensureArenaScript();
+    toggleArenaDevPanel();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    devLabNavBtn.disabled = false;
+  }
+};
 
 function renderMyProfilePane() {
   const pane = $('#home-profile-sec');
@@ -817,7 +851,9 @@ function renderMyProfilePane() {
   }
 
   if (isArena) {
-    loadArenaData(false);
+    if (lockArena) ensureArenaScript().then(() => {
+      if (curTab === 'profile' && profFold === 'arena') return loadArenaData(false);
+    }).catch(err => toast(err.message, true));
   } else if (isNotifs) {
     renderNotificationsPane();
     loadNotifications(false);

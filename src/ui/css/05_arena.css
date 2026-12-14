@@ -26,39 +26,6 @@
 /* Heavenly Cinematic Color-Grade & Atmospheric Finishing Filter */
 .arena-cinematic-grade{
   position:absolute;inset:0;z-index:2;pointer-events:none;
-  background:
-    radial-gradient(ellipse 74% 48% at 50% 24%,var(--arena-grade-glow,rgba(255,222,158,.16)) 0%,transparent 70%),
-    linear-gradient(180deg,var(--arena-grade-top,rgba(255,230,178,.06)) 0%,transparent 42%,var(--arena-grade-bot,rgba(255,226,170,.08)) 100%),
-    radial-gradient(ellipse 108% 108% at 50% 48%,transparent 64%,var(--arena-grade-vig,rgba(14,18,36,.32)) 100%);
-  mix-blend-mode:normal;
-  transition:background .6s ease;
-}
-#arena-hero.is-tod-night .arena-cinematic-grade{
-  --arena-grade-glow:rgba(165,198,255,.10);
-  --arena-grade-top:rgba(16,24,52,.12);
-  --arena-grade-bot:rgba(10,16,38,.18);
-  --arena-grade-vig:rgba(4,8,22,.48);
-}
-#arena-hero.is-tod-dawn .arena-cinematic-grade{
-  --arena-grade-glow:rgba(255,204,142,.20);
-  --arena-grade-top:rgba(255,196,154,.08);
-  --arena-grade-bot:rgba(255,214,166,.12);
-  --arena-grade-vig:rgba(28,16,38,.30);
-}
-#arena-hero.is-tod-sunset .arena-cinematic-grade{
-  --arena-grade-glow:rgba(255,176,102,.22);
-  --arena-grade-top:rgba(76,28,68,.12);
-  --arena-grade-bot:rgba(255,184,116,.12);
-  --arena-grade-vig:rgba(32,12,28,.36);
-}
-#arena-hero.is-circus-mode .arena-cinematic-grade{
-  --arena-grade-glow:rgba(254,240,138,.14);
-  --arena-grade-top:rgba(120,16,32,.08);
-  --arena-grade-bot:rgba(254,215,170,.06);
-  --arena-grade-vig:rgba(28,6,14,.38);
-}
-:root[data-theme="washi"] .arena-cinematic-grade{
-  --arena-grade-vig:rgba(20,32,60,.14);
 }
 
 /* Biggest LARPer Circus Bunting */
@@ -308,33 +275,9 @@
   position:absolute;left:calc(100% - 2px);top:50%;transform:translateY(-50%);
   z-index:22;pointer-events:none;overflow:visible;
   display:inline-flex;align-items:flex-start;gap:0;line-height:1;white-space:nowrap;
-  padding:10px 28px 10px 8px;
   font-family:var(--font-display);font-weight:950;font-style:italic;letter-spacing:-0.03em;
-  background-image:linear-gradient(180deg,
-    #FFFFFF 0%,
-    color-mix(in srgb,var(--gr-c,#FACC15) 86%,#FFFFFF) 46%,
-    color-mix(in srgb,var(--gr-c,#FACC15) 58%,transparent) 100%);
-  -webkit-background-clip:text;background-clip:text;
-  color:transparent;-webkit-text-fill-color:transparent;
-  filter:drop-shadow(0 2px 5px rgba(6,10,24,.96)) drop-shadow(0 0 12px color-mix(in srgb,var(--gr-c,#FACC15) 72%,rgba(6,10,24,.65)));
 }
-.arena-pod-rank-bg .rk-ltr{font-size:34px;line-height:.92}
-.arena-pod-rank-bg .rk-plus{font-size:21px;line-height:.9;margin-left:-1px;margin-top:2px;display:inline-block}
-.arena-pod-rank-bg .rk-exp{
-  font-style:normal;font-size:14px;font-weight:900;line-height:1;
-  margin-left:1px;margin-top:-4px;letter-spacing:-0.02em;font-variant-numeric:tabular-nums;
-}
-.arena-3d-pfp-node[data-place="1"] .arena-pod-rank-bg .rk-ltr{font-size:42px}
-.arena-3d-pfp-node[data-place="1"] .arena-pod-rank-bg .rk-plus{font-size:25px}
-.arena-3d-pfp-node[data-place="1"] .arena-pod-rank-bg .rk-exp{font-size:16px;margin-top:-5px}
-.arena-3d-pfp-node[data-place="2"] .arena-pod-rank-bg .rk-ltr,
-.arena-3d-pfp-node[data-place="3"] .arena-pod-rank-bg .rk-ltr{font-size:31px}
-.arena-3d-pfp-node[data-place="2"] .arena-pod-rank-bg .rk-exp,
-.arena-3d-pfp-node[data-place="3"] .arena-pod-rank-bg .rk-exp{font-size:13px;margin-top:-4px}
-.arena-3d-pfp-node[data-place="4"] .arena-pod-rank-bg .rk-ltr,
-.arena-3d-pfp-node[data-place="5"] .arena-pod-rank-bg .rk-ltr{font-size:25px}
-.arena-3d-pfp-node[data-place="4"] .arena-pod-rank-bg .rk-exp,
-.arena-3d-pfp-node[data-place="5"] .arena-pod-rank-bg .rk-exp{font-size:11px;margin-top:-3px}
+.arena-pod-rank-bg .rk-exp{font-style:normal;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 
 .arena-pod-av{
   position:relative;z-index:2;width:78px;height:78px;border-radius:50%;overflow:hidden;
@@ -462,13 +405,8 @@
 /* Boxless Clean Floating Name & Time Beneath Pillar-Top PFP (Strictly Above All Auras at z-index:22!) */
 .arena-3d-plaque{
   position:relative;z-index:22;
-  margin-top:5px;padding:0;border-radius:0;text-align:center;
-  background:transparent!important;border:0!important;box-shadow:none!important;
-  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
-  white-space:nowrap;
+  text-align:center;white-space:nowrap;
 }
-.arena-3d-pfp-node[data-place="2"] .arena-3d-plaque{margin-top:12px}
-#arena-hero.is-circus-mode .arena-3d-pfp-node[data-place="2"] .arena-3d-plaque{margin-top:4px}
 .arena-3d-plaque-name{
   font-family:var(--font-display);font-size:13px;font-weight:900;color:#FFFDF8;line-height:1.1;
   text-shadow:0 1px 6px rgba(6,10,24,.95),0 2px 14px rgba(6,10,24,.88),0 0 2px rgba(6,10,24,.95);
@@ -556,100 +494,136 @@
 :root[data-theme="washi"] .arena-tip-reasons{border-top-color:rgba(15,23,42,.10)!important}
 :root[data-theme="washi"] .arena-tip-reason{color:#0F172A!important;text-shadow:none!important}
 
-/* 2.5D Imperial Roman Vexillum Standards — Pre-Baked 2x Retina Bitmap Sprites for Zero-Lag 60/120fps Scrolling! */
+/* Award standards. Keep the 230px stride in sync with updateArenaAwardsTickerOnly. */
 .arena-ticker-shell{
   position:absolute;left:0;right:0;bottom:0;z-index:12;
-  width:100%;height:186px;flex:none;overflow:hidden;padding:0;margin:0;
-  border:0;background:transparent;
-  backdrop-filter:none;-webkit-backdrop-filter:none;
-  -webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 5%,#000 95%,transparent 100%);
-  mask-image:linear-gradient(90deg,transparent 0%,#000 5%,#000 95%,transparent 100%);
+  height:126px;overflow:hidden;
   cursor:grab;user-select:none;-webkit-user-select:none;touch-action:pan-y;
-  contain:layout style;
+  mask-image:linear-gradient(90deg,transparent,#000 3%,#000 97%,transparent);
 }
 .arena-ticker-shell.is-dragging{cursor:grabbing}
 .arena-ticker-track{
-  display:flex;align-items:flex-end;gap:0;height:100%;width:max-content;
+  display:flex;align-items:flex-end;width:max-content;height:100%;padding-bottom:20px;
   will-change:transform;
 }
 .arena-award-card{
-  position:relative;width:248px;margin:0 14px;height:166px;flex:none;
-  padding:42px 44px 36px;border-radius:0!important;border:0!important;
-  background-color:transparent!important;
-  background-image:var(--vex-bg,none);
-  background-size:248px 166px;
-  background-repeat:no-repeat;
-  background-position:center top;
-  box-shadow:none!important;
-  cursor:pointer;overflow:visible;
-  display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center;
-  transform:translate3d(0,12px,0);
-  transform-origin:50% 95%;
-  transition:transform .26s var(--spring);
-  contain:layout style paint;
-}
-.arena-award-card:hover{
-  transform:translate3d(0,0px,0) scale(1.03);
+  position:relative;flex:none;width:216px;height:78px;margin:0 7px;
+  display:flex;align-items:center;gap:12px;padding:0 16px;
+  background:var(--vex-bg,none) center/100% 100% no-repeat;
+  cursor:pointer;transition:transform .23s var(--spring),filter .2s;
 }
 .arena-award-card.is-active{
-  background-image:var(--vex-bg-active,var(--vex-bg,none));
-  transform:translate3d(0,-14px,0) scale(1.035);
+  background-image:var(--vex-bg-active,none);
+  transform:translateY(-8px);
+  filter:drop-shadow(0 3px 9px #ffb95c4a);
 }
-.arena-award-card.is-active:hover{
-  transform:translate3d(0,-17px,0) scale(1.045);
-}
+.arena-award-card:hover{transform:translateY(-11px);filter:brightness(1.16)}
 .arena-award-bg-ic{
-  position:absolute;inset:42px 38px 34px;z-index:1;display:grid;place-items:center;pointer-events:none;
-  -webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,.95) 0%,rgba(0,0,0,.64) 58%,rgba(0,0,0,.12) 100%);
-  mask-image:linear-gradient(180deg,rgba(0,0,0,.95) 0%,rgba(0,0,0,.64) 58%,rgba(0,0,0,.12) 100%);
+  width:42px;height:42px;flex:none;display:grid;place-items:center;pointer-events:none;
+  background:#060c1e63;color:#f2ce8f;border-radius:50%;
+  border:1px solid #ebc68487;outline:1px solid #ebc68438;outline-offset:3px;
 }
-.arena-award-bg-ic .aw-ic-shadow{
-  position:absolute;inset:0;display:grid;place-items:center;
-  transform:translate(1.2px,1.8px);color:rgba(22,4,8,.76);opacity:.80;
-}
-.arena-award-bg-ic .aw-ic-gold{
-  position:relative;display:grid;place-items:center;
-  color:#F6D782;opacity:.76;
-}
-.arena-award-card.is-active .arena-award-bg-ic .aw-ic-gold{
-  color:#FFF0B4;opacity:.90;
-}
-.arena-award-bg-ic svg{width:78px;height:78px;stroke-width:1.65}
-.arena-award-fg{
-  position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:space-between;
-  height:100%;width:100%;padding-top:1px;padding-bottom:6px;
+.arena-award-bg-ic svg{width:23px;height:23px;stroke-width:1.6}
+.arena-award-fg{display:grid;grid-template-columns:21px 1fr;align-items:center;gap:5px 7px;min-width:0}
+.arena-award-title,.arena-award-winner{
+  font-family:var(--font-display);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .arena-award-title{
-  font-family:var(--font-display);font-size:8.5px;font-weight:850;letter-spacing:.15em;
-  text-transform:uppercase;color:#F8DF9C;line-height:1.1;
-  text-shadow:0 1px 4px rgba(18,4,8,.92);
+  grid-column:1/-1;color:#ffe2a9;text-transform:uppercase;letter-spacing:.09em;font-weight:800;font-size:10px;
 }
-.arena-award-card.is-active .arena-award-title{
-  color:#FFF6CE;
-}
+.arena-award-winner{font-weight:650;font-size:13px;color:#fff6e6}
 .arena-award-av{
-  position:relative;width:26px;height:26px;border-radius:50%;overflow:hidden;flex:none;
-  display:grid;place-items:center;font-size:10px;font-weight:850;color:#fff;
-  border:1.8px solid #F2D282;
-  box-shadow:0 0 0 1px rgba(42,20,8,.72),0 3px 9px rgba(0,0,0,.60);
-}
-.arena-award-card.is-active .arena-award-av{
-  border-color:#FEF08A;
-  box-shadow:0 0 0 1px rgba(42,20,8,.68),0 0 12px rgba(254,240,138,.52),0 4px 12px rgba(0,0,0,.64);
+  position:relative;width:21px;height:21px;border-radius:50%;overflow:hidden;
+  display:grid;place-items:center;font-size:10px;font-weight:850;color:#fff;border:1px solid #f3d99f;
 }
 .arena-award-av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 18%}
 
-/* Night / Circus Golden Embroidery Tint Polish */
-#arena-hero.is-tod-night .arena-award-bg-ic .aw-ic-gold{color:#EBD9A6;opacity:.60}
-#arena-hero.is-tod-night .arena-award-title{color:#F2E5BC}
-#arena-hero.is-circus-mode .arena-award-bg-ic .aw-ic-gold{color:#FEF08A;opacity:.68}
-#arena-hero.is-circus-mode .arena-award-title{color:#FEF3C7}
+/* The projected labels sit over both lit and shaded clouds. */
+#arena-hero .arena-3d-plaque{
+  position:relative;padding:6px 13px;margin-top:10px;min-width:96px;max-width:168px;
+  background:linear-gradient(110deg,#0a1025e8,#16203fdb);
+  border:1px solid color-mix(in srgb,var(--gr-hi,#fff) 55%,transparent)!important;
+  border-radius:4px;box-shadow:0 5px 12px #03082145!important;
+}
+#arena-hero .is-pillar-top[data-place="1"] .arena-3d-plaque{
+  border-color:#ffda83!important;background:linear-gradient(105deg,#4f1c29,#37162c)!important;
+}
+#arena-hero .arena-3d-plaque-name{font-size:15px;letter-spacing:.01em;overflow:hidden;text-overflow:ellipsis}
+#arena-hero .arena-3d-plaque-stat{margin-top:3px}
+#arena-hero .arena-3d-plaque-sub{font-size:11.5px;color:#f5e9ce!important;font-weight:550;line-height:1.12}
+#arena-hero .arena-active-banner{
+  opacity:1;font:600 clamp(16px,1.6vw,25px)/1.2 Georgia,serif;
+  letter-spacing:.02em;text-transform:none;gap:3px;
+}
+#arena-hero .arena-active-banner>span:first-child{
+  background:none;-webkit-text-fill-color:#ffedc8;text-shadow:0 1px 8px #020b21;
+}
+#arena-hero .arena-active-banner .aab-sub{letter-spacing:.18em;font-size:9px;color:#e1e9ff}
+#arena-hero .arena-week-nav{background:#0e1b3699;border-color:#dfc69466;box-shadow:0 2px 8px #05081b45}
+#arena-hero .arena-cinematic-grade{
+  background:linear-gradient(180deg,#040f2c83,transparent 21%,transparent 55%,#0e163864 77%,#060c22ed),
+    radial-gradient(ellipse at 50% 46%,transparent 42%,#050d2b50 89%);
+}
+#arena-hero .is-pillar-top .arena-pod-rank-bg{
+  padding:3px 7px;left:calc(100% + 4px);border-radius:4px;
+  background:#0d172fc7;-webkit-text-fill-color:var(--gr-hi,#fff);color:var(--gr-hi,#fff);
+  text-shadow:0 1px 5px #03091c;filter:none;mask-image:none;
+}
+#arena-hero .arena-pod-rank-bg .rk-ltr{font-size:24px}
+#arena-hero .arena-pod-rank-bg .rk-plus{font-size:15px}
+#arena-hero .arena-pod-rank-bg .rk-exp{font-size:11px;margin-top:0}
+#arena-hero .is-pillar-top[data-place="1"] .arena-pod-rank-bg{left:calc(100% + 19px)}
+#arena-hero .is-pillar-top[data-place="1"] .rk-ltr{font-size:31px}
+@media (max-width:1000px){
+  .arena-3d-banner-slot{top:62px;left:50%;right:auto;transform:translateX(-50%);white-space:nowrap}
+  #arena-hero .arena-active-banner{font-size:16px}
+  #arena-hero .is-pillar-top .arena-pod-rank-bg{left:78%;top:81%;padding:2px 5px}
+  #arena-hero .arena-pod-rank-bg .rk-ltr{font-size:19px}
+}
+@media (max-width:1120px){
+  #arena-hero .arena-ticker-shell{bottom:calc(62px + env(safe-area-inset-bottom));height:107px}
+  #arena-hero .arena-ticker-track{padding-bottom:9px}
+}
+@media (max-width:720px){
+  #arena-hero .arena-3d-banner-slot{gap:8px;top:56px}
+  #arena-hero .arena-active-banner{font-size:15px;max-width:44vw;overflow:hidden}
+  #arena-hero .arena-active-banner .aab-sub{letter-spacing:.05em;font-size:8px}
+  #arena-hero .arena-week-nav{gap:0;padding:0 2px}
+  #arena-hero .arena-3d-plaque{max-width:124px;padding:5px 8px}
+  #arena-hero .is-pillar-top[data-place="1"] .arena-pod-rank-bg{left:84%;top:89%}
+}
+@media (max-height:620px){
+  #arena-hero .arena-ticker-shell{height:90px}
+  #arena-hero .arena-ticker-track{padding-bottom:3px}
+}
 
-@media (max-width:900px){
-  .arena-3d-banner-slot{top:62px;left:50%;right:auto;transform:translateX(-50%)}
-  .arena-3d-plaque{padding:3px 7px 4px}
-  .arena-3d-plaque-name{font-size:11.5px}
-  .arena-3d-plaque-val{font-size:13px}
-  .arena-3d-pfp-node[data-place="4"],
-  .arena-3d-pfp-node[data-place="5"]{display:none}
+/* The champion's gilded sun dial remains behind the mask and its animated aura. */
+.is-pillar-top[data-place="1"] .arena-pod-av-wrap::before{
+  content:"";position:absolute;inset:-20%;pointer-events:none;border-radius:50%;
+  background:repeating-conic-gradient(#ffe3a6 0 1deg,transparent 1deg 5deg);
+  mask-image:radial-gradient(circle,transparent 61%,#000 62% 69%,transparent 70%);
+  filter:drop-shadow(0 0 6px #ffaf53);
+}
+.is-pillar-top[data-place="1"] .arena-pod-av-wrap::after{
+  content:"";position:absolute;inset:-13%;border-radius:50%;pointer-events:none;
+  border:1px solid #ffe8bc;box-shadow:0 0 12px #ffb44a8c;
+}
+#arena-hero .is-pillar-top .arena-3d-plaque{margin-bottom:6px}
+#arena-hero .is-pillar-top .arena-pod-rank-bg{
+  background:linear-gradient(110deg,#0c152d,#101a34cc);
+  box-shadow:0 2px 6px #080a1c40;
+  border:1px solid color-mix(in srgb,var(--gr-c,#eee) 60%,white);
+  -webkit-text-fill-color:color-mix(in srgb,var(--gr-c,#eee) 48%,white);
+}
+#arena-hero.compact-podium .is-pillar-top:is([data-place="4"],[data-place="5"]){display:none}
+@media (max-width:540px){
+  #arena-hero .arena-3d-banner-slot{width:94%;justify-content:space-between}
+  #arena-hero .arena-week-range{min-width:0;font-size:10px;padding:0 3px}
+  #arena-hero .arena-active-banner{font-size:clamp(12px,3.8vw,16px)}
+  #arena-hero .arena-active-banner .aab-sub{max-width:100%;text-overflow:ellipsis;overflow:hidden}
+}
+
+/* Keep the original altitude fade clear of the stacked week controls on compact screens. */
+@media (max-width:1000px), (max-height:680px){
+  .arena-3d-rank-emblem{transform:translate3d(var(--rx,0px),var(--ry,0px),0) translate(0,-50%) scale(.72);transform-origin:left center}
 }

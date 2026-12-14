@@ -456,6 +456,7 @@ function setClientAccountId(id) {
   if (next !== activeClientAccountId) {
     resetClientVocabSyncState();
     clearSangoPageCache();
+    if (typeof resetAutopilotClientState === 'function') resetAutopilotClientState();
   }
   activeClientAccountId = next;
   if (activeClientAccountId) localStorage.setItem('mingo_account_id', activeClientAccountId);
@@ -1350,6 +1351,9 @@ function setWordStatus(word, status, _unused = '', skipCompareRerender = false, 
 
   applyWordStatusToSets(reqWord, status, altWord, wasAutoIgnored);
   if (rawWord !== reqWord) applyWordStatusToSets(rawWord, status, altWord, wasAutoIgnored);
+  if (typeof syncContinuumForVocabStatus === 'function') {
+    syncContinuumForVocabStatus(reqWord, status, rawWord);
+  }
   syncActiveAccountKnownCountLocal();
   if (curTab === 'profile' && typeof renderVocabRankCard === 'function') renderVocabRankCard();
 
@@ -1382,6 +1386,9 @@ function setWordStatus(word, status, _unused = '', skipCompareRerender = false, 
       }
       if (canon && rawWord !== canon) {
         vocabAliasMap.set(rawWord, canon);
+      }
+      if (canon && canon !== reqWord && typeof syncContinuumForVocabStatus === 'function') {
+        syncContinuumForVocabStatus(canon, status, rawWord);
       }
       const curPending = pendingWordOps.get(reqWord);
       if (curPending && curPending.seq === myPutSeq) {
@@ -1847,4 +1854,263 @@ function playPriorityChime() {
     });
   } catch (e) {}
 }
+
+/* ================= Bayesian 0.xx Continuum & Autopilot Client Helpers ================= */
+const autopilotState = {
+  enabled: true,
+  max_daily_cards: 10,
+  auto_transitions: true,
+  accepted_today: 0,
+  remaining_today: 10,
+  /** @type {Array<{word:string,reading:string,gloss:string,prob:number,freq_rank:number|null,sus_primed:boolean,reason:string,sentence:string,media_id:string,ep_key:string,start_sec:number,end_sec:number,score:number,show_title:string,ep_label:string,pitch:string[],pitch_nums:number[],en_translation:string,frame_url:string,audio_url:string}>} */
+  candidates: [],
+  /** @type {Record<string, number>} */
+  probs: {},
+  loaded: false,
+  loading: false,
+};
+const autopilotWordProbCache = new Map(); // word -> { data, ts }
+let autopilotQueueInflight = null;
+
+function resetAutopilotClientState() {
+  autopilotState.candidates = [];
+  autopilotState.probs = {};
+  autopilotState.loaded = false;
+  autopilotState.loading = false;
+  autopilotState.accepted_today = 0;
+  autopilotState.remaining_today = autopilotState.max_daily_cards;
+  autopilotWordProbCache.clear();
+  autopilotQueueInflight = null;
+}
+
+function applyAutopilotQueueResponse(res) {
+  if (!res || typeof res !== 'object') return autopilotState;
+  if (typeof res.enabled === 'boolean') autopilotState.enabled = res.enabled;
+  if (Number.isFinite(Number(res.max_daily_cards))) {
+    autopilotState.max_daily_cards = Math.max(0, Math.min(50, Math.round(Number(res.max_daily_cards))));
+  }
+  if (typeof res.auto_transitions === 'boolean') autopilotState.auto_transitions = res.auto_transitions;
+  if (Number.isFinite(Number(res.accepted_today))) {
+    autopilotState.accepted_today = Math.max(0, Math.round(Number(res.accepted_today)));
+  }
+  if (Number.isFinite(Number(res.remaining_today))) {
+    autopilotState.remaining_today = Math.max(0, Math.round(Number(res.remaining_today)));
+  } else {
+    autopilotState.remaining_today = Math.max(0, autopilotState.max_daily_cards - autopilotState.accepted_today);
+  }
+  if (Array.isArray(res.candidates)) autopilotState.candidates = res.candidates;
+  if (res.probs && typeof res.probs === 'object') autopilotState.probs = res.probs;
+  autopilotState.loaded = true;
+  return autopilotState;
+}
+
+async function loadAutopilotQueue(force = false) {
+  if (!force && autopilotQueueInflight) return autopilotQueueInflight;
+  autopilotState.loading = true;
+  const acctSnap = activeClientAccountId;
+  const req = api('/api/autopilot/queue', { noCache: true })
+    .then(res => {
+      if (acctSnap === activeClientAccountId) applyAutopilotQueueResponse(res);
+      return autopilotState;
+    })
+    .catch(() => autopilotState)
+    .finally(() => {
+      autopilotState.loading = false;
+      if (autopilotQueueInflight === req) autopilotQueueInflight = null;
+    });
+  autopilotQueueInflight = req;
+  return req;
+}
+
+async function updateAutopilotConfig(patch) {
+  const body = {};
+  if (patch && typeof patch.enabled === 'boolean') body.enabled = patch.enabled;
+  if (patch && patch.max_daily_cards !== undefined && Number.isFinite(Number(patch.max_daily_cards))) {
+    body.max_daily_cards = Math.max(0, Math.min(50, Math.round(Number(patch.max_daily_cards))));
+  }
+  if (patch && typeof patch.auto_transitions === 'boolean') body.auto_transitions = patch.auto_transitions;
+  const res = await api('/api/autopilot/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  applyAutopilotQueueResponse(res);
+  return loadAutopilotQueue(true);
+}
+
+async function dismissAutopilotWord(word) {
+  const clean = String(word || '').trim();
+  if (!clean) return { ok: false, word: '', dismissed: false };
+  autopilotState.candidates = autopilotState.candidates.filter(c => c && c.word !== clean);
+  autopilotWordProbCache.delete(clean);
+  const res = await api('/api/autopilot/dismiss', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ word: clean }),
+  });
+  return res;
+}
+
+async function acceptAutopilotWord(word) {
+  const clean = String(word || '').trim();
+  if (!clean) return { ok: false, word: '', accepted_today: autopilotState.accepted_today, max_daily_cards: autopilotState.max_daily_cards, remaining_today: autopilotState.remaining_today };
+  autopilotState.candidates = autopilotState.candidates.filter(c => c && c.word !== clean);
+  autopilotState.accepted_today += 1;
+  autopilotState.remaining_today = Math.max(0, autopilotState.max_daily_cards - autopilotState.accepted_today);
+  autopilotWordProbCache.delete(clean);
+  const res = await api('/api/autopilot/accept', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ word: clean }),
+  });
+  applyAutopilotQueueResponse(res);
+  return res;
+}
+
+async function fetchWordContinuumProb(word, reading = '') {
+  const clean = String(word || '').trim();
+  if (!clean) return null;
+  const key = reading ? `${clean}|${reading}` : clean;
+  const cached = autopilotWordProbCache.get(key) || autopilotWordProbCache.get(clean);
+  if (cached && (Date.now() - cached.ts) < 15_000) return cached.data;
+  try {
+    const qs = new URLSearchParams({ w: clean });
+    if (reading) qs.set('r', String(reading).trim());
+    const res = await api(`/api/autopilot/word?${qs.toString()}`, { noCache: true });
+    if (res && typeof res.prob === 'number') {
+      const entry = {
+        word: String(res.word || clean),
+        prob: Number(res.prob),
+        band: String(res.band || (res.prob >= 0.70 ? 'known' : (res.prob >= 0.30 ? 'learning' : 'unknown'))),
+        rwkv_r: (res.rwkv_r === null || res.rwkv_r === undefined) ? null : Number(res.rwkv_r),
+        attentive_days: Number(res.attentive_days || 0),
+        lookups: Number(res.lookups || 0),
+        sus_primed: !!res.sus_primed,
+      };
+      if (autopilotWordProbCache.size > 200) autopilotWordProbCache.clear();
+      autopilotWordProbCache.set(key, { data: entry, ts: Date.now() });
+      autopilotState.probs[entry.word] = entry.prob;
+      return entry;
+    }
+  } catch {}
+  return null;
+}
+
+function purgeContinuumProbCacheForWord(word) {
+  const clean = String(word || '').trim();
+  if (!clean) return;
+  autopilotWordProbCache.delete(clean);
+  const prefix = clean + '|';
+  for (const k of [...autopilotWordProbCache.keys()]) {
+    if (k.startsWith(prefix)) autopilotWordProbCache.delete(k);
+  }
+}
+
+function emitContinuumUpdated(word, prob, band, status, rawWord = '') {
+  const clean = String(word || '').trim();
+  const num = Number(prob);
+  if (!clean || !Number.isFinite(num)) return;
+  const clamped = Math.max(0, Math.min(1, Math.round(num * 100) / 100));
+  const resolvedBand = String(band || (clamped >= 0.70 ? 'known' : (clamped >= 0.30 ? 'learning' : 'unknown')));
+  const prev = autopilotWordProbCache.get(clean)?.data || (rawWord ? autopilotWordProbCache.get(rawWord)?.data : null) || null;
+  purgeContinuumProbCacheForWord(clean);
+  if (rawWord && rawWord !== clean) purgeContinuumProbCacheForWord(rawWord);
+  const entry = {
+    word: clean,
+    prob: clamped,
+    band: resolvedBand,
+    rwkv_r: prev ? prev.rwkv_r : null,
+    attentive_days: prev ? prev.attentive_days : 0,
+    lookups: prev ? prev.lookups : 0,
+    sus_primed: prev ? prev.sus_primed : false,
+  };
+  autopilotWordProbCache.set(clean, { data: entry, ts: Date.now() });
+  autopilotState.probs[clean] = clamped;
+  if (rawWord && rawWord !== clean) autopilotState.probs[rawWord] = clamped;
+  try {
+    window.dispatchEvent(new CustomEvent('sango:continuum-updated', {
+      detail: { word: clean, rawWord: rawWord || clean, prob: clamped, band: resolvedBand, status: status || resolvedBand },
+    }));
+  } catch {}
+}
+
+function syncContinuumForVocabStatus(word, status, rawWord = '') {
+  const clean = String(word || '').trim();
+  if (!clean) return;
+  if (status === 'known') {
+    emitContinuumUpdated(clean, 0.95, 'known', 'known', rawWord);
+  } else if (status === 'learning') {
+    emitContinuumUpdated(clean, 0.50, 'learning', 'learning', rawWord);
+  } else if (status === 'unknown') {
+    emitContinuumUpdated(clean, 0.05, 'unknown', 'unknown', rawWord);
+  } else {
+    purgeContinuumProbCacheForWord(clean);
+    if (rawWord && rawWord !== clean) purgeContinuumProbCacheForWord(rawWord);
+    delete autopilotState.probs[clean];
+    if (rawWord) delete autopilotState.probs[rawWord];
+  }
+}
+
+async function setWordContinuumProb(word, prob) {
+  const rawWord = String(word || '').trim();
+  const numProb = Number(prob);
+  if (!rawWord || !Number.isFinite(numProb)) return null;
+  const reqWord = vocabAliasMap.get(rawWord) || rawWord;
+  const clamped = Math.max(0, Math.min(1, Math.round(numProb * 100) / 100));
+  const targetStatus = clamped >= 0.70 ? 'known' : (clamped >= 0.30 ? 'learning' : 'unknown');
+  const acctSnap = activeClientAccountId;
+
+  // Optimistic local state + highlight sync for instant drag feel
+  applyWordStatusToSets(reqWord, targetStatus, '', false);
+  if (rawWord !== reqWord) applyWordStatusToSets(rawWord, targetStatus, '', false);
+  emitContinuumUpdated(reqWord, clamped, targetStatus, targetStatus, rawWord);
+  syncActiveAccountKnownCountLocal();
+  refreshVocabHighlights(reqWord);
+  if (typeof syncDictStudioStatusInPlace === 'function') syncDictStudioStatusInPlace(reqWord, targetStatus);
+  if (typeof syncKnownExplorerWordInPlace === 'function') syncKnownExplorerWordInPlace(reqWord, targetStatus);
+
+  const res = await api('/api/autopilot/word', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ word: reqWord, prob: clamped }),
+  });
+  if (acctSnap !== activeClientAccountId) return null;
+
+  const canon = (res && res.word) ? String(res.word).trim() : reqWord;
+  const finalProb = (res && typeof res.prob === 'number') ? res.prob : clamped;
+  const finalBand = (res && res.band) ? String(res.band) : (finalProb >= 0.70 ? 'known' : (finalProb >= 0.30 ? 'learning' : 'unknown'));
+  const finalStatus = (res && res.status) ? String(res.status) : targetStatus;
+
+  if (canon && canon !== reqWord) migrateWordEverywhere(reqWord, canon);
+  if (canon && rawWord !== canon) vocabAliasMap.set(rawWord, canon);
+  if (res && res.vocab) {
+    loadVocabFromState(res.vocab, res.vocab_rev);
+  } else {
+    applyWordStatusToSets(canon, finalStatus, '', false);
+    syncActiveAccountKnownCountLocal();
+  }
+  if (finalStatus === 'known' || finalStatus === 'learning') {
+    autopilotState.candidates = autopilotState.candidates.filter(c => c && c.word !== canon && c.word !== reqWord);
+  }
+  emitContinuumUpdated(canon, finalProb, finalBand, finalStatus, rawWord);
+
+  refreshVocabHighlights(canon);
+  if (curTab === 'wordmap' && typeof updateWordMapStatusInPlace === 'function') updateWordMapStatusInPlace(canon);
+  if (curTab === 'cards' && typeof renderCardSentenceFurigana === 'function') renderCardSentenceFurigana(false);
+  if (typeof syncKnownExplorerWordInPlace === 'function') syncKnownExplorerWordInPlace(canon, finalStatus);
+  if (typeof syncDictStudioStatusInPlace === 'function') syncDictStudioStatusInPlace(canon, finalStatus);
+  if (popOpen && (popWord === canon || popWord === reqWord || popWord === rawWord || getActivePopWord() === canon)) {
+    renderDictPop();
+  }
+
+  return {
+    word: canon,
+    prob: finalProb,
+    band: finalBand,
+    status: finalStatus,
+    vocab_rev: res && typeof res.vocab_rev === 'number' ? res.vocab_rev : vocabRev,
+  };
+}
+
+
 

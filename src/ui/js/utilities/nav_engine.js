@@ -25,6 +25,54 @@ async function syncAppAmbientPalette(force = false) {
 let savedSubScrollTop = null;
 let savedYtScrollTop = null;
 let engineUnlocked = false;
+let engineIdeView = 'engine'; // 'engine' | 'atlas' | 'forge'
+
+function setEngineIdeView(nextView, opts = {}) {
+  const view = (nextView === 'atlas' || nextView === 'forge') ? nextView : 'engine';
+  engineIdeView = view;
+  const wb = $('#engine-workbench');
+  const sh = $('#seed-head');
+  const av = $('#engine-atlas-view');
+  const fv = $('#engine-forge-view');
+  const atlasBtn = $('#seed-atlas-btn');
+
+  if (wb) wb.hidden = view !== 'engine';
+  if (sh) sh.hidden = view !== 'engine';
+  if (av) av.hidden = view !== 'atlas';
+  if (fv) fv.hidden = view !== 'forge';
+
+  if (typeof engineAtlasOpen !== 'undefined') engineAtlasOpen = view === 'atlas';
+  if (atlasBtn) atlasBtn.classList.toggle('is-open', view === 'atlas');
+
+  $$('#engine-ide-bar [data-ide-view]').forEach(btn => {
+    const on = btn.dataset.ideView === view;
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-selected', String(on));
+  });
+
+  const onSeed = curTab === 'seed';
+  document.body.classList.toggle('ide-engine-view', onSeed && view === 'engine');
+  document.body.classList.toggle('ide-atlas-view', onSeed && view === 'atlas');
+  document.body.classList.toggle('ide-forge-view', onSeed && view === 'forge');
+
+  if (view !== 'atlas' && typeof eaCloseCodeLens === 'function') {
+    eaCloseCodeLens(false);
+  }
+  if (view === 'atlas' && !opts.skipAtlasLoad) {
+    if (typeof engineAtlasData !== 'undefined' && engineAtlasData && typeof renderEngineAtlas === 'function') {
+      renderEngineAtlas(true);
+    }
+    if (typeof engineAtlasLoading !== 'undefined' && !engineAtlasLoading && typeof loadEngineAtlas === 'function') {
+      loadEngineAtlas(false);
+    }
+  }
+  if (typeof syncEngineForgeLifecycle === 'function') {
+    syncEngineForgeLifecycle(view === 'forge');
+  }
+  if (view === 'forge' && typeof forgeScheduleArcs === 'function') {
+    forgeScheduleArcs();
+  }
+}
 function setTab(t) {
   if (t === 'vocab') t = 'profile';
   if (t === 'compare') {
@@ -108,6 +156,10 @@ function setTab(t) {
     document.body.classList.toggle('cards-mode', t === 'cards');
     document.body.classList.toggle('dict-mode', t === 'books');
     document.body.classList.toggle('seed-mode', t === 'seed');
+    document.body.classList.toggle('ide-engine-view', t === 'seed' && engineIdeView === 'engine');
+    document.body.classList.toggle('ide-atlas-view', t === 'seed' && engineIdeView === 'atlas');
+    document.body.classList.toggle('ide-forge-view', t === 'seed' && engineIdeView === 'forge');
+    if (typeof syncEngineForgeLifecycle === 'function') syncEngineForgeLifecycle(false);
     document.body.classList.toggle('yt-browse-mode', t === 'yt');
     document.body.classList.toggle('anime-browse-mode', t === 'anime');
     document.body.classList.toggle('anki-browse-mode', t === 'anki');
@@ -485,6 +537,13 @@ async function applyRouteFromUrl(pathname, search = '', isInitialReload = false)
     } else if (head === 'playlists') {
       setTab('playlists');
     } else if (head === 'seeder') {
+      engineIdeView = 'engine';
+      setTab('seed');
+    } else if (head === 'atlas') {
+      engineIdeView = 'atlas';
+      setTab('seed');
+    } else if (head === 'forge') {
+      engineIdeView = 'forge';
       setTab('seed');
     } else if (head === 'ai') {
       setTab('ai');
@@ -3852,10 +3911,9 @@ async function runEngineCliCommand(rawCmd) {
       if (!engineAtlasData) await loadEngineAtlas(false);
       if (arg && engineAtlasData) {
         const hit = findEngineAtlasTarget(arg);
-        if (hit) {
-          engineAtlasSelectedId = hit.sysId;
-          engineAtlasSelectedFeat = hit.feat || null;
+        if (hit && typeof eaFocusTarget === 'function') {
           renderEngineAtlas();
+          eaFocusTarget(hit.sysId);
         }
       }
     }
@@ -3881,7 +3939,8 @@ async function runEngineCliCommand(rawCmd) {
           pushEngineCliLine('warn', 'eval', res.error || 'No Golden Canary report yet');
         } else {
           const ov = res.overall;
-          pushEngineCliLine('info', 'eval', `GOLDEN CANARY (${res.canary_cues} cues / ${res.total_content_tokens} toks): Random=${ov.unbiased_random_lemma_pct}% · Stress=${ov.lemma_accuracy_pct}% · Span=${ov.segmentation_agreement_pct}% · Reading=${ov.kanji_reading_accuracy_pct}%`);
+          const score = value => value == null ? 'N/A' : `${value}%`;
+          pushEngineCliLine('info', 'eval', `GOLDEN CANARY (${res.canary_cues} cues / ${res.total_content_tokens} toks): Random=${score(ov.unbiased_random_lemma_pct)} · Stress=${score(ov.lemma_accuracy_pct)} · Span=${score(ov.segmentation_agreement_pct)} · Reading=${score(ov.kanji_reading_accuracy_pct)}`);
           for (const cl of (res.top_clusters || []).slice(0, 6)) {
             pushEngineCliLine('warn', 'eval', `[${cl.kind}] (${cl.corpus_line_hits} corpus lines) ${cl.student_surfaces.join('+')}->${cl.student_lemmas.join('+')} vs Teacher ${cl.teacher_surface}->${cl.teacher_lemma}`);
           }
@@ -4014,6 +4073,7 @@ function renderSeedView() {
     }
     dl.innerHTML = opts.join('');
   }
+  setEngineIdeView(engineIdeView, { skipAtlasLoad: engineIdeView !== 'atlas' });
   refreshSeedStatus();
   if (!seedPollTimer) {
     seedPollTimer = setInterval(() => {
@@ -4021,6 +4081,13 @@ function renderSeedView() {
     }, 2500);
   }
 }
+
+$$('#engine-ide-bar [data-ide-view]').forEach(btn => {
+  btn.onclick = () => {
+    const v = btn.dataset.ideView || 'engine';
+    setEngineIdeView(v);
+  };
+});
 
 let engineSubUploadTarget = { seriesId: '', episodeId: '' };
 function triggerEngineSubUpload(seriesId, episodeId = '') {
@@ -4150,7 +4217,8 @@ if ($('#seed-lock-btn')) {
     try { await api('/api/engine/lock', { method: 'POST' }); } catch {}
     engineUnlocked = false;
     if (state) state.engine_unlocked = false;
-    toast('Pipeline Engine locked');
+    if (typeof syncEngineForgeLifecycle === 'function') syncEngineForgeLifecycle(false);
+    toast('Sango IDE locked');
     setTab('anime');
   };
 }
@@ -4241,4 +4309,30 @@ if ($('#seed-magnet-btn')) {
     } catch (e) { engineFeedback(e.message || 'Failed adding magnet', 'err', 'acquire'); }
     finally { btn.disabled = false; btn.textContent = '+ Add Magnet'; }
   };
+}
+
+// The owner control must work before the 3D engine has loaded.
+let arenaDevPanelOpen = false;
+
+function isNathanProfile() {
+  const acct = state.active_account || (state.accounts || []).find(a => a.id === state.active_account_id);
+  if (!acct) return false;
+  const id = String(acct.id || '').toLowerCase();
+  const u = String(acct.username || '').toLowerCase();
+  const dn = String(acct.display_name || '').toLowerCase();
+  return id === 'default' || u === 'nathan' || dn === 'nathan';
+}
+
+function syncArenaDevNavIcon() {
+  const btn = $('#b-dev-lab');
+  const panel = $('#arena-dev-panel');
+  const allowed = isNathanProfile();
+  if (btn) {
+    btn.hidden = !allowed;
+    btn.setAttribute('aria-selected', allowed && arenaDevPanelOpen ? 'true' : 'false');
+  }
+  if (!allowed && arenaDevPanelOpen) {
+    arenaDevPanelOpen = false;
+    if (panel) panel.hidden = true;
+  }
 }

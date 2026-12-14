@@ -377,6 +377,33 @@ pub fn merge_profiles(local: &mut UserProfile, remote: UserProfile) {
             local.playlists.push(pl);
         }
     }
+
+    // 6. Anki daily card counts: keep higher count per day
+    for (day, cnt) in remote.anki_card_counts {
+        let entry = local.anki_card_counts.entry(day).or_insert(0);
+        if cnt > *entry {
+            *entry = cnt;
+        }
+    }
+
+    // 7. Autopilot dismissals, daily budget counter, & user continuum overrides
+    local.autopilot_dismissed.extend(remote.autopilot_dismissed);
+    if remote.autopilot_accepted_today.0 > local.autopilot_accepted_today.0 {
+        local.autopilot_accepted_today = remote.autopilot_accepted_today;
+    } else if remote.autopilot_accepted_today.0 == local.autopilot_accepted_today.0 {
+        local.autopilot_accepted_today.1 = local
+            .autopilot_accepted_today
+            .1
+            .max(remote.autopilot_accepted_today.1);
+    }
+    for (w, p) in remote.continuum_overrides {
+        if p.is_finite() {
+            local
+                .continuum_overrides
+                .entry(w)
+                .or_insert_with(|| p.clamp(0.0, 1.0));
+        }
+    }
 }
 
 /// Finds the official Google `gemini` CLI (bundled portable tools/node OR global npm/PATH).

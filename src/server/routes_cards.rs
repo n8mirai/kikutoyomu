@@ -153,45 +153,119 @@ pub(super) fn cards_global_rev() -> u64 {
     CARDS_CACHE_REV.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+type CardCache = RwLock<HashMap<PathBuf, (u64, Arc<Vec<MingoCard>>)>>;
+static CARDS_MEM: OnceLock<CardCache> = OnceLock::new();
+
+fn read_deck(path: &Path) -> std::io::Result<Vec<MingoCard>> {
+    read_deck_or_backup(path).map(|(cards, _)| cards)
+}
+
+// Only cache an intact primary. A recovered deck depends on the backup's contents too.
+fn read_deck_or_backup(path: &Path) -> std::io::Result<(Vec<MingoCard>, bool)> {
+    use std::io::ErrorKind;
+    fn read(path: &Path) -> std::io::Result<Vec<MingoCard>> {
+        let bytes = fs::read(path)?;
+        serde_json::from_slice(&bytes).map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e))
+    }
+    match read(path) {
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {
+            match read(&path.with_extension("json.bak")) {
+                Ok(cards) => Ok((cards, false)),
+                Err(b) if b.kind() == ErrorKind::NotFound && e.kind() == ErrorKind::NotFound => Ok((Vec::new(), false)),
+                Err(b) if b.kind() == ErrorKind::NotFound => Err(e),
+                Err(b) => Err(b),
+            }
+        }
+        result => result.map(|cards| (cards, true)),
+    }
+}
+
 pub(super) fn load_cards_cached(app_root: &Path, acct_id: &str) -> Vec<MingoCard> {
-    static CARDS_MEM: OnceLock<RwLock<HashMap<PathBuf, (u64, Arc<Vec<MingoCard>>)>>> = OnceLock::new();
-    let f = app_root.join("data").join("cards").join(acct_id).join("cards.json");
-    let sig = file_mtime_sig(&f);
+    let path = app_root.join("data").join("cards").join(acct_id).join("cards.json");
+    // Only read-only scoring has an empty fallback. Never cache a failed read.
+    cached_deck(&path).unwrap_or_default()
+}
+
+fn cached_deck(path: &Path) -> std::io::Result<Vec<MingoCard>> {
+    let sig = file_mtime_sig(path);
     let cache = CARDS_MEM.get_or_init(|| RwLock::new(HashMap::new()));
     if let Ok(r) = cache.read() {
-        if let Some((csig, arc)) = r.get(&f) {
+        if let Some((csig, arc)) = r.get(path) {
             if *csig == sig {
-                return (**arc).clone();
+                return Ok((**arc).clone());
             }
         }
     }
-    let loaded: Vec<MingoCard> = if sig == 0 {
-        Vec::new()
-    } else {
-        fs::read_to_string(&f)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    };
-    if let Ok(mut w) = cache.write() {
-        w.insert(f, (sig, Arc::new(loaded.clone())));
+    let (loaded, primary) = read_deck_or_backup(path)?;
+    if !primary {
+        return Ok(loaded);
     }
-    loaded
-}
-
-fn save_cards_cached(cards_dir: &Path, cards_file: &Path, cards: &[MingoCard]) {
-    let _ = fs::create_dir_all(cards_dir);
-    if let Ok(json) = serde_json::to_vec(cards) {
-        let tmp = cards_file.with_extension("json.tmp");
-        if fs::write(&tmp, &json).is_ok() {
-            let _ = fs::rename(&tmp, cards_file);
-        } else {
-            let _ = fs::write(cards_file, &json);
+    if let Ok(mut w) = cache.write() {
+        if sig != 0 && file_mtime_sig(path) == sig {
+            w.insert(path.to_path_buf(), (sig, Arc::new(loaded.clone())));
         }
     }
-    CARDS_CACHE_REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(loaded)
 }
 
+// Mining and cloning may finish together, or during Anki sync. Lock only the
+// read-modify-write step. A bounded set of locks avoids a permanent per-user registry.
+pub(super) struct DeckWrite<'a> {
+    _guard: std::sync::MutexGuard<'static, ()>,
+    path: &'a Path,
+    pub(super) cards: Vec<MingoCard>,
+}
+
+impl<'a> DeckWrite<'a> {
+    pub(super) fn open(path: &'a Path) -> std::io::Result<Self> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        static LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
+        let mut hash = DefaultHasher::new();
+        path.hash(&mut hash);
+        let lock = &LOCKS[hash.finish() as usize % LOCKS.len()];
+        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let cards = read_deck(path)?;
+        Ok(Self { _guard: guard, path, cards })
+    }
+
+    pub(super) fn commit(&self) -> std::io::Result<()> {
+        crate::vocab::save_json_with_backup(self.path, &self.cards)?;
+        if let Some(cache) = CARDS_MEM.get() {
+            if let Ok(mut w) = cache.write() {
+                w.remove(self.path);
+            }
+        }
+        CARDS_CACHE_REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub(super) fn into_cards(self) -> Vec<MingoCard> {
+        self.cards
+    }
+}
+
+fn insert_card(path: &Path, card: &MingoCard) -> std::io::Result<usize> {
+    let mut deck = DeckWrite::open(path)?;
+    if deck.cards.iter().any(|c| c.id == card.id) {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "Duplicate card ID"));
+    }
+    deck.cards.insert(0, card.clone());
+    deck.commit()?;
+    Ok(deck.cards.len())
+}
+
+// Retain the numeric card-<millis> format even for parallel requests in one millisecond.
+fn new_card_id() -> String {
+    static LAST: Mutex<i64> = Mutex::new(0);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    *last = timeutil::now_unix_millis().max(*last + 1);
+    format!("card-{}", *last)
+}
+
+pub(super) fn deck_error(req: Request, err: std::io::Error) {
+    eprintln!("Card storage error: {:?}", err.kind());
+    respond_err(req, 500, "Card storage unavailable. Check the deck and its backup before retrying.");
+}
 
 pub(super) fn handle(
     mut req: Request,
@@ -211,12 +285,12 @@ pub(super) fn handle(
         let cards_file = cards_dir.join("cards.json");
         let media_dir = cards_dir.join("media");
 
-        let load_cards = || -> Vec<MingoCard> { load_cards_cached(&app_root, &cur_acct) };
-        let save_cards = |cards: &[MingoCard]| { save_cards_cached(&cards_dir, &cards_file, cards) };
-
         // GET /api/cards
         if method == Method::Get && path_only == "/api/cards" {
-            let cards = load_cards();
+            let cards = match cached_deck(&cards_file) {
+                Ok(cards) => cards,
+                Err(e) => return deck_error(req, e),
+            };
             respond_json(req, 200, &serde_json::json!({ "cards": cards, "total": cards.len() }));
             return;
         }
@@ -351,20 +425,14 @@ pub(super) fn handle(
                 return respond_err(req, 400, "Missing card_id");
             }
             let src_dir = app_root.join("data").join("cards").join(&from_acct);
-            let src_cards: Vec<MingoCard> = fs::read_to_string(src_dir.join("cards.json"))
-                .ok()
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default();
+            let src_cards = match read_deck(&src_dir.join("cards.json")) {
+                Ok(cards) => cards,
+                Err(e) => return deck_error(req, e),
+            };
             let Some(orig) = src_cards.into_iter().find(|c| c.id == src_card_id) else {
                 return respond_err(req, 404, "Source card not found");
             };
-            let new_id = format!(
-                "card-{}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis())
-                    .unwrap_or(0)
-            );
+            let new_id = new_card_id();
             let _ = fs::create_dir_all(&media_dir);
             let mut new_img = orig.image_url.clone();
             let src_img = src_dir.join("media").join(format!("{}.jpg", src_card_id));
@@ -412,9 +480,10 @@ pub(super) fn handle(
                 card_mode: if orig.card_mode.is_empty() { "reading".to_string() } else { orig.card_mode },
                 card_scope: if orig.card_scope.is_empty() { "sentence".to_string() } else { orig.card_scope },
             };
-            let mut cards = load_cards();
-            cards.insert(0, cloned.clone());
-            save_cards(&cards);
+            let total = match insert_card(&cards_file, &cloned) {
+                Ok(total) => total,
+                Err(e) => return deck_error(req, e),
+            };
             let (counts, vocab_snap, vocab_rev) = {
                 let jm_arc = Arc::clone(&state_arc.lock().unwrap().jmdict);
                 let canon_target = {
@@ -491,7 +560,7 @@ pub(super) fn handle(
             respond_json(req, 200, &serde_json::json!({
                 "ok": true,
                 "card": cloned,
-                "total": cards.len(),
+                "total": total,
                 "anki_card_counts": counts,
                 "vocab": vocab_snap,
                 "vocab_rev": vocab_rev,
@@ -510,8 +579,11 @@ pub(super) fn handle(
                 Ok(p) => p,
                 Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
             };
-            let mut cards = load_cards();
-            let Some(card) = cards.iter_mut().find(|c| c.id == edit_id) else {
+            let mut deck = match DeckWrite::open(&cards_file) {
+                Ok(deck) => deck,
+                Err(e) => return deck_error(req, e),
+            };
+            let Some(card) = deck.cards.iter_mut().find(|c| c.id == edit_id) else {
                 return respond_err(req, 404, "Card not found");
             };
             if let Some(s) = v.get("target_word").and_then(|x| x.as_str()) {
@@ -584,8 +656,9 @@ pub(super) fn handle(
                 }
                 card.definitions = next_defs;
             }
-            if v.get("clear_image").and_then(|x| x.as_bool()).unwrap_or(false) {
-                let _ = fs::remove_file(media_dir.join(format!("{}.jpg", edit_id)));
+            let mut pending_image = None;
+            let clear_image = v.get("clear_image").and_then(|x| x.as_bool()).unwrap_or(false);
+            if clear_image {
                 card.image_url.clear();
             } else if let Some(data_url) = v.get("screenshot_data_url").and_then(|x| x.as_str()) {
                 use base64::Engine;
@@ -594,19 +667,19 @@ pub(super) fn handle(
                         if bytes.len() > 256 {
                             let _ = fs::create_dir_all(&media_dir);
                             let img_path = media_dir.join(format!("{}.jpg", edit_id));
-                            if fs::write(&img_path, &bytes).is_ok() {
-                                let ts = std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map(|d| d.as_millis())
-                                    .unwrap_or(0);
-                                card.image_url = format!("/card-media/{}/{}.jpg?v={}", cur_acct, edit_id, ts);
+                            let tmp = img_path.with_extension("jpg.tmp");
+                            if let Err(e) = fs::write(&tmp, &bytes) {
+                                let _ = fs::remove_file(tmp);
+                                return deck_error(req, e);
                             }
+                            pending_image = Some((tmp, img_path));
+                            card.image_url = format!("/card-media/{}/{}.jpg?v={}", cur_acct, edit_id, timeutil::now_unix_millis());
                         }
                     }
                 }
             }
-            if v.get("clear_audio").and_then(|x| x.as_bool()).unwrap_or(false) {
-                let _ = fs::remove_file(media_dir.join(format!("{}.mp3", edit_id)));
+            let clear_audio = v.get("clear_audio").and_then(|x| x.as_bool()).unwrap_or(false);
+            if clear_audio {
                 card.audio_url.clear();
             }
             if let Some(synced) = v.get("anki_synced").and_then(|x| x.as_bool()) {
@@ -623,7 +696,25 @@ pub(super) fn handle(
                 }
             }
             let updated = card.clone();
-            save_cards(&cards);
+            if let Err(e) = deck.commit() {
+                if let Some((tmp, _)) = pending_image {
+                    let _ = fs::remove_file(tmp);
+                }
+                return deck_error(req, e);
+            }
+            if let Some((tmp, path)) = pending_image {
+                if let Err(e) = fs::rename(&tmp, path) {
+                    let _ = fs::remove_file(tmp);
+                    return deck_error(req, e);
+                }
+            }
+            if clear_image {
+                let _ = fs::remove_file(media_dir.join(format!("{}.jpg", edit_id)));
+            }
+            if clear_audio {
+                let _ = fs::remove_file(media_dir.join(format!("{}.mp3", edit_id)));
+            }
+            drop(deck);
             // Auto-mark card target word as learning immediately whenever a card has a previously unknown Japanese target word
             let (vocab_opt, vocab_rev_opt, canon_target_upd) = {
                 let tw = updated.target_word.trim().to_string();
@@ -666,9 +757,12 @@ pub(super) fn handle(
         // DELETE /api/cards/<id>
         if method == Method::Delete && path_only.starts_with("/api/cards/") {
             let del_id = path_only["/api/cards/".len()..].trim().to_string();
-            let mut cards = load_cards();
+            let mut deck = match DeckWrite::open(&cards_file) {
+                Ok(deck) => deck,
+                Err(e) => return deck_error(req, e),
+            };
             let mut removed_src: Option<String> = None;
-            cards.retain(|c| {
+            deck.cards.retain(|c| {
                 if c.id == del_id {
                     removed_src = Some(c.source_id.clone());
                     false
@@ -677,9 +771,12 @@ pub(super) fn handle(
                 }
             });
             if let Some(src_id) = removed_src {
-                save_cards(&cards);
+                if let Err(e) = deck.commit() {
+                    return deck_error(req, e);
+                }
                 let _ = fs::remove_file(media_dir.join(format!("{}.jpg", del_id)));
                 let _ = fs::remove_file(media_dir.join(format!("{}.mp3", del_id)));
+                let cards = deck.into_cards();
                 let counts = {
                     let mut st = state_arc.lock().unwrap();
                     let _ = st.ensure_loaded_account(&cur_acct);
@@ -990,7 +1087,7 @@ pub(super) fn handle(
                 (defs, media_in, media_fname, yt_v)
             };
 
-            let card_id = format!("card-{}", timeutil::now_unix_millis());
+            let card_id = new_card_id();
             let _ = fs::create_dir_all(&media_dir);
             let img_path = media_dir.join(format!("{}.jpg", card_id));
             let aud_path = media_dir.join(format!("{}.mp3", card_id));
@@ -1299,12 +1396,14 @@ pub(super) fn handle(
                 card_scope: card_scope_in,
             };
 
-            let mut cards = load_cards();
-            cards.insert(0, card.clone());
-            save_cards(&cards);
+            let result = insert_card(&cards_file, &card);
             if !job_id.is_empty() {
                 state_arc.lock().unwrap().card_job_progress.remove(&job_id);
             }
+            let total = match result {
+                Ok(total) => total,
+                Err(e) => return deck_error(req, e),
+            };
 
             let (counts, vocab_snap, canon_target_out, newly_learning_out, vocab_rev) = {
                 let jm_arc = Arc::clone(&state_arc.lock().unwrap().jmdict);
@@ -1380,7 +1479,7 @@ pub(super) fn handle(
             respond_json(req, 200, &serde_json::json!({
                 "ok": true,
                 "card": card,
-                "total": cards.len(),
+                "total": total,
                 "anki_card_counts": counts,
                 "vocab": vocab_snap,
                 "vocab_rev": vocab_rev,
@@ -1420,6 +1519,72 @@ pub(crate) fn extract_card_audio_clip(
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod deck_tests {
+    use super::*;
+
+    fn temp_deck() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sango-{}-{}", std::process::id(), new_card_id()));
+        fs::create_dir(&dir).unwrap();
+        dir.join("cards.json")
+    }
+
+    fn card() -> MingoCard {
+        serde_json::from_value(serde_json::json!({
+            "id": new_card_id(), "created_at": "", "source_kind": "anime", "sentence": "猫です。"
+        })).unwrap()
+    }
+
+    #[test]
+    fn concurrent_inserts_keep_all_cards_and_unique_ids() {
+        let path = temp_deck();
+        let barrier = std::sync::Barrier::new(8);
+        thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    barrier.wait();
+                    insert_card(&path, &card()).unwrap();
+                });
+            }
+        });
+        let cards = read_deck(&path).unwrap();
+        assert_eq!(cards.len(), 8);
+        assert_eq!(cards.iter().map(|c| &c.id).collect::<HashSet<_>>().len(), 8);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn deck_recovers_backup_and_refuses_to_overwrite_two_corrupt_copies() {
+        let path = temp_deck();
+        let backup = path.with_extension("json.bak");
+        let first = card();
+        insert_card(&path, &first).unwrap();
+        insert_card(&path, &card()).unwrap();
+        fs::write(&path, b"[").unwrap();
+        assert_eq!(read_deck(&path).unwrap()[0].id, first.id);
+        assert_eq!(insert_card(&path, &card()).unwrap(), 2);
+        assert_eq!(read_deck(&path).unwrap()[1].id, first.id);
+        assert_eq!(read_deck(&backup).unwrap()[0].id, first.id);
+        fs::write(&path, b"[").unwrap();
+        fs::write(&backup, b"x").unwrap();
+        assert!(insert_card(&path, &card()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"[");
+        assert_eq!(fs::read(&backup).unwrap(), b"x");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn deck_write_failure_does_not_truncate_previous_cards() {
+        let path = temp_deck();
+        insert_card(&path, &card()).unwrap();
+        let before = fs::read(&path).unwrap();
+        fs::create_dir(path.with_extension("json.tmp")).unwrap();
+        assert!(insert_card(&path, &card()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
 }
 
 #[cfg(test)]

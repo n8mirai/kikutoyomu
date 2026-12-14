@@ -1101,7 +1101,8 @@ ruby rt{white-space:nowrap}
 .cs-deck-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .cs-deck-word{font-family:var(--font-jp);font-size:13px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cs-deck-sent{font-family:var(--font-jp);font-size:10.5px;color:rgba(255,255,255,.78);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cs-deck-meta{font-size:10px;color:rgba(255,255,255,.64);display:flex;align-items:center;gap:5px}
+.cs-deck-meta{font-size:10px;color:rgba(255,255,255,.64);display:flex;align-items:center;gap:5px;min-width:0}
+.cs-deck-meta span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .mcard-pill{
   padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:600;
   background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--acc2);
@@ -5284,6 +5285,319 @@ button.btn-pill.pk-gold-btn:hover,
 :root[data-theme="washi"] .dict-flag-chip:hover{background:rgba(245,158,11,.22);color:#78350f}
 :root[data-theme="washi"] .dict-comp-chip{color:#0c4a6e;background:rgba(2,132,199,.08);border-color:rgba(2,132,199,.28)}
 :root[data-theme="washi"] .dict-comp-chip:hover{background:rgba(2,132,199,.18)}
+
+/* ============================================================================
+   AUTOPILOT NAV TOGGLE · NATIVE HIGHLIGHTED QUEUE ROWS · DRAGGABLE CONTINUUM
+   ============================================================================ */
+#nav-autopilot-btn{
+  position:relative;
+}
+#nav-autopilot-btn .ap-nav-dot{
+  position:absolute;top:7px;right:7px;width:5px;height:5px;border-radius:50%;
+  background:var(--acc);pointer-events:none;
+}
+#nav-autopilot-btn .ap-nav-dot[hidden]{display:none!important}
+#nav-autopilot-btn.on{
+  color:var(--text);
+}
+
+/* Quiet Autopilot Daily Cap row inside Card Options (#cs-opts-pop) */
+.cs-opt-ap-row{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding-top:2px;
+}
+.cs-ap-budget{
+  font-size:10.5px;font-weight:700;font-variant-numeric:tabular-nums;
+  color:var(--faint);margin-left:5px;white-space:nowrap;
+}
+.cs-ap-stepper{
+  display:inline-flex;align-items:center;border-radius:8px;overflow:hidden;
+  background:rgba(10,12,24,.45);border:1px solid rgba(255,255,255,.16);
+}
+.cs-ap-step-btn{
+  width:22px;height:24px;padding:0;border:0;background:transparent;color:var(--muted);
+  font-size:13px;font-weight:800;line-height:1;cursor:pointer;
+  display:grid;place-items:center;transition:background .12s,color .12s;
+}
+.cs-ap-step-btn:hover{background:rgba(255,255,255,.12);color:#fff}
+.cs-ap-step-btn:disabled{opacity:.36;cursor:default}
+.cs-ap-cap-inp{
+  width:30px;height:24px;padding:0;border:0;outline:none;background:transparent;
+  color:#fff;font-size:11.5px;font-weight:800;text-align:center;
+  font-variant-numeric:tabular-nums;-moz-appearance:textfield;appearance:textfield;
+}
+.cs-ap-cap-inp::-webkit-outer-spin-button,
+.cs-ap-cap-inp::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+
+/* Unified Native Queue Row Highlight (.cs-deck-item.is-autopilot — 1:1 geometry with manual queue rows!) */
+.cs-deck-item.is-autopilot{
+  background:linear-gradient(135deg, color-mix(in srgb,var(--acc) 12%,rgba(255,255,255,.06)) 0%, rgba(168,85,247,.09) 100%);
+  border-color:color-mix(in srgb,var(--acc) 32%,rgba(255,255,255,.16));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22);
+}
+.cs-deck-item.is-autopilot:hover{
+  background:linear-gradient(135deg, color-mix(in srgb,var(--acc) 17%,rgba(255,255,255,.09)) 0%, rgba(168,85,247,.13) 100%);
+  border-color:color-mix(in srgb,var(--acc) 48%,rgba(255,255,255,.26));
+}
+.cs-deck-item.is-autopilot.on{
+  background:linear-gradient(135deg, color-mix(in srgb,var(--acc) 22%,rgba(255,255,255,.12)) 0%, rgba(168,85,247,.16) 100%);
+  border-color:color-mix(in srgb,var(--acc) 62%,rgba(255,255,255,.32));
+}
+
+/* ================= FUSED CONTINUUM-STATUS CAPSULE (#dict-pop, #pip-dict-body, #ds-status-bar) ================= */
+@keyframes contDetentPop{
+  0%{transform:translate(-50%,-50%) scaleY(1)}
+  45%{transform:translate(-50%,-50%) scaleY(1.26) scaleX(1.35)}
+  100%{transform:translate(-50%,-50%) scaleY(1)}
+}
+.dict-status-bar.is-fused-bar,
+.ds-status-bar.is-fused-bar{
+  display:flex!important;
+  align-items:center;
+  gap:7px;
+  min-width:0;
+}
+.dict-status-bar.is-fused-bar{
+  margin-top:10px;
+  padding:10px 0 2px;
+  border-top:1px solid rgba(255,255,255,.10);
+}
+.dict-status-bar.is-fused-bar > .vtag-ic.ignore{
+  flex:0 0 38px;
+  width:38px;
+  height:36px;
+  border-radius:999px;
+}
+.ds-status-bar.is-fused-bar > .ds-st-side{
+  flex:0 0 36px;
+  width:36px;
+  height:36px;
+  padding:0;
+  border-radius:999px;
+  display:inline-grid;
+  place-items:center;
+  font-size:13px;
+}
+
+.dict-cont-bar.is-fused{
+  flex:1 1 auto;
+  min-width:0;
+  margin:0;
+  padding:0;
+  border:0;
+  background:transparent;
+  user-select:none;
+  -webkit-user-select:none;
+}
+.dict-cont-bar.is-fused .dict-cont-track{
+  position:relative;
+  display:flex;
+  align-items:center;
+  width:100%;
+  height:36px;
+  border-radius:999px;
+  overflow:hidden;
+  background:linear-gradient(155deg, rgba(255,255,255,.09) 0%, rgba(16,18,28,.44) 100%);
+  border:1px solid rgba(255,255,255,.16);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18), 0 4px 12px rgba(0,0,0,.18);
+  cursor:ew-resize;
+  touch-action:none;
+  outline:none;
+  transition:border-color .16s var(--smooth),box-shadow .16s var(--smooth);
+}
+.dict-cont-bar.is-fused:hover .dict-cont-track,
+.dict-cont-bar.is-fused.is-dragging .dict-cont-track{
+  border-color:rgba(255,255,255,.30);
+}
+.dict-cont-bar.is-fused .dict-cont-fill{
+  position:absolute;
+  left:0;top:0;bottom:0;
+  border-radius:999px 0 0 999px;
+  pointer-events:none;
+  transition:width .20s var(--smooth),background .18s ease;
+  background:linear-gradient(90deg, rgba(168,85,247,.26), rgba(196,181,253,.34));
+}
+.dict-cont-bar.is-fused.band-unknown .dict-cont-fill{
+  background:linear-gradient(90deg, rgba(148,163,184,.22), rgba(167,139,250,.32));
+}
+.dict-cont-bar.is-fused.band-learning .dict-cont-fill{
+  background:linear-gradient(90deg, rgba(245,158,11,.24), rgba(251,191,36,.36));
+}
+.dict-cont-bar.is-fused.band-known .dict-cont-fill{
+  background:linear-gradient(90deg, rgba(16,185,129,.24), rgba(52,211,153,.36));
+}
+.dict-cont-bar.is-fused .dict-cont-tick{
+  position:absolute;
+  top:6px;bottom:6px;width:1px;
+  background:rgba(255,255,255,.16);
+  pointer-events:none;
+  z-index:1;
+}
+.dict-cont-bar.is-fused .dict-cont-tick.t30{left:30%}
+.dict-cont-bar.is-fused .dict-cont-tick.t70{left:70%}
+.dict-cont-bar.is-fused .dict-cont-thumb{
+  position:absolute;
+  top:50%;
+  width:3px;
+  height:20px;
+  border-radius:999px;
+  transform:translate(-50%,-50%);
+  background:rgba(255,255,255,.86);
+  box-shadow:0 0 6px rgba(0,0,0,.40);
+  pointer-events:none;
+  z-index:2;
+  opacity:.72;
+  transition:left .20s var(--smooth),opacity .14s ease,height .16s var(--spring),background .16s ease;
+}
+.dict-cont-bar.is-fused:hover .dict-cont-thumb,
+.dict-cont-bar.is-fused.is-dragging .dict-cont-thumb{
+  opacity:1;
+  height:24px;
+  background:#FFFFFF;
+}
+.dict-cont-bar.is-fused .dict-cont-thumb.is-detent{
+  animation:contDetentPop .22s var(--spring);
+}
+.dict-cont-bar.is-fused.is-dragging .dict-cont-fill,
+.dict-cont-bar.is-fused.is-dragging .dict-cont-thumb{
+  transition:background .16s ease;
+}
+.dict-cont-segs{
+  position:relative;
+  z-index:3;
+  flex:1;
+  min-width:0;
+  height:100%;
+  display:grid;
+  grid-template-columns:3fr 4fr 3fr;
+  align-items:stretch;
+}
+.dict-cont-segs > button{
+  height:100%!important;
+  min-height:0!important;
+  margin:0!important;
+  padding:0 6px!important;
+  border:0!important;
+  border-radius:0!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  transform:none!important;
+  display:inline-flex!important;
+  align-items:center!important;
+  justify-content:center!important;
+  gap:5px!important;
+  font-size:11.5px!important;
+  font-weight:700!important;
+  color:rgba(255,255,255,.70)!important;
+  cursor:pointer;
+  white-space:nowrap;
+  transition:color .14s ease!important;
+}
+.dict-cont-segs > button:hover{
+  color:#FFFFFF!important;
+}
+.dict-cont-segs > button.on{
+  color:#FFFFFF!important;
+}
+.dict-cont-bar.is-fused.band-unknown .dict-cont-segs > button[data-set-st="unknown"],
+.dict-cont-bar.is-fused.band-unknown .dict-cont-segs > button[data-ds-st="unknown"]{
+  color:#EDE9FE!important;
+}
+.dict-cont-bar.is-fused.band-learning .dict-cont-segs > button[data-set-st="learning"],
+.dict-cont-bar.is-fused.band-learning .dict-cont-segs > button[data-ds-st="learning"]{
+  color:#FEF3C7!important;
+}
+.dict-cont-bar.is-fused.band-known .dict-cont-segs > button[data-set-st="known"],
+.dict-cont-bar.is-fused.band-known .dict-cont-segs > button[data-ds-st="known"]{
+  color:#D1FAE5!important;
+}
+.dict-cont-bar.is-fused .dict-cont-val{
+  position:relative;
+  z-index:3;
+  flex:none;
+  padding:0 11px 0 4px;
+  font-size:10.5px;
+  font-weight:800;
+  font-variant-numeric:tabular-nums;
+  letter-spacing:.02em;
+  color:rgba(255,255,255,.84);
+  pointer-events:none;
+}
+.dict-cont-bar.is-fused.band-unknown .dict-cont-val{color:#DDD6FE}
+.dict-cont-bar.is-fused.band-learning .dict-cont-val{color:#FDE68A}
+.dict-cont-bar.is-fused.band-known .dict-cont-val{color:#6EE7B7}
+
+/* Porcelain Washi Light Theme Overrides for Autopilot + Fused Continuum Capsule */
+:root[data-theme="washi"] .cs-ap-budget{color:#64748B}
+:root[data-theme="washi"] .cs-ap-stepper{
+  background:#FFFFFF;border-color:rgba(15,23,42,.15);
+}
+:root[data-theme="washi"] .cs-ap-step-btn{color:#475569}
+:root[data-theme="washi"] .cs-ap-step-btn:hover{background:rgba(15,23,42,.08);color:#0F172A}
+:root[data-theme="washi"] .cs-ap-cap-inp{color:#0F172A}
+:root[data-theme="washi"] .cs-deck-item{
+  background:#FFFFFF;border-color:rgba(15,23,42,.09);color:#0F172A;
+  box-shadow:0 2px 8px rgba(15,23,42,.04);
+}
+:root[data-theme="washi"] .cs-deck-item:hover{
+  background:#F8FAFC;border-color:rgba(15,23,42,.18);
+}
+:root[data-theme="washi"] .cs-deck-word{color:#0F172A}
+:root[data-theme="washi"] .cs-deck-sent{color:#334155}
+:root[data-theme="washi"] .cs-deck-meta{color:#64748B}
+:root[data-theme="washi"] .cs-deck-item.is-autopilot{
+  background:linear-gradient(135deg, rgba(225,29,72,.055) 0%, rgba(79,70,229,.055) 100%)!important;
+  border-color:rgba(225,29,72,.22)!important;
+}
+:root[data-theme="washi"] .cs-deck-item.is-autopilot:hover{
+  background:linear-gradient(135deg, rgba(225,29,72,.09) 0%, rgba(79,70,229,.09) 100%)!important;
+  border-color:rgba(225,29,72,.34)!important;
+}
+:root[data-theme="washi"] .cs-deck-item.is-autopilot .cs-deck-word{color:#0F172A}
+:root[data-theme="washi"] .cs-deck-item.is-autopilot .cs-deck-sent{color:#334155}
+:root[data-theme="washi"] .cs-deck-item.is-autopilot .cs-deck-meta{color:#64748B}
+:root[data-theme="washi"] .dict-status-bar.is-fused-bar{
+  border-top-color:rgba(15,23,42,.09);
+}
+:root[data-theme="washi"] .dict-cont-bar.is-fused .dict-cont-track{
+  background:rgba(241,245,249,.94);
+  border-color:rgba(15,23,42,.12);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.95), 0 2px 8px rgba(15,23,42,.05);
+}
+:root[data-theme="washi"] .dict-cont-bar.is-fused.band-unknown .dict-cont-fill{
+  background:linear-gradient(90deg, rgba(79,70,229,.12), rgba(79,70,229,.20));
+}
+:root[data-theme="washi"] .dict-cont-bar.is-fused.band-learning .dict-cont-fill{
+  background:linear-gradient(90deg, rgba(217,119,6,.14), rgba(245,158,11,.24));
+}
+:root[data-theme="washi"] .dict-cont-bar.is-fused.band-known .dict-cont-fill{
+  background:linear-gradient(90deg, rgba(5,150,105,.14), rgba(16,185,129,.24));
+}
+:root[data-theme="washi"] .dict-cont-bar.is-fused .dict-cont-tick{
+  background:rgba(15,23,42,.12);
+}
+:root[data-theme="washi"] .dict-cont-bar.is-fused .dict-cont-thumb{
+  background:#0F172A;
+  box-shadow:0 1px 4px rgba(15,23,42,.24);
+}
+:root[data-theme="washi"] .dict-cont-segs > button{
+  color:#475569!important;
+}
+:root[data-theme="washi"] .dict-cont-segs > button:hover,
+:root[data-theme="washi"] .dict-cont-segs > button.on{
+  color:#0F172A!important;
+}
+:root[data-theme="washi"] .dict-cont-bar.is-fused.band-unknown .dict-cont-segs > button[data-set-st="unknown"],
+:root[data-theme="washi"] .dict-cont-bar.is-fused.band-unknown .dict-cont-segs > button[data-ds-st="unknown"],
+:root[data-theme="washi"] .dict-cont-bar.is-fused.band-unknown .dict-cont-val{color:#4F46E5!important}
+:root[data-theme="washi"] .dict-cont-bar.is-fused.band-learning .dict-cont-segs > button[data-set-st="learning"],
+:root[data-theme="washi"] .dict-cont-bar.is-fused.band-learning .dict-cont-segs > button[data-ds-st="learning"],
+:root[data-theme="washi"] .dict-cont-bar.is-fused.band-learning .dict-cont-val{color:#B45309!important}
+:root[data-theme="washi"] .dict-cont-bar.is-fused.band-known .dict-cont-segs > button[data-set-st="known"],
+:root[data-theme="washi"] .dict-cont-bar.is-fused.band-known .dict-cont-segs > button[data-ds-st="known"],
+:root[data-theme="washi"] .dict-cont-bar.is-fused.band-known .dict-cont-val{color:#047857!important}
+
+
 
 
 

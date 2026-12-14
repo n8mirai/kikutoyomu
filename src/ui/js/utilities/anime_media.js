@@ -2519,3 +2519,107 @@ function renderWordMapGrid() {
   }).join('');
 }
 
+/* ================= LOCAL ANIME / AUDIO ATTENTION TELEMETRY ================= */
+(function initLocalAnimeAttentionTelemetry() {
+  if (typeof audio === 'undefined' || !audio) return;
+  let lastEpKey = '';
+  let lastCueIdx = -1;
+  let lastMediaTime = -1;
+  const emittedCues = new Set();
+  let lastReplayKey = '';
+  let lastReplayMs = 0;
+
+  function findCueIdxAt(cues, t) {
+    if (typeof liveCueIndexFor === 'function') return liveCueIndexFor(cues, t);
+    let idx = -1;
+    for (let i = 0; i < cues.length; i++) {
+      const st = Number(cues[i].start) || 0;
+      const en = (Number(cues[i].end) > st) ? Number(cues[i].end) : (st + 2.5);
+      if (t >= st - 0.08 && t <= en + 0.35) idx = i;
+      else if (st > t + 0.08) break;
+    }
+    return idx;
+  }
+
+  function emitCueEvent(kind, cue, epKey, mediaId, activePlaying) {
+    const pushFn = window['__sangoPushAttention'];
+    if (typeof pushFn !== 'function' || !cue) return;
+    const wordsFn = window['__sangoAttentionCueWords'];
+    const enHiddenFn = window['__sangoEnHidden'];
+    const words = typeof wordsFn === 'function' ? wordsFn(cue) : [];
+    const sentence = String(cue.text || '').replace(/\s+/g, ' ').trim();
+    if (!words.length && !sentence) return;
+    const stSec = Number(cue.start) || 0;
+    const enSec = (Number(cue.end) > stSec) ? Number(cue.end) : (stSec + 2.5);
+    pushFn({
+      kind,
+      words,
+      media_id: mediaId,
+      ep_key: epKey,
+      active_playing: !!activePlaying,
+      tab_visible: document.visibilityState === 'visible',
+      en_hidden: typeof enHiddenFn === 'function' ? enHiddenFn(audio) : true,
+      hover_ms: 0,
+      sentence: sentence.slice(0, 240),
+      start_sec: stSec,
+      end_sec: enSec,
+      ts_ms: Date.now(),
+    });
+  }
+
+  audio.addEventListener('timeupdate', () => {
+    if (!currentTrack || !currentTrack.anime || !currentTrack.ep) return;
+    if (!Array.isArray(subCues) || !subCues.length) return;
+    const mediaId = String(currentTrack.anime.id || '');
+    const epKey = `${mediaId}/${currentTrack.ep.id || ''}`;
+    const t = (Number(audio.currentTime) || 0) + (typeof subOffset === 'number' ? subOffset : 0);
+    if (epKey !== lastEpKey) {
+      lastEpKey = epKey;
+      lastCueIdx = -1;
+      lastMediaTime = t;
+      emittedCues.clear();
+      return;
+    }
+    const idx = findCueIdxAt(subCues, t);
+    if (lastCueIdx >= 0 && lastCueIdx < subCues.length && !emittedCues.has(lastCueIdx)) {
+      const prevCue = subCues[lastCueIdx];
+      const prevStart = Number(prevCue.start) || 0;
+      const prevEnd = (Number(prevCue.end) > prevStart) ? Number(prevCue.end) : (prevStart + 2.5);
+      const advancedForward = (idx > lastCueIdx) || (t > prevEnd + 0.15 && lastMediaTime >= 0 && (t - lastMediaTime) < 5.0);
+      if (advancedForward && !audio.paused && document.visibilityState === 'visible') {
+        emittedCues.add(lastCueIdx);
+        emitCueEvent('exposure', prevCue, epKey, mediaId, true);
+      }
+    }
+    if (idx >= 0) lastCueIdx = idx;
+    lastMediaTime = t;
+  }, { passive: true });
+
+  audio.addEventListener('seeked', () => {
+    if (!currentTrack || !currentTrack.anime || !currentTrack.ep) return;
+    if (!Array.isArray(subCues) || !subCues.length) return;
+    const mediaId = String(currentTrack.anime.id || '');
+    const epKey = `${mediaId}/${currentTrack.ep.id || ''}`;
+    const t = (Number(audio.currentTime) || 0) + (typeof subOffset === 'number' ? subOffset : 0);
+    if (epKey === lastEpKey && lastMediaTime > 0 && t < lastMediaTime - 1.2 && (lastMediaTime - t) <= 45) {
+      let targetIdx = findCueIdxAt(subCues, t);
+      if (targetIdx < 0) {
+        for (let i = 0; i < subCues.length; i++) {
+          const st = Number(subCues[i].start) || 0;
+          if (st >= t - 0.5 && st <= t + 2.0) { targetIdx = i; break; }
+        }
+      }
+      if (targetIdx >= 0 && subCues[targetIdx]) {
+        const now = Date.now();
+        const rKey = `${epKey}#${targetIdx}`;
+        if (rKey !== lastReplayKey || now - lastReplayMs >= 1500) {
+          lastReplayKey = rKey;
+          lastReplayMs = now;
+          emitCueEvent('replay', subCues[targetIdx], epKey, mediaId, !audio.paused);
+        }
+      }
+    }
+    lastMediaTime = t;
+  }, { passive: true });
+})();
+

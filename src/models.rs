@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -69,6 +69,9 @@ fn default_mono_mode() -> String {
 }
 fn default_maturity_days() -> u32 {
     21
+}
+fn default_autopilot_max_daily() -> u32 {
+    10
 }
 fn default_sub_font_family() -> String {
     "gothic".to_string()
@@ -362,6 +365,79 @@ pub struct YtTasteProfile {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct AutopilotConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Per-user adjustable daily card cap (0..=50)
+    #[serde(default = "default_autopilot_max_daily")]
+    pub max_daily_cards: u32,
+    /// Allow automatic Unknown <-> Learning <-> Known continuum shifts
+    #[serde(default = "default_true")]
+    pub auto_transitions: bool,
+}
+
+impl Default for AutopilotConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_daily_cards: default_autopilot_max_daily(),
+            auto_transitions: true,
+        }
+    }
+}
+
+impl AutopilotConfig {
+    pub fn clamped(&self) -> Self {
+        Self {
+            enabled: self.enabled,
+            max_daily_cards: self.max_daily_cards.min(50),
+            auto_transitions: self.auto_transitions,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutopilotCandidate {
+    pub word: String,
+    #[serde(default)]
+    pub reading: String,
+    #[serde(default)]
+    pub gloss: String,
+    pub prob: f64,
+    #[serde(default)]
+    pub freq_rank: Option<u32>,
+    #[serde(default)]
+    pub sus_primed: bool,
+    #[serde(default)]
+    pub reason: String,
+    pub sentence: String,
+    #[serde(default)]
+    pub media_id: String,
+    #[serde(default)]
+    pub ep_key: String,
+    #[serde(default)]
+    pub start_sec: f64,
+    #[serde(default)]
+    pub end_sec: f64,
+    pub score: f64,
+    #[serde(default)]
+    pub show_title: String,
+    #[serde(default)]
+    pub ep_label: String,
+    #[serde(default)]
+    pub pitch: Vec<String>,
+    #[serde(default)]
+    pub pitch_nums: Vec<u32>,
+    #[serde(default)]
+    pub en_translation: String,
+    #[serde(default)]
+    pub frame_url: String,
+    #[serde(default)]
+    pub audio_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     pub toggl_api_token: String,
     #[serde(default)]
@@ -382,6 +458,8 @@ pub struct AppConfig {
     pub yt_taste: YtTasteProfile,
     #[serde(default)]
     pub anki: AnkiConfig,
+    #[serde(default)]
+    pub autopilot: AutopilotConfig,
     #[serde(default)]
     pub dm_auto_share_to: Vec<String>,
     #[serde(default = "default_tracking_mode")]
@@ -415,6 +493,7 @@ impl Default for AppConfig {
             yt_oauth_taste: YtOAuthTaste::default(),
             yt_taste: YtTasteProfile::default(),
             anki: AnkiConfig::default(),
+            autopilot: AutopilotConfig::default(),
             dm_auto_share_to: Vec::new(),
             tracking_mode: "builtin".into(),
             onboarded: false,
@@ -917,6 +996,12 @@ pub struct PersistedData {
     pub anki_card_counts: BTreeMap<String, u32>,
     #[serde(default)]
     pub deleted_history_ids: BTreeSet<String>,
+    #[serde(default)]
+    pub autopilot_dismissed: HashSet<String>,
+    #[serde(default)]
+    pub autopilot_accepted_today: (String, u32),
+    #[serde(default)]
+    pub continuum_overrides: HashMap<String, f64>,
 }
 
 /// Clean portable user profile stored in `profile/profile.json` (safe to commit & sync via git — zero secrets!).
@@ -940,6 +1025,12 @@ pub struct UserProfile {
     pub anki_card_counts: BTreeMap<String, u32>,
     #[serde(default)]
     pub deleted_history_ids: BTreeSet<String>,
+    #[serde(default)]
+    pub autopilot_dismissed: HashSet<String>,
+    #[serde(default)]
+    pub autopilot_accepted_today: (String, u32),
+    #[serde(default)]
+    pub continuum_overrides: HashMap<String, f64>,
 }
 
 fn default_profile_name() -> String {
@@ -1051,6 +1142,7 @@ pub struct PublicConfig {
     pub yt_favorite_genres: Vec<String>,
     pub yt_dismissed_ids: Vec<String>,
     pub anki: AnkiConfig,
+    pub autopilot: AutopilotConfig,
     pub dm_auto_share_to: Vec<String>,
     pub tracking_mode: String,
     pub onboarded: bool,
@@ -1107,6 +1199,7 @@ impl From<&AppConfig> for PublicConfig {
             yt_favorite_genres: c.yt_taste.favorite_genres.clone(),
             yt_dismissed_ids: c.yt_taste.dismissed_video_ids.clone(),
             anki: c.anki.clone(),
+            autopilot: c.autopilot.clamped(),
             dm_auto_share_to: c.dm_auto_share_to.clone(),
             tracking_mode: if c.tracking_mode == "toggl" { "toggl".into() } else { "builtin".into() },
             onboarded: c.onboarded,

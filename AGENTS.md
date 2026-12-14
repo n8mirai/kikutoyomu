@@ -1,6 +1,6 @@
 # Sango (珊瑚 / `kikutoyomu`) — Agent Handbook & Ground Truth
 
-Read [`FEATURE_MAP.md`](./FEATURE_MAP.md) for the live machine-generated route/module/LOC map, [`ROADMAP.md`](./ROADMAP.md) for the shelved must-do feature backlog, and [`.agent/skills/verify-sango/SKILL.md`](./.agent/skills/verify-sango/SKILL.md) for the 8-tier verification suite.
+Read [`FEATURE_MAP.md`](./FEATURE_MAP.md) for the live machine-generated route/module/LOC map, [`ROADMAP.md`](./ROADMAP.md) for the shelved must-do feature backlog, and [`.agent/skills/verify-sango/SKILL.md`](./.agent/skills/verify-sango/SKILL.md) for the 9-tier verification suite.
 
 ## 1. Runtime & Deployment Rules (CRITICAL)
 - **Repo root:** `/Users/n8kako/.gemini/antigravity/scratch/kikutoyomu`
@@ -16,12 +16,12 @@ Read [`FEATURE_MAP.md`](./FEATURE_MAP.md) for the live machine-generated route/m
   - `node scripts/sango-cli.mjs map --write` — regenerates `FEATURE_MAP.md`.
   - `node scripts/sango-cli.mjs deploy` — runs `lint`, `cargo test --release` (`60+` unit + `proptest` property-based tests), builds release binary, backs up previous working binary to `./kiku.prev`, and performs a **macOS AMFI-safe fresh-inode install** of `./kiku` (never overwrite `./kiku` in-place while running or macOS will `SIGKILL` it).
   - `node scripts/sango-cli.mjs rollback` — instant AMFI-safe fresh-inode restore of `./kiku` from `./kiku.prev`.
-  - `node scripts/sango-cli.mjs verify` — **Gold-Standard 8-Tier Verification Suite** (`scripts/verify/`): runs `static` (manifest/JS/CSS/HTML/secrets + `tsc --noEmit` over `src/ui/js/*.js` + duplicate globals + CSS `var(--*)` integrity + DOM `#id` ratchet + Sango architecture rules + `cargo clippy` + Rust tests & `proptest`), `api` (linguistic/monolingual/Flex SSoT/Arena Mon–Sun clamp/YT/media/tunnel), `perf` (latency SLAs + gzip wire budgets + 6× dict burst), `sandbox` (ephemeral `./kiku --port 0 --data-dir <tmp> --sandbox` write-path E2E: vocab CRUD, `.bak` corruption self-healing, multi-account isolation, `/api/compare`, cards, DMs `?if_ver`, telemetry), `ui` (live Chrome E2E flows & zero 4xx/5xx/exceptions), `arena3d` (WebGL2 FPS, Mt. Fuji, week scrubber, comet hover, off-tab GPU suspension), `responsive` (1440/768/390 + dark/washi), and `visual` (deterministic pixel-diff goldens + HTML dashboard at `data/verify/report.html`). Use `--quick` during iteration, `--update-goldens` after intentional design changes, and **always add a new regression check in the relevant `scripts/verify/suites/*.mjs` for every new feature or bug fix!**
+  - `node scripts/sango-cli.mjs verify` — **Gold-Standard 9-Tier Verification Suite** (`scripts/verify/`): runs `static` (manifest/JS/CSS/HTML/secrets + `tsc --noEmit` over `src/ui/js/*.js` + duplicate globals + CSS `var(--*)` integrity + DOM `#id` ratchet + Sango architecture rules + `cargo clippy` + Rust tests & `proptest`), `api` (linguistic/monolingual/Flex SSoT/Arena Mon–Sun clamp/YT/media/tunnel), `perf` (latency SLAs + gzip wire budgets + 6× dict burst), `sandbox` (ephemeral `./kiku --port 0 --data-dir <tmp> --sandbox` write-path E2E: vocab CRUD, `.bak` corruption self-healing, multi-account isolation, `/api/compare`, cards, DMs `?if_ver`, telemetry), `ui` (live Chrome E2E flows & zero 4xx/5xx/exceptions), `arena3d` (WebGL2 FPS, Mt. Fuji, week scrubber, comet hover, off-tab GPU suspension), `responsive` (1440/768/390 + dark/washi), `visual` (deterministic pixel-diff goldens + HTML dashboard at `data/verify/report.html`), and `ux` (Tier 9 aesthetic, Liquid Glass zero-blue, sibling parity, mobile/desktop overlap, Japanese Brain Shift+Hover, and Golden Oracle formatting ratchets). Use `--quick` or `--tier=ux --tunnel=off` during iteration, `--update-goldens` after intentional design changes, and **always add a new regression check in the relevant `scripts/verify/suites/*.mjs` for every new feature or bug fix!**
   - **Runtime Observability:** Frontend JS error beacon (`window.onerror`/`unhandledrejection` → `POST /api/telemetry/error`) + `GET /api/debug/telemetry` (deduped client error ring buffer + per-route p50/p95 latency stats).
-  - **GitHub Actions CI (`.github/workflows/ci.yml`):** Automatically runs static analysis (`tsc`/CSS/DOM/Arch), `cargo clippy`, `cargo test --release` (`proptest`), and Tier 8 sandbox write E2E on every push/PR to `main`.
+  - CI is deferred until the Rust tests have dictionary fixtures. Run verification locally.
   - `node scripts/sango-cli.mjs check` — fast (~12s) smoke check (lint + local/tunnel health + chrome drift + Arena ticker).
   - `node scripts/sango-cli.mjs shot <view> --theme dark,washi` — targeted headless Chrome screenshots.
-- **Shipping standard:** Every new feature or bug fix must pass `node scripts/sango-cli.mjs verify` (all 8 tiers green) AND have its visual evidence inspected via `read_file` before declaring done.
+- **Shipping standard:** Every new feature or bug fix must pass `node scripts/sango-cli.mjs verify` (all 9 tiers green) AND have its visual evidence inspected via `read_file` before declaring done.
 
 ## 2. Architecture & Hard Invariants
 - **Pure-Rust single-binary backend + modular UI:**
@@ -34,6 +34,16 @@ Read [`FEATURE_MAP.md`](./FEATURE_MAP.md) for the live machine-generated route/m
 - **Terse Chrome Law (enforced by `static_analysis.mjs` & `04_ui_flows.mjs`):**
   - Always-visible UI chrome (headers, tabs, buttons, badges, status lines, diagnostic cards, empty states) must be **telegraphic**: state + verb, zero tutorial sentences, never explain what an adjacent button already says (`"Click X to Y"`, `"Try ..."`).
   - Put nuance/explanations strictly in progressive disclosure (`title=""` tooltips, `<details>`, modals, CLI `help`) or domain content (dictionary glosses, subtitles, cards). Explicit chrome exceptions require `data-verbose-ok`.
+- **Universal Liquid Glass & Sibling-Parity Law (enforced by Tier 9 `09_ux_aesthetic.mjs`):**
+  - **Zero flat blue** (`#3B82F6` / `#4C8DF6`) in chrome, active pills, borders, or highlights under `sumi` + `data-glass="on"`. Maintain full parity across **Sumi + Liquid Glass**, **Washi Paper**, **`data-glass="off"`**, and **Sharp / Rounded** (`data-corners="rounded"`).
+  - **Open page space & sibling reuse:** Avoid gratuitous outer container boxes. Before inventing a new card, pill, toggle, or highlight, match the vetted sibling primitive already in Sango (e.g., use the `.sango-tok.has-pill` box model — positive `padding`/`margin` with `left: 0; right: 0` on `::before` — so highlights never bleed over adjacent glyphs; keep parallel top controls on the exact same `36px` baseline for `0px` mode-pill drift).
+- **60/120fps Compositor & Mobile Scroll Discipline:**
+  - Never animate `filter: blur(...)` over live `<video>` or per-token subtitle spans during scroll/zoom; stick to GPU-composited `opacity` + `translate3d` + `scale` with cached DOM refs.
+  - Never leave `scroll-behavior: smooth` on JS-driven scroll containers, and never trap mobile views in `overflow: hidden` without real native vertical scrolling (`overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y`).
+- **Japanese Brain, Golden Oracle & Parser Layering:**
+  - Every Japanese reading surface uses interactive tokenization (`Shift+Hover` `#dict-pop`). When promoting grammar/function tokens to known words, use `surface` (never Sudachi homophone lemmas like `と→外` or `いる→入る`) for particles/auxiliaries/`非自立` verbs.
+  - Keep `src/morph.rs` focused on lexical word tokenization; represent multi-word grammar constructions via non-destructive Layer 2 overlays (`src/grammar.rs`), not greedy Layer 1 merges.
+  - All Golden Oracle explanations follow [`docs/GOLDEN_ORACLE_FORMAT.md`](./docs/GOLDEN_ORACLE_FORMAT.md) (`SANGO_ORACLE_FORMAT_V1`: `«spoken voice»`, `[[target]]`, `「日本語」`, `**bold**`, `*italic*`, `→`, `vs`, `||`) and separate Forward Explanation from Spoken Voice sub-beats cleanly.
 
 ## 3. Arena 3D (`/profile` → `[data-prof-fold="arena"]`) — Locked Production State
 Primary files: `src/ui/js/08c_arena3d.js` (~5.6k LOC), `src/ui/css/05_arena.css` (~590 LOC), `src/ui/body.html`, `assets/oni_mask.bin`, `assets/moon_lro.jpg`.

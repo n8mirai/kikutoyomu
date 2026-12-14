@@ -3,6 +3,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { pct, formatPct, scoreAlignment } from '../../sango-golden-eval.mjs';
 import path from 'node:path';
 import {
   checkArchitectureRules,
@@ -20,6 +21,19 @@ export async function runStaticSuite(ctx) {
   const uiDir = path.join(root, 'src', 'ui');
   reporter.beginTier('static', 'Static Analysis (tsc, CSS vars, DOM IDs, Arch Rules, Clippy & Rust Tests)');
 
+  reporter.check(
+    'Golden eval distinguishes empty, zero and perfect scores',
+    pct(0, 0) === null && formatPct(pct(0, 0)) === 'N/A' &&
+      formatPct(pct(0, 1)) === '0%' && pct(2, 3) === 66.67 && pct(1, 1) === 100,
+  );
+  const token = { start: 0, end: 2, surface: 'はし', lemma: '箸', reading: 'はし' };
+  const mismatch = scoreAlignment([{ ...token, lemma: '橋' }], token);
+  const inflected = scoreAlignment([{ start: 0, end: 5, lemma: '食べる' }], { start: 0, end: 3, lemma: '食べる' });
+  reporter.check(
+    'Golden eval separates exact spans from lemmas and accepts absorbed auxiliaries',
+    mismatch.spanMatch && !mismatch.lemmaMatch && inflected.spanMatch && inflected.lemmaMatch,
+  );
+
   // 1. Manifest <-> Disk 1:1 registration
   const manifestPath = path.join(uiDir, 'manifest.txt');
   const manifestLines = fs.readFileSync(manifestPath, 'utf8')
@@ -34,11 +48,20 @@ export async function runStaticSuite(ctx) {
 
   reporter.check(
     'UI manifest.txt <-> disk 1:1 sync',
-    missingInDisk.length === 0 && unregistered.length === 0,
+    manifestSet.size === manifestLines.length && missingInDisk.length === 0 && unregistered.length === 0,
     missingInDisk.length || unregistered.length
       ? `missing=${missingInDisk.join(',')} unregistered=${unregistered.join(',')}`
       : `${cssFiles.length} CSS + ${jsFiles.length} JS registered`,
   );
+
+  // Exercise the generator itself. Recursive scans must not double-count server modules.
+  const map = spawnSync(process.execPath, ['scripts/sango-cli.mjs', 'map'], { cwd: root, encoding: 'utf8' });
+  const rust = [...(map.stdout || '').matchAll(/^- `(src\/[^\`]+\.rs)`/gm)].map(m => m[1]);
+  const scripts = [...(map.stdout || '').matchAll(/`([^/`]+\.js)` \(\d+\)/g)].map(m => m[1]);
+  const expected = manifestLines.filter(f => f.endsWith('.js')).map(f => path.basename(f));
+  reporter.check('Feature map lists unique Rust modules and follows the UI manifest',
+    map.status === 0 && rust.length > 0 && new Set(rust).size === rust.length && scripts.join() === expected.join(),
+    rust.length + ' top modules, ' + scripts.length + ' scripts');
 
   // 2. JS syntax (`node --check`), zero literal `</script>`, zero top-level ES import/export
   const jsIssues = [];
@@ -151,7 +174,7 @@ export async function runStaticSuite(ctx) {
   const gitignore = fs.existsSync(path.join(root, '.gitignore'))
     ? fs.readFileSync(path.join(root, '.gitignore'), 'utf8')
     : '';
-  const mustIgnore = ['data/secrets.json', 'data/session_secret.key', 'data/verify/', 'start-sango-tunnel.sh', 'node_modules/'];
+  const mustIgnore = ['data/secrets.json', 'data/session_secret.key', 'data/verify/', 'data/eval/*.jsonl', 'data/vocab.json*.tmp', 'start-sango-tunnel.sh', 'node_modules/'];
   const missingIgnore = mustIgnore.filter(entry => !gitignore.includes(entry));
   const secretPatterns = [
     { name: 'Google API key', re: /AIza[0-9A-Za-z_-]{35}/ },

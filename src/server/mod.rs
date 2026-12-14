@@ -14,7 +14,10 @@ use crate::agent::{self, AgentAction, AgentMessage};
 use crate::auth;
 use crate::cloud_sync;
 use crate::dict::{self, FreqStore, LocalJmDict, LocalNameDict, PitchStore};
-use crate::knowledge::{CalibrationCandidate, KnowledgeModel};
+use crate::knowledge::{
+    clean_autopilot_sentence, continuum_band, evaluate_continuum_transition, CalibrationCandidate,
+    ContinuumCue, ContinuumEvidence, KnowledgeModel,
+};
 use crate::library::{
     default_playlists, detect_anime_for_file, scan_library, slugify, sync_japanese_stories_playlist,
 };
@@ -34,12 +37,11 @@ use crate::toggl;
 use crate::vocab::{VocabStore, WordStatus};
 use crate::youtube::{self, YoutubeStore};
 
-use crate::ui_loader::{self, UI_HTML};
+use crate::ui_loader;
 const FAVICON_SVG: &[u8] = include_bytes!("../../assets/favicon.svg");
 const APPLE_TOUCH_ICON_PNG: &[u8] = include_bytes!("../../assets/apple-touch-icon.png");
 const ICON_192_PNG: &[u8] = include_bytes!("../../assets/icon-192.png");
 const ICON_512_PNG: &[u8] = include_bytes!("../../assets/icon-512.png");
-const THREE_MODULE_JS: &[u8] = include_bytes!("../../assets/vendor/three.module.min.js");
 const ONI_MASK_BIN: &[u8] = include_bytes!("../../assets/oni_mask.bin");
 const MOON_LRO_JPG: &[u8] = include_bytes!("../../assets/moon_lro.jpg");
 const WEB_MANIFEST_JSON: &str = r##"{"name":"Sango","short_name":"Sango","description":"Japanese immersion player & vocabulary companion","start_url":"/","display":"standalone","background_color":"#0A0A10","theme_color":"#0A0A10","icons":[{"src":"/icon-192.png?v=coral2","sizes":"192x192","type":"image/png","purpose":"any maskable"},{"src":"/icon-512.png?v=coral2","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}"##;
@@ -49,9 +51,17 @@ mod http;
 mod media;
 mod pipeline_runner;
 mod routes_anki;
+mod routes_tql;
 mod routes_arena;
 mod routes_cards;
 mod routes_dict_vocab;
+mod routes_forge;
+
+fn engine_pin_matches(pin: &str, configured: Option<&str>) -> bool {
+    let expected = configured.unwrap_or_default().trim();
+    !expected.is_empty() && hash_pin("__engine__", pin.trim()) == hash_pin("__engine__", expected)
+}
+mod routes_grammar;
 mod routes_seeder_oauth;
 mod routes_social;
 mod routes_accounts;
@@ -212,6 +222,8 @@ pub struct SharedState {
     pub accounts: AccountsStore,
     pub session_signer: auth::SessionSigner,
     pub loaded_users: HashMap<String, UserSessionData>,
+    pub corrupt_accounts: HashSet<String>,
+    pub accounts_corrupt: bool,
     pub vocab_revs: HashMap<String, u64>,
     pub secrets_file: PathBuf,
     pub vocab_file: PathBuf,
@@ -264,28 +276,32 @@ pub struct SharedState {
 }
 
 
+/// Fail-closed profile loader with `.bak` & legacy `data/vocab.json` recovery:
+/// - Returns `Ok(None)` ONLY when neither `profile_file`, `.bak`, nor non-empty legacy vocab exists.
+/// - Returns `Ok(Some(profile))` on clean load or `.bak` recovery.
+/// - Returns `Err(msg)` and preserves a `.corrupt.<ts>` forensic copy when an existing profile file
+///   (and any `.bak`) is corrupt/unreadable — callers MUST REFUSE to overwrite disk with `Default`!
 fn load_profile_from_disk_safe(
     profile_file: &Path,
     legacy_vocab_file: Option<&Path>,
-) -> Option<UserProfile> {
-    let try_parse = |p: &Path| -> Option<UserProfile> {
-        if !p.is_file() {
-            return None;
+) -> Result<Option<UserProfile>, String> {
+    let mut prof_opt = match crate::vocab::load_json_checked::<UserProfile>(profile_file) {
+        Ok(opt) => opt,
+        Err(e) => {
+            if let Some(q) = crate::vocab::quarantine_corrupt_file(profile_file) {
+                eprintln!(
+                    "[sango] CRITICAL: Quarantined corrupt profile {} -> {}",
+                    profile_file.display(),
+                    q.display()
+                );
+            }
+            return Err(format!(
+                "Refusing to load/overwrite corrupt profile {}: {}",
+                profile_file.display(),
+                e
+            ));
         }
-        let raw = fs::read_to_string(p).ok()?;
-        serde_json::from_str::<UserProfile>(&raw).ok()
     };
-    let mut prof_opt = try_parse(profile_file).or_else(|| {
-        let bak = profile_file.with_extension("json.bak");
-        let rec = try_parse(&bak);
-        if rec.is_some() {
-            eprintln!(
-                "[sango] Recovered profile from backup {} after primary read failure",
-                bak.display()
-            );
-        }
-        rec
-    });
     if let Some(leg_vf) = legacy_vocab_file {
         let leg_v = VocabStore::load(leg_vf);
         if !leg_v.known.is_empty() {
@@ -310,7 +326,7 @@ fn load_profile_from_disk_safe(
             }
         }
     }
-    prof_opt
+    Ok(prof_opt)
 }
 
 impl SharedState {
@@ -343,11 +359,32 @@ impl SharedState {
         let jmnedict_file = data_dir.join("jmnedict.json");
         let media_root = app_root.join("media");
 
-        // 0. Load or auto-migrate multi-user AccountsStore (`profile/accounts.json`)
-        let mut accounts: AccountsStore = fs::read_to_string(&accounts_file)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        // 0. Load or auto-migrate multi-user AccountsStore (`profile/accounts.json`) fail-closed (D2)
+        let mut accounts_corrupt = false;
+        let mut accounts_needs_save = false;
+        let mut accounts: AccountsStore = match crate::vocab::load_json_checked::<AccountsStore>(&accounts_file) {
+            Ok(Some(acc)) => acc,
+            Ok(None) => {
+                accounts_needs_save = true;
+                AccountsStore::default()
+            }
+            Err(e) => {
+                accounts_corrupt = true;
+                if let Some(q) = crate::vocab::quarantine_corrupt_file(&accounts_file) {
+                    eprintln!(
+                        "[sango] CRITICAL: Quarantined corrupt accounts store {} -> {}",
+                        accounts_file.display(),
+                        q.display()
+                    );
+                }
+                eprintln!(
+                    "[sango] CRITICAL: Refusing to overwrite corrupt accounts.json ({}): {}",
+                    accounts_file.display(),
+                    e
+                );
+                AccountsStore::default()
+            }
+        };
         if accounts.accounts.is_empty() {
             let has_existing_profile = default_profile_file.exists() || legacy_state_file.exists();
             accounts.accounts.push(AccountRecord {
@@ -362,50 +399,75 @@ impl SharedState {
                 onboarded: has_existing_profile,
             });
             accounts.active_account_id = "default".to_string();
+            if !accounts_corrupt {
+                accounts_needs_save = true;
+            }
         }
         if accounts.active_account_id.is_empty()
             || !accounts.accounts.iter().any(|a| a.id == accounts.active_account_id)
         {
             accounts.active_account_id = accounts.accounts[0].id.clone();
+            if !accounts_corrupt {
+                accounts_needs_save = true;
+            }
         }
         let profile_file = profile_path_for_account(app_root, &accounts.active_account_id);
 
-        // 1. Load active account's portable profile, or auto-migrate from legacy `data/state.json` + `data/vocab.json`
+        // 1. Load active account's portable profile fail-closed (D1), or auto-migrate from legacy `data/state.json` + `data/vocab.json`
         let leg_vf_opt = if accounts.active_account_id == "default" {
             Some(vocab_file.as_path())
         } else {
             None
         };
-        let (mut data, vocab) = if let Some(prof) = load_profile_from_disk_safe(&profile_file, leg_vf_opt) {
-            let pd = PersistedData {
-                config: prof.config,
-                custom_anime: prof.custom_anime,
-                playlists: prof.playlists,
-                history: prof.history,
-                progress: prof.progress,
-                anki_card_counts: prof.anki_card_counts,
-                deleted_history_ids: prof.deleted_history_ids,
-            };
-            (pd, prof.vocab)
-        } else if accounts.active_account_id == "default" {
-            let pd: PersistedData = if legacy_state_file.exists() {
-                fs::read_to_string(&legacy_state_file)
-                    .ok()
-                    .and_then(|s| serde_json::from_str(&s).ok())
-                    .unwrap_or_default()
-            } else {
-                PersistedData::default()
-            };
-            let vb = VocabStore::load(&vocab_file);
-            (pd, vb)
-        } else {
-            (PersistedData::default(), VocabStore::default())
+        let mut corrupt_accounts: HashSet<String> = HashSet::new();
+        let mut initial_profile_needs_save = false;
+        let (mut data, vocab) = match load_profile_from_disk_safe(&profile_file, leg_vf_opt) {
+            Ok(Some(prof)) => {
+                if !profile_file.is_file() {
+                    initial_profile_needs_save = true;
+                }
+                let pd = PersistedData {
+                    config: prof.config,
+                    custom_anime: prof.custom_anime,
+                    playlists: prof.playlists,
+                    history: prof.history,
+                    progress: prof.progress,
+                    anki_card_counts: prof.anki_card_counts,
+                    deleted_history_ids: prof.deleted_history_ids,
+                    autopilot_dismissed: prof.autopilot_dismissed,
+                    autopilot_accepted_today: prof.autopilot_accepted_today,
+                    continuum_overrides: prof.continuum_overrides,
+                };
+                (pd, prof.vocab)
+            }
+            Ok(None) => {
+                initial_profile_needs_save = true;
+                if accounts.active_account_id == "default" {
+                    let pd: PersistedData = if legacy_state_file.exists() {
+                        fs::read_to_string(&legacy_state_file)
+                            .ok()
+                            .and_then(|s| serde_json::from_str(&s).ok())
+                            .unwrap_or_default()
+                    } else {
+                        PersistedData::default()
+                    };
+                    let vb = VocabStore::load(&vocab_file);
+                    (pd, vb)
+                } else {
+                    (PersistedData::default(), VocabStore::default())
+                }
+            }
+            Err(err_msg) => {
+                eprintln!("[sango] CRITICAL (D1 fail-closed): {}", err_msg);
+                corrupt_accounts.insert(accounts.active_account_id.clone());
+                (PersistedData::default(), VocabStore::default())
+            }
         };
 
         // 2. Load machine-local secrets (Toggl + Universal Gemini API key) from gitignored `data/secrets.json`
-        let loaded_secrets = fs::read_to_string(&secrets_file)
+        let loaded_secrets = crate::vocab::load_json_checked::<LocalSecrets>(&secrets_file)
             .ok()
-            .and_then(|s| serde_json::from_str::<LocalSecrets>(&s).ok())
+            .flatten()
             .unwrap_or_default();
         let mut token = loaded_secrets.toggl_api_token;
         if token.is_empty() && !data.config.toggl_api_token.is_empty() {
@@ -629,8 +691,6 @@ impl SharedState {
         let dict_context_cache_file = data_dir.join("dict_context_cache.json");
         let dict_context_cache = load_dict_context_cache(&dict_context_cache_file);
         let session_signer = auth::SessionSigner::load_or_create(app_root);
-        // Pre-compress UI_HTML once at startup so mobile cold loads get ~265 KB gzip + ETag immediately!
-        let _ = auth::prepared_ui_html(UI_HTML);
         let mut loaded_users: HashMap<String, UserSessionData> = HashMap::new();
         loaded_users.insert(
             initial_loaded_id.clone(),
@@ -648,6 +708,8 @@ impl SharedState {
             accounts,
             session_signer,
             loaded_users,
+            corrupt_accounts,
+            accounts_corrupt,
             vocab_revs: HashMap::new(),
             secrets_file,
             vocab_file,
@@ -741,21 +803,27 @@ impl SharedState {
                 *idx_arc.write().unwrap() = built;
             });
         }
-        state.save_accounts();
-        state.save_account(&initial_loaded_id);
+        if accounts_needs_save && !state.accounts_corrupt {
+            state.save_accounts();
+        }
+        if initial_profile_needs_save && !state.corrupt_accounts.contains(&initial_loaded_id) {
+            state.save_account(&initial_loaded_id);
+        }
         crate::pipeline::bootstrap_legacy_jobs_if_empty(&state.app_root);
         crate::pipeline::recover_interrupted_jobs_on_boot(&state.app_root);
         state
     }
 
     pub fn save_accounts(&self) {
-        if let Ok(json) = serde_json::to_string_pretty(&self.accounts) {
-            let tmp = self.accounts_file.with_extension("json.tmp");
-            if fs::write(&tmp, &json).is_ok() {
-                let _ = fs::rename(&tmp, &self.accounts_file);
-            } else {
-                let _ = fs::write(&self.accounts_file, &json);
-            }
+        if self.accounts_corrupt {
+            eprintln!(
+                "[sango] CRITICAL (D2 fail-closed): Refusing to overwrite corrupt accounts file {}",
+                self.accounts_file.display()
+            );
+            return;
+        }
+        if let Err(e) = crate::vocab::save_json_with_backup(&self.accounts_file, &self.accounts) {
+            eprintln!("[sango] Accounts save failed: {}", e);
         }
     }
 
@@ -851,6 +919,9 @@ impl SharedState {
                 custom_anime: sess.data.custom_anime.clone(),
                 anki_card_counts: sess.data.anki_card_counts.clone(),
                 deleted_history_ids: sess.data.deleted_history_ids.clone(),
+                autopilot_dismissed: sess.data.autopilot_dismissed.clone(),
+                autopilot_accepted_today: sess.data.autopilot_accepted_today.clone(),
+                continuum_overrides: sess.data.continuum_overrides.clone(),
             };
         }
         let pf = profile_path_for_account(&self.app_root, acct_id);
@@ -859,7 +930,10 @@ impl SharedState {
         } else {
             None
         };
-        load_profile_from_disk_safe(&pf, leg).unwrap_or_default()
+        load_profile_from_disk_safe(&pf, leg)
+            .ok()
+            .flatten()
+            .unwrap_or_default()
     }
 
     fn known_stats_for_account(
@@ -945,8 +1019,8 @@ impl SharedState {
         } else {
             None
         };
-        let (mut pd, vb) = if let Some(prof) = load_profile_from_disk_safe(&profile_file, leg_vf) {
-            (
+        let (mut pd, vb) = match load_profile_from_disk_safe(&profile_file, leg_vf) {
+            Ok(Some(prof)) => (
                 PersistedData {
                     config: prof.config,
                     custom_anime: prof.custom_anime,
@@ -955,11 +1029,18 @@ impl SharedState {
                     progress: prof.progress,
                     anki_card_counts: prof.anki_card_counts,
                     deleted_history_ids: prof.deleted_history_ids,
+                    autopilot_dismissed: prof.autopilot_dismissed,
+                    autopilot_accepted_today: prof.autopilot_accepted_today,
+                    continuum_overrides: prof.continuum_overrides,
                 },
                 prof.vocab,
-            )
-        } else {
-            (PersistedData::default(), VocabStore::default())
+            ),
+            Ok(None) => (PersistedData::default(), VocabStore::default()),
+            Err(err_msg) => {
+                eprintln!("[sango] CRITICAL (D1 fail-closed on account {}): {}", acc.id, err_msg);
+                self.corrupt_accounts.insert(acc.id.clone());
+                (PersistedData::default(), VocabStore::default())
+            }
         };
 
         if !self.host_gemini_api_key.is_empty() {
@@ -1043,37 +1124,112 @@ impl SharedState {
             u.data.history = prof.history;
             u.data.progress = prof.progress;
             u.data.custom_anime = prof.custom_anime;
+            for (day, cnt) in prof.anki_card_counts {
+                let entry = u.data.anki_card_counts.entry(day).or_insert(0);
+                if cnt > *entry {
+                    *entry = cnt;
+                }
+            }
             u.data.deleted_history_ids = prof.deleted_history_ids;
+            u.data.autopilot_dismissed.extend(prof.autopilot_dismissed);
+            for (k, v) in prof.continuum_overrides {
+                if v.is_finite() {
+                    u.data.continuum_overrides.insert(k, v.clamp(0.0, 1.0));
+                }
+            }
+            if prof.autopilot_accepted_today.0 > u.data.autopilot_accepted_today.0 {
+                u.data.autopilot_accepted_today = prof.autopilot_accepted_today;
+            } else if prof.autopilot_accepted_today.0 == u.data.autopilot_accepted_today.0 {
+                u.data.autopilot_accepted_today.1 = u
+                    .data
+                    .autopilot_accepted_today
+                    .1
+                    .max(prof.autopilot_accepted_today.1);
+            }
             sync_japanese_stories_playlist(&mut u.data.playlists, lib_ref);
         }
     }
 
-    /// Single unified write path for EVERY vocabulary mutation across ALL accounts:
-    /// updates `updated_at` & `daily_known`, increments monotonic `vocab_rev`,
-    /// writes atomic `profile.json` + `.bak` backup, and mirrors `data/vocab.json` ONLY for `"default"`.
-    pub fn save_vocab_and_profile_for(&mut self, acct_id: &str) -> u64 {
-        let _ = self.ensure_loaded_account(acct_id);
-        if let Some(u) = self.loaded_users.get_mut(acct_id) {
-            u.vocab.touch_metadata();
-            if acct_id == "default" {
-                let vf = self.vocab_file.clone();
-                u.vocab.save(&vf);
+    // Only publish a revision once the authoritative profile has been replaced.
+    // The legacy default-account mirror is secondary and must never get ahead.
+    fn try_save_vocab(&mut self, acct_id: &str) -> std::io::Result<u64> {
+        if !self.ensure_loaded_account(acct_id) {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        self.user_mut(acct_id).vocab.touch_metadata();
+        self.write_profile(acct_id)?;
+        if acct_id == "default" {
+            let mirror = self.vocab_file.clone();
+            if let Err(e) = self.user_mut(acct_id).vocab.save(&mirror) {
+                eprintln!("[sango] Legacy vocabulary mirror failed: {e}");
             }
         }
-        let rev = {
-            let e = self.vocab_revs.entry(acct_id.to_string()).or_insert(1);
-            *e = e.saturating_add(1);
-            *e
-        };
-        self.save_account(acct_id);
-        rev
+        self.save_secrets_only();
+        let rev = self.vocab_revs.entry(acct_id.to_string()).or_insert(1);
+        *rev = rev.saturating_add(1);
+        Ok(*rev)
+    }
+
+    pub fn save_vocab_and_profile_for(&mut self, acct_id: &str) -> u64 {
+        self.try_save_vocab(acct_id).unwrap_or_else(|e| {
+            eprintln!("[sango] Vocabulary save failed: {e}");
+            self.vocab_rev(acct_id)
+        })
+    }
+
+    /// The caller holds the state lock, so no reader can see an uncommitted edit.
+    fn edit_vocab(
+        &mut self,
+        acct_id: &str,
+        edit: impl FnOnce(&mut UserSessionData),
+    ) -> std::io::Result<u64> {
+        let user = self.loaded_users.get_mut(acct_id).ok_or(std::io::ErrorKind::NotFound)?;
+        let previous = (
+            user.vocab.clone(),
+            user.active_session.clone(),
+            user.data.continuum_overrides.clone(),
+        );
+        edit(user);
+        // 2-way sync: manual Known / Learning / Unknown edits update continuum_overrides immediately
+        // (`known` -> 0.95, `learning` -> 0.50, `unknown` -> 0.05, `ignored` -> cleared).
+        for w in user.vocab.known.difference(&previous.0.known) {
+            user.data.continuum_overrides.insert(w.clone(), 0.95);
+        }
+        for w in user.vocab.learning.difference(&previous.0.learning) {
+            user.data.continuum_overrides.insert(w.clone(), 0.50);
+        }
+        for w in user.vocab.ignored.difference(&previous.0.ignored) {
+            user.data.continuum_overrides.remove(w);
+        }
+        for w in previous.0.known.difference(&user.vocab.known) {
+            if !user.vocab.learning.contains(w) && !user.vocab.ignored.contains(w) {
+                user.data.continuum_overrides.insert(w.clone(), 0.05);
+            }
+        }
+        for w in previous.0.learning.difference(&user.vocab.learning) {
+            if !user.vocab.known.contains(w) && !user.vocab.ignored.contains(w) {
+                user.data.continuum_overrides.insert(w.clone(), 0.05);
+            }
+        }
+        self.try_save_vocab(acct_id).inspect_err(|_| {
+            let user = self.user_mut(acct_id);
+            (user.vocab, user.active_session, user.data.continuum_overrides) = previous;
+        })
     }
 
     pub fn save_secrets_only(&self) {
-        let existing_sec: LocalSecrets = fs::read_to_string(&self.secrets_file)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        // Fail-closed (D7): never overwrite a corrupt secrets.json with empty defaults!
+        let existing_sec: LocalSecrets = match crate::vocab::load_json_checked::<LocalSecrets>(&self.secrets_file) {
+            Ok(opt) => opt.unwrap_or_default(),
+            Err(e) => {
+                eprintln!(
+                    "[sango] CRITICAL (D7 fail-closed): Refusing to overwrite corrupt secrets file {}: {}",
+                    self.secrets_file.display(),
+                    e
+                );
+                return;
+            }
+        };
         let default_toggl = self
             .loaded_users
             .get("default")
@@ -1102,48 +1258,47 @@ impl SharedState {
             jimaku_api_key: self.jimaku_api_key.clone(),
         };
         if let Ok(json) = serde_json::to_vec(&sec) {
-            static LAST_SEC_DIGEST: OnceLock<Mutex<Option<[u8; 32]>>> = OnceLock::new();
+            static LAST_SEC_DIGEST: OnceLock<Mutex<HashMap<PathBuf, [u8; 32]>>> = OnceLock::new();
             let dig = auth::sha256(&json);
-            let slot = LAST_SEC_DIGEST.get_or_init(|| Mutex::new(None));
-            if let Ok(mut g) = slot.lock() {
-                if g.as_ref() == Some(&dig) && self.secrets_file.is_file() {
+            let slot = LAST_SEC_DIGEST.get_or_init(|| Mutex::new(HashMap::new()));
+            if let Ok(g) = slot.lock() {
+                if g.get(&self.secrets_file) == Some(&dig) && self.secrets_file.is_file() {
                     return;
                 }
-                *g = Some(dig);
             }
-            let tmp = self.secrets_file.with_extension("json.tmp");
-            if fs::write(&tmp, &json).is_ok() {
-                let _ = fs::rename(&tmp, &self.secrets_file);
-            } else {
-                let _ = fs::write(&self.secrets_file, &json);
+            match crate::vocab::save_json_with_backup(&self.secrets_file, &sec) {
+                Ok(()) => {
+                    if let Ok(mut g) = slot.lock() {
+                        g.insert(self.secrets_file.clone(), dig);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("[sango] Secrets save failed: {}", e);
+                }
             }
         }
     }
 
-    pub fn save_account(&self, acct_id: &str) {
-        if !self.loaded_users.contains_key(acct_id) {
-            self.save_secrets_only();
-            return;
+    fn write_profile(&self, acct_id: &str) -> std::io::Result<()> {
+        if self.corrupt_accounts.contains(acct_id) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "Refusing to overwrite corrupt profile for account '{}'; recover from quarantined .corrupt file first",
+                    acct_id
+                ),
+            ));
         }
-        let profile_file = profile_path_for_account(&self.app_root, acct_id);
-        if let Some(p) = profile_file.parent() {
-            let _ = fs::create_dir_all(p);
-        }
+        let path = profile_path_for_account(&self.app_root, acct_id);
         let prof = self.to_clean_profile_for(acct_id);
-        if let Ok(json) = serde_json::to_vec(&prof) {
-            if profile_file.is_file() {
-                if let Ok(meta) = fs::metadata(&profile_file) {
-                    if meta.len() > 2 {
-                        let bak = profile_file.with_extension("json.bak");
-                        let _ = fs::copy(&profile_file, &bak);
-                    }
-                }
-            }
-            let tmp = profile_file.with_extension("json.tmp");
-            if fs::write(&tmp, &json).is_ok() {
-                let _ = fs::rename(&tmp, &profile_file);
-            } else {
-                let _ = fs::write(&profile_file, &json);
+        crate::vocab::write_rotating_profile_backups(&path, acct_id, &prof);
+        crate::vocab::save_json_with_backup(&path, &prof)
+    }
+
+    pub fn save_account(&self, acct_id: &str) {
+        if self.loaded_users.contains_key(acct_id) {
+            if let Err(e) = self.write_profile(acct_id) {
+                eprintln!("[sango] Profile save failed: {e}");
             }
         }
         self.save_secrets_only();
@@ -1756,6 +1911,49 @@ struct CloudSyncReq {
 }
 
 
+fn cloud_sync_lock_for(acct_id: &str) -> Arc<Mutex<()>> {
+    static CLOUD_SYNC_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let map = CLOUD_SYNC_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut g = map.lock().unwrap();
+    Arc::clone(
+        g.entry(acct_id.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(()))),
+    )
+}
+
+fn merge_remote_profile_into_live_state(
+    state_arc: &Arc<Mutex<SharedState>>,
+    target_id: &str,
+    mut rem: UserProfile,
+) -> Result<UserProfile, String> {
+    // Canonicalize ONLY the remote snapshot outside `state_arc` so we never nest locks
+    // and never hold a stale pre-lock local snapshot across JMdict work!
+    let jm_arc = {
+        let st = state_arc.lock().unwrap();
+        Arc::clone(&st.jmdict)
+    };
+    {
+        let jm_g = jm_arc.lock().unwrap();
+        if let Some(ref jm) = *jm_g {
+            rem.vocab.canonicalize_with_dict(jm);
+        }
+    }
+
+    let mut st = state_arc.lock().unwrap();
+    if st.corrupt_accounts.contains(target_id) {
+        return Err(format!("Refusing to cloud-merge corrupt account '{}'", target_id));
+    }
+    if !st.ensure_loaded_account(target_id) {
+        return Err(format!("Account '{}' not found", target_id));
+    }
+    let mut live_local = st.get_profile_live(target_id);
+    cloud_sync::merge_profiles(&mut live_local, rem);
+    st.apply_merged_profile_for(target_id, live_local);
+    st.try_save_vocab(target_id)
+        .map_err(|e| format!("Failed to persist merged profile: {}", e))?;
+    Ok(st.to_clean_profile_for(target_id))
+}
+
 fn sync_cloud_profile_internal(
     state_arc: &Arc<Mutex<SharedState>>,
     account_id: &str,
@@ -1766,14 +1964,22 @@ fn sync_cloud_profile_internal(
     } else {
         account_id.trim().to_string()
     };
-    let (url, secret) = {
+    // Per-account mutex prevents concurrent async/periodic/manual syncs from interleaving or reordering PUTs (D4)
+    let sync_lock = cloud_sync_lock_for(&target_id);
+    let _sync_guard = sync_lock.lock().unwrap();
+
+    let (url, secret, is_corrupt) = {
         let st = state_arc.lock().unwrap();
         let prof = st.get_profile_live(&target_id);
         (
             prof.config.cloud_sync_url.trim().to_string(),
             st.cloud_sync_secret.trim().to_string(),
+            st.corrupt_accounts.contains(&target_id),
         )
     };
+    if is_corrupt {
+        return Err(format!("Refusing to cloud-sync corrupt account '{}'", target_id));
+    }
     if url.is_empty() {
         return Err("Enter your Cloudflare Worker URL in Settings first".into());
     }
@@ -1782,31 +1988,12 @@ fn sync_cloud_profile_internal(
     } else {
         None
     };
-    let merged_to_push = {
-        let mut local_opt = if let Some(rem) = remote {
-            let mut local = {
-                let st = state_arc.lock().unwrap();
-                st.get_profile_live(&target_id)
-            };
-            cloud_sync::merge_profiles(&mut local, rem);
-            let jm_arc = Arc::clone(&state_arc.lock().unwrap().jmdict);
-            {
-                let jm_g = jm_arc.lock().unwrap();
-                if let Some(ref jm) = *jm_g {
-                    local.vocab.canonicalize_with_dict(jm);
-                }
-            }
-            Some(local)
-        } else {
-            None
-        };
+    let merged_to_push = if let Some(rem) = remote {
+        merge_remote_profile_into_live_state(state_arc, &target_id, rem)?
+    } else {
         let mut st = state_arc.lock().unwrap();
         if !st.ensure_loaded_account(&target_id) {
             return Ok(());
-        }
-        if let Some(local) = local_opt.take() {
-            st.apply_merged_profile_for(&target_id, local);
-            st.save_vocab_and_profile_for(&target_id);
         }
         st.to_clean_profile_for(&target_id)
     };
@@ -1864,6 +2051,1227 @@ struct OAuthStartReq {
     client_secret: Option<String>,
 }
 
+fn today_local_ymd() -> String {
+    let (y, m, d) = timeutil::civil_from_days(timeutil::today_local_day_index());
+    format!("{:04}-{:02}-{:02}", y, m, d)
+}
+
+fn autopilot_accepted_count_today(pair: &(String, u32), today: &str) -> u32 {
+    if pair.0 == today {
+        pair.1
+    } else {
+        0
+    }
+}
+
+fn continuum_override_matches_status(prob: f64, st: WordStatus) -> bool {
+    match st {
+        WordStatus::Known => prob >= crate::knowledge::CONTINUUM_KNOWN_MIN,
+        WordStatus::Learning => {
+            prob >= crate::knowledge::CONTINUUM_UNKNOWN_MAX
+                && prob < crate::knowledge::CONTINUUM_KNOWN_MIN
+        }
+        WordStatus::Unknown => prob < crate::knowledge::CONTINUUM_UNKNOWN_MAX,
+        WordStatus::Ignored | WordStatus::Priority => false,
+    }
+}
+
+fn continuum_prob_to_vocab_status(prob: f64) -> &'static str {
+    if prob >= crate::knowledge::CONTINUUM_KNOWN_MIN {
+        "known"
+    } else if prob >= crate::knowledge::CONTINUUM_UNKNOWN_MAX {
+        "learning"
+    } else {
+        "unknown"
+    }
+}
+
+fn build_continuum_evidence_map(
+    app_root: &Path,
+    acct_id: &str,
+) -> (HashMap<String, f64>, HashMap<String, ContinuumEvidence>) {
+    let empty_ov = HashMap::new();
+    let empty_vocab = VocabStore::default();
+    build_continuum_evidence_map_with_overrides(app_root, acct_id, &empty_ov, &empty_vocab, None)
+}
+
+fn build_continuum_evidence_map_with_overrides(
+    app_root: &Path,
+    acct_id: &str,
+    overrides: &HashMap<String, f64>,
+    vocab: &VocabStore,
+    dict: Option<&LocalJmDict>,
+) -> (HashMap<String, f64>, HashMap<String, ContinuumEvidence>) {
+    let rwkv_map = crate::rwkv_pool::word_retrievability_map(app_root, acct_id);
+    let now_ms = timeutil::now_unix_millis().max(0) as u64;
+    let att_deltas = crate::attention::compute_word_deltas(app_root, acct_id, now_ms);
+
+    let mut ev_map: HashMap<String, ContinuumEvidence> =
+        HashMap::with_capacity(att_deltas.len() + rwkv_map.len() + overrides.len());
+    for (w, d) in att_deltas {
+        let rwkv_r = rwkv_map.get(&w).copied();
+        ev_map.insert(
+            w,
+            ContinuumEvidence {
+                override_prob: None,
+                rwkv_r,
+                passive_delta: d.passive_delta,
+                lookup_delta: d.lookup_delta,
+                sus_scrutiny: d.sus_scrutiny,
+                attentive_days: d.attentive_days,
+                lookups: d.lookups,
+            },
+        );
+    }
+    for (w, &r) in &rwkv_map {
+        ev_map.entry(w.clone()).or_insert_with(|| ContinuumEvidence {
+            rwkv_r: Some(r),
+            ..Default::default()
+        });
+    }
+    for (w, &raw_p) in overrides {
+        if !raw_p.is_finite() {
+            continue;
+        }
+        let clamped = ((raw_p.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0);
+        let (st, canon) = vocab.resolve_status(dict, w, "", false);
+        if !continuum_override_matches_status(clamped, st) {
+            continue;
+        }
+        let key = if canon.is_empty() { w.clone() } else { canon };
+        let entry = ev_map.entry(key).or_default();
+        entry.override_prob = Some(clamped);
+    }
+    (rwkv_map, ev_map)
+}
+
+fn load_fallback_library_cues(
+    media_root: &Path,
+    library: &[AnimeSeries],
+    history: &[HistoryEntry],
+    morph: Option<&MorphAnalyzer>,
+    dict: Option<&LocalJmDict>,
+    max_cues: usize,
+) -> Vec<ContinuumCue> {
+    let mut cues: Vec<ContinuumCue> = Vec::new();
+    let mut visited_eps: HashSet<(String, String)> = HashSet::new();
+    let mut episode_order: Vec<(String, String)> = Vec::new();
+
+    // Prioritize the user's most recently watched local anime episodes first
+    for h in history {
+        if h.anime_id.is_empty() || h.anime_id == "yt" || h.episode_id.is_empty() {
+            continue;
+        }
+        let key = (h.anime_id.clone(), h.episode_id.clone());
+        if visited_eps.insert(key.clone()) {
+            episode_order.push(key);
+            if episode_order.len() >= 8 {
+                break;
+            }
+        }
+    }
+    // Fill remaining slots from available library shows that already have tokenized subtitle caches
+    if episode_order.len() < 8 {
+        for anime in library {
+            if anime.id.starts_with('_') {
+                continue;
+            }
+            for ep in &anime.episodes {
+                if ep.subtitle_file.is_none() {
+                    continue;
+                }
+                let key = (anime.id.clone(), ep.id.clone());
+                if visited_eps.insert(key.clone()) {
+                    episode_order.push(key);
+                    break;
+                }
+            }
+            if episode_order.len() >= 8 {
+                break;
+            }
+        }
+    }
+
+    for (aid, eid) in episode_order {
+        if cues.len() >= max_cues {
+            break;
+        }
+        let Some(anime) = library.iter().find(|a| a.id == aid) else {
+            continue;
+        };
+        let Some(ep) = anime.episodes.iter().find(|e| e.id == eid) else {
+            continue;
+        };
+        let Some(ref sf) = ep.subtitle_file else {
+            continue;
+        };
+        let spath = media_root.join(&anime.id).join(sf);
+        if !spath.is_file() {
+            continue;
+        }
+        let Some(cache) = crate::pipeline::load_episode_token_cache(media_root, &anime.id, &ep.id, &spath) else {
+            continue;
+        };
+        for sent in cache.sentences {
+            if cues.len() >= max_cues {
+                break;
+            }
+            let (clean_text, had_inline_ruby) = clean_autopilot_sentence(&sent.text);
+            if clean_text.is_empty() {
+                continue;
+            }
+            // If the cached subtitle had inline parenthetical ruby like `嫌(きら)われた`,
+            // the cached lemmas may have been split across the ruby — re-tokenize cleanly!
+            let words: Vec<String> = if had_inline_ruby {
+                let Some(mp) = morph else {
+                    continue;
+                };
+                mp.tokenize_line_full(&clean_text, dict, None, None)
+                    .into_iter()
+                    .filter(|tk| {
+                        !tk.ignore
+                            && !tk.annotation
+                            && tk.pos != "記号"
+                            && !tk.lemma.is_empty()
+                            && crate::vocab::has_jp_char(&tk.lemma)
+                    })
+                    .map(|tk| tk.lemma)
+                    .collect()
+            } else {
+                sent.lemmas
+            };
+            if words.len() < 2 {
+                continue;
+            }
+            cues.push(ContinuumCue {
+                media_id: anime.id.clone(),
+                ep_key: ep.id.clone(),
+                sentence: clean_text,
+                words,
+                start_sec: sent.start,
+                end_sec: sent.end,
+                ts_ms: 0,
+            });
+        }
+    }
+    cues
+}
+
+fn apply_autopilot_auto_transitions(
+    state_arc: &Arc<Mutex<SharedState>>,
+    acct_id: &str,
+    km: &KnowledgeModel,
+    dict: Option<&LocalJmDict>,
+    freq: Option<&FreqStore>,
+    evidence_map: &HashMap<String, ContinuumEvidence>,
+) -> usize {
+    if evidence_map.is_empty() {
+        return 0;
+    }
+    let snap_vocab = {
+        let st = state_arc.lock().unwrap();
+        let Some(u) = st.user(acct_id) else {
+            return 0;
+        };
+        if !u.data.config.autopilot.auto_transitions {
+            return 0;
+        }
+        u.vocab.clone()
+    };
+
+    let mut shifts: Vec<(String, WordStatus)> = Vec::new();
+    for (w, ev) in evidence_map {
+        let (st, canon) = snap_vocab.resolve_status(dict, w, "", false);
+        if canon.is_empty() || st == WordStatus::Ignored || st == WordStatus::Priority {
+            continue;
+        }
+        let prob = km.predict_continuum_prob(&canon, "", dict, freq, ev);
+        if let Some(target) = evaluate_continuum_transition(st, prob, ev) {
+            shifts.push((canon, target));
+        }
+    }
+    if shifts.is_empty() {
+        return 0;
+    }
+
+    let mut st = state_arc.lock().unwrap();
+    if !st.ensure_loaded_account(acct_id) {
+        return 0;
+    }
+    let mut changed = 0usize;
+    {
+        let vocab = &mut st.user_mut(acct_id).vocab;
+        for (canon, target) in shifts {
+            if vocab.apply_continuum_transition(&canon, target) {
+                changed += 1;
+            }
+        }
+    }
+    if changed > 0 {
+        let _ = st.save_vocab_and_profile_for(acct_id);
+    }
+    changed
+}
+
+fn enrich_autopilot_candidates(
+    candidates: &mut [crate::models::AutopilotCandidate],
+    media_root: &Path,
+    library: &[AnimeSeries],
+    pitch: Option<&PitchStore>,
+) {
+    let mut en_cues_cache: HashMap<(String, String), Option<Vec<subs::SubtitleCue>>> = HashMap::new();
+
+    for cand in candidates.iter_mut() {
+        // 1. Pitch accent lookup (exact same Vec<String> schema as MingoCard.target_pitch + parsed numeric array)
+        if let Some(ps) = pitch {
+            let p_list = ps.lookup(&cand.word, &cand.reading);
+            cand.pitch_nums = p_list
+                .iter()
+                .filter_map(|s| s.trim().parse::<u32>().ok())
+                .collect();
+            cand.pitch = p_list;
+        }
+
+        // 2. Show/Episode metadata, exact scene frame_url, playable clip audio_url, & aligned EN subtitle
+        if cand.media_id == "yt" && !cand.ep_key.is_empty() {
+            cand.show_title = "YouTube".to_string();
+            cand.ep_label = cand.ep_key.clone();
+            cand.frame_url = format!(
+                "https://i.ytimg.com/vi/{}/hqdefault.jpg",
+                percent_encoding::utf8_percent_encode(&cand.ep_key, percent_encoding::NON_ALPHANUMERIC)
+            );
+            continue;
+        }
+
+        let Some(anime) = library.iter().find(|a| a.id == cand.media_id) else {
+            continue;
+        };
+        cand.show_title = anime.title.clone();
+        let ep_opt = anime.episodes.iter().find(|e| e.id == cand.ep_key);
+        if let Some(ep) = ep_opt {
+            cand.ep_label = if ep.season > 0 {
+                format!("S{} EP {:02}", ep.season, ep.number)
+            } else {
+                format!("EP {:02}", ep.number)
+            };
+
+            let mid_t = if cand.end_sec > cand.start_sec + 0.05 {
+                (cand.start_sec + cand.end_sec) * 0.5
+            } else {
+                cand.start_sec.max(0.0)
+            };
+            let enc_aid = percent_encoding::utf8_percent_encode(&anime.id, percent_encoding::NON_ALPHANUMERIC).to_string();
+            let enc_eid = percent_encoding::utf8_percent_encode(&ep.id, percent_encoding::NON_ALPHANUMERIC).to_string();
+            cand.frame_url = format!(
+                "/api/autopilot/frame?anime={}&ep={}&t={:.2}",
+                enc_aid, enc_eid, mid_t
+            );
+            let a_start = cand.start_sec.max(0.0);
+            let a_end = if cand.end_sec > a_start + 0.1 {
+                cand.end_sec
+            } else {
+                a_start + 3.2
+            };
+            cand.audio_url = format!(
+                "/api/autopilot/audio?anime={}&ep={}&start={:.2}&end={:.2}",
+                enc_aid, enc_eid, a_start, a_end
+            );
+
+            // Fast disk-only EN subtitle lookup from cached/sidecar `.subs_en/*.srt` (never blocks on ffmpeg!)
+            let cache_key = (anime.id.clone(), ep.id.clone());
+            let cues_opt = en_cues_cache.entry(cache_key).or_insert_with(|| {
+                let series_dir = media_root.join(&anime.id);
+                let stem_source = ep
+                    .filename
+                    .as_deref()
+                    .or(ep.subtitle_file.as_deref())
+                    .unwrap_or(&ep.id);
+                let en_path = subs::find_or_extract_en_subtitles(&series_dir, stem_source, "")?;
+                subs::load_raw_subtitles(&en_path).ok()
+            });
+            if let Some(ref en_cues) = *cues_opt {
+                let matched = subs::match_en_translation_at(en_cues, cand.start_sec, cand.end_sec);
+                if !matched.is_empty() {
+                    cand.en_translation = matched;
+                }
+            }
+        }
+    }
+}
+
+fn fnv1a_hash64(s: &str) -> u64 {
+    let mut h: u64 = 14695981039346656037;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(1099511628211);
+    }
+    h
+}
+
+fn resolve_episode_media_input(
+    state_arc: &Arc<Mutex<SharedState>>,
+    anime_id: &str,
+    ep_id: &str,
+) -> (PathBuf, PathBuf, String, Option<String>, Option<String>) {
+    let st = state_arc.lock().unwrap();
+    let series = st.library.iter().find(|a| a.id == anime_id);
+    let fname_opt = series
+        .and_then(|s| s.episodes.iter().find(|e| e.id == ep_id))
+        .and_then(|e| e.filename.clone());
+    let cover_opt = series.and_then(|s| s.cover_file.clone());
+    let media_inp = fname_opt.as_ref().and_then(|fname| {
+        let lp = st.media_root.join(anime_id).join(fname);
+        if lp.is_file() {
+            Some(lp.to_string_lossy().to_string())
+        } else {
+            let r2_u = st.cloud_sync_url();
+            if !r2_u.is_empty() {
+                let r2_sid = st.resolve_r2_series_id(anime_id, fname);
+                Some(cloud_sync::remote_stream_url(&r2_u, &st.cloud_sync_secret, &r2_sid, fname))
+            } else {
+                None
+            }
+        }
+    });
+    (
+        st.app_root.clone(),
+        st.media_root.clone(),
+        fname_opt.unwrap_or_default(),
+        media_inp,
+        cover_opt,
+    )
+}
+
+#[derive(Deserialize)]
+struct AutopilotConfigReq {
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    max_daily_cards: Option<u32>,
+    #[serde(default)]
+    auto_transitions: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct AutopilotWordActionReq {
+    word: String,
+}
+
+#[derive(Deserialize)]
+struct AutopilotSetWordProbReq {
+    word: String,
+    prob: f64,
+}
+
+fn handle_autopilot_request(
+    mut req: Request,
+    method: Method,
+    path_only: &str,
+    query: &str,
+    caller_acct_id: String,
+    state_arc: Arc<Mutex<SharedState>>,
+) {
+    let acct = if caller_acct_id.trim().is_empty() {
+        "default".to_string()
+    } else {
+        caller_acct_id
+    };
+
+    if matches!(method, Method::Get | Method::Head) && path_only == "/api/autopilot/frame" {
+        let qget = |key: &str| -> Option<String> {
+            query.split('&').find_map(|kv| {
+                let (k, v) = kv.split_once('=')?;
+                if k == key {
+                    percent_decode_str(v).decode_utf8().ok().map(|s| s.into_owned())
+                } else {
+                    None
+                }
+            })
+        };
+        let raw_aid = qget("anime").unwrap_or_default();
+        let Some(anime_id) = safe_segment(&raw_aid) else {
+            return respond_err(req, 400, "Invalid anime id");
+        };
+        let ep_id = qget("ep").unwrap_or_default().trim().to_string();
+        if ep_id.is_empty() {
+            return respond_err(req, 400, "Missing ep parameter");
+        }
+        let target_t = qget("t")
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0)
+            .max(0.0);
+
+        let (app_root, media_root, _fname, media_src_opt, cover_opt) =
+            resolve_episode_media_input(&state_arc, &anime_id, &ep_id);
+        let frames_dir = app_root.join("data").join("autopilot_media").join("frames");
+        let _ = fs::create_dir_all(&frames_dir);
+        let h = fnv1a_hash64(&format!("apf1|{}|{}|{:.2}", anime_id, ep_id, target_t));
+        let frame_path = frames_dir.join(format!("f_{:016x}.jpg", h));
+
+        if !frame_path.is_file() || frame_path.metadata().map(|m| m.len() < 1024).unwrap_or(true) {
+            if let Some(ref media_src) = media_src_opt {
+                let nonce = timeutil::now_unix_millis();
+                let tmp = frames_dir.join(format!("f_{:016x}.{}.tmp.jpg", h, nonce));
+                let mut cmd = Command::new("ffmpeg");
+                cmd.args(["-hide_banner", "-loglevel", "error"]);
+                if media_src.starts_with("http") {
+                    cmd.args(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2"]);
+                }
+                cmd.args([
+                    "-ss",
+                    &format!("{:.3}", target_t),
+                    "-i",
+                    media_src,
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=640:-2",
+                    "-q:v",
+                    "4",
+                    "-y",
+                    &tmp.to_string_lossy(),
+                ]);
+                let ok = cmd.status().map(|s| s.success()).unwrap_or(false)
+                    && tmp.metadata().map(|m| m.len() >= 1024).unwrap_or(false);
+                if ok {
+                    let _ = fs::rename(&tmp, &frame_path);
+                } else {
+                    let _ = fs::remove_file(&tmp);
+                }
+            }
+        }
+
+        let serve_path = if frame_path.is_file() {
+            Some(frame_path)
+        } else {
+            let safe_eid: String = ep_id
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                .collect();
+            let ep_thumb = media_root.join(&anime_id).join(".thumbs").join(format!("{}.jpg", safe_eid));
+            if ep_thumb.is_file() {
+                Some(ep_thumb)
+            } else {
+                cover_opt
+                    .map(|c| media_root.join(&anime_id).join(c))
+                    .filter(|p| p.is_file())
+            }
+        };
+
+        if let Some(p) = serve_path {
+            if let Ok(bytes) = fs::read(&p) {
+                let ct = if p.extension().and_then(|e| e.to_str()).map(|s| s.eq_ignore_ascii_case("png")).unwrap_or(false) {
+                    "image/png"
+                } else {
+                    "image/jpeg"
+                };
+                let body_bytes = if method == Method::Head { Vec::new() } else { bytes };
+                let resp = Response::from_data(body_bytes)
+                    .with_header(Header::from_bytes("Content-Type", ct).unwrap())
+                    .with_header(Header::from_bytes("Cache-Control", "public, max-age=604800").unwrap());
+                let _ = req.respond(resp);
+                return;
+            }
+        }
+        return respond_err(req, 404, "Autopilot frame not available");
+    }
+
+    if matches!(method, Method::Get | Method::Head) && path_only == "/api/autopilot/audio" {
+        let qget = |key: &str| -> Option<String> {
+            query.split('&').find_map(|kv| {
+                let (k, v) = kv.split_once('=')?;
+                if k == key {
+                    percent_decode_str(v).decode_utf8().ok().map(|s| s.into_owned())
+                } else {
+                    None
+                }
+            })
+        };
+        let raw_aid = qget("anime").unwrap_or_default();
+        let Some(anime_id) = safe_segment(&raw_aid) else {
+            return respond_err(req, 400, "Invalid anime id");
+        };
+        let ep_id = qget("ep").unwrap_or_default().trim().to_string();
+        if ep_id.is_empty() {
+            return respond_err(req, 400, "Missing ep parameter");
+        }
+        let start_s = qget("start")
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0)
+            .max(0.0);
+        let end_s = qget("end")
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(start_s + 3.2)
+            .max(start_s);
+        let clip_start = (start_s - 0.12).max(0.0);
+        let clip_dur = (if end_s > start_s + 0.1 {
+            end_s - start_s + 0.48
+        } else {
+            3.4
+        })
+        .clamp(1.2, 8.0);
+
+        let (app_root, _media_root, fname_str, media_src_opt, _) =
+            resolve_episode_media_input(&state_arc, &anime_id, &ep_id);
+        let Some(media_src) = media_src_opt else {
+            return respond_err(req, 404, "Episode media not available");
+        };
+
+        let audio_dir = app_root.join("data").join("autopilot_media").join("audio");
+        let _ = fs::create_dir_all(&audio_dir);
+        let h = fnv1a_hash64(&format!("apa1|{}|{}|{:.2}|{:.2}", anime_id, ep_id, clip_start, clip_dur));
+        let audio_path = audio_dir.join(format!("a_{:016x}.mp3", h));
+
+        if !audio_path.is_file() || audio_path.metadata().map(|m| m.len() < 1024).unwrap_or(true) {
+            let jpn_audio_map = if !fname_str.is_empty() {
+                get_or_probe_media_audio(&state_arc, &anime_id, &fname_str, &media_src)
+                    .jpn_audio_idx
+                    .map(|i| format!("0:{}", i))
+                    .unwrap_or_else(|| "0:a:0?".to_string())
+            } else {
+                "0:a:0?".to_string()
+            };
+            let nonce = timeutil::now_unix_millis();
+            let tmp = audio_dir.join(format!("a_{:016x}.{}.tmp.mp3", h, nonce));
+            let fast_ss = (clip_start - 2.0).max(0.0);
+            let fine_ss = (clip_start - fast_ss).max(0.0);
+            let mut cmd = Command::new("ffmpeg");
+            cmd.args(["-hide_banner", "-loglevel", "error"]);
+            if media_src.starts_with("http") {
+                cmd.args(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2"]);
+            }
+            if fast_ss > 0.001 {
+                cmd.args(["-ss", &format!("{:.3}", fast_ss)]);
+            }
+            cmd.args(["-i", &media_src]);
+            if fine_ss > 0.001 {
+                cmd.args(["-ss", &format!("{:.3}", fine_ss)]);
+            }
+            cmd.args([
+                "-t",
+                &format!("{:.3}", clip_dur),
+                "-map",
+                &jpn_audio_map,
+                "-vn",
+                "-sn",
+                "-dn",
+                "-map_chapters",
+                "-1",
+                "-c:a",
+                "libmp3lame",
+                "-q:a",
+                "5",
+                "-y",
+                &tmp.to_string_lossy(),
+            ]);
+            let ok = cmd.status().map(|s| s.success()).unwrap_or(false)
+                && tmp.metadata().map(|m| m.len() >= 1024).unwrap_or(false);
+            if ok {
+                let _ = fs::rename(&tmp, &audio_path);
+            } else {
+                let _ = fs::remove_file(&tmp);
+            }
+        }
+
+        if audio_path.is_file() {
+            if let Ok(bytes) = fs::read(&audio_path) {
+                let len = bytes.len();
+                let body_bytes = if method == Method::Head { Vec::new() } else { bytes };
+                let resp = Response::new(
+                    StatusCode(200),
+                    vec![
+                        Header::from_bytes("Content-Type", "audio/mpeg").unwrap(),
+                        Header::from_bytes("Accept-Ranges", "bytes").unwrap(),
+                        Header::from_bytes("Cache-Control", "public, max-age=604800").unwrap(),
+                    ],
+                    std::io::Cursor::new(body_bytes),
+                    Some(len),
+                    None,
+                );
+                let _ = req.respond(resp);
+                return;
+            }
+        }
+        return respond_err(req, 404, "Autopilot audio not available");
+    }
+
+    if method == Method::Post && path_only == "/api/autopilot/telemetry" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let payload: serde_json::Value = match serde_json::from_str(&body) {
+            Ok(v) => v,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        let (app_root, auto_trans, vocab, overrides, jm_arc, fr_arc) = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&acct);
+            let u = st.user_ref(&acct);
+            (
+                st.app_root.clone(),
+                u.data.config.autopilot.auto_transitions,
+                u.vocab.clone(),
+                u.data.continuum_overrides.clone(),
+                Arc::clone(&st.jmdict),
+                Arc::clone(&st.freq),
+            )
+        };
+        match crate::attention::ingest_telemetry_batch(&app_root, &acct, &payload) {
+            Ok(ingested) => {
+                if auto_trans && ingested > 0 {
+                    let jm_g = jm_arc.lock().unwrap();
+                    let fr_g = fr_arc.lock().unwrap();
+                    let (_, ev_map) = build_continuum_evidence_map_with_overrides(
+                        &app_root,
+                        &acct,
+                        &overrides,
+                        &vocab,
+                        jm_g.as_ref(),
+                    );
+                    let km = KnowledgeModel::build_with_freq(&vocab, fr_g.as_ref());
+                    let _ = apply_autopilot_auto_transitions(
+                        &state_arc,
+                        &acct,
+                        &km,
+                        jm_g.as_ref(),
+                        fr_g.as_ref(),
+                        &ev_map,
+                    );
+                }
+                respond_json(req, 200, &serde_json::json!({ "ok": true, "ingested": ingested }));
+            }
+            Err(e) => respond_err(req, 400, &e),
+        }
+        return;
+    }
+
+    if method == Method::Get && path_only == "/api/autopilot/queue" {
+        let today = today_local_ymd();
+        let (
+            app_root,
+            media_root,
+            ap_cfg,
+            vocab,
+            dismissed,
+            overrides,
+            accepted_pair,
+            history,
+            library,
+            mp_arc,
+            jm_arc,
+            fr_arc,
+            pt_arc,
+        ) = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&acct);
+            let u = st.user_ref(&acct);
+            (
+                st.app_root.clone(),
+                st.media_root.clone(),
+                u.data.config.autopilot.clamped(),
+                u.vocab.clone(),
+                u.data.autopilot_dismissed.clone(),
+                u.data.continuum_overrides.clone(),
+                u.data.autopilot_accepted_today.clone(),
+                u.data.history.clone(),
+                st.library.clone(),
+                Arc::clone(&st.morph),
+                Arc::clone(&st.jmdict),
+                Arc::clone(&st.freq),
+                Arc::clone(&st.pitch),
+            )
+        };
+
+        let accepted_today = autopilot_accepted_count_today(&accepted_pair, &today);
+        let remaining_today = if ap_cfg.enabled {
+            ap_cfg.max_daily_cards.saturating_sub(accepted_today)
+        } else {
+            0
+        };
+
+        // Merge live observed telemetry cues + fallback library token-cache cues when telemetry buffer is fresh/empty
+        let (candidates, probs, km_opt, ev_map) = {
+            let mp_g = mp_arc.lock().unwrap();
+            let jm_g = jm_arc.lock().unwrap();
+            let fr_g = fr_arc.lock().unwrap();
+            let (rwkv_map, ev_map) = build_continuum_evidence_map_with_overrides(
+                &app_root,
+                &acct,
+                &overrides,
+                &vocab,
+                jm_g.as_ref(),
+            );
+
+            let cues: Vec<ContinuumCue> = crate::attention::load_recent_cues(&app_root, &acct)
+                .into_iter()
+                .filter_map(|c| {
+                    let (clean_text, had_inline_ruby) = clean_autopilot_sentence(&c.sentence);
+                    if clean_text.is_empty() {
+                        return None;
+                    }
+                    let words = if had_inline_ruby || c.words.is_empty() {
+                        mp_g.as_ref().map(|mp| {
+                            mp.tokenize_line_full(&clean_text, jm_g.as_ref(), None, None)
+                                .into_iter()
+                                .filter(|tk| {
+                                    !tk.ignore
+                                        && !tk.annotation
+                                        && tk.pos != "記号"
+                                        && !tk.lemma.is_empty()
+                                        && crate::vocab::has_jp_char(&tk.lemma)
+                                })
+                                .map(|tk| tk.lemma)
+                                .collect()
+                        })?
+                    } else {
+                        c.words
+                    };
+                    Some(ContinuumCue {
+                        media_id: c.media_id,
+                        ep_key: c.ep_key,
+                        sentence: clean_text,
+                        words,
+                        start_sec: c.start_sec,
+                        end_sec: c.end_sec,
+                        ts_ms: c.ts_ms,
+                    })
+                })
+                .collect();
+
+            let km = KnowledgeModel::build_with_freq(&vocab, fr_g.as_ref());
+
+            let mut cands = if ap_cfg.enabled && remaining_today > 0 {
+                let mut ranked = km.rank_autopilot_candidates(
+                    &vocab,
+                    jm_g.as_ref(),
+                    fr_g.as_ref(),
+                    &rwkv_map,
+                    &ev_map,
+                    &dismissed,
+                    &cues,
+                    remaining_today as usize,
+                );
+                // Top up remaining daily slots from recent watched/library `.tokens/` cues
+                // whenever live telemetry cues yield fewer than `remaining_today` strict i+1 candidates!
+                if ranked.len() < remaining_today as usize {
+                    let needed = (remaining_today as usize) - ranked.len();
+                    let mut exclude = dismissed.clone();
+                    for c in &ranked {
+                        exclude.insert(c.word.clone());
+                    }
+                    let fb_cues = load_fallback_library_cues(
+                        &media_root,
+                        &library,
+                        &history,
+                        mp_g.as_ref(),
+                        jm_g.as_ref(),
+                        240,
+                    );
+                    let fb_ranked = km.rank_autopilot_candidates(
+                        &vocab,
+                        jm_g.as_ref(),
+                        fr_g.as_ref(),
+                        &rwkv_map,
+                        &ev_map,
+                        &exclude,
+                        &fb_cues,
+                        needed,
+                    );
+                    ranked.extend(fb_ranked);
+                }
+                ranked
+            } else {
+                Vec::new()
+            };
+            if !cands.is_empty() {
+                let pt_g = pt_arc.lock().unwrap();
+                enrich_autopilot_candidates(&mut cands, &media_root, &library, pt_g.as_ref());
+            }
+
+            let mut probs_map: HashMap<String, f64> = HashMap::new();
+            for c in &cands {
+                probs_map.insert(c.word.clone(), c.prob);
+            }
+            for (w, ev) in ev_map.iter().take(200) {
+                if !probs_map.contains_key(w) {
+                    let p = km.predict_continuum_prob_for_vocab(
+                        &vocab,
+                        w,
+                        "",
+                        jm_g.as_ref(),
+                        fr_g.as_ref(),
+                        ev,
+                    );
+                    probs_map.insert(w.clone(), p);
+                }
+            }
+            (cands, probs_map, Some(km), ev_map)
+        };
+
+        if ap_cfg.auto_transitions {
+            if let Some(km) = km_opt {
+                let jm_g = jm_arc.lock().unwrap();
+                let fr_g = fr_arc.lock().unwrap();
+                let _ = apply_autopilot_auto_transitions(
+                    &state_arc,
+                    &acct,
+                    &km,
+                    jm_g.as_ref(),
+                    fr_g.as_ref(),
+                    &ev_map,
+                );
+            }
+        }
+
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "enabled": ap_cfg.enabled,
+                "max_daily_cards": ap_cfg.max_daily_cards,
+                "auto_transitions": ap_cfg.auto_transitions,
+                "accepted_today": accepted_today,
+                "remaining_today": remaining_today,
+                "candidates": candidates,
+                "probs": probs,
+            }),
+        );
+        return;
+    }
+
+    if method == Method::Get && path_only == "/api/autopilot/word" {
+        let qget = |key: &str| -> Option<String> {
+            query.split('&').find_map(|kv| {
+                let (k, v) = kv.split_once('=')?;
+                if k == key {
+                    percent_decode_str(v).decode_utf8().ok().map(|s| s.into_owned())
+                } else {
+                    None
+                }
+            })
+        };
+        let raw_word = qget("w").unwrap_or_default().trim().to_string();
+        if raw_word.is_empty() {
+            return respond_err(req, 400, "Missing query parameter w");
+        }
+        let raw_reading = qget("r").unwrap_or_default().trim().to_string();
+
+        let (app_root, vocab, overrides, jm_arc, fr_arc) = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&acct);
+            let u = st.user_ref(&acct);
+            (
+                st.app_root.clone(),
+                u.vocab.clone(),
+                u.data.continuum_overrides.clone(),
+                Arc::clone(&st.jmdict),
+                Arc::clone(&st.freq),
+            )
+        };
+
+        let jm_g = jm_arc.lock().unwrap();
+        let fr_g = fr_arc.lock().unwrap();
+        let (rwkv_map, ev_map) = build_continuum_evidence_map_with_overrides(
+            &app_root,
+            &acct,
+            &overrides,
+            &vocab,
+            jm_g.as_ref(),
+        );
+        let (_, canon) = vocab.resolve_status(jm_g.as_ref(), &raw_word, &raw_reading, false);
+        let key = if canon.is_empty() { raw_word.clone() } else { canon };
+        let mut ev = ev_map
+            .get(&key)
+            .or_else(|| ev_map.get(&raw_word))
+            .copied()
+            .unwrap_or_default();
+        if ev.rwkv_r.is_none() {
+            ev.rwkv_r = rwkv_map
+                .get(&key)
+                .or_else(|| rwkv_map.get(&raw_word))
+                .copied();
+        }
+        let km = KnowledgeModel::build_with_freq(&vocab, fr_g.as_ref());
+        let prob = km.predict_continuum_prob_for_vocab(
+            &vocab,
+            &key,
+            &raw_reading,
+            jm_g.as_ref(),
+            fr_g.as_ref(),
+            &ev,
+        );
+        let rwkv_r_out = ev.rwkv_r.map(|r| (r.clamp(0.0, 1.0) * 100.0).round() / 100.0);
+
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "word": key,
+                "prob": prob,
+                "band": continuum_band(prob),
+                "rwkv_r": rwkv_r_out,
+                "attentive_days": ev.attentive_days,
+                "lookups": ev.lookups,
+                "sus_primed": ev.sus_scrutiny > 0.5,
+                "override_prob": ev.override_prob,
+            }),
+        );
+        return;
+    }
+
+    if method == Method::Post && path_only == "/api/autopilot/word" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let payload: AutopilotSetWordProbReq = match serde_json::from_str(&body) {
+            Ok(v) => v,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        let raw = payload.word.trim().to_string();
+        if raw.is_empty() {
+            return respond_err(req, 400, "Missing word");
+        }
+        if !payload.prob.is_finite() {
+            return respond_err(req, 400, "Invalid probability");
+        }
+        let prob = ((payload.prob.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0);
+        let band = continuum_band(prob);
+        let status = continuum_prob_to_vocab_status(prob);
+
+        let jm_arc = {
+            let st = state_arc.lock().unwrap();
+            Arc::clone(&st.jmdict)
+        };
+        let canon = {
+            let jm_g = jm_arc.lock().unwrap();
+            let c = crate::vocab::canonicalize_word_safe(jm_g.as_ref(), &raw);
+            if c.is_empty() { raw.clone() } else { c }
+        };
+
+        let (vocab_rev, vocab_snap) = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&acct);
+            {
+                let u = st.user_mut(&acct);
+                if raw != canon {
+                    u.data.continuum_overrides.remove(&raw);
+                }
+                u.data.continuum_overrides.insert(canon.clone(), prob);
+                u.vocab.set_status(&canon, status);
+            }
+            let rev = st.save_vocab_and_profile_for(&acct);
+            let snap = st.user_ref(&acct).vocab.clone();
+            (rev, snap)
+        };
+        trigger_cloud_sync_async(&state_arc, &acct);
+
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "word": canon,
+                "prob": prob,
+                "band": band,
+                "status": status,
+                "vocab_rev": vocab_rev,
+                "vocab": vocab_snap,
+            }),
+        );
+        return;
+    }
+
+    if method == Method::Post && path_only == "/api/autopilot/config" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let patch: AutopilotConfigReq = match serde_json::from_str(&body) {
+            Ok(v) => v,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        let today = today_local_ymd();
+        let (ap_cfg, accepted_today) = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&acct);
+            let u = st.user_mut(&acct);
+            if let Some(en) = patch.enabled {
+                u.data.config.autopilot.enabled = en;
+            }
+            if let Some(cap) = patch.max_daily_cards {
+                u.data.config.autopilot.max_daily_cards = cap.min(50);
+            }
+            if let Some(at) = patch.auto_transitions {
+                u.data.config.autopilot.auto_transitions = at;
+            }
+            let clamped = u.data.config.autopilot.clamped();
+            u.data.config.autopilot = clamped.clone();
+            let acc = autopilot_accepted_count_today(&u.data.autopilot_accepted_today, &today);
+            st.save_account(&acct);
+            (clamped, acc)
+        };
+        let remaining_today = if ap_cfg.enabled {
+            ap_cfg.max_daily_cards.saturating_sub(accepted_today)
+        } else {
+            0
+        };
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "enabled": ap_cfg.enabled,
+                "max_daily_cards": ap_cfg.max_daily_cards,
+                "auto_transitions": ap_cfg.auto_transitions,
+                "accepted_today": accepted_today,
+                "remaining_today": remaining_today,
+            }),
+        );
+        return;
+    }
+
+    if method == Method::Post && path_only == "/api/autopilot/dismiss" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let act: AutopilotWordActionReq = match serde_json::from_str(&body) {
+            Ok(v) => v,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        let raw = act.word.trim().to_string();
+        if raw.is_empty() {
+            return respond_err(req, 400, "Missing word");
+        }
+        let jm_arc = {
+            let st = state_arc.lock().unwrap();
+            Arc::clone(&st.jmdict)
+        };
+        let canon = {
+            let jm_g = jm_arc.lock().unwrap();
+            let c = crate::vocab::canonicalize_word_safe(jm_g.as_ref(), &raw);
+            if c.is_empty() { raw.clone() } else { c }
+        };
+        {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&acct);
+            let u = st.user_mut(&acct);
+            u.data.autopilot_dismissed.insert(canon.clone());
+            if raw != canon {
+                u.data.autopilot_dismissed.insert(raw);
+            }
+            st.save_account(&acct);
+        }
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "word": canon,
+                "dismissed": true,
+            }),
+        );
+        return;
+    }
+
+    if method == Method::Post && path_only == "/api/autopilot/accept" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let act: AutopilotWordActionReq = match serde_json::from_str(&body) {
+            Ok(v) => v,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        let raw = act.word.trim().to_string();
+        if raw.is_empty() {
+            return respond_err(req, 400, "Missing word");
+        }
+        let jm_arc = {
+            let st = state_arc.lock().unwrap();
+            Arc::clone(&st.jmdict)
+        };
+        let canon = {
+            let jm_g = jm_arc.lock().unwrap();
+            let c = crate::vocab::canonicalize_word_safe(jm_g.as_ref(), &raw);
+            if c.is_empty() { raw.clone() } else { c }
+        };
+        let today = today_local_ymd();
+        let (accepted_today, max_daily_cards, remaining_today) = {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account(&acct);
+            let u = st.user_mut(&acct);
+            if u.data.autopilot_accepted_today.0 != today {
+                u.data.autopilot_accepted_today = (today.clone(), 1);
+            } else {
+                u.data.autopilot_accepted_today.1 =
+                    u.data.autopilot_accepted_today.1.saturating_add(1);
+            }
+            // Remove from pending queue immediately across reloads
+            u.data.autopilot_dismissed.insert(canon.clone());
+            if raw != canon {
+                u.data.autopilot_dismissed.insert(raw);
+            }
+            let acc = u.data.autopilot_accepted_today.1;
+            let cfg = u.data.config.autopilot.clamped();
+            let rem = if cfg.enabled {
+                cfg.max_daily_cards.saturating_sub(acc)
+            } else {
+                0
+            };
+            st.save_account(&acct);
+            (acc, cfg.max_daily_cards, rem)
+        };
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "word": canon,
+                "accepted_today": accepted_today,
+                "max_daily_cards": max_daily_cards,
+                "remaining_today": remaining_today,
+            }),
+        );
+        return;
+    }
+
+    respond_err(req, 404, "Not found");
+}
+
+
+fn serve_ui_asset(req: Request, asset: &'static ui_loader::UiAsset, cache: &str) {
+    let mut headers = vec![
+        Header::from_bytes("ETag", asset.etag).unwrap(),
+        Header::from_bytes("Cache-Control", cache).unwrap(),
+        Header::from_bytes("Vary", "Accept-Encoding").unwrap(),
+    ];
+    if auth::if_none_match_matches(&req, asset.etag) {
+        let mut response = Response::empty(StatusCode(304));
+        for header in headers {
+            response.add_header(header);
+        }
+        let _ = req.respond(response);
+        return;
+    }
+    headers.push(Header::from_bytes("Content-Type", asset.content_type).unwrap());
+    let gzip = auth::accepts_gzip(&req);
+    if gzip {
+        headers.push(Header::from_bytes("Content-Encoding", "gzip").unwrap());
+    }
+    let bytes = asset.bytes(gzip);
+    // tiny_http suppresses the body on HEAD while preserving the GET length.
+    let response = Response::new(StatusCode(200), headers, bytes, Some(bytes.len()), None)
+        .with_chunked_threshold(usize::MAX);
+    let _ = req.respond(response);
+}
 
 fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
     let raw_url = req.url().to_string();
@@ -1872,7 +3280,7 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
     let _route_timer = RouteTimer::start(&method, path_only);
 
     // Static UI: In SANGO_DEV_UI=1 mode, hot-assemble src/ui/* straight from disk (~3ms, zero Cargo rebuild);
-    // otherwise serve pre-compressed gzip (~265 KB vs 1.9 MB) + SHA-256 ETag + 304 Not Modified!
+    // release uses the fingerprinted assets emitted by build.rs.
     if (method == Method::Get || method == Method::Head) && is_spa_page_route(path_only) {
         if ui_loader::is_dev_ui_enabled() {
             if let Ok((raw, etag)) = ui_loader::load_dev_ui_bytes() {
@@ -1884,8 +3292,7 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
                     let _ = req.respond(resp);
                     return;
                 }
-                let bytes = if method == Method::Head { Vec::new() } else { raw };
-                let resp = Response::from_data(bytes)
+                let resp = Response::from_data(raw).with_chunked_threshold(usize::MAX)
                     .with_header(Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap())
                     .with_header(Header::from_bytes("ETag", etag.as_str()).unwrap())
                     .with_header(Header::from_bytes("Cache-Control", "no-cache").unwrap())
@@ -1894,50 +3301,29 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
                 return;
             }
         }
-        let prep = auth::prepared_ui_html(UI_HTML);
-        if auth::if_none_match_matches(&req, &prep.etag) {
-            let resp = Response::empty(StatusCode(304))
-                .with_header(Header::from_bytes("ETag", prep.etag.as_str()).unwrap())
-                .with_header(Header::from_bytes("Cache-Control", "no-cache").unwrap())
-                .with_header(Header::from_bytes("Vary", "Accept-Encoding").unwrap());
-            let _ = req.respond(resp);
-            return;
-        }
-        let use_gzip = auth::accepts_gzip(&req) && prep.gzip.is_some();
-        let slice: &'static [u8] = if method == Method::Head {
-            &[]
-        } else if use_gzip {
-            prep.gzip.as_deref().unwrap()
-        } else {
-            prep.raw
-        };
-        let mut headers = vec![
-            Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap(),
-            Header::from_bytes("ETag", prep.etag.as_str()).unwrap(),
-            Header::from_bytes("Cache-Control", "no-cache").unwrap(),
-            Header::from_bytes("Vary", "Accept-Encoding").unwrap(),
-        ];
-        if use_gzip {
-            headers.push(Header::from_bytes("Content-Encoding", "gzip").unwrap());
-        }
-        let resp = Response::new(
-            StatusCode(200),
-            headers,
-            std::io::Cursor::new(slice),
-            Some(slice.len()),
-            None,
-        );
-        let _ = req.respond(resp);
+        serve_ui_asset(req, &ui_loader::SHELL, "no-cache");
         return;
     }
 
-    // Minimal Sango brand icons, pre-gzipped vendor bundles & Apple Home Screen / PWA Web App Manifest
     if method == Method::Get || method == Method::Head {
+        if path_only.starts_with("/ui/") {
+            // Never substitute today's JS for an older immutable URL.
+            if let Some(asset) = ui_loader::BUNDLES.iter().find(|a| a.path == path_only) {
+                serve_ui_asset(req, asset, "public, max-age=31536000, immutable");
+            } else {
+                let _ = req.respond(Response::empty(StatusCode(404))
+                    .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap()));
+            }
+            return;
+        }
+        if path_only == ui_loader::THREE.path {
+            serve_ui_asset(req, &ui_loader::THREE, "public, max-age=604800");
+            return;
+        }
         static ASSET_APPLE_ICON: OnceLock<auth::PreparedStaticAsset> = OnceLock::new();
         static ASSET_ICON_192: OnceLock<auth::PreparedStaticAsset> = OnceLock::new();
         static ASSET_ICON_512: OnceLock<auth::PreparedStaticAsset> = OnceLock::new();
         static ASSET_FAVICON_SVG: OnceLock<auth::PreparedStaticAsset> = OnceLock::new();
-        static ASSET_THREE_JS: OnceLock<auth::PreparedStaticAsset> = OnceLock::new();
         static ASSET_ONI_MASK: OnceLock<auth::PreparedStaticAsset> = OnceLock::new();
         static ASSET_MOON_JPG: OnceLock<auth::PreparedStaticAsset> = OnceLock::new();
         static ASSET_MANIFEST: OnceLock<auth::PreparedStaticAsset> = OnceLock::new();
@@ -1951,7 +3337,6 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
             "/icon-192.png" => Some(ASSET_ICON_192.get_or_init(|| auth::prepare_static_asset(ICON_192_PNG, "image/png", false))),
             "/icon-512.png" => Some(ASSET_ICON_512.get_or_init(|| auth::prepare_static_asset(ICON_512_PNG, "image/png", false))),
             "/favicon.svg" => Some(ASSET_FAVICON_SVG.get_or_init(|| auth::prepare_static_asset(FAVICON_SVG, "image/svg+xml", true))),
-            "/vendor/three.module.min.js" => Some(ASSET_THREE_JS.get_or_init(|| auth::prepare_static_asset(THREE_MODULE_JS, "application/javascript; charset=utf-8", true))),
             "/assets/oni_mask.bin" => Some(ASSET_ONI_MASK.get_or_init(|| auth::prepare_static_asset(ONI_MASK_BIN, "application/octet-stream", true))),
             "/assets/moon_lro.jpg" => Some(ASSET_MOON_JPG.get_or_init(|| auth::prepare_static_asset(MOON_LRO_JPG, "image/jpeg", false))),
             "/manifest.webmanifest" | "/manifest.json" => Some(ASSET_MANIFEST.get_or_init(|| auth::prepare_static_asset(WEB_MANIFEST_JSON.as_bytes(), "application/manifest+json; charset=utf-8", true))),
@@ -2106,7 +3491,7 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
             Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
         };
         let pin = v["pin"].as_str().unwrap_or("").trim();
-        if hash_pin("__engine__", pin) != hash_pin("__engine__", auth::ENGINE_PIN_VALUE) {
+        if !engine_pin_matches(pin, std::env::var("SANGO_ENGINE_PIN").ok().as_deref()) {
             return respond_err(req, 401, "Incorrect PIN");
         }
         let cookie = {
@@ -2133,15 +3518,27 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
         return;
     }
     if method == Method::Get && path_only == "/api/engine/atlas" {
-        static ATLAS_CACHE: OnceLock<Mutex<Option<(std::time::Instant, String)>>> = OnceLock::new();
+        static ATLAS_CACHE: OnceLock<Mutex<Option<(std::time::Instant, u64, String)>>> = OnceLock::new();
         let force_refresh = query
             .split('&')
             .any(|kv| kv == "refresh=1" || kv.eq_ignore_ascii_case("refresh=true"));
+        let app_root = {
+            let st = state_arc.lock().unwrap();
+            st.app_root.clone()
+        };
+        // Track mtime of atlas_blueprints.json & chart_semantics.json so live /chart edits appear immediately!
+        let overlay_mtime: u64 = ["scripts/atlas_blueprints.json", "scripts/chart_semantics.json"]
+            .iter()
+            .filter_map(|rel| fs::metadata(app_root.join(rel)).ok()?.modified().ok())
+            .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .max()
+            .unwrap_or(0);
         let cache_lock = ATLAS_CACHE.get_or_init(|| Mutex::new(None));
         if !force_refresh {
             if let Ok(guard) = cache_lock.lock() {
-                if let Some((ts, ref cached_json)) = *guard {
-                    if ts.elapsed().as_secs() < 45 {
+                if let Some((ts, cached_mtime, ref cached_json)) = *guard {
+                    if ts.elapsed().as_secs() < 45 && cached_mtime == overlay_mtime {
                         if let Ok(val) = serde_json::from_str::<serde_json::Value>(cached_json) {
                             respond_json(req, 200, &val);
                             return;
@@ -2150,10 +3547,6 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
                 }
             }
         }
-        let app_root = {
-            let st = state_arc.lock().unwrap();
-            st.app_root.clone()
-        };
         let script_path = app_root.join("scripts").join("sango-chart.mjs");
         let fallback_path = app_root.join("data").join("verify").join("atlas_cache.json");
         let generated = if script_path.exists() {
@@ -2179,7 +3572,7 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
             }
             let _ = fs::write(&fallback_path, &json_str);
             if let Ok(mut guard) = cache_lock.lock() {
-                *guard = Some((std::time::Instant::now(), json_str.clone()));
+                *guard = Some((std::time::Instant::now(), overlay_mtime, json_str.clone()));
             }
             Some(json_str)
         } else {
@@ -2188,6 +3581,36 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
         match raw_json.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
             Some(val) => respond_json(req, 200, &val),
             None => respond_err(req, 503, "Architecture Atlas scanner unavailable"),
+        }
+        return;
+    }
+    if method == Method::Get && path_only == "/api/engine/atlas/file" {
+        let qget = |key: &str| -> Option<String> {
+            query.split('&').find_map(|kv| {
+                let (k, v) = kv.split_once('=')?;
+                if k == key {
+                    percent_decode_str(v).decode_utf8().ok().map(|s| s.into_owned())
+                } else {
+                    None
+                }
+            })
+        };
+        let rel = qget("path").unwrap_or_default();
+        let start_line = qget("start")
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(1)
+            .max(1);
+        let limit = qget("limit")
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(260)
+            .clamp(20, 1200);
+        let app_root = {
+            let st = state_arc.lock().unwrap();
+            st.app_root.clone()
+        };
+        match read_atlas_source_file(&app_root, &rel, start_line, limit) {
+            Ok(val) => respond_json(req, 200, &val),
+            Err((code, msg)) => respond_err(req, code, &msg),
         }
         return;
     }
@@ -2247,6 +3670,11 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
         String::new()
     };
 
+    if path_only.starts_with("/api/autopilot/") {
+        handle_autopilot_request(req, method, path_only, query, caller_acct_id, state_arc);
+        return;
+    }
+
     if routes_media_stream::matches(path_only) {
         routes_media_stream::handle(req, method, path_only, query, state_arc);
         return;
@@ -2273,6 +3701,16 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
         return;
     }
 
+    if routes_grammar::matches(path_only) {
+        routes_grammar::handle(req, method, path_only, query, caller_acct_id, state_arc);
+        return;
+    }
+
+    if routes_forge::matches(path_only) {
+        routes_forge::handle(req, method, path_only, engine_unlocked, caller_acct_id, state_arc);
+        return;
+    }
+
     if routes_cards::matches(path_only) {
         routes_cards::handle(req, method, path_only, query, caller_acct_id, state_arc);
         return;
@@ -2290,6 +3728,11 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
 
     if routes_anki::matches(path_only) {
         routes_anki::handle(req, method, path_only, query, caller_acct_id, state_arc);
+        return;
+    }
+
+    if routes_tql::matches(path_only) {
+        routes_tql::handle(req, method, path_only, query, caller_acct_id, state_arc);
         return;
     }
 
@@ -2348,10 +3791,17 @@ pub fn run_server(port: u16, state: Arc<Mutex<SharedState>>) -> Result<(u16, Ser
                         st.accounts.accounts.iter().map(|a| a.id.clone()).collect()
                     };
                     for aid in acct_ids {
-                        let mut snap_vocab = {
+                        let (mut snap_vocab, snap_rev, is_corrupt) = {
                             let st = st_clone.lock().unwrap();
-                            st.get_profile_live(&aid).vocab
+                            (
+                                st.get_profile_live(&aid).vocab,
+                                st.vocab_rev(&aid),
+                                st.corrupt_accounts.contains(&aid),
+                            )
                         };
+                        if is_corrupt {
+                            continue;
+                        }
                         let changed = {
                             let jm_g = jm_arc.lock().unwrap();
                             if let Some(ref jm) = *jm_g {
@@ -2364,9 +3814,9 @@ pub fn run_server(port: u16, state: Arc<Mutex<SharedState>>) -> Result<(u16, Ser
                             let applied = {
                                 let mut st = st_clone.lock().unwrap();
                                 let mut did = false;
-                                if st.ensure_loaded_account(&aid) {
-                                    // Only apply if no live edits happened during canonicalization!
-                                    if st.user_mut(&aid).vocab.updated_at == snap_vocab.updated_at {
+                                if !st.corrupt_accounts.contains(&aid) && st.ensure_loaded_account(&aid) {
+                                    // Only apply if no live edits happened during canonicalization (exact integer vocab_rev!)
+                                    if st.vocab_rev(&aid) == snap_rev {
                                         st.user_mut(&aid).vocab = snap_vocab;
                                         let _ = st.save_vocab_and_profile_for(&aid);
                                         did = true;
@@ -2503,6 +3953,8 @@ pub fn serve_loop(server: Server, state: Arc<Mutex<SharedState>>) {
             || u.starts_with("/media/")
             || u.starts_with("/hls/")
             || u.starts_with("/api/clip")
+            || u.starts_with("/api/autopilot/frame")
+            || u.starts_with("/api/autopilot/audio")
             || u.starts_with("/api/transcode")
             || u.starts_with("/api/yt/stream")
             || u.starts_with("/api/anki/tunnel/poll")
@@ -2519,6 +3971,69 @@ pub fn serve_loop(server: Server, state: Arc<Mutex<SharedState>>) {
             cvar.notify_one();
         }
     }
+}
+
+/// Strictly sandboxed source-code reader for the Architecture Atlas live code viewer.
+/// Only reads repo source files under `src/`, `scripts/`, `build.rs`, or `Cargo.toml`.
+fn read_atlas_source_file(
+    app_root: &Path,
+    rel_raw: &str,
+    start_line: usize,
+    limit: usize,
+) -> Result<serde_json::Value, (u16, String)> {
+    let rel = rel_raw.trim().trim_start_matches("./");
+    if rel.is_empty()
+        || rel.contains('\0')
+        || rel.contains('\\')
+        || rel.starts_with('/')
+        || rel.split('/').any(|seg| seg == ".." || seg.is_empty())
+    {
+        return Err((400, "Invalid source path".into()));
+    }
+    let allowed_prefix = rel.starts_with("src/")
+        || rel.starts_with("scripts/")
+        || rel == "build.rs"
+        || rel == "Cargo.toml";
+    if !allowed_prefix {
+        return Err((403, "Path outside Atlas source scope".into()));
+    }
+    let ext = Path::new(rel)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "rs" | "js" | "mjs" | "css" | "html" | "txt" | "toml") {
+        return Err((403, "Unsupported source file type".into()));
+    }
+    let root_canon = fs::canonicalize(app_root).map_err(|_| (500, "App root error".into()))?;
+    let target = root_canon.join(rel);
+    let target_canon = fs::canonicalize(&target).map_err(|_| (404, "Source file not found".into()))?;
+    if !target_canon.starts_with(&root_canon) {
+        return Err((403, "Path escapes repository root".into()));
+    }
+    let content = fs::read_to_string(&target_canon).map_err(|_| (500, "Failed to read file".into()))?;
+    let all_lines: Vec<&str> = content.lines().collect();
+    let total_lines = all_lines.len();
+    let start_idx = start_line.saturating_sub(1).min(total_lines);
+    let end_idx = (start_idx + limit).min(total_lines);
+    let slice: Vec<&str> = all_lines[start_idx..end_idx].to_vec();
+    let lang = match ext.as_str() {
+        "rs" => "rust",
+        "js" | "mjs" => "js",
+        "css" => "css",
+        "html" => "html",
+        "toml" => "toml",
+        _ => "text",
+    };
+    Ok(serde_json::json!({
+        "path": rel,
+        "lang": lang,
+        "total_lines": total_lines,
+        "start_line": start_idx + 1,
+        "end_line": end_idx,
+        "has_more": end_idx < total_lines,
+        "lines": slice,
+    }))
 }
 
 #[cfg(test)]
@@ -2539,7 +4054,9 @@ mod vocab_truth_tests {
         fs::write(&bak_path, serde_json::to_string_pretty(&p).unwrap()).unwrap();
         fs::write(&prof_path, "{ truncated json!").unwrap();
 
-        let rec = load_profile_from_disk_safe(&prof_path, None).expect("must recover from .bak");
+        let rec = load_profile_from_disk_safe(&prof_path, None)
+            .expect("must recover from .bak without error")
+            .expect("must recover Some(profile) from .bak");
         assert_eq!(rec.vocab.known.len(), 2);
         assert!(rec.vocab.known.contains("食べる"));
 
@@ -2550,9 +4067,11 @@ mod vocab_truth_tests {
         leg_v.set_status("歩く", "known");
         leg_v.set_status("走る", "known");
         leg_v.set_status("飛ぶ", "known");
-        leg_v.save(&leg_path);
+        leg_v.save(&leg_path).unwrap();
 
-        let rec2 = load_profile_from_disk_safe(&prof_path, Some(&leg_path)).expect("must recover from legacy vocab");
+        let rec2 = load_profile_from_disk_safe(&prof_path, Some(&leg_path))
+            .expect("must recover from legacy vocab without error")
+            .expect("must recover Some(profile) from legacy vocab");
         assert_eq!(rec2.vocab.known.len(), 3);
         assert!(rec2.vocab.known.contains("歩く"));
 
@@ -2780,31 +4299,37 @@ mod vocab_truth_tests {
             assert!(!routes_seeder_oauth::matches(p), "seeder_oauth must not match {}", p);
         }
 
-        // All 12 domain routers must be pairwise disjoint (except /api/yt/channel-freq which routes_dict_vocab owns before routes_yt)
-        let routers: [(&str, fn(&str) -> bool); 12] = [
+        // All 15 domain routers must be pairwise disjoint (except /api/yt/channel-freq which routes_dict_vocab owns before routes_yt)
+        let routers: [(&str, fn(&str) -> bool); 15] = [
             ("telemetry", telemetry::matches),
             ("routes_media_stream", routes_media_stream::matches),
             ("routes_accounts", routes_accounts::matches),
             ("routes_dict_vocab", routes_dict_vocab::matches),
+            ("routes_grammar", routes_grammar::matches),
+            ("routes_forge", routes_forge::matches),
             ("routes_cards", routes_cards::matches),
             ("routes_watch_party", routes_watch_party::matches),
             ("routes_social", routes_social::matches),
             ("routes_anki", routes_anki::matches),
+            ("routes_tql", routes_tql::matches),
             ("routes_arena", routes_arena::matches),
             ("routes_library_session", routes_library_session::matches),
             ("routes_yt", routes_yt::matches),
             ("routes_seeder_oauth", routes_seeder_oauth::matches),
         ];
 
-        let domain_cases: [(&str, &[&str]); 12] = [
+        let domain_cases: [(&str, &[&str]); 15] = [
             ("telemetry", &["/api/telemetry/error", "/api/debug/telemetry"]),
             ("routes_media_stream", &["/card-media/u/a.jpg", "/profile-media/a.png", "/cover/sg", "/poker-assets/c.png", "/logo/sg", "/banner/sg", "/api/media/probe/sg/ep1.mkv", "/stream/sg/ep1.mp4", "/hls/sg/ep1/index.m3u8", "/api/thumb/sg/ep1", "/api/clip/sg/ep1"]),
             ("routes_accounts", &["/api/palette", "/api/profiles/upload", "/api/profiles/catalog", "/api/accounts", "/api/accounts/login", "/api/accounts/register", "/api/accounts/default/known-words"]),
             ("routes_dict_vocab", &["/api/corpus/sg/ep1", "/api/tokenize", "/api/monolingual/readiness", "/api/dictionaries", "/api/dict", "/api/dict/search", "/api/dict/flag", "/api/eval/golden", "/api/vocab", "/api/vocab/import"]),
+            ("routes_grammar", &["/api/grammar/stream", "/api/grammar/map", "/api/grammar/point", "/api/grammar/progress", "/api/grammar/search"]),
+            ("routes_forge", &["/api/forge/state", "/api/forge/feedback", "/api/forge/prompt", "/api/forge/triage"]),
             ("routes_cards", &["/api/cards", "/api/cards/c-1"]),
             ("routes_watch_party", &["/api/party/join", "/api/party/pulse", "/api/party/leave"]),
             ("routes_social", &["/api/presence", "/api/dms", "/api/dms/send", "/api/notifications", "/api/notifications/read"]),
-            ("routes_anki", &["/api/anki/sync-vocab", "/api/anki/proxy", "/api/anki/tunnel/status", "/api/anki/tunnel/rpc", "/api/anki/media/test.mp3"]),
+            ("routes_anki", &["/api/anki/sync-vocab", "/api/anki/proxy", "/api/anki/tunnel/status", "/api/anki/tunnel/rpc", "/api/anki/media/test.mp3", "/api/anki/rwkv/status", "/api/anki/rwkv/start"]),
+            ("routes_tql", &["/tql", "/api/tql/health", "/api/tql/prospects", "/api/tql/study/cards", "/api/tql/study/review", "/api/tql/anki/push"]),
             ("routes_arena", &["/api/compare", "/api/arena", "/api/profile/public"]),
             ("routes_library_session", &["/api/subtitles/sg/ep1", "/api/synopsis/sg/ep1", "/api/progress", "/api/state", "/api/anime", "/api/anime/comprehension", "/api/anime/sg/skip", "/api/feedback", "/api/rescan", "/api/playlists", "/api/session/start", "/api/session/stop", "/api/history/h1", "/api/config"]),
             ("routes_yt", &["/api/yt/home", "/api/yt/hls/p", "/api/yt/hls/abc12345678/master.m3u8", "/api/yt/feed", "/api/yt/search", "/api/yt/add"]),
@@ -2819,10 +4344,22 @@ mod vocab_truth_tests {
         }
         // Special precedence route: /api/yt/channel-freq is matched by routes_dict_vocab BEFORE routes_yt
         assert!(routes_dict_vocab::matches("/api/yt/channel-freq"));
-        // Engine PIN routes stay in mod.rs directly and must not be stolen by any domain router
-        for p in ["/api/engine/status", "/api/engine/unlock", "/api/engine/lock"] {
+    // Engine PIN & Autopilot routes stay in mod.rs directly and must not be stolen by any domain router
+        for p in [
+            "/api/engine/status",
+            "/api/engine/unlock",
+            "/api/engine/lock",
+            "/api/autopilot/telemetry",
+            "/api/autopilot/queue",
+            "/api/autopilot/word",
+            "/api/autopilot/frame",
+            "/api/autopilot/audio",
+            "/api/autopilot/config",
+            "/api/autopilot/dismiss",
+            "/api/autopilot/accept",
+        ] {
             let matched: Vec<&str> = routers.iter().filter(|(_, f)| f(p)).map(|(n, _)| *n).collect();
-            assert!(matched.is_empty(), "engine PIN route {} must stay in mod.rs, got {:?}", p, matched);
+            assert!(matched.is_empty(), "mod.rs route {} must stay in mod.rs, got {:?}", p, matched);
         }
     }
 
@@ -2899,5 +4436,233 @@ mod vocab_truth_tests {
         assert!(!idx.has_unindexed_disk_caches(&tmp, &library));
         assert!(idx.entries.get("謝る").map(|(_, v)| v.iter().any(|(a, e)| a == "clannad" && e == "ep-17")).unwrap_or(false));
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_atlas_source_file_sandbox_blocks_secrets_and_traversal() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        // Blocks secrets, traversal, and non-source paths
+        assert!(read_atlas_source_file(&root, "data/secrets.json", 1, 50).is_err());
+        assert!(read_atlas_source_file(&root, "../etc/passwd", 1, 50).is_err());
+        assert!(read_atlas_source_file(&root, "src/../data/secrets.json", 1, 50).is_err());
+        assert!(read_atlas_source_file(&root, "/etc/hosts", 1, 50).is_err());
+        assert!(read_atlas_source_file(&root, "profile/profile.json", 1, 50).is_err());
+        // Reads legitimate Rust & JS source files cleanly with paging
+        let res = read_atlas_source_file(&root, "src/oracle.rs", 1, 25).expect("oracle.rs readable");
+        assert_eq!(res["lang"], "rust");
+        assert_eq!(res["start_line"], 1);
+        assert!(res["lines"].as_array().map(|a| a.len() == 25).unwrap_or(false));
+        assert!(res["total_lines"].as_u64().unwrap_or(0) > 25);
+    }
+
+    #[test]
+    fn test_continuum_overrides_persistence_and_band_sync() {
+        let dir = std::env::temp_dir().join(format!("sango_cont_ov_{}", timeutil::now_unix_millis()));
+        let _ = fs::create_dir_all(&dir);
+        {
+            let mut st = SharedState::load_with_opts(&dir, true);
+            let _ = st.ensure_loaded_account("default");
+            {
+                let u = st.user_mut("default");
+                u.data.continuum_overrides.insert("冒険".into(), 1.0);
+                u.vocab.set_status("冒険", continuum_prob_to_vocab_status(1.0));
+                u.data.continuum_overrides.insert("秘密".into(), 0.55);
+                u.vocab.set_status("秘密", continuum_prob_to_vocab_status(0.55));
+                u.data.continuum_overrides.insert("油断".into(), 0.12);
+                u.vocab.set_status("油断", continuum_prob_to_vocab_status(0.12));
+            }
+            let rev = st.save_vocab_and_profile_for("default");
+            assert!(rev >= 2);
+        }
+
+        // Reload fresh from disk and verify overrides + vocab status round-tripped cleanly
+        let st2 = SharedState::load_with_opts(&dir, true);
+        let prof = st2.get_profile_live("default");
+        assert_eq!(prof.continuum_overrides.get("冒険").copied(), Some(1.0));
+        assert_eq!(prof.continuum_overrides.get("秘密").copied(), Some(0.55));
+        assert_eq!(prof.continuum_overrides.get("油断").copied(), Some(0.12));
+        assert!(prof.vocab.known.contains("冒険"));
+        assert!(prof.vocab.learning.contains("秘密"));
+        assert!(!prof.vocab.known.contains("油断") && !prof.vocab.learning.contains("油断"));
+
+        // Verify evidence map anchors directly to overrides, and yields if a manual status click supersedes an override
+        let (_, ev_map) = build_continuum_evidence_map_with_overrides(
+            &dir,
+            "default",
+            &prof.continuum_overrides,
+            &prof.vocab,
+            None,
+        );
+        assert_eq!(ev_map.get("冒険").and_then(|e| e.override_prob), Some(1.0));
+        assert_eq!(ev_map.get("秘密").and_then(|e| e.override_prob), Some(0.55));
+        assert_eq!(ev_map.get("油断").and_then(|e| e.override_prob), Some(0.12));
+
+        let mut manual_vocab = prof.vocab.clone();
+        manual_vocab.set_status("秘密", "known");
+        let (_, ev_after_manual) = build_continuum_evidence_map_with_overrides(
+            &dir,
+            "default",
+            &prof.continuum_overrides,
+            &manual_vocab,
+            None,
+        );
+        assert_eq!(
+            ev_after_manual.get("秘密").and_then(|e| e.override_prob),
+            None,
+            "manual Known click must supersede older 0.55 Learning drag override"
+        );
+
+        // Verify 2-way edit_vocab sync (PUT /api/vocab path): known -> 0.95, learning -> 0.50, unknown -> 0.05
+        let mut st3 = SharedState::load_with_opts(&dir, true);
+        let _ = st3.ensure_loaded_account("default");
+        st3.edit_vocab("default", |u| u.vocab.set_status("散歩", "known")).unwrap();
+        assert_eq!(st3.get_profile_live("default").continuum_overrides.get("散歩").copied(), Some(0.95));
+        st3.edit_vocab("default", |u| u.vocab.set_status("散歩", "learning")).unwrap();
+        assert_eq!(st3.get_profile_live("default").continuum_overrides.get("散歩").copied(), Some(0.50));
+        st3.edit_vocab("default", |u| u.vocab.set_status("散歩", "unknown")).unwrap();
+        assert_eq!(st3.get_profile_live("default").continuum_overrides.get("散歩").copied(), Some(0.05));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_fail_closed_corrupt_profile_and_accounts_d1_d2() {
+        let dir = std::env::temp_dir().join(format!("sango_d1d2_test_{}", timeutil::now_unix_millis()));
+        let prof_dir = dir.join("profile");
+        fs::create_dir_all(&prof_dir).unwrap();
+
+        let corrupt_profile_bytes = b"{ truncated corrupt profile json !!!";
+        let corrupt_accounts_bytes = b"{ truncated corrupt accounts json !!!";
+        let prof_path = prof_dir.join("profile.json");
+        let acc_path = prof_dir.join("accounts.json");
+        fs::write(&prof_path, corrupt_profile_bytes).unwrap();
+        fs::write(&acc_path, corrupt_accounts_bytes).unwrap();
+
+        // Booting on corrupt profile.json + corrupt accounts.json MUST NOT overwrite either file!
+        let mut st = SharedState::load_with_opts(&dir, true);
+        assert!(st.corrupt_accounts.contains("default"), "default must be marked corrupt fail-closed");
+        assert!(st.accounts_corrupt, "accounts_corrupt must be set fail-closed");
+
+        // Primary files on disk MUST remain untouched (never overwritten with Default::default()!)
+        assert_eq!(fs::read(&prof_path).unwrap(), corrupt_profile_bytes);
+        assert_eq!(fs::read(&acc_path).unwrap(), corrupt_accounts_bytes);
+
+        // Quarantined forensic copies must exist
+        let entries: Vec<String> = fs::read_dir(&prof_dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        assert!(entries.iter().any(|n| n.starts_with("profile.json.corrupt.")));
+        assert!(entries.iter().any(|n| n.starts_with("accounts.json.corrupt.")));
+
+        // Explicit write attempts MUST fail closed and leave corrupt files intact
+        assert!(st.write_profile("default").is_err(), "write_profile must refuse corrupt account");
+        assert!(st.try_save_vocab("default").is_err(), "try_save_vocab must refuse corrupt account");
+        st.save_accounts();
+        assert_eq!(fs::read(&prof_path).unwrap(), corrupt_profile_bytes);
+        assert_eq!(fs::read(&acc_path).unwrap(), corrupt_accounts_bytes);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_rotating_daily_and_shrink_guard_profile_backups() {
+        let dir = std::env::temp_dir().join(format!("sango_backup_test_{}", timeutil::now_unix_millis()));
+        let _ = fs::create_dir_all(&dir);
+        let mut st = SharedState::load_with_opts(&dir, true);
+        let _ = st.ensure_loaded_account("default");
+
+        // Save 15 known words -> should create today's rotating daily backup in profile/backups/
+        for i in 0..15 {
+            st.user_mut("default").vocab.set_status(&format!("単語{}", i), "known");
+        }
+        st.save_vocab_and_profile_for("default");
+
+        let backup_dir = dir.join("profile").join("backups");
+        assert!(backup_dir.is_dir(), "profile/backups/ must be created");
+        let daily_files: Vec<String> = fs::read_dir(&backup_dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n.starts_with("default-") && !n.contains("-shrink-") && n.ends_with(".json"))
+            .collect();
+        assert_eq!(daily_files.len(), 1, "expected 1 daily backup file, got {:?}", daily_files);
+
+        // Now drop >30% of known words (15 -> 2) in a single save -> MUST trigger shrink-guard snapshot!
+        st.user_mut("default").vocab.known.clear();
+        st.user_mut("default").vocab.set_status("単語0", "known");
+        st.user_mut("default").vocab.set_status("単語1", "known");
+        st.save_vocab_and_profile_for("default");
+
+        let shrink_files: Vec<PathBuf> = fs::read_dir(&backup_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("default-shrink-") && n.ends_with(".json"))
+            })
+            .collect();
+        assert_eq!(shrink_files.len(), 1, "shrink-guard must snapshot pre-shrink profile");
+        let snap: UserProfile = serde_json::from_slice(&fs::read(&shrink_files[0]).unwrap()).unwrap();
+        assert_eq!(snap.vocab.known.len(), 15, "shrink-guard snapshot must preserve all 15 pre-drop known words");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_non_clobbering_cloud_merge_and_secrets_fail_closed_d4_d7() {
+        let dir = std::env::temp_dir().join(format!("sango_d4d7_test_{}", timeutil::now_unix_millis()));
+        let _ = fs::create_dir_all(&dir);
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account("default");
+            let u = st.user_mut("default");
+            u.vocab.set_status("地元語", "known");
+            u.data.anki_card_counts.insert("2026-12-14".into(), 12);
+            u.data.autopilot_dismissed.insert("ローカル却下".into());
+            u.data.continuum_overrides.insert("地元語".into(), 0.95);
+            st.save_vocab_and_profile_for("default");
+        }
+
+        // Build a remote cloud profile with distinct words/counts/overrides/dismissals
+        let mut remote = UserProfile::default();
+        remote.vocab.set_status("クラウド語", "known");
+        remote.anki_card_counts.insert("2026-12-14".into(), 20);
+        remote.anki_card_counts.insert("2026-12-13".into(), 7);
+        remote.autopilot_dismissed.insert("リモート却下".into());
+        remote.continuum_overrides.insert("クラウド語".into(), 0.88);
+        remote.continuum_overrides.insert("地元語".into(), 0.40); // local 0.95 must win!
+
+        let merged = merge_remote_profile_into_live_state(&state_arc, "default", remote)
+            .expect("cloud merge must succeed");
+        assert!(merged.vocab.known.contains("地元語"), "live local word must NOT be clobbered");
+        assert!(merged.vocab.known.contains("クラウド語"), "remote word must be merged");
+        assert_eq!(merged.anki_card_counts.get("2026-12-14").copied(), Some(20));
+        assert_eq!(merged.anki_card_counts.get("2026-12-13").copied(), Some(7));
+        assert!(merged.autopilot_dismissed.contains("ローカル却下"));
+        assert!(merged.autopilot_dismissed.contains("リモート却下"));
+        assert_eq!(merged.continuum_overrides.get("地元語").copied(), Some(0.95));
+        assert_eq!(merged.continuum_overrides.get("クラウド語").copied(), Some(0.88));
+
+        // D7: corrupt secrets.json MUST NOT be overwritten by save_secrets_only()
+        let sec_path = dir.join("data").join("secrets.json");
+        let corrupt_sec = b"{ corrupt secrets json !!!";
+        fs::write(&sec_path, corrupt_sec).unwrap();
+        let _ = fs::remove_file(crate::vocab::backup_path_for(&sec_path));
+        {
+            let st = state_arc.lock().unwrap();
+            st.save_secrets_only();
+        }
+        assert_eq!(
+            fs::read(&sec_path).unwrap(),
+            corrupt_sec,
+            "D7 fail-closed: save_secrets_only must refuse to overwrite corrupt secrets.json"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

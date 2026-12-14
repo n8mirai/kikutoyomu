@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -102,6 +103,286 @@ pub fn canonicalize_word_safe(dict: Option<&LocalJmDict>, raw: &str) -> String {
     }
 }
 
+static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+pub fn backup_path_for(path: &Path) -> PathBuf {
+    if path.extension().and_then(|e| e.to_str()) == Some("json") {
+        path.with_extension("json.bak")
+    } else {
+        let mut os = path.as_os_str().to_os_string();
+        os.push(".bak");
+        PathBuf::from(os)
+    }
+}
+
+fn unique_temp_path(path: &Path, tag: &str) -> PathBuf {
+    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("state.json");
+    let tmp_name = format!("{}.{}.{}.{}", fname, tag, pid, seq);
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+        _ => PathBuf::from(tmp_name),
+    }
+}
+
+fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    {
+        if let Some(parent) = path.parent() {
+            let dir = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            if let Ok(f) = fs::File::open(dir) {
+                let _ = f.sync_all();
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+/// Fail-closed JSON loader with automatic `.bak` recovery:
+/// - Returns `Ok(None)` ONLY when both `path` and its `.bak` are `ErrorKind::NotFound`.
+/// - Falls back to `.bak` when primary is corrupt or missing while `.bak` is valid.
+/// - Returns `Err(InvalidData)` (or the underlying `io::Error`) if an existing file is corrupt/unreadable,
+///   so callers REFUSE to silently replace real user data with `Default::default()`!
+pub fn load_json_checked<T: serde::de::DeserializeOwned>(path: &Path) -> std::io::Result<Option<T>> {
+    use std::io::{Error, ErrorKind};
+
+    let bak = backup_path_for(path);
+    let try_bak = |reason: &str| -> std::io::Result<Option<T>> {
+        match fs::read(&bak) {
+            Ok(bytes) => match serde_json::from_slice::<T>(&bytes) {
+                Ok(val) => {
+                    eprintln!(
+                        "[sango] Recovered {} from backup {} ({})",
+                        path.display(),
+                        bak.display(),
+                        reason
+                    );
+                    Ok(Some(val))
+                }
+                Err(be) => Err(Error::new(
+                    ErrorKind::InvalidData,
+                    format!(
+                        "Both {} ({}) and backup {} failed JSON parse: {}",
+                        path.display(),
+                        reason,
+                        bak.display(),
+                        be
+                    ),
+                )),
+            },
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                if reason == "primary not found" {
+                    Ok(None)
+                } else {
+                    Err(Error::new(
+                        ErrorKind::InvalidData,
+                        format!("{} is corrupt ({}) and no backup exists", path.display(), reason),
+                    ))
+                }
+            }
+            Err(e) => Err(e),
+        }
+    };
+
+    match fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice::<T>(&bytes) {
+            Ok(val) => Ok(Some(val)),
+            Err(pe) => try_bak(&format!("primary parse error: {}", pe)),
+        },
+        Err(e) if e.kind() == ErrorKind::NotFound => try_bak("primary not found"),
+        Err(e) => Err(e),
+    }
+}
+
+/// Copies a corrupt file to `<name>.corrupt.<ts>` once for forensic preservation without modifying the original.
+pub fn quarantine_corrupt_file(path: &Path) -> Option<PathBuf> {
+    if !path.is_file() {
+        return None;
+    }
+    let ts = timeutil::now_unix_secs();
+    let fname = path.file_name()?.to_str()?;
+    let qname = format!("{}.corrupt.{}", fname, ts);
+    let dest = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.join(qname),
+        _ => PathBuf::from(qname),
+    };
+    if fs::copy(path, &dest).is_ok() {
+        sync_parent_dir(&dest);
+        Some(dest)
+    } else {
+        None
+    }
+}
+
+/// Replace only complete files using unique `pid + atomic_seq` temp files, `sync_all()`,
+/// parent-dir `sync_all()` on Unix, and parse-validated `.bak` rotation.
+/// Zero raw `fs::write` fallbacks; never truncates primary or rotates a corrupt primary over `.bak`.
+pub fn save_json_with_backup<T: Serialize + serde::de::DeserializeOwned>(
+    path: &Path,
+    value: &T,
+) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+
+    fn stage(tmp: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let mut file = fs::File::create(tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    }
+
+    let bytes = serde_json::to_vec(value)?;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let bak = backup_path_for(path);
+    let legacy_tmp = if path.extension().and_then(|e| e.to_str()) == Some("json") {
+        path.with_extension("json.tmp")
+    } else {
+        PathBuf::from(format!("{}.tmp", path.display()))
+    };
+    let tmp = unique_temp_path(path, "tmp");
+    let backup_tmp = unique_temp_path(path, "bak.tmp");
+    let commit = || -> std::io::Result<()> {
+        if legacy_tmp.is_dir() {
+            return Err(std::io::Error::new(
+                ErrorKind::AlreadyExists,
+                format!("temporary staging path blocked by directory: {}", legacy_tmp.display()),
+            ));
+        }
+        stage(&tmp, &bytes)?;
+        match fs::read(path) {
+            Ok(old) if serde_json::from_slice::<T>(&old).is_ok() => {
+                stage(&backup_tmp, &old)?;
+                fs::rename(&backup_tmp, &bak)?;
+            }
+            Ok(_) => {} // Invalid primary. Keep the last good backup.
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        fs::rename(&tmp, path)?;
+        sync_parent_dir(path);
+        Ok(())
+    };
+    commit().inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+        let _ = fs::remove_file(&backup_tmp);
+    })
+}
+
+/// Writes lightweight rotating daily backups (`profile/backups/<acct>-YYYY-MM-DD.json`, keeping last 7 days)
+/// and an automatic pre-save shrink-guard backup whenever `known.len()` or `history.len()` drops >30%
+/// in a single save.
+pub fn write_rotating_profile_backups(
+    profile_path: &Path,
+    acct_id: &str,
+    new_prof: &crate::models::UserProfile,
+) {
+    use std::io::Write;
+
+    let Some(prof_dir) = profile_path.parent() else {
+        return;
+    };
+    let backup_dir = prof_dir.join("backups");
+    let safe_acct: String = acct_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let safe_acct = if safe_acct.is_empty() {
+        "default".to_string()
+    } else {
+        safe_acct
+    };
+
+    let write_atomic_raw = |dest: &Path, bytes: &[u8]| {
+        if let Some(parent) = dest.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let tmp = unique_temp_path(dest, "tmp");
+        let ok = fs::File::create(&tmp)
+            .and_then(|mut f| {
+                f.write_all(bytes)?;
+                f.sync_all()
+            })
+            .and_then(|_| fs::rename(&tmp, dest))
+            .is_ok();
+        if ok {
+            sync_parent_dir(dest);
+        } else {
+            let _ = fs::remove_file(&tmp);
+        }
+    };
+
+    // 1. Shrink-guard backup: snapshot previous valid profile BEFORE overwrite if known or history drops >30%
+    if let Ok(old_bytes) = fs::read(profile_path) {
+        if let Ok(old_prof) = serde_json::from_slice::<crate::models::UserProfile>(&old_bytes) {
+            let old_kn = old_prof.vocab.known.len();
+            let new_kn = new_prof.vocab.known.len();
+            let old_hi = old_prof.history.len();
+            let new_hi = new_prof.history.len();
+            let known_drop = old_kn >= 10 && new_kn.saturating_mul(10) < old_kn.saturating_mul(7);
+            let hist_drop = old_hi >= 10 && new_hi.saturating_mul(10) < old_hi.saturating_mul(7);
+            if known_drop || hist_drop {
+                let ts_ms = timeutil::now_unix_millis();
+                let guard_dest = backup_dir.join(format!("{}-shrink-{}.json", safe_acct, ts_ms));
+                eprintln!(
+                    "[sango] Shrink-guard triggered for {} (known {}->{}, history {}->{}): snapshotting to {}",
+                    safe_acct,
+                    old_kn,
+                    new_kn,
+                    old_hi,
+                    new_hi,
+                    guard_dest.display()
+                );
+                write_atomic_raw(&guard_dest, &old_bytes);
+            }
+        }
+    }
+
+    // 2. Rotating daily backup (once per local day, keep last 7 days per account)
+    if !new_prof.vocab.known.is_empty() || !new_prof.history.is_empty() {
+        let (y, m, d) = timeutil::civil_from_days(timeutil::today_local_day_index());
+        let daily_name = format!("{}-{:04}-{:02}-{:02}.json", safe_acct, y, m, d);
+        let daily_path = backup_dir.join(&daily_name);
+        if !daily_path.is_file() {
+            if let Ok(bytes) = serde_json::to_vec(new_prof) {
+                write_atomic_raw(&daily_path, &bytes);
+                // Prune older daily backups beyond 7 days for this account
+                let prefix = format!("{}-", safe_acct);
+                if let Ok(entries) = fs::read_dir(&backup_dir) {
+                    let mut dailies: Vec<String> = entries
+                        .flatten()
+                        .filter_map(|e| e.file_name().into_string().ok())
+                        .filter(|name| {
+                            name.starts_with(&prefix)
+                                && name.ends_with(".json")
+                                && !name.contains("-shrink-")
+                                && name.len() == prefix.len() + 15 // YYYY-MM-DD.json
+                        })
+                        .collect();
+                    dailies.sort();
+                    if dailies.len() > 7 {
+                        for stale in &dailies[..dailies.len() - 7] {
+                            let _ = fs::remove_file(backup_dir.join(stale));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl VocabStore {
     pub fn load(path: &Path) -> Self {
         if path.exists() {
@@ -130,24 +411,9 @@ impl VocabStore {
         }
     }
 
-    pub fn save(&mut self, path: &Path) {
+    pub fn save(&mut self, path: &Path) -> std::io::Result<()> {
         self.touch_metadata();
-        if let Ok(json) = serde_json::to_vec(self) {
-            if path.is_file() {
-                if let Ok(meta) = fs::metadata(path) {
-                    if meta.len() > 2 {
-                        let bak = path.with_extension("json.bak");
-                        let _ = fs::copy(path, &bak);
-                    }
-                }
-            }
-            let tmp = path.with_extension("json.tmp");
-            if fs::write(&tmp, &json).is_ok() {
-                let _ = fs::rename(&tmp, path);
-            } else {
-                let _ = fs::write(path, &json);
-            }
-        }
+        save_json_with_backup(path, self)
     }
 
     pub fn set_status(&mut self, word: &str, status: &str) {
@@ -188,6 +454,38 @@ impl VocabStore {
                     self.unignored.insert(w);
                 }
             }
+        }
+    }
+
+    /// Applies an automatic continuum transition (`Unknown`/`Learning` -> `Known`,
+    /// or `Known` -> `Learning` on repeated lookups / Poker bust) while strictly
+    /// preserving explicit `ignored` and `priority` user decisions and maintaining
+    /// pairwise disjointness across all 5 sets. Returns `true` if vocab changed.
+    pub fn apply_continuum_transition(&mut self, word: &str, target: WordStatus) -> bool {
+        let w = word.trim();
+        if w.is_empty() || self.ignored.contains(w) || self.priority.contains(w) {
+            return false;
+        }
+        match target {
+            WordStatus::Known => {
+                if self.known.contains(w) {
+                    return false;
+                }
+                self.learning.remove(w);
+                self.unignored.remove(w);
+                self.known.insert(w.to_string());
+                true
+            }
+            WordStatus::Learning => {
+                if self.learning.contains(w) {
+                    return false;
+                }
+                self.known.remove(w);
+                self.unignored.remove(w);
+                self.learning.insert(w.to_string());
+                true
+            }
+            _ => false,
         }
     }
 
@@ -455,15 +753,27 @@ mod tests {
         let mut v = VocabStore::default();
         v.set_status("食べる", "known");
         v.set_status("飲む", "known");
-        v.save(&path);
+        v.save(&path).unwrap();
         assert!(!v.updated_at.is_empty());
         assert_eq!(v.daily_known.values().copied().max(), Some(2));
 
         // Second save creates .bak containing the previous valid snapshot
         v.set_status("走る", "known");
-        v.save(&path);
+        v.save(&path).unwrap();
         let bak = path.with_extension("json.bak");
         assert!(bak.is_file(), "backup file must exist after overwrite");
+
+        // A failed backup rename must leave the primary intact and allow a retry.
+        let old = fs::read(&path).unwrap();
+        fs::rename(&bak, dir.join("saved")).unwrap();
+        fs::create_dir(&bak).unwrap();
+        v.set_status("歩く", "known");
+        assert!(v.save(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), old);
+        assert!(!path.with_extension("json.tmp").exists());
+        assert!(!path.with_extension("json.bak.tmp").exists());
+        fs::remove_dir(&bak).unwrap();
+        fs::rename(dir.join("saved"), &bak).unwrap();
 
         // Corrupt primary file and verify VocabStore::load recovers from .bak (never wipes to 0!)
         fs::write(&path, "{ corrupted partial write").unwrap();
@@ -471,6 +781,10 @@ mod tests {
         assert!(recovered.known.contains("食べる"));
         assert!(recovered.known.contains("飲む"));
         assert!(recovered.known.len() >= 2);
+        let backup = fs::read(&bak).unwrap();
+        v.save(&path).unwrap();
+        assert_eq!(fs::read(&bak).unwrap(), backup);
+        assert!(VocabStore::load(&path).known.contains("歩く"));
 
         let _ = fs::remove_dir_all(&dir);
     }

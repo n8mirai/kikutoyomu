@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sleep } from './http.mjs';
+import { httpRaw, sleep } from './http.mjs';
 
 export const CHROME_BIN = [
   process.env.CHROME_BIN,
@@ -17,6 +17,30 @@ export const CHROME_BIN = [
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
 ].find(p => p && fs.existsSync(p));
+
+// Install before the first navigation. Verify the actual conversation UI without
+// fetching real messages, sending read receipts or persisting playback progress.
+const fixturePeer = { id: 'verify-peer', display_name: 'Haru', avatar_color: '#0891b2', known_count: 560 };
+const fixtureMessages = [
+  '昨日の話、面白かったね。', 'うん！ Which line stood out to you?',
+  '雨の音が聞こえる。', 'I saved that one too.',
+  '今夜、一緒に続きを見よう。', 'Sounds good. I’ll bring my vocabulary notes.',
+].map((text, i) => ({
+  id: 'verify-message-' + i, text, read: true, created_at: '2026-05-01T16:0' + i + ':00',
+  from_account: i % 2 ? 'verify-me' : fixturePeer.id,
+  to_account: i % 2 ? fixturePeer.id : 'verify-me',
+}));
+const browserFixtures = new Map([
+  ['/api/dms', { me_id: 'verify-me', peers: [fixturePeer], messages: fixtureMessages, unread_total: 0, ver: 1 }],
+  ['/api/notifications', { notifications: [], unread_count: 0 }],
+]);
+
+const simulatedWrites = new Set([
+  '/api/dms/read', '/api/notifications/read', '/api/presence', '/api/progress',
+  '/api/session/start', '/api/session/stop', '/api/toggl/flush', '/api/party/leave',
+  '/api/party/pulse', '/api/config', '/api/telemetry/error', '/api/anki/sync-vocab',
+  '/api/autopilot/telemetry', '/api/anki/rwkv/sync-revlog', '/api/grammar/progress',
+]);
 
 export class ChromeDriver {
   constructor(opts = {}) {
@@ -28,8 +52,9 @@ export class ChromeDriver {
     this.consoleErrors = [];
     this.networkFailures = [];
     this.baseUrl = (opts.baseUrl || 'http://127.0.0.1:41937').replace(/\/$/, '');
+    this.candidateUrl = opts.candidateUrl;
     this.profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sango-verify-cdp-'));
-    this.port = 9500 + Math.floor(Math.random() * 400);
+    this.port = 0;
     this.ignoreNetworkPatterns = [
       /\/api\/anki\/proxy/,     // Optional desktop AnkiConnect host check
       /\/logo\//,               // Intentional 404 fallback when a series has no transparent title logo PNG
@@ -70,6 +95,9 @@ export class ChromeDriver {
     let wsUrl = null;
     for (let i = 0; i < 60; i++) {
       try {
+        // Chrome writes its chosen ephemeral port into this fresh profile.
+        const portFile = path.join(this.profileDir, 'DevToolsActivePort');
+        this.port = Number(fs.readFileSync(portFile, 'utf8').split('\n')[0]);
         const res = await fetch(`http://127.0.0.1:${this.port}/json/list`);
         const list = await res.json();
         const page = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
@@ -95,6 +123,11 @@ export class ChromeDriver {
         this.pending.delete(msg.id);
         if (msg.error) reject(new Error(msg.error.message));
         else resolve(msg.result);
+      } else if (msg.method === 'Fetch.requestPaused') {
+        this.routeVerificationRequest(msg.params).catch(err => {
+          this.jsExceptions.push('Browser fixture routing failed: ' + err.message);
+          this.send('Fetch.failRequest', { requestId: msg.params.requestId, errorReason: 'Failed' }).catch(() => {});
+        });
       } else if (msg.method === 'Runtime.exceptionThrown') {
         const d = msg.params?.exceptionDetails;
         const txt = d?.exception?.description || d?.text || JSON.stringify(msg.params);
@@ -116,7 +149,54 @@ export class ChromeDriver {
     await this.send('Page.enable');
     await this.send('Runtime.enable');
     await this.send('Network.enable');
+    // Exercise the app's offline Anki path without contacting a desktop collection.
+    await this.send('Network.setBlockedURLs', { urls: [
+      'http://127.0.0.1:8765/*', 'http://localhost:8765/*',
+    ] });
+    await this.send('Fetch.enable', {
+      patterns: ['/api/*', '/banner/verify-*', '/cover/verify-*', '/logo/verify-*',
+        ...(this.candidateUrl ? ['/profile', '/anime', '/ui/*', '/vendor/three.module.min.js'] : [])]
+        .map(pattern => ({ urlPattern: this.baseUrl + pattern, requestStage: 'Request' })),
+    });
     await this.setViewport(width, height, dpr);
+  }
+
+  async routeVerificationRequest({ requestId, request }) {
+    const { pathname } = new URL(request.url);
+    const reading = request.method === 'GET';
+    if (this.candidateUrl && reading && (pathname === '/profile' || pathname === '/anime' ||
+        pathname.startsWith('/ui/') || pathname === '/vendor/three.module.min.js')) {
+      const r = await httpRaw(this.candidateUrl + pathname);
+      return this.send('Fetch.fulfillRequest', {
+        requestId, responseCode: r.status,
+        responseHeaders: [{ name: 'Content-Type', value: r.headers['content-type'] || 'text/plain' }],
+        body: r.rawBuf.toString('base64'),
+      });
+    }
+    let data;
+    if (pathname === '/api/anki/proxy' || pathname === '/api/anki/tunnel/rpc') {
+      return this.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
+    }
+    if (reading) data = browserFixtures.get(pathname) ?? this.visualFixtures?.get(pathname);
+    else if (simulatedWrites.has(pathname) || pathname.startsWith('/api/dms/') ||
+             (pathname.startsWith('/api/synopsis/') && pathname.endsWith('/generate'))) {
+      data = { ok: true };
+    }
+    if (data === undefined && !reading && request.method !== 'HEAD' &&
+        !(request.method === 'POST' && ['/api/tokenize', '/api/lookup-batch'].includes(pathname))) {
+      throw new Error('Unexpected write blocked: ' + request.method + ' ' + pathname);
+    }
+    // Other reads keep their original HTTP status for the network audit.
+    if (data === undefined) return this.send('Fetch.continueRequest', { requestId });
+    const svg = typeof data === 'string';
+    return this.send('Fetch.fulfillRequest', {
+      requestId, responseCode: 200,
+      responseHeaders: [
+        { name: 'Content-Type', value: svg ? 'image/svg+xml' : 'application/json' },
+        { name: 'Cache-Control', value: 'no-store' },
+      ],
+      body: Buffer.from(svg ? data : JSON.stringify(data)).toString('base64'),
+    });
   }
 
   async setViewport(width, height, dpr = 2) {
@@ -221,6 +301,9 @@ export class ChromeDriver {
         if (fb) { fb.click(); await new Promise(r => setTimeout(r, 420)); }
       }
     })()`);
+    if (fold === 'arena' && !await this.waitFor('window.__arena3dReady === true', 15000)) {
+      throw new Error('Arena renderer did not initialize within 15 seconds');
+    }
     await sleep(250);
   }
 

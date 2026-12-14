@@ -681,33 +681,43 @@ pub(super) fn handle(
             })
         };
 
-        let compute_weekly_grade = |week_secs: u64, streak_days: u32, words_7d: usize, cards_7d: usize, known_n: usize| -> serde_json::Value {
+        let compute_weekly_grade = |week_secs: u64,
+                                    streak_days: u32,
+                                    words_7d: usize,
+                                    cards_7d: usize,
+                                    known_n: usize,
+                                    rwkv: &crate::rwkv_pool::RwkvUserSummary|
+         -> serde_json::Value {
             let hours_7d = (week_secs as f64) / 3600.0;
-            // 50% 7-day immersion hours (14h/wk = 50 pts; overdrive above 14h up to +12 bonus!)
+            // 40% 7-day immersion hours (14h/wk = 40 pts; overdrive above 14h up to +10 bonus!)
             let base_hrs = if hours_7d <= 0.0 {
                 0.0
             } else {
-                (hours_7d / 14.0).min(1.0).powf(0.82) * 50.0
+                (hours_7d / 14.0).min(1.0).powf(0.82) * 40.0
             };
             let overdrive_hrs = if hours_7d > 14.0 {
-                ((hours_7d - 14.0) / 14.0).min(1.0) * 12.0
+                ((hours_7d - 14.0) / 14.0).min(1.0) * 10.0
             } else {
                 0.0
             };
-            // 20% active streak consistency (14d streak = full 20 pts)
+            // 15% active streak consistency (14d streak = full 15 pts)
             let streak_pts = if streak_days == 0 {
                 0.0
             } else {
-                ((streak_days as f64) / 14.0).min(1.0).powf(0.75) * 20.0
+                ((streak_days as f64) / 14.0).min(1.0).powf(0.75) * 15.0
             };
-            // 20% 7-day words gained (12 pts @ 70 words/wk) + cards mined (8 pts @ 21 cards/wk)
-            let w_pts = ((words_7d as f64) / 70.0).min(1.0) * 12.0;
-            let c_pts = ((cards_7d as f64) / 21.0).min(1.0) * 8.0;
-            let growth_pts = (w_pts + c_pts).min(20.0);
+            // 20% RWKV / Anki Consistency + Healthy Retention Sweet Spot (10 pts daily reps + 10 pts 82–94% sweet spot)
+            let (retention_pts, consistency_pts, sweet_spot_pts) =
+                crate::rwkv_pool::compute_consistency_retention_score(rwkv);
+            // 15% 7-day words gained (9 pts @ 70 words/wk) + cards mined (6 pts @ 21 cards/wk)
+            let w_pts = ((words_7d as f64) / 70.0).min(1.0) * 9.0;
+            let c_pts = ((cards_7d as f64) / 21.0).min(1.0) * 6.0;
+            let growth_pts = (w_pts + c_pts).min(15.0);
             // 10% overall vocab rank bonus (10,000 known = full 10 pts)
             let rank_pts = ((known_n as f64) / 10_000.0).min(1.0).sqrt() * 10.0;
 
-            let total_score = (base_hrs + overdrive_hrs + streak_pts + growth_pts + rank_pts).round() as u32;
+            let total_score = (base_hrs + overdrive_hrs + streak_pts + retention_pts + growth_pts + rank_pts)
+                .round() as u32;
             let (grade, color, label) = if total_score >= 92 {
                 ("S+", "#FACC15", "Transcendent")
             } else if total_score >= 80 {
@@ -730,13 +740,23 @@ pub(super) fn handle(
                 "label": label,
                 "breakdown": {
                     "hours_pts": (base_hrs + overdrive_hrs).round() as u32,
-                    "hours_max": 50,
+                    "hours_max": 40,
                     "hours_7d": (hours_7d * 10.0).round() / 10.0,
                     "streak_pts": streak_pts.round() as u32,
-                    "streak_max": 20,
+                    "streak_max": 15,
                     "streak_days": streak_days,
+                    "retention_pts": retention_pts.round() as u32,
+                    "retention_max": 20,
+                    "consistency_pts": consistency_pts.round() as u32,
+                    "sweet_spot_pts": sweet_spot_pts.round() as u32,
+                    "has_anki_data": rwkv.has_data,
+                    "retention_pct": rwkv.retention_pct,
+                    "reviews_7d": rwkv.reviews_7d,
+                    "review_days_7d": rwkv.review_days_7d,
+                    "rwkv_mean_r": rwkv.mean_r,
+                    "rwkv_source": rwkv.source,
                     "growth_pts": growth_pts.round() as u32,
-                    "growth_max": 20,
+                    "growth_max": 15,
                     "words_7d": words_7d,
                     "cards_7d": cards_7d,
                     "rank_pts": rank_pts.round() as u32,
@@ -974,7 +994,8 @@ pub(super) fn handle(
             hist_sorted.truncate(80);
 
             let rank = compute_rank_obj(known_n);
-            let grade = compute_weekly_grade(week_secs, streak, words_7d, cards_7d, known_n);
+            let rwkv_sum = crate::rwkv_pool::load_user_summary(&app_root, &acc.id);
+            let grade = compute_weekly_grade(week_secs, streak, words_7d, cards_7d, known_n, &rwkv_sum);
             let wins = *game_wins.get(&acc.id).unwrap_or(&0);
             let played = *game_played.get(&acc.id).unwrap_or(&0);
             let is_me = acc.id == caller_acct_id;
@@ -1275,7 +1296,12 @@ pub(super) fn handle(
             let eps_completed: u32 = prof.progress.values().map(|p| p.completions).sum();
             let peak_hour = hour_buckets.iter().enumerate().max_by_key(|(_, v)| **v).map(|(i, _)| i).unwrap_or(20);
             let rank = compute_rank_obj(known_n);
-            let grade = compute_weekly_grade(week_secs, streak, words_7d, cards_7d, known_n);
+            let rwkv_ref = if week_offset == 0 {
+                crate::rwkv_pool::load_user_summary(&app_root, &acc.id)
+            } else {
+                crate::rwkv_pool::load_user_summary_for_day(&app_root, &acc.id, &week_ref_str)
+            };
+            let grade = compute_weekly_grade(week_secs, streak, words_7d, cards_7d, known_n, &rwkv_ref);
             let wins_live = *game_wins.get(&acc.id).unwrap_or(&0);
             let played = *game_played.get(&acc.id).unwrap_or(&0);
             let win_dates = game_win_dates.get(&acc.id);
@@ -1340,7 +1366,8 @@ pub(super) fn handle(
                 let day_grade = if is_ref_day {
                     grade["score"].as_u64().unwrap_or(0) as u32
                 } else {
-                    compute_weekly_grade(roll7_secs, day_streak, day_words_7d, roll7_cards, day_known)["score"]
+                    let day_rwkv = crate::rwkv_pool::load_user_summary_for_day(&app_root, &acc.id, ds);
+                    compute_weekly_grade(roll7_secs, day_streak, day_words_7d, roll7_cards, day_known, &day_rwkv)["score"]
                         .as_u64()
                         .unwrap_or(0) as u32
                 };

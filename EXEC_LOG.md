@@ -4,14 +4,30 @@
 
 ---
 
-## The Board — Week of Dec 7–13, 2026
+## The Board — Week of Dec 14, 2026
 
 | Pillar | Health / Status | Trend This Week |
 |---|---|---|
-| **Code Health (Rot Index)** | **13 / 100** (Healthy) | Down from `29` peak (`29 → 22 → 18 → 16 → 13`); `8 → 3` oversized files (`0` Rust monoliths left, `0` broken HTML link-ups) |
-| **Japanese Brain Accuracy** | **`94.12%`** unbiased dialogue · **`96.92%–97.32%`** kanji reading · **`0`** katakana/homophone corruptions | Measured via 200-cue Golden Canary + 924-cue Hard-1K sweep (~\$0.11 total); `411` live `.oracle/` episode cheat-sheets active across all `20` shows |
-| **Automated Safety Net** | **78** core Rust tests + **93** live browser, API & responsive checks | All passing (`78/78` Rust + `48/48` Static/API/UI) including `.oracle/` sidecars, `2.5 GB` LRU cache cap, 14-case anti-corruption lock & 0px desktop scroll locks |
-| **Architecture Alignment** | **Phases 0–3 + Engine Atlas + Watch Party + Golden Eval (`DONE`)** | All 6 architecture & parser milestones completed; `98` tracked source files, `0` unmapped |
+| **Code Health (Rot Index)** | **13 / 100** (Healthy) | Held steady at `13` even while adding `10` new modules (`98 → 108` tracked files, `0` unmapped, `0` broken HTML link-ups) |
+| **Japanese Brain & Memory** | **`94.12%`–`97.32%`** reading accuracy · **Universal RWKV + `0.00–1.00` Continuum** live | `777` live `.oracle/` episode cheat-sheets active across all `20` shows; RWKV retention syncing live for host (`97% R`) & remote peer Schoenin (`91% R`) |
+| **Automated Safety Net** | **96** core Rust tests + **116** automated checks + **new UX Aesthetic Guard (`UX-1`–`UX-8`)** | `116/116` green on live Autopilot ship; new UX guard red-team proven to catch mismatched tabs & reinvented cards automatically |
+| **Strategic Milestones** | **Cartographic Atlas + Zero-Button RWKV + 4-Phase Autopilot (`DONE`)** · **Grammar Book + UX Suite (`IN FLIGHT`)** | First live Blueprint graduated to `shipped`; Direction 3 Grammar Corpus + Dictionary *Shizumu/Ukabu* stream actively building |
+
+---
+
+## Dec 14, 2026 — Universal RWKV, Attention Autopilot, Live Atlas Blueprints & Grammar Wave
+
+### Shipped & Live Now
+- **Zero-Button RWKV + Universal Peer Retention:** Removed all manual checkpoint/session buttons from the Anki reviewer—Anki now builds its memory model silently in the background (`sango_rwkv_bridge v2`), and **every user on Sango** (not just the host Mac mini) now syncs review history into Sango's universal memory engine (`src/rwkv_pool.rs`). Already proven live: Schoenin synced automatically over the public tunnel (`91%` retention) and his 3D Arena podium updated in real time.
+- **Consistency + Retention Immersion Grade:** Rebalanced the weekly 100-point Immersion Grade so daily Anki review consistency and a healthy `82–94%` retention sweet spot earn a dedicated `20` points (`src/server/routes_arena.rs`, `arena3d.js`).
+- **Attention-Aware Autopilot & Poker "Sus" Priming:** Sango now tracks real human attention during Anime & ImmersionTube playback—ignoring passive subtitle lines if English subs are showing or the tab is unfocused, capping passive credit to once per episode across multiple days, and letting dictionary lookups immediately drop confidence (`src/attention.rs`). Words flagged as suspicious or busted in Sango Poker now receive extra scrutiny (`routes_social.rs`).
+- **Continuous `0.00–1.00` Word Continuum + Draggable Control (Backend Ready):** Replaced binary known/unknown cliffs with a living acquisition probability combining frequency, kanji familiarity, RWKV memory, attention, and Poker suspicion (`src/knowledge.rs`), plus backend support (`POST /api/autopilot/word`) to drag any word directly onto the continuum and pin it.
+- **Anki Translation Eye Toggle & Live Blueprint Workspace Atlas:** Rolled out the closed-by-default eye visibility toggle on `SentenceTranslation` across all `90` live Anki cards (`SANGO_ANKI_TEMPLATE_VER = 5`), upgraded the in-app Cartographic Atlas with live source inspection and toggleable **Blueprints** (`scripts/atlas_blueprints.json`), and added a standing `cartographer` swarm role to keep the Atlas synced in real time.
+
+### Actively Finishing in Wave 2 (Swarm In Flight)
+- **UI/UX Aesthetic Guardrail (`09_ux_aesthetic.mjs`, Rules `UX-1`–`UX-8` — Built & Red-Team Proven):** Catches neon AI-dashboard drift, pill clutter, exposed model telemetry on reading screens, wrapped-line overlaps across 4 screen sizes (`1440 / 1280 / 768 / 390`), dead untokenized Japanese text (enforcing app-wide Shift+Hover), off-palette bolted-on tab bars (`UX-7`), and reinvented cards that don't match adjacent vetted rows (`UX-8`).
+- **Visual Polish Sweep (`grammar-ui`):** Restyling `Words | Grammar` to Sango's exact native frosted glass pill, unifying Autopilot queue cards into the exact native queue row (just softly highlighted), moving the Autopilot toggle to a clean nav-bar button, and wiring the click-and-drag continuum scrubber.
+- **Exhaustive Natural-Language Grammar Corpus & *Shizumu / Ukabu* Dictionary Book (`grammar-corpus`, `grammar-engine`, `grammar-ui`):** Backend (`src/grammar.rs`, `/api/grammar/*`) is wired and compiling; curating the full Tae Kim + JLPT N5–N1 + Spoken Anime corpus (`data/grammar_corpus.json`) scanned against all `20` shows for real rarity, feeding a calm scroll-and-read lesson stream inside Dictionary with 100% Shift+Hover Japanese tokenization and a quiet vertical progress spine → monochrome overview map.
 
 ---
 

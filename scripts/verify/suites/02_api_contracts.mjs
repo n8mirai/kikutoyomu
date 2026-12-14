@@ -272,28 +272,38 @@ export async function runApiContractsSuite(ctx) {
     ? await httpRaw(`${baseUrl}/api/anki/tunnel/status?acct=${encodeURIComponent(peer.id)}`)
     : null;
   const s2aPeerIsolated = !s2aPeer || (s2aPeer.status === 200 && s2aPeer.json?.mode !== 'host-local');
+  const [rwkvOwner, rwkvPeer, rwkvPeerPost] = await Promise.all([
+    httpRaw(`${baseUrl}/api/anki/rwkv/status`),
+    peer ? httpRaw(`${baseUrl}/api/anki/rwkv/status?acct=${encodeURIComponent(peer.id)}`) : Promise.resolve(null),
+    peer ? httpRaw(`${baseUrl}/api/anki/rwkv/start?acct=${encodeURIComponent(peer.id)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"deck":"Default"}' }) : Promise.resolve(null),
+  ]);
+  const rwkvIsolated = (!rwkvPeer || (rwkvPeer.status === 200 && rwkvPeer.json?.available === false)) && (!rwkvPeerPost || rwkvPeerPost.status === 403);
   reporter.check(
-    'sango2anki tunnel contracts: status, standalone JS/Py clients, 401 unauth poll & peer isolation',
+    'sango2anki tunnel & RWKV bridge contracts: status, clients, 401 unauth poll & peer isolation',
     s2aOwner.status === 200 && s2aOwner.json?.ok === true &&
     s2aClientJs.status === 200 && s2aClientJs.text.includes('/api/anki/tunnel/poll') &&
     s2aClientPy.status === 200 && s2aClientPy.text.includes('/api/anki/tunnel/poll') &&
-    s2aUnauthPoll.status === 401 && s2aPeerIsolated,
-    `owner_mode=${s2aOwner.json?.mode}, peer_mode=${s2aPeer?.json?.mode ?? 'n/a'}, unauth_poll=${s2aUnauthPoll.status}`,
+    s2aUnauthPoll.status === 401 && s2aPeerIsolated &&
+    rwkvOwner.status === 200 && rwkvOwner.json?.ok === true && rwkvIsolated,
+    `owner_mode=${s2aOwner.json?.mode}, peer_mode=${s2aPeer?.json?.mode ?? 'n/a'}, rwkv_avail=${rwkvOwner.json?.available}, rwkv_peer_post=${rwkvPeerPost?.status ?? 'n/a'}`,
   );
 
   // 11. Live Engine Architecture Atlas API contract
   const atlasRes = await httpRaw(`${baseUrl}/api/engine/atlas`);
   const aj = atlasRes.json || {};
+  const ajBps = Array.isArray(aj.blueprints) ? aj.blueprints : [];
+  const ajBadTouch = ajBps.flatMap(b => (b.nodes || []).flatMap(n => (n.touchFiles || []).filter(t => !t.isNew && !t.exists)));
   reporter.check(
-    'GET /api/engine/atlas returns live Building-Stack graph (0 unmapped, 0 violations, all flows verified)',
+    'GET /api/engine/atlas returns live Building-Stack graph + valid Blueprint overlays (0 unmapped, 0 bad touchFiles)',
     atlasRes.status === 200 &&
     Array.isArray(aj.systems) && aj.systems.length >= 10 &&
     Array.isArray(aj.databases) && aj.databases.length >= 4 &&
     (aj.unmappedFiles || []).length === 0 &&
     (aj.staleMappedFiles || []).length === 0 &&
     (aj.floorViolations || []).length === 0 &&
-    aj.verifiedFlowCount === aj.totalFlowCount && aj.totalFlowCount > 0,
-    `files=${aj.totalFiles ?? 0}, rot=${aj.avgSystemRot ?? '?'}, flows=${aj.verifiedFlowCount ?? 0}/${aj.totalFlowCount ?? 0}, unmapped=${(aj.unmappedFiles || []).length}`,
+    aj.verifiedFlowCount === aj.totalFlowCount && aj.totalFlowCount > 0 &&
+    ajBps.length >= 1 && ajBadTouch.length === 0,
+    `files=${aj.totalFiles ?? 0}, rot=${aj.avgSystemRot ?? '?'}, flows=${aj.verifiedFlowCount ?? 0}/${aj.totalFlowCount ?? 0}, blueprints=${ajBps.length}, badTouch=${ajBadTouch.length}`,
   );
 
   // 12. Sudachi Parity Ratchet for DM Card Artifacts (未熟者のままだ -> まま + だ, NEVER Intl.Segmenter ま + まだ!)
@@ -356,6 +366,195 @@ export async function runApiContractsSuite(ctx) {
     orRes.status === 200 && orRes.json?.ok === true && typeof orRes.json?.episodes === 'number' &&
     canRes.status === 200 && canRes.json?.overall?.unbiased_random_lemma_pct > 0,
     `oracle=(shows:${orRes.json?.shows ?? 0}, eps:${orRes.json?.episodes ?? 0}, ov:${orRes.json?.overrides ?? 0}, breaks:${orRes.json?.timing_markers ?? 0}), canary=${canRes.json?.overall?.unbiased_random_lemma_pct ?? '?'}%`,
+  );
+
+  // 15. Atlas Live Code Viewer API sandbox & real source streaming
+  const [fileOkRes, fileBlockRes] = await Promise.all([
+    httpRaw(`${baseUrl}/api/engine/atlas/file?path=src/oracle.rs&start=1&limit=30`),
+    httpRaw(`${baseUrl}/api/engine/atlas/file?path=data/secrets.json`),
+  ]);
+  reporter.check(
+    'Atlas Live Code API streams real source lines & blocks secrets/traversal',
+    fileOkRes.status === 200 && fileOkRes.json?.lang === 'rust' && Array.isArray(fileOkRes.json?.lines) && fileOkRes.json.lines.length === 30 && fileBlockRes.status === 403,
+    `oracle.rs=${fileOkRes.json?.lines?.length ?? 0}/${fileOkRes.json?.total_lines ?? 0} lines, secrets=${fileBlockRes.status}`,
+  );
+
+  // 16. Owner-Only TQL Data Center Ops & RWKV Study Studio API contract
+  const [tqlHealth, tqlProspects, tqlCards, tqlPage] = await Promise.all([
+    httpRaw(`${baseUrl}/api/tql/health`),
+    httpRaw(`${baseUrl}/api/tql/prospects`),
+    httpRaw(`${baseUrl}/api/tql/study/cards`),
+    httpRaw(`${baseUrl}/tql`),
+  ]);
+  const tqlPeer = peer
+    ? await httpRaw(`${baseUrl}/api/tql/health?acct=${encodeURIComponent(peer.id)}`)
+    : null;
+  const tqlPeerBlocked = !tqlPeer || tqlPeer.status === 403;
+  reporter.check(
+    'TQL Ops routes live (owner-only isolation, prospects, 40-card RWKV study studio & /tql page)',
+    tqlHealth.status === 200 && tqlHealth.json?.ok === true &&
+    tqlProspects.status === 200 && Array.isArray(tqlProspects.json?.items) && tqlProspects.json.items.length >= 30 &&
+    tqlCards.status === 200 && Array.isArray(tqlCards.json?.cards) && tqlCards.json.cards.length >= 40 &&
+    tqlPage.status === 200 && tqlPage.text.includes('Data Center') &&
+    tqlPeerBlocked,
+    `prospects=${tqlProspects.json?.items?.length ?? 0}, cards=${tqlCards.json?.cards?.length ?? 0}, peer=${tqlPeer?.status ?? 'n/a'}`,
+  );
+
+  // 17. Universal RWKV Hub (owner + peers) & Consistency + Retention Immersion Grade Rebalance
+  const [rwkvSumOwner, rwkvSumPeer, rwkvSyncPeerMalformed] = await Promise.all([
+    httpRaw(`${baseUrl}/api/anki/rwkv/summary`),
+    peer ? httpRaw(`${baseUrl}/api/anki/rwkv/summary?acct=${encodeURIComponent(peer.id)}`) : Promise.resolve(null),
+    peer
+      ? httpRaw(`${baseUrl}/api/anki/rwkv/sync-revlog?acct=${encodeURIComponent(peer.id)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{invalid',
+        })
+      : Promise.resolve(null),
+  ]);
+  const gradeUser0 = (arena0.json?.users || []).find(u => u.id === 'default') || (arena0.json?.users || [])[0];
+  const gb = gradeUser0?.grade_breakdown || {};
+  const gradePillarsOk =
+    gb.hours_max === 40 &&
+    gb.streak_max === 15 &&
+    gb.retention_max === 20 &&
+    gb.growth_max === 15 &&
+    gb.rank_max === 10 &&
+    typeof gb.retention_pts === 'number' &&
+    typeof gb.consistency_pts === 'number' &&
+    typeof gb.sweet_spot_pts === 'number' &&
+    typeof gb.has_anki_data === 'boolean' &&
+    typeof gb.retention_pct === 'number' &&
+    typeof gb.rwkv_mean_r === 'number';
+  const rwkvPeerSummaryOk = !rwkvSumPeer || (rwkvSumPeer.status === 200 && rwkvSumPeer.json?.ok === true && rwkvSumPeer.json?.account_id === peer.id);
+  const rwkvPeerSyncReachable = !rwkvSyncPeerMalformed || rwkvSyncPeerMalformed.status === 400;
+  reporter.check(
+    'Universal RWKV Hub (owner + peers) & 20pt Consistency+Retention Immersion Grade contract',
+    rwkvSumOwner.status === 200 && rwkvSumOwner.json?.ok === true &&
+    typeof rwkvSumOwner.json?.mean_r === 'number' &&
+    typeof rwkvSumOwner.json?.retention_pct === 'number' &&
+    rwkvPeerSummaryOk && rwkvPeerSyncReachable && gradePillarsOk,
+    `owner_r=${rwkvSumOwner.json?.mean_r}, peer_sum=${rwkvSumPeer?.status ?? 'n/a'}, peer_sync_badjson=${rwkvSyncPeerMalformed?.status ?? 'n/a'}, grade=${gb.hours_max}/${gb.streak_max}/${gb.retention_max}/${gb.growth_max}/${gb.rank_max}`,
+  );
+
+  // 18. Attention Anti-Zoning-Out Gate, Bayesian 0.xx Continuum & Autopilot For You Queue
+  const [apGateEnShown, apGateTabHidden, apQueue, apWord] = await Promise.all([
+    httpRaw(`${baseUrl}/api/autopilot/telemetry`, {
+      method: 'POST',
+      body: {
+        events: [{
+          kind: 'exposure',
+          word: '検証',
+          media_id: 'verify-probe',
+          ep_key: 'verify-ep1',
+          active_playing: true,
+          tab_visible: true,
+          en_hidden: false,
+        }],
+      },
+    }),
+    httpRaw(`${baseUrl}/api/autopilot/telemetry`, {
+      method: 'POST',
+      body: {
+        events: [{
+          kind: 'exposure',
+          word: '検証',
+          media_id: 'verify-probe',
+          ep_key: 'verify-ep1',
+          active_playing: true,
+          tab_visible: false,
+          en_hidden: true,
+        }],
+      },
+    }),
+    httpRaw(`${baseUrl}/api/autopilot/queue`),
+    httpRaw(`${baseUrl}/api/autopilot/word?w=${encodeURIComponent('食べる')}`),
+  ]);
+  const aqj = apQueue.json || {};
+  const awj = apWord.json || {};
+  const cands = Array.isArray(aqj.candidates) ? aqj.candidates : [];
+  const candsValid = cands.every(c =>
+    typeof c.word === 'string' && c.word.length > 0 &&
+    typeof c.prob === 'number' && c.prob >= 0 && c.prob <= 1 &&
+    typeof c.sentence === 'string' && c.sentence.length > 0 &&
+    typeof c.show_title === 'string' &&
+    typeof c.frame_url === 'string' &&
+    typeof c.audio_url === 'string' &&
+    Array.isArray(c.pitch),
+  );
+  const bpAutopilot = ajBps.find(b => b.id === 'bp_autopilot_rwkv_v1');
+  reporter.check(
+    'Attention Anti-Zoning-Out Gate (rejects EN-visible & background tab), 0.xx Continuum & Autopilot Queue',
+    apGateEnShown.status === 200 && apGateEnShown.json?.ok === true && apGateEnShown.json?.ingested === 0 &&
+    apGateTabHidden.status === 200 && apGateTabHidden.json?.ok === true && apGateTabHidden.json?.ingested === 0 &&
+    apQueue.status === 200 && aqj.ok === true &&
+    typeof aqj.enabled === 'boolean' &&
+    typeof aqj.max_daily_cards === 'number' && aqj.max_daily_cards >= 0 && aqj.max_daily_cards <= 50 &&
+    typeof aqj.accepted_today === 'number' && typeof aqj.remaining_today === 'number' &&
+    cands.length <= aqj.remaining_today && candsValid &&
+    apWord.status === 200 && awj.ok === true &&
+    typeof awj.prob === 'number' && awj.prob >= 0 && awj.prob <= 1 &&
+    ['unknown', 'learning', 'known'].includes(awj.band) &&
+    bpAutopilot?.status === 'shipped',
+    `gate_en=${apGateEnShown.json?.ingested}, gate_bg=${apGateTabHidden.json?.ingested}, queue=${cands.length}/${aqj.max_daily_cards} (rem=${aqj.remaining_today}), word_p=${awj.prob}(${awj.band}), bp=${bpAutopilot?.status ?? 'missing'}`,
+  );
+
+  // 19. Exhaustive Japanese Grammar Brain APIs (stream, map, point, search + tokenized examples)
+  const [grStream, grMap, grSearch] = await Promise.all([
+    httpRaw(`${baseUrl}/api/grammar/stream?limit=12`),
+    httpRaw(`${baseUrl}/api/grammar/map`),
+    httpRaw(`${baseUrl}/api/grammar/search?q=${encodeURIComponent('のに')}`),
+  ]);
+  const gsj = grStream.json || {};
+  const gmj = grMap.json || {};
+  const gpts = Array.isArray(gsj.points) ? gsj.points : [];
+  const firstGp = gpts[0];
+  const grPoint = firstGp
+    ? await httpRaw(`${baseUrl}/api/grammar/point?id=${encodeURIComponent(firstGp.id)}`)
+    : null;
+  const gptsTokenized = gpts.length >= 10 && gpts.every(p =>
+    typeof p.id === 'string' && p.id.length > 0 &&
+    typeof p.pattern === 'string' && p.pattern.length > 0 &&
+    typeof p.intuition === 'string' && p.intuition.length >= 20 &&
+    Array.isArray(p.examples) && p.examples.length >= 1 &&
+    p.examples.every(ex => typeof ex.jp === 'string' && Array.isArray(ex.tokens) && ex.tokens.length >= 1),
+  );
+  reporter.check(
+    'Grammar Brain APIs (/stream, /map, /point, /search) serve exhaustive tokenized natural-language corpus',
+    grStream.status === 200 && gsj.ok === true && gsj.total >= 300 && gptsTokenized &&
+    Array.isArray(gsj.spine) && gsj.spine.length >= 300 &&
+    grMap.status === 200 && gmj.ok === true && Array.isArray(gmj.constellations) && gmj.constellations.length >= 5 &&
+    Array.isArray(gmj.nodes) && gmj.nodes.length >= 300 &&
+    grPoint?.status === 200 && grPoint.json?.ok === true && grPoint.json?.point?.id === firstGp?.id &&
+    grSearch.status === 200 && grSearch.json?.ok === true && Array.isArray(grSearch.json?.results) && grSearch.json.results.length >= 1,
+    `total=${gsj.total ?? 0}, streamPts=${gpts.length}, constellations=${gmj.constellations?.length ?? 0}, search(のに)=${grSearch.json?.results?.length ?? 0}`,
+  );
+
+  // 20. Sango Forge Unified IDE Padlock Gate & Live Swarm/Triage State Contract
+  const testPin = ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(baseUrl).hostname)
+    ? process.env.SANGO_TEST_ENGINE_PIN : '';
+  if (!testPin) {
+    const locked = await httpRaw(`${baseUrl}/api/forge/state`);
+    reporter.check('Forge rejects locked requests', locked.status === 403 && locked.json?.engine_locked === true);
+    reporter.skip('Forge unlocked contract', 'Requires SANGO_TEST_ENGINE_PIN on loopback');
+    reporter.endTier();
+    return;
+  }
+  const [forgeLocked, forgeUnlocked] = await Promise.all([
+    httpRaw(`${baseUrl}/api/forge/state`),
+    httpRaw(`${baseUrl}/api/forge/state`, {
+      headers: { 'X-Sango-Engine-Pin': testPin },
+    }),
+  ]);
+  const fuj = forgeUnlocked.json || {};
+  reporter.check(
+    'Sango Forge API padlock gate (403 locked) & live Swarm/Feedback Triage state (200 unlocked)',
+    forgeLocked.status === 403 && forgeLocked.json?.engine_locked === true &&
+    forgeUnlocked.status === 200 && fuj.ok === true &&
+    Array.isArray(fuj.members) && Array.isArray(fuj.board) && Array.isArray(fuj.arcs) &&
+    Array.isArray(fuj.feedback) && typeof fuj.feedback_counts?.total === 'number' &&
+    Array.isArray(fuj.inbox),
+    `locked=${forgeLocked.status}, unlocked=${forgeUnlocked.status}, swarm=${fuj.swarm?.found ? fuj.swarm.title : 'none'}, members=${fuj.members?.length ?? 0}, feedback=${fuj.feedback?.length ?? 0}`,
   );
 
   reporter.endTier();

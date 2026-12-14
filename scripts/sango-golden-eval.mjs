@@ -685,6 +685,23 @@ function lemmasEquivalent(stuTok, teaTok) {
   return false;
 }
 
+export function pct(matches, total) {
+  return total > 0 ? Number(((matches / total) * 100).toFixed(2)) : null;
+}
+
+export function formatPct(value) {
+  return value == null ? 'N/A' : `${value}%`;
+}
+
+export function scoreAlignment(overlapping, teacher) {
+  const exact = overlapping.find(s => s.start === teacher.start && s.end === teacher.end);
+  // A matching start and lemma also accommodates an absorbed auxiliary (食べていた vs 食べて).
+  const stem = overlapping.some(s => s.start === teacher.start && lemmasEquivalent(s, teacher));
+  const properName = teacher.pos === '固有名詞' && overlapping.length > 0 &&
+    overlapping.every(s => s.surface === teacher.surface || s.ignore || s.sub_pos === '固有名詞' || teacher.surface.includes(s.surface));
+  return { exact, spanMatch: Boolean(exact) || stem, lemmaMatch: stem || properName };
+}
+
 async function tokenizeWithStudent(liveUrl, text) {
   const res = await fetch(`${liveUrl}/api/tokenize`, {
     method: 'POST',
@@ -746,50 +763,42 @@ async function runDiff({ setName = 'canary', liveUrl = DEFAULT_LIVE, limit = 0 }
 
       // Find all Student tokens overlapping Teacher's character span [tt.start, tt.end)
       const overlapping = stu.filter(s => s.start < tt.end && s.end > tt.start);
-      const exact = overlapping.find(s => s.start === tt.start && s.end === tt.end);
-
-      // Treat verb/adj inflections where Student absorbed auxiliary (`食べていた` vs `食べて` or `消えた` vs `消え`) as aligned if same start and same lemma!
-      const stemAligned = exact || overlapping.find(s => s.start === tt.start && lemmasEquivalent(s, tt));
-      const anyLemmaMatch = overlapping.find(s => lemmasEquivalent(s, tt));
-
-      if (exact || stemAligned) {
+      const { exact, spanMatch, lemmaMatch } = scoreAlignment(overlapping, tt);
+      if (spanMatch) {
         exactSpanOk++;
         st.exactSpan++;
       }
 
-      // Proper name check: Student intentionally marks character names as `ignore: true` with `固有名詞` or exact name surface
-      const isProperNameOk = tt.pos === '固有名詞'
-        && overlapping.length >= 1
-        && overlapping.every(s => s.surface === tt.surface || s.ignore || s.sub_pos === '固有名詞' || tt.surface.includes(s.surface));
+      // Score readings independently, even when the lemma at the same span is wrong.
+      if (exact && hasKanji(tt.surface) && tt.reading) {
+        readingTotal++;
+        st.readingTotal++;
+        const sr = kataToHira(exact.reading || '').replace(/[ー〜～っッ]+$/g, '');
+        const tr = kataToHira(tt.reading || '').replace(/[ー〜～っッ]+$/g, '');
+        if (sr === tr || sr.startsWith(tr.slice(0, 2))) {
+          readingOk++;
+          st.readingOk++;
+        } else {
+          disagreements.push({
+            id: c.id,
+            stratum: c.stratum,
+            anime_id: c.anime_id,
+            text: c.text,
+            kind: 'WRONG_READING',
+            teacher_surface: tt.surface,
+            teacher_lemma: tt.lemma,
+            teacher_reading: tt.reading,
+            teacher_pos: tt.pos,
+            student_surfaces: [exact.surface],
+            student_lemmas: [exact.lemma],
+            student_readings: [exact.reading],
+          });
+        }
+      }
 
-      if (stemAligned || (exact && lemmasEquivalent(exact, tt)) || isProperNameOk) {
+      if (lemmaMatch) {
         lemmaOk++;
         st.lemmaOk++;
-        if (exact && hasKanji(tt.surface) && tt.reading) {
-          readingTotal++;
-          st.readingTotal++;
-          const sr = kataToHira(exact.reading || '').replace(/[ー〜～っッ]+$/g, '');
-          const tr = kataToHira(tt.reading || '').replace(/[ー〜～っッ]+$/g, '');
-          if (sr === tr || sr.startsWith(tr.slice(0, 2))) {
-            readingOk++;
-            st.readingOk++;
-          } else {
-            disagreements.push({
-              id: c.id,
-              stratum: c.stratum,
-              anime_id: c.anime_id,
-              text: c.text,
-              kind: 'WRONG_READING',
-              teacher_surface: tt.surface,
-              teacher_lemma: tt.lemma,
-              teacher_reading: tt.reading,
-              teacher_pos: tt.pos,
-              student_surfaces: [exact.surface],
-              student_lemmas: [exact.lemma],
-              student_readings: [exact.reading],
-            });
-          }
-        }
       } else {
         st.misses++;
         let kind = 'WRONG_LEMMA';
@@ -798,7 +807,7 @@ async function runDiff({ setName = 'canary', liveUrl = DEFAULT_LIVE, limit = 0 }
         else if (tt.pos === '固有名詞') kind = 'PROPER_NAME_LEAK';
         else if (/^[\u30A1-\u30F6ー]+$/.test(tt.surface) && overlapping[0] && hasKanji(overlapping[0].lemma)) kind = 'KATAKANA_CORRUPTION';
         else if (tt.surface.includes('…') || tt.surface.includes('..')) kind = 'ELLIPSIS_BREAK';
-        else if (anyLemmaMatch) kind = 'SPAN_DRIFT';
+        else if (overlapping.some(s => lemmasEquivalent(s, tt))) kind = 'SPAN_DRIFT';
 
         disagreements.push({
           id: c.id,
@@ -858,7 +867,6 @@ async function runDiff({ setName = 'canary', liveUrl = DEFAULT_LIVE, limit = 0 }
     (a, b) => (b.canary_count * 50 + b.corpus_line_hits) - (a.canary_count * 50 + a.corpus_line_hits),
   );
 
-  const pct = (a, b) => (b > 0 ? Number(((a / b) * 100).toFixed(2)) : 100);
   const rc = stratumStats.random_control || { tokens: 0, lemmaOk: 0, exactSpan: 0 };
 
   const report = {
@@ -905,17 +913,17 @@ async function runDiff({ setName = 'canary', liveUrl = DEFAULT_LIVE, limit = 0 }
     `## Overall Scorecard`,
     `| Metric | Score |`,
     `|---|---|`,
-    `| **Unbiased Random Dialogue Lemma Accuracy** | **${report.overall.unbiased_random_lemma_pct}%** |`,
-    `| **Overall Stress Lemma Accuracy** | **${report.overall.lemma_accuracy_pct}%** |`,
-    `| **Word-Boundary Segmentation Agreement** | **${report.overall.segmentation_agreement_pct}%** |`,
-    `| **Kanji Reading Accuracy** | **${report.overall.kanji_reading_accuracy_pct}%** |`,
+    `| **Unbiased Random Dialogue Lemma Accuracy** | **${formatPct(report.overall.unbiased_random_lemma_pct)}** |`,
+    `| **Overall Stress Lemma Accuracy** | **${formatPct(report.overall.lemma_accuracy_pct)}** |`,
+    `| **Word-Boundary Segmentation Agreement** | **${formatPct(report.overall.segmentation_agreement_pct)}** |`,
+    `| **Kanji Reading Accuracy** | **${formatPct(report.overall.kanji_reading_accuracy_pct)}** |`,
     `| **Total Disagreements Surfaced** | ${report.overall.disagreement_count} |`,
     ``,
     `## Accuracy by Stratum`,
     `| Stratum | Cues | Tokens | Lemma % | Span % | Reading % | Misses |`,
     `|---|---:|---:|---:|---:|---:|---:|`,
     ...Object.entries(report.by_stratum).map(([k, v]) =>
-      `| \`${k}\` | ${v.cues} | ${v.tokens} | **${v.lemma_pct}%** | ${v.span_pct}% | ${v.reading_pct}% | ${v.misses} |`),
+      `| \`${k}\` | ${v.cues} | ${v.tokens} | **${formatPct(v.lemma_pct)}** | ${formatPct(v.span_pct)} | ${formatPct(v.reading_pct)} | ${v.misses} |`),
     ``,
     `## Disagreement Breakdown by Class`,
     ...Object.entries(report.by_kind).sort((a, b) => b[1] - a[1]).map(([k, n]) => `- **${k}:** ${n}`),
@@ -931,10 +939,10 @@ async function runDiff({ setName = 'canary', liveUrl = DEFAULT_LIVE, limit = 0 }
 
   console.log('\n════════════════════════════════════════════════════════════');
   console.log(`  SANGO GOLDEN EVAL [${setName.toUpperCase()}] SCORECARD (${report.canary_cues} cues / ${report.total_content_tokens} tokens)`);
-  console.log(`  • Unbiased Random Accuracy : ${report.overall.unbiased_random_lemma_pct}%`);
-  console.log(`  • Stress Lemma Accuracy    : ${report.overall.lemma_accuracy_pct}%`);
-  console.log(`  • Segmentation Agreement   : ${report.overall.segmentation_agreement_pct}%`);
-  console.log(`  • Kanji Reading Accuracy   : ${report.overall.kanji_reading_accuracy_pct}%`);
+  console.log(`  • Unbiased Random Accuracy : ${formatPct(report.overall.unbiased_random_lemma_pct)}`);
+  console.log(`  • Stress Lemma Accuracy    : ${formatPct(report.overall.lemma_accuracy_pct)}`);
+  console.log(`  • Segmentation Agreement   : ${formatPct(report.overall.segmentation_agreement_pct)}`);
+  console.log(`  • Kanji Reading Accuracy   : ${formatPct(report.overall.kanji_reading_accuracy_pct)}`);
   console.log(`  • Disagreements by Kind    : ${JSON.stringify(report.by_kind)}`);
   console.log(`  • Reports written          : ${path.relative(ROOT, paths.reportJsonPath)} & .md`);
   console.log('════════════════════════════════════════════════════════════');
@@ -1262,42 +1270,44 @@ async function bakeOracle({ liveUrl = DEFAULT_LIVE, showFilter = '', allShows = 
 
 // ---------------- CLI Entrypoint ----------------
 
-const args = process.argv.slice(2);
-const cmd = args.find(a => !a.startsWith('-')) || 'all';
-const force = args.includes('--force');
-const fromCacheOnly = args.includes('--from-cache');
-const allShows = args.includes('--all');
-const onlyMissing = args.includes('--only-missing');
-const limitIdx = args.indexOf('--limit');
-const limit = limitIdx >= 0 ? Number(args[limitIdx + 1] || 0) : 0;
-const modelIdx = args.indexOf('--model');
-const modelOverride = modelIdx >= 0 ? String(args[modelIdx + 1] || '') : '';
-const liveIdx = args.indexOf('--live');
-const liveUrl = liveIdx >= 0 ? String(args[liveIdx + 1] || DEFAULT_LIVE) : DEFAULT_LIVE;
-const setIdx = args.indexOf('--set');
-const setName = setIdx >= 0 ? String(args[setIdx + 1] || 'canary') : 'canary';
-const showIdx = args.indexOf('--show');
-const showFilter = showIdx >= 0 ? String(args[showIdx + 1] || '') : '';
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  const args = process.argv.slice(2);
+  const cmd = args.find(a => !a.startsWith('-')) || 'all';
+  const force = args.includes('--force');
+  const fromCacheOnly = args.includes('--from-cache');
+  const allShows = args.includes('--all');
+  const onlyMissing = args.includes('--only-missing');
+  const limitIdx = args.indexOf('--limit');
+  const limit = limitIdx >= 0 ? Number(args[limitIdx + 1] || 0) : 0;
+  const modelIdx = args.indexOf('--model');
+  const modelOverride = modelIdx >= 0 ? String(args[modelIdx + 1] || '') : '';
+  const liveIdx = args.indexOf('--live');
+  const liveUrl = liveIdx >= 0 ? String(args[liveIdx + 1] || DEFAULT_LIVE) : DEFAULT_LIVE;
+  const setIdx = args.indexOf('--set');
+  const setName = setIdx >= 0 ? String(args[setIdx + 1] || 'canary') : 'canary';
+  const showIdx = args.indexOf('--show');
+  const showFilter = showIdx >= 0 ? String(args[showIdx + 1] || '') : '';
 
-if (cmd === 'mine-canary') {
-  mineCanary(25);
-} else if (cmd === 'mine-hard') {
-  await mineHardSet({ targetCount: limit || 1000, liveUrl });
-} else if (cmd === 'run-teacher') {
-  await runTeacher({ setName, force, limit, modelOverride });
-} else if (cmd === 'diff') {
-  await runDiff({ setName, liveUrl, limit });
-} else if (cmd === 'bake-oracle') {
-  await bakeOracle({ liveUrl, showFilter, allShows, onlyMissing, limitEps: limit, fromCacheOnly, modelOverride });
-} else if (cmd === 'all') {
-  const paths = setPaths(setName);
-  if (force || !fs.existsSync(paths.cuesPath)) {
-    if (setName === 'hard') await mineHardSet({ targetCount: limit || 1000, liveUrl });
-    else mineCanary(25);
+  if (cmd === 'mine-canary') {
+    mineCanary(25);
+  } else if (cmd === 'mine-hard') {
+    await mineHardSet({ targetCount: limit || 1000, liveUrl });
+  } else if (cmd === 'run-teacher') {
+    await runTeacher({ setName, force, limit, modelOverride });
+  } else if (cmd === 'diff') {
+    await runDiff({ setName, liveUrl, limit });
+  } else if (cmd === 'bake-oracle') {
+    await bakeOracle({ liveUrl, showFilter, allShows, onlyMissing, limitEps: limit, fromCacheOnly, modelOverride });
+  } else if (cmd === 'all') {
+    const paths = setPaths(setName);
+    if (force || !fs.existsSync(paths.cuesPath)) {
+      if (setName === 'hard') await mineHardSet({ targetCount: limit || 1000, liveUrl });
+      else mineCanary(25);
+    }
+    await runTeacher({ setName, force, limit, modelOverride });
+    await runDiff({ setName, liveUrl, limit });
+  } else {
+    console.error(`Unknown command: ${cmd}. Use mine-canary | mine-hard | run-teacher | diff | bake-oracle | all`);
+    process.exit(1);
   }
-  await runTeacher({ setName, force, limit, modelOverride });
-  await runDiff({ setName, liveUrl, limit });
-} else {
-  console.error(`Unknown command: ${cmd}. Use mine-canary | mine-hard | run-teacher | diff | bake-oracle | all`);
-  process.exit(1);
 }

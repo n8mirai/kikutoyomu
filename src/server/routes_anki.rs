@@ -5,6 +5,7 @@ pub(super) fn matches(path_only: &str) -> bool {
         || path_only == "/api/anki/proxy"
         || path_only.starts_with("/api/anki/tunnel/")
         || path_only.starts_with("/api/anki/media/")
+        || path_only.starts_with("/api/anki/rwkv/")
 }
 
 pub(super) fn handle(
@@ -122,15 +123,15 @@ pub(super) fn handle(
         // Update Sango's local MingoCards with live Anki SRS intervals & maturity!
         let cards_dir = app_root.join("data").join("cards").join(&cur_acct);
         let cards_file = cards_dir.join("cards.json");
-        let mut cards: Vec<MingoCard> = fs::read_to_string(&cards_file)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let mut deck = match routes_cards::DeckWrite::open(&cards_file) {
+            Ok(deck) => deck,
+            Err(e) => return routes_cards::deck_error(req, e),
+        };
         let mut cards_dirty = false;
         let mut sango_card_words: Vec<String> = Vec::new();
         {
             let jm_g = jm_arc.lock().unwrap();
-            for card in &mut cards {
+            for card in &mut deck.cards {
                 let raw_tw = card.target_word.trim();
                 let canon_tw = if !raw_tw.is_empty() && crate::vocab::has_jp_char(raw_tw) {
                     crate::vocab::canonicalize_word_safe(jm_g.as_ref(), raw_tw)
@@ -166,11 +167,11 @@ pub(super) fn handle(
             }
         }
         if cards_dirty {
-            let _ = fs::create_dir_all(&cards_dir);
-            if let Ok(js) = serde_json::to_string_pretty(&cards) {
-                let _ = fs::write(&cards_file, js);
+            if let Err(e) = deck.commit() {
+                return routes_cards::deck_error(req, e);
             }
         }
+        let cards = deck.into_cards();
 
         let force_sync = v["force"].as_bool().unwrap_or(false);
         let mut newly_known: Vec<String> = Vec::new();
@@ -237,6 +238,30 @@ pub(super) fn handle(
 
         if !newly_known.is_empty() || !newly_learning.is_empty() || cards_dirty {
             trigger_cloud_sync_async(&state_arc, &cur_acct);
+        }
+
+        // Feed canonicalized Anki card SRS snapshots into the universal per-user RWKV pool
+        if !by_word.is_empty() {
+            let rwkv_cards: Vec<serde_json::Value> = by_word
+                .iter()
+                .filter(|(_, srs)| srs.reps > 0 || srs.interval > 0)
+                .map(|(w, srs)| {
+                    serde_json::json!({
+                        "word": w,
+                        "note_id": srs.note_id.unwrap_or(0),
+                        "interval": srs.interval,
+                        "reps": srs.reps,
+                        "lapses": srs.lapses,
+                    })
+                })
+                .collect();
+            if !rwkv_cards.is_empty() {
+                let rwkv_payload = serde_json::json!({
+                    "source": if cur_acct == "default" { "host-local" } else { "sango2anki" },
+                    "cards": rwkv_cards,
+                });
+                let _ = crate::rwkv_pool::sync_user_revlog(&app_root, &cur_acct, &rwkv_payload);
+            }
         }
 
         newly_known.sort();
@@ -604,6 +629,172 @@ pub(super) fn handle(
         return;
     }
 
+    // 8. /api/anki/rwkv/* — Universal per-user RWKV pool + owner-only host `sango_rwkv_bridge` (127.0.0.1:8766)
+    if path_only.starts_with("/api/anki/rwkv/") {
+        // 8a. POST /api/anki/rwkv/sync-revlog — Universal (owner OR remote sango2anki peer, scoped strictly to caller_acct_id)
+        if method == Method::Post && path_only == "/api/anki/rwkv/sync-revlog" {
+            let body = match read_body_string(&mut req) {
+                Ok(b) => b,
+                Err(e) => return respond_err(req, 400, &e),
+            };
+            let mut v: serde_json::Value = match serde_json::from_str(&body) {
+                Ok(p) => p,
+                Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+            };
+            let (app_root, jm_arc) = {
+                let st = state_arc.lock().unwrap();
+                (st.app_root.clone(), Arc::clone(&st.jmdict))
+            };
+            // Canonicalize card words against JMdict so word_retrievability_map keys match vocab/knowledge SSoT
+            if let Some(arr) = v.get_mut("cards").and_then(|c| c.as_array_mut()) {
+                let jm_g = jm_arc.lock().unwrap();
+                for c in arr.iter_mut() {
+                    if let Some(raw_w) = c.get("word").and_then(|w| w.as_str()).map(|s| s.trim().to_string()) {
+                        if !raw_w.is_empty() && crate::vocab::has_jp_char(&raw_w) {
+                            let canon = crate::vocab::canonicalize_word_safe(jm_g.as_ref(), &raw_w);
+                            if !canon.is_empty() {
+                                if let Some(obj) = c.as_object_mut() {
+                                    obj.insert("word".to_string(), serde_json::json!(canon));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            match crate::rwkv_pool::sync_user_revlog(&app_root, &caller_acct_id, &v) {
+                Ok(summary) => {
+                    respond_json(
+                        req,
+                        200,
+                        &serde_json::json!({
+                            "ok": true,
+                            "account_id": caller_acct_id,
+                            "has_data": summary.has_data,
+                            "source": summary.source,
+                            "reviews_7d": summary.reviews_7d,
+                            "review_days_7d": summary.review_days_7d,
+                            "retention_pct": summary.retention_pct,
+                            "mean_r": summary.mean_r,
+                            "tracked_words": summary.tracked_words,
+                            "updated_at_ms": summary.updated_at_ms,
+                            "summary": summary,
+                        }),
+                    );
+                }
+                Err(e) => respond_err(req, 400, &e),
+            }
+            return;
+        }
+
+        // 8b. GET /api/anki/rwkv/summary — Universal per-account RWKV memory & consistency summary
+        if method == Method::Get && path_only == "/api/anki/rwkv/summary" {
+            let app_root = {
+                let st = state_arc.lock().unwrap();
+                st.app_root.clone()
+            };
+            let summary = crate::rwkv_pool::load_user_summary(&app_root, &caller_acct_id);
+            respond_json(
+                req,
+                200,
+                &serde_json::json!({
+                    "ok": true,
+                    "account_id": caller_acct_id,
+                    "has_data": summary.has_data,
+                    "source": summary.source,
+                    "reviews_7d": summary.reviews_7d,
+                    "review_days_7d": summary.review_days_7d,
+                    "retention_pct": summary.retention_pct,
+                    "mean_r": summary.mean_r,
+                    "tracked_words": summary.tracked_words,
+                    "updated_at_ms": summary.updated_at_ms,
+                    "summary": summary,
+                }),
+            );
+            return;
+        }
+
+        // 8c. Host-only bridge endpoints (`sango_rwkv_bridge` on 127.0.0.1:8766)
+        if method == Method::Get && path_only == "/api/anki/rwkv/status" {
+            if caller_acct_id != "default" {
+                respond_json(
+                    req,
+                    200,
+                    &serde_json::json!({ "ok": true, "available": false }),
+                );
+                return;
+            }
+            match crate::anki_tunnel::invoke_local_rwkv_bridge(
+                "GET",
+                "/status",
+                None,
+                std::time::Duration::from_millis(1500),
+            ) {
+                Ok((200, mut val)) => {
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert("available".to_string(), serde_json::json!(true));
+                    }
+                    respond_json(req, 200, &val);
+                }
+                _ => {
+                    respond_json(
+                        req,
+                        200,
+                        &serde_json::json!({ "ok": true, "available": false }),
+                    );
+                }
+            }
+            return;
+        }
+        if caller_acct_id != "default" {
+            return respond_err(req, 403, "RWKV bridge is restricted to the host owner account");
+        }
+        if method == Method::Post && path_only == "/api/anki/rwkv/start" {
+            let body = match read_body_string(&mut req) {
+                Ok(b) => b,
+                Err(e) => return respond_err(req, 400, &e),
+            };
+            let v: serde_json::Value = match serde_json::from_str(&body) {
+                Ok(p) => p,
+                Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+            };
+            match crate::anki_tunnel::invoke_local_rwkv_bridge(
+                "POST",
+                "/live/start",
+                Some(&v),
+                std::time::Duration::from_secs(22),
+            ) {
+                Ok((code, val)) => respond_json(req, code, &val),
+                Err(e) => respond_err(req, 502, &e),
+            }
+            return;
+        }
+        if method == Method::Post && path_only == "/api/anki/rwkv/stop" {
+            match crate::anki_tunnel::invoke_local_rwkv_bridge(
+                "POST",
+                "/live/stop",
+                Some(&serde_json::json!({})),
+                std::time::Duration::from_secs(10),
+            ) {
+                Ok((code, val)) => respond_json(req, code, &val),
+                Err(e) => respond_err(req, 502, &e),
+            }
+            return;
+        }
+        if method == Method::Post && path_only == "/api/anki/rwkv/checkpoint" {
+            let body = read_body_string(&mut req).unwrap_or_else(|_| "{}".to_string());
+            let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_else(|_| serde_json::json!({}));
+            match crate::anki_tunnel::invoke_local_rwkv_bridge(
+                "POST",
+                "/checkpoint",
+                Some(&v),
+                std::time::Duration::from_secs(15),
+            ) {
+                Ok((code, val)) => respond_json(req, code, &val),
+                Err(e) => respond_err(req, 502, &e),
+            }
+            return;
+        }
+    }
 
     respond_err(req, 404, "Not found");
 }

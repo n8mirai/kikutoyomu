@@ -440,6 +440,72 @@ pub fn invoke_local_ankiconnect(
         .map_err(|e| format!("Invalid AnkiConnect JSON: {}", e))
 }
 
+/// Strictly loopback-only HTTP client for the host's local `sango_rwkv_bridge` Anki add-on (`127.0.0.1:8766`).
+pub fn invoke_local_rwkv_bridge(
+    method: &str,
+    path: &str,
+    body_opt: Option<&serde_json::Value>,
+    timeout: Duration,
+) -> Result<(u16, serde_json::Value), String> {
+    if !path.starts_with('/') || path.contains('\r') || path.contains('\n') {
+        return Err("Invalid RWKV bridge path".to_string());
+    }
+    let sock_addr: std::net::SocketAddr = "127.0.0.1:8766".parse().unwrap();
+    let mut stream = TcpStream::connect_timeout(&sock_addr, Duration::from_millis(800))
+        .map_err(|_| "Local sango_rwkv_bridge not reachable on 127.0.0.1:8766".to_string())?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+
+    let payload_bytes = match body_opt {
+        Some(v) => serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()),
+        None => Vec::new(),
+    };
+    let http_req = if body_opt.is_some() {
+        format!(
+            "{} {} HTTP/1.1\r\nHost: 127.0.0.1:8766\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            method,
+            path,
+            payload_bytes.len()
+        )
+    } else {
+        format!(
+            "{} {} HTTP/1.1\r\nHost: 127.0.0.1:8766\r\nConnection: close\r\n\r\n",
+            method, path
+        )
+    };
+    stream
+        .write_all(http_req.as_bytes())
+        .and_then(|_| {
+            if !payload_bytes.is_empty() {
+                stream.write_all(&payload_bytes)
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|_| "Failed writing to local sango_rwkv_bridge".to_string())?;
+
+    let mut resp_buf = Vec::new();
+    stream
+        .read_to_end(&mut resp_buf)
+        .map_err(|_| "Failed reading from local sango_rwkv_bridge".to_string())?;
+    let header_end = resp_buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or(0);
+    let head_str = String::from_utf8_lossy(&resp_buf[..header_end]);
+    let status_code = head_str
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(502);
+    let body_start = if header_end > 0 { header_end + 4 } else { 0 };
+    let resp_str = String::from_utf8_lossy(&resp_buf[body_start..]);
+    let json_val = serde_json::from_str::<serde_json::Value>(resp_str.trim())
+        .map_err(|e| format!("Invalid sango_rwkv_bridge JSON: {}", e))?;
+    Ok((status_code, json_val))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

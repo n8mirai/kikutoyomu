@@ -16,25 +16,55 @@ fn notif_store_path(app_root: &Path, account_id: &str) -> PathBuf {
         .join(format!("{}.json", account_id))
 }
 
-fn load_notif_store(app_root: &Path, account_id: &str) -> serde_json::Value {
-    let p = notif_store_path(app_root, account_id);
-    fs::read_to_string(&p)
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .filter(|v| v.is_object())
-        .unwrap_or_else(|| serde_json::json!({ "items": [], "read_ids": [], "read_all_before": 0u64 }))
+fn notif_lock_for(path: &Path) -> &'static Mutex<()> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    static LOCKS: [Mutex<()>; 32] = [const { Mutex::new(()) }; 32];
+    let mut h = DefaultHasher::new();
+    path.hash(&mut h);
+    &LOCKS[(h.finish() as usize) % LOCKS.len()]
 }
 
-fn save_notif_store(app_root: &Path, account_id: &str, store: &serde_json::Value) {
-    let p = notif_store_path(app_root, account_id);
-    if let Some(parent) = p.parent() {
-        let _ = fs::create_dir_all(parent);
+fn default_notif_store() -> serde_json::Value {
+    serde_json::json!({ "items": [], "read_ids": [], "read_all_before": 0u64 })
+}
+
+fn load_notif_checked_at(path: &Path) -> std::io::Result<serde_json::Value> {
+    match crate::vocab::load_json_checked::<serde_json::Value>(path)? {
+        Some(v) if v.is_object() => Ok(v),
+        Some(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("Notification store {} root is not a JSON object", path.display()),
+        )),
+        None => Ok(default_notif_store()),
     }
-    if let Ok(txt) = serde_json::to_string_pretty(store) {
-        let tmp = p.with_extension("json.tmp");
-        if fs::write(&tmp, &txt).is_ok() {
-            let _ = fs::rename(&tmp, &p);
-        }
+}
+
+fn load_notif_store_checked(app_root: &Path, account_id: &str) -> std::io::Result<serde_json::Value> {
+    let p = notif_store_path(app_root, account_id);
+    let _guard = notif_lock_for(&p).lock().unwrap_or_else(|e| e.into_inner());
+    load_notif_checked_at(&p)
+}
+
+struct NotifStoreWrite {
+    _guard: std::sync::MutexGuard<'static, ()>,
+    path: PathBuf,
+    store: serde_json::Value,
+}
+
+impl NotifStoreWrite {
+    fn open(app_root: &Path, account_id: &str) -> std::io::Result<Self> {
+        let path = notif_store_path(app_root, account_id);
+        let guard = notif_lock_for(&path).lock().unwrap_or_else(|e| e.into_inner());
+        let store = load_notif_checked_at(&path)?;
+        Ok(Self { _guard: guard, path, store })
+    }
+
+    fn commit(&self) -> std::io::Result<()> {
+        crate::vocab::save_json_with_backup(&self.path, &self.store)
+    }
+
+    fn into_store(self) -> serde_json::Value {
+        self.store
     }
 }
 
@@ -42,9 +72,19 @@ pub(super) fn push_user_notification(app_root: &Path, target_acct_id: &str, item
     if target_acct_id.trim().is_empty() {
         return;
     }
-    let mut store = load_notif_store(app_root, target_acct_id);
+    let mut writer = match NotifStoreWrite::open(app_root, target_acct_id) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!(
+                "[notifications] Refusing to overwrite corrupt notification store for {}: {}",
+                target_acct_id, e
+            );
+            return;
+        }
+    };
     let new_id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let arr = store
+    let arr = writer
+        .store
         .as_object_mut()
         .and_then(|o| o.entry("items").or_insert_with(|| serde_json::json!([])).as_array_mut());
     if let Some(items) = arr {
@@ -56,7 +96,12 @@ pub(super) fn push_user_notification(app_root: &Path, target_acct_id: &str, item
             items.truncate(80);
         }
     }
-    save_notif_store(app_root, target_acct_id, &store);
+    if let Err(e) = writer.commit() {
+        eprintln!(
+            "[notifications] Failed saving notification store for {}: {}",
+            target_acct_id, e
+        );
+    }
 }
 
 fn parse_iso_to_unix(iso: &str) -> u64 {
@@ -86,8 +131,19 @@ fn parse_iso_to_unix(iso: &str) -> u64 {
 }
 
 
-fn dms_mem_cache() -> &'static RwLock<HashMap<PathBuf, (u64, Arc<Vec<DmMessage>>, bool)>> {
-    static DMS_MEM: OnceLock<RwLock<HashMap<PathBuf, (u64, Arc<Vec<DmMessage>>, bool)>>> = OnceLock::new();
+fn dm_io_lock() -> &'static Mutex<()> {
+    static DM_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    DM_IO_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn dms_file_sig(dms_file: &Path) -> (u64, u64) {
+    let primary = file_mtime_sig(dms_file);
+    let backup = file_mtime_sig(&crate::vocab::backup_path_for(dms_file));
+    (primary, backup)
+}
+
+fn dms_mem_cache() -> &'static RwLock<HashMap<PathBuf, ((u64, u64), Arc<Vec<DmMessage>>, bool)>> {
+    static DMS_MEM: OnceLock<RwLock<HashMap<PathBuf, ((u64, u64), Arc<Vec<DmMessage>>, bool)>>> = OnceLock::new();
     DMS_MEM.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
@@ -99,52 +155,82 @@ fn has_active_timed_dm_game(msgs: &[DmMessage]) -> bool {
     })
 }
 
-pub(super) fn load_dms_cached(dms_file: &Path) -> Vec<DmMessage> {
-    let sig = file_mtime_sig(dms_file);
+fn read_dms_checked(dms_file: &Path) -> std::io::Result<Vec<DmMessage>> {
+    Ok(crate::vocab::load_json_checked::<Vec<DmMessage>>(dms_file)?.unwrap_or_default())
+}
+
+fn load_dms_cached_checked(dms_file: &Path) -> std::io::Result<Vec<DmMessage>> {
+    let sig = dms_file_sig(dms_file);
     let cache = dms_mem_cache();
     if let Ok(r) = cache.read() {
         if let Some((csig, arc, _)) = r.get(dms_file) {
             if *csig == sig {
-                return (**arc).clone();
+                return Ok((**arc).clone());
             }
         }
     }
-    let loaded: Vec<DmMessage> = if sig == 0 {
-        Vec::new()
-    } else {
-        fs::read_to_string(dms_file)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    };
+    // Fail-closed on corrupt disk: NEVER cache `[]` in DMS_MEM on parse/IO error!
+    let loaded = read_dms_checked(dms_file)?;
     let has_timed = has_active_timed_dm_game(&loaded);
     if let Ok(mut w) = cache.write() {
-        w.insert(dms_file.to_path_buf(), (sig, Arc::new(loaded.clone()), has_timed));
+        if dms_file_sig(dms_file) == sig {
+            w.insert(dms_file.to_path_buf(), (sig, Arc::new(loaded.clone()), has_timed));
+        }
     }
-    loaded
+    Ok(loaded)
+}
+
+pub(super) fn load_dms_cached(dms_file: &Path) -> Vec<DmMessage> {
+    // Only read-only callers (e.g. Arena) use an empty fallback. Never cache a failed read.
+    match load_dms_cached_checked(dms_file) {
+        Ok(dms) => dms,
+        Err(e) => {
+            eprintln!(
+                "[dms] Corrupt DM store at {}: {} (read-only fallback, not cached)",
+                dms_file.display(),
+                e
+            );
+            Vec::new()
+        }
+    }
 }
 
 fn dms_cached_has_active_timed_game(dms_file: &Path) -> Option<bool> {
-    let sig = file_mtime_sig(dms_file);
+    let sig = dms_file_sig(dms_file);
     dms_mem_cache()
         .read()
         .ok()
         .and_then(|r| r.get(dms_file).filter(|(csig, _, _)| *csig == sig).map(|(_, _, ht)| *ht))
 }
 
-fn save_dms_cached(dms_file: &Path, dms: &[DmMessage]) {
-    if let Ok(json) = serde_json::to_vec(dms) {
-        let tmp = dms_file.with_extension("json.tmp");
-        if fs::write(&tmp, &json).is_ok() {
-            let _ = fs::rename(&tmp, dms_file);
-        } else {
-            let _ = fs::write(dms_file, &json);
-        }
+/// Exclusive read-modify-write guard for `data/dms.json` (mirroring `routes_cards::DeckWrite`).
+/// Holds `DM_IO_LOCK` across load -> mutate -> atomic `save_json_with_backup`, failing closed
+/// if the store on disk is corrupt.
+struct DmStoreWrite<'a> {
+    _guard: std::sync::MutexGuard<'static, ()>,
+    path: &'a Path,
+    dms: Vec<DmMessage>,
+}
+
+impl<'a> DmStoreWrite<'a> {
+    fn open(path: &'a Path) -> std::io::Result<Self> {
+        let guard = dm_io_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let dms = read_dms_checked(path)?;
+        Ok(Self { _guard: guard, path, dms })
     }
-    let sig = file_mtime_sig(dms_file);
-    let has_timed = has_active_timed_dm_game(dms);
-    if let Ok(mut w) = dms_mem_cache().write() {
-        w.insert(dms_file.to_path_buf(), (sig, Arc::new(dms.to_vec()), has_timed));
+
+    fn commit(&self) -> std::io::Result<()> {
+        crate::vocab::save_json_with_backup(self.path, &self.dms)?;
+        let sig = dms_file_sig(self.path);
+        let has_timed = has_active_timed_dm_game(&self.dms);
+        if let Ok(mut w) = dms_mem_cache().write() {
+            w.insert(self.path.to_path_buf(), (sig, Arc::new(self.dms.clone()), has_timed));
+        }
+        Ok(())
+    }
+
+    fn into_dms(self) -> Vec<DmMessage> {
+        self.dms
     }
 }
 
@@ -317,10 +403,7 @@ pub(super) fn handle(
                 st.user_ref(&caller_acct_id).data.config.dm_auto_share_to.clone(),
             )
         };
-        static DM_IO_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
         let dms_file = app_root.join("data").join("dms.json");
-        let load_dms = || -> Vec<DmMessage> { load_dms_cached(&dms_file) };
-        let save_dms = |dms: &[DmMessage]| { save_dms_cached(&dms_file, dms) };
 
         let finalize_word_game = |g: &mut DmWordGame, from_a: &str, to_a: &str| {
             g.phase = "finished".to_string();
@@ -372,16 +455,24 @@ pub(super) fn handle(
             let mut demote_b: Option<String> = None;
             let mut keep_known_a: Option<String> = None;
             let mut keep_known_b: Option<String> = None;
+            let card_word: String;
+            let card_larp_pct: u8;
+            let a_ok: bool;
+            let b_ok: bool;
+            let a_claimed: bool;
+            let b_claimed: bool;
 
             {
                 let card = &mut pg.cards[idx];
-                let a_ok = card.answers.get(from_a).map(|x| x.correct).unwrap_or(false);
-                let b_ok = card.answers.get(to_a).map(|x| x.correct).unwrap_or(false);
+                card_word = card.word.clone();
+                card_larp_pct = card.larp_pct;
+                a_ok = card.answers.get(from_a).map(|x| x.correct).unwrap_or(false);
+                b_ok = card.answers.get(to_a).map(|x| x.correct).unwrap_or(false);
                 card.demoted_accounts.clear();
                 card.stolen_by.clear();
 
-                let a_claimed = known_a_set.contains(&card.word) || card.claim_scope == "shared" || card.claim_scope == from_a;
-                let b_claimed = known_b_set.contains(&card.word) || card.claim_scope == "shared" || card.claim_scope == to_a;
+                a_claimed = known_a_set.contains(&card.word) || card.claim_scope == "shared" || card.claim_scope == from_a;
+                b_claimed = known_b_set.contains(&card.word) || card.claim_scope == "shared" || card.claim_scope == to_a;
 
                 if a_ok && !b_ok {
                     card.outcome = "steal".to_string();
@@ -464,6 +555,20 @@ pub(super) fn handle(
                     if let Some(ref w) = demote_b { st.user_mut(to_a).vocab.set_status(w, "learning"); }
                     if let Some(ref w) = keep_known_b { st.user_mut(to_a).vocab.set_status(w, "known"); }
                     let _ = st.save_vocab_and_profile_for(to_a);
+                }
+            }
+
+            // Update Attention & Poker Sus scrutiny based on bluff-call outcome (proved vs busted)
+            if !card_word.is_empty() {
+                if a_ok {
+                    crate::attention::record_poker_sus(&app_root, from_a, &card_word, card_larp_pct, "proved");
+                } else if a_claimed {
+                    crate::attention::record_poker_sus(&app_root, from_a, &card_word, card_larp_pct, "busted");
+                }
+                if b_ok {
+                    crate::attention::record_poker_sus(&app_root, to_a, &card_word, card_larp_pct, "proved");
+                } else if b_claimed {
+                    crate::attention::record_poker_sus(&app_root, to_a, &card_word, card_larp_pct, "busted");
                 }
             }
 
@@ -580,10 +685,12 @@ pub(super) fn handle(
                 let (k, v) = kv.split_once('=')?;
                 if k == "if_ver" { v.parse::<u64>().ok() } else { None }
             });
-            let _dm_io_guard = DM_IO_LOCK.get_or_init(|| std::sync::Mutex::new(())).lock().unwrap();
-            let mut all = load_dms();
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
             let mut expired_any = false;
-            for m in &mut all {
+            for m in &mut dm_store.dms {
                 let from_a = m.from_account.clone();
                 let to_a = m.to_account.clone();
                 if let Some(ref mut g) = m.game {
@@ -680,15 +787,20 @@ pub(super) fn handle(
                     }
                 }
             }
+            if expired_any {
+                if let Err(e) = dm_store.commit() {
+                    return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+                }
+            }
             let (presences, dm_ver, party_rooms) = {
                 let mut st = state_arc.lock().unwrap();
                 if expired_any {
-                    save_dms(&all);
                     st.dm_version = st.dm_version.saturating_add(1);
                 }
                 let rooms = build_party_rooms_map(&st, now_unix);
                 (st.presences.clone(), st.dm_version, rooms)
             };
+            let all = dm_store.into_dms();
             if let Some(cv) = if_ver {
                 if cv == dm_ver && !expired_any {
                     respond_json(req, 200, &serde_json::json!({
@@ -814,11 +926,14 @@ pub(super) fn handle(
                 return respond_err(req, 400, "Select a friend to start a Word Game");
             }
             let count = v["count"].as_u64().unwrap_or(16).clamp(8, 24) as usize;
-            let mut all = load_dms();
+            let prev_dms = match load_dms_cached_checked(&dms_file) {
+                Ok(d) => d,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
 
             // Exclude ALL words already used in previous games in this thread so New Round NEVER repeats!
             let mut recent_words: HashSet<String> = HashSet::new();
-            for m in all.iter().rev() {
+            for m in prev_dms.iter().rev() {
                 if (m.from_account == cur_acct && m.to_account == to_account)
                     || (m.from_account == to_account && m.to_account == cur_acct)
                 {
@@ -903,6 +1018,9 @@ pub(super) fn handle(
             if items.is_empty() {
                 return respond_err(req, 400, "No recommended words available yet");
             }
+            drop(pt_g);
+            drop(nm_g);
+            drop(jm_g);
 
             let duration_secs = v["duration_secs"].as_u64().unwrap_or(45).clamp(15, 120);
             let base_ms = std::time::SystemTime::now()
@@ -933,8 +1051,15 @@ pub(super) fn handle(
                 poker_game: None,
                 read: false,
             };
-            all.push(msg.clone());
-            save_dms(&all);
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
+            dm_store.dms.push(msg.clone());
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
             let ver = {
                 let mut st = state_arc.lock().unwrap();
                 st.dm_version = st.dm_version.saturating_add(1);
@@ -962,10 +1087,13 @@ pub(super) fn handle(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let mut all = load_dms();
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
             let mut updated: Option<DmMessage> = None;
             let mut err_msg: Option<&'static str> = None;
-            for m in &mut all {
+            for m in &mut dm_store.dms {
                 if m.id == msg_id && (m.from_account == cur_acct || m.to_account == cur_acct) {
                     if let Some(ref mut g) = m.game {
                         if g.phase == "invite" || g.phase == "lobby" {
@@ -1010,7 +1138,10 @@ pub(super) fn handle(
             let Some(msg) = updated else {
                 return respond_err(req, 404, "Word game not found");
             };
-            save_dms(&all);
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
             let ver = {
                 let mut st = state_arc.lock().unwrap();
                 st.dm_version = st.dm_version.saturating_add(1);
@@ -1041,11 +1172,14 @@ pub(super) fn handle(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let mut all = load_dms();
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
             let mut updated_msg: Option<DmMessage> = None;
             let mut now_checked = false;
             let mut time_up = false;
-            for m in &mut all {
+            for m in &mut dm_store.dms {
                 if m.id == msg_id && (m.from_account == cur_acct || m.to_account == cur_acct) {
                     let from_a = m.from_account.clone();
                     let to_a = m.to_account.clone();
@@ -1091,7 +1225,10 @@ pub(super) fn handle(
             let Some(msg) = updated_msg else {
                 return respond_err(req, 404, "Word game or word not found");
             };
-            save_dms(&all);
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
             if time_up {
                 let ver = {
                     let mut st = state_arc.lock().unwrap();
@@ -1162,7 +1299,10 @@ pub(super) fn handle(
             if msg_id.is_empty() {
                 return respond_err(req, 400, "Missing message_id");
             }
-            let mut all = load_dms();
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
             let mut updated_msg: Option<DmMessage> = None;
             let mut peer_id = String::new();
             let mut my_checked_words: Vec<String> = Vec::new();
@@ -1173,7 +1313,7 @@ pub(super) fn handle(
             let mut round_complete = false;
             let mut newly_submitted = false;
 
-            for m in &mut all {
+            for m in &mut dm_store.dms {
                 if m.id == msg_id && (m.from_account == cur_acct || m.to_account == cur_acct) {
                     peer_id = if m.from_account == cur_acct {
                         m.to_account.clone()
@@ -1218,31 +1358,14 @@ pub(super) fn handle(
                 return respond_err(req, 404, "Word game not found");
             };
 
-            // Guarantee EVERY checked word in this round is persisted into caller's real known word list!
-            let (ver, vocab_snap, vocab_rev, my_name, peer_name) = {
-                let jm_arc = Arc::clone(&state_arc.lock().unwrap().jmdict);
-                let canon_words: Vec<String> = {
-                    let jm_g = jm_arc.lock().unwrap();
-                    my_checked_words
-                        .iter()
-                        .map(|w| crate::vocab::canonicalize_word_safe(jm_g.as_ref(), w))
-                        .filter(|w| !w.is_empty() && crate::vocab::has_jp_char(w))
-                        .collect()
-                };
-                let mut st = state_arc.lock().unwrap();
-                let _ = st.ensure_loaded_account(&cur_acct);
-                for target_w in &canon_words {
-                    st.user_mut(&caller_acct_id).vocab.set_status(target_w, "known");
-                }
-                let rev = st.save_vocab_and_profile_for(&caller_acct_id);
-                st.dm_version = st.dm_version.saturating_add(1);
-                let mn = st.accounts.accounts.iter().find(|a| a.id == cur_acct).map(|a| a.display_name.clone()).unwrap_or_else(|| "Player".into());
-                let pn = st.accounts.accounts.iter().find(|a| a.id == peer_id).map(|a| a.display_name.clone()).unwrap_or_else(|| "Friend".into());
-                (st.dm_version, st.user_ref(&caller_acct_id).vocab.clone(), rev, mn, pn)
-            };
-
             // Post ONE iMessage-style turn reply ping ONLY on first submission (prevents duplicate spam!)
             let reply_msg: Option<DmMessage> = if newly_submitted {
+                let (my_name, peer_name) = {
+                    let st = state_arc.lock().unwrap();
+                    let mn = st.accounts.accounts.iter().find(|a| a.id == cur_acct).map(|a| a.display_name.clone()).unwrap_or_else(|| "Player".into());
+                    let pn = st.accounts.accounts.iter().find(|a| a.id == peer_id).map(|a| a.display_name.clone()).unwrap_or_else(|| "Friend".into());
+                    (mn, pn)
+                };
                 let base_ms = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_millis())
@@ -1272,12 +1395,36 @@ pub(super) fn handle(
                     poker_game: None,
                     read: false,
                 };
-                all.push(rm.clone());
+                dm_store.dms.push(rm.clone());
                 Some(rm)
             } else {
                 None
             };
-            save_dms(&all);
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
+
+            // Guarantee EVERY checked word in this round is persisted into caller's real known word list!
+            let (ver, vocab_snap, vocab_rev) = {
+                let jm_arc = Arc::clone(&state_arc.lock().unwrap().jmdict);
+                let canon_words: Vec<String> = {
+                    let jm_g = jm_arc.lock().unwrap();
+                    my_checked_words
+                        .iter()
+                        .map(|w| crate::vocab::canonicalize_word_safe(jm_g.as_ref(), w))
+                        .filter(|w| !w.is_empty() && crate::vocab::has_jp_char(w))
+                        .collect()
+                };
+                let mut st = state_arc.lock().unwrap();
+                let _ = st.ensure_loaded_account(&cur_acct);
+                for target_w in &canon_words {
+                    st.user_mut(&caller_acct_id).vocab.set_status(target_w, "known");
+                }
+                let rev = st.save_vocab_and_profile_for(&caller_acct_id);
+                st.dm_version = st.dm_version.saturating_add(1);
+                (st.dm_version, st.user_ref(&caller_acct_id).vocab.clone(), rev)
+            };
             trigger_cloud_sync_async(&state_arc, &cur_acct);
             respond_json(req, 200, &serde_json::json!({
                 "ok": true,
@@ -1524,9 +1671,15 @@ pub(super) fn handle(
                 poker_game: None,
                 read: false,
             };
-            let mut all = load_dms();
-            all.push(msg.clone());
-            save_dms(&all);
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
+            dm_store.dms.push(msg.clone());
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
             let ver = {
                 let mut st = state_arc.lock().unwrap();
                 st.dm_version = st.dm_version.saturating_add(1);
@@ -1550,10 +1703,13 @@ pub(super) fn handle(
             let action = v["action"].as_str().unwrap_or("accept");
             let new_dur = v["duration_secs"].as_u64();
             let now_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let mut all = load_dms();
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
             let mut updated: Option<DmMessage> = None;
             let mut err_msg: Option<&'static str> = None;
-            for m in &mut all {
+            for m in &mut dm_store.dms {
                 if m.id == msg_id && (m.from_account == cur_acct || m.to_account == cur_acct) {
                     if let Some(ref mut dg) = m.draw_game {
                         if dg.phase == "invite" || dg.phase == "lobby" {
@@ -1602,7 +1758,10 @@ pub(super) fn handle(
             let Some(msg) = updated else {
                 return respond_err(req, 404, "Draw game not found");
             };
-            save_dms(&all);
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
             let ver = {
                 let mut st = state_arc.lock().unwrap();
                 st.dm_version = st.dm_version.saturating_add(1);
@@ -1624,9 +1783,12 @@ pub(super) fn handle(
             let msg_id = v["message_id"].as_str().unwrap_or("").trim().to_string();
             let action = v["action"].as_str().unwrap_or("push");
             let now_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let mut all = load_dms();
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
             let mut updated: Option<DmMessage> = None;
-            for m in &mut all {
+            for m in &mut dm_store.dms {
                 if m.id == msg_id && (m.from_account == cur_acct || m.to_account == cur_acct) {
                     if let Some(ref mut dg) = m.draw_game {
                         if dg.phase == "drawing" && dg.drawer_id == cur_acct && dg.turn_owner == cur_acct {
@@ -1657,7 +1819,10 @@ pub(super) fn handle(
             let Some(msg) = updated else {
                 return respond_err(req, 404, "Draw game not found");
             };
-            save_dms(&all);
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
             let ver = {
                 let mut st = state_arc.lock().unwrap();
                 st.dm_version = st.dm_version.saturating_add(1);
@@ -1682,10 +1847,13 @@ pub(super) fn handle(
                 return respond_err(req, 400, "Missing message_id or guess text");
             }
             let now_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let mut all = load_dms();
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
             let mut updated: Option<DmMessage> = None;
             let mut was_correct = false;
-            for m in &mut all {
+            for m in &mut dm_store.dms {
                 if m.id == msg_id && (m.from_account == cur_acct || m.to_account == cur_acct) {
                     let from_a = m.from_account.clone();
                     let to_a = m.to_account.clone();
@@ -1763,7 +1931,10 @@ pub(super) fn handle(
             let Some(msg) = updated else {
                 return respond_err(req, 404, "Draw game not found");
             };
-            save_dms(&all);
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
             let ver = {
                 let mut st = state_arc.lock().unwrap();
                 st.dm_version = st.dm_version.saturating_add(1);
@@ -1785,9 +1956,29 @@ pub(super) fn handle(
             let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
             let msg_id = v["message_id"].as_str().unwrap_or("").trim().to_string();
             let now_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let mut all = load_dms();
+            // Pre-pick next drawable word BEFORE acquiring DmStoreWrite so JMdict lookups don't block DM I/O!
+            let snap_dms = match load_dms_cached_checked(&dms_file) {
+                Ok(d) => d,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
+            let pre_picked: Option<(String, String, String)> = snap_dms
+                .iter()
+                .find(|m| m.id == msg_id && (m.from_account == cur_acct || m.to_account == cur_acct))
+                .and_then(|m| {
+                    let dg = m.draw_game.as_ref()?;
+                    let tot = dg.total_rounds.max(4);
+                    if dg.phase == "round_over" && dg.turn_owner == cur_acct && dg.round_num < tot {
+                        pick_shared_drawable_word(&m.from_account, &m.to_account, &dg.used_words)
+                    } else {
+                        None
+                    }
+                });
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
             let mut updated: Option<DmMessage> = None;
-            for m in &mut all {
+            for m in &mut dm_store.dms {
                 if m.id == msg_id && (m.from_account == cur_acct || m.to_account == cur_acct) {
                     let from_a = m.from_account.clone();
                     let to_a = m.to_account.clone();
@@ -1799,7 +1990,12 @@ pub(super) fn handle(
                             } else {
                                 let next_drawer = dg.guesser_id.clone();
                                 let next_guesser = dg.drawer_id.clone();
-                                let Some((word, reading, meaning)) = pick_shared_drawable_word(&from_a, &to_a, &dg.used_words) else {
+                                let picked = pre_picked
+                                    .as_ref()
+                                    .filter(|(w, _, _)| !dg.used_words.iter().any(|u| u == w))
+                                    .cloned()
+                                    .or_else(|| pick_shared_drawable_word(&from_a, &to_a, &dg.used_words));
+                                let Some((word, reading, meaning)) = picked else {
                                     finalize_draw_match(dg, &from_a, &to_a);
                                     updated = Some(m.clone());
                                     break;
@@ -1829,7 +2025,10 @@ pub(super) fn handle(
             let Some(msg) = updated else {
                 return respond_err(req, 404, "Draw game not found");
             };
-            save_dms(&all);
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
             let ver = {
                 let mut st = state_arc.lock().unwrap();
                 st.dm_version = st.dm_version.saturating_add(1);
@@ -1845,7 +2044,7 @@ pub(super) fn handle(
         }
 
         // ================= SANGO POKER (珊瑚ポーカー) — INVERTED PURPLE-HIGHLIGHT LARP DEALER =================
-        let build_poker_deck = |acct_a: &str, acct_b: &str, card_count: usize| -> Vec<crate::models::DmPokerCard> {
+        let build_poker_deck = |acct_a: &str, acct_b: &str, card_count: usize, existing_dms: &[DmMessage]| -> Vec<crate::models::DmPokerCard> {
             let (vocab_a, vocab_b, jm_arc, fr_arc, app_root) = {
                 let st = state_arc.lock().unwrap();
                 (
@@ -1858,9 +2057,9 @@ pub(super) fn handle(
             };
             let load_mined_words = |aid: &str| -> HashSet<String> {
                 let p = app_root.join("data").join("cards").join(aid).join("cards.json");
-                let cards: Vec<MingoCard> = fs::read_to_string(&p)
+                let cards: Vec<MingoCard> = crate::vocab::load_json_checked::<Vec<MingoCard>>(&p)
                     .ok()
-                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .flatten()
                     .unwrap_or_default();
                 cards.into_iter().map(|c| c.target_word).collect()
             };
@@ -1872,12 +2071,12 @@ pub(super) fn handle(
             let mut proved_by_a: HashMap<String, u32> = HashMap::new();
             let mut proved_by_b: HashMap<String, u32> = HashMap::new();
             let mut dealt_between: HashMap<String, u32> = HashMap::new();
-            for dm in load_dms() {
+            for dm in existing_dms {
                 let is_pair = (dm.from_account == acct_a && dm.to_account == acct_b)
                     || (dm.from_account == acct_b && dm.to_account == acct_a);
-                if let Some(pg) = dm.poker_game {
+                if let Some(ref pg) = dm.poker_game {
                     if pg.phase == "declined" { continue; }
-                    for card in pg.cards {
+                    for card in &pg.cards {
                         if card.word.is_empty() { continue; }
                         if is_pair && (!card.outcome.is_empty() || pg.phase == "finished" || pg.phase == "playing" || pg.phase == "reveal") {
                             *dealt_between.entry(card.word.clone()).or_insert(0) += 1;
@@ -2276,6 +2475,19 @@ pub(super) fn handle(
                     demoted_accounts: Vec::new(),
                 });
             }
+            // Prime Attention Sus scrutiny for high-sus cards dealt onto the Poker table
+            for card in &deck {
+                if card.larp_pct >= 50 && !card.word.is_empty() {
+                    if card.claim_scope == "shared" {
+                        crate::attention::record_poker_sus(&app_root, acct_a, &card.word, card.larp_pct, "dealt");
+                        crate::attention::record_poker_sus(&app_root, acct_b, &card.word, card.larp_pct, "dealt");
+                    } else if card.claim_scope == acct_a {
+                        crate::attention::record_poker_sus(&app_root, acct_a, &card.word, card.larp_pct, "dealt");
+                    } else if card.claim_scope == acct_b {
+                        crate::attention::record_poker_sus(&app_root, acct_b, &card.word, card.larp_pct, "dealt");
+                    }
+                }
+            }
             deck
         };
 
@@ -2289,7 +2501,11 @@ pub(super) fn handle(
             }
             let card_count = v["card_count"].as_u64().unwrap_or(5).clamp(3, 7) as usize;
             let per_card_secs = v["per_card_secs"].as_u64().unwrap_or(12).clamp(8, 25);
-            let cards = build_poker_deck(&cur_acct, &to_account, card_count);
+            let snap_dms = match load_dms_cached_checked(&dms_file) {
+                Ok(d) => d,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
+            let cards = build_poker_deck(&cur_acct, &to_account, card_count, &snap_dms);
             if cards.is_empty() {
                 return respond_err(req, 400, "No known words available to deal yet — mark a few known words first!");
             }
@@ -2331,11 +2547,15 @@ pub(super) fn handle(
                 }),
                 read: false,
             };
-            let _dm_io_guard = DM_IO_LOCK.get_or_init(|| std::sync::Mutex::new(())).lock().unwrap();
-            let mut all = load_dms();
-            all.push(msg.clone());
-            save_dms(&all);
-            drop(_dm_io_guard);
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
+            dm_store.dms.push(msg.clone());
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
             let ver = {
                 let mut st = state_arc.lock().unwrap();
                 st.dm_version = st.dm_version.saturating_add(1);
@@ -2363,13 +2583,35 @@ pub(super) fn handle(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let _dm_io_guard = DM_IO_LOCK.get_or_init(|| std::sync::Mutex::new(())).lock().unwrap();
-            let mut all = load_dms();
+            // Pre-build replacement poker deck BEFORE acquiring DmStoreWrite if card_count changed!
+            let precomputed_deck: Option<(usize, Vec<crate::models::DmPokerCard>)> = if let Some(cnt) = v["card_count"].as_u64() {
+                let nc = cnt.clamp(3, 7) as usize;
+                let snap_dms = match load_dms_cached_checked(&dms_file) {
+                    Ok(d) => d,
+                    Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+                };
+                snap_dms
+                    .iter()
+                    .find(|m| m.id == msg_id && (m.from_account == cur_acct || m.to_account == cur_acct))
+                    .and_then(|m| {
+                        let pg = m.poker_game.as_ref()?;
+                        if pg.phase == "invite" && nc != pg.card_count {
+                            Some((nc, build_poker_deck(&m.from_account, &m.to_account, nc, &snap_dms)))
+                        } else {
+                            None
+                        }
+                    })
+            } else {
+                None
+            };
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
             let mut updated: Option<DmMessage> = None;
             let mut err_msg: Option<String> = None;
-            for m in &mut all {
+            for m in &mut dm_store.dms {
                 if m.id == msg_id && (m.from_account == cur_acct || m.to_account == cur_acct) {
-                    let from_a = m.from_account.clone();
                     let to_a = m.to_account.clone();
                     if let Some(ref mut pg) = m.poker_game {
                         if let Some(sec) = v["per_card_secs"].as_u64() {
@@ -2377,16 +2619,12 @@ pub(super) fn handle(
                                 pg.per_card_secs = sec.clamp(8, 25);
                             }
                         }
-                        if let Some(cnt) = v["card_count"].as_u64() {
-                            let nc = cnt.clamp(3, 7) as usize;
-                            if pg.phase == "invite" && nc != pg.card_count {
-                                let new_cards = build_poker_deck(&from_a, &to_a, nc);
-                                if !new_cards.is_empty() {
-                                    pg.card_count = new_cards.len();
-                                    pg.cards = new_cards;
-                                    let top_sus = pg.cards.first().map(|c| c.larp_pct).unwrap_or(85);
-                                    pg.dealer_line = format!("{} ROUNDS · PEAK {}% SUS", pg.cards.len(), top_sus);
-                                }
+                        if let Some((nc, ref new_cards)) = precomputed_deck {
+                            if pg.phase == "invite" && nc != pg.card_count && !new_cards.is_empty() {
+                                pg.card_count = new_cards.len();
+                                pg.cards = new_cards.clone();
+                                let top_sus = pg.cards.first().map(|c| c.larp_pct).unwrap_or(85);
+                                pg.dealer_line = format!("{} ROUNDS · PEAK {}% SUS", pg.cards.len(), top_sus);
                             }
                         }
                         if action == "decline" {
@@ -2437,7 +2675,10 @@ pub(super) fn handle(
             let Some(msg) = updated else {
                 return respond_err(req, 404, "Poker table not found");
             };
-            save_dms(&all);
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
             let ver = {
                 let mut st = state_arc.lock().unwrap();
                 st.dm_version = st.dm_version.saturating_add(1);
@@ -2468,8 +2709,10 @@ pub(super) fn handle(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let _dm_io_guard = DM_IO_LOCK.get_or_init(|| std::sync::Mutex::new(())).lock().unwrap();
-            let mut all = load_dms();
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
             let mut updated: Option<DmMessage> = None;
             let mut err_msg: Option<String> = None;
             let mut last_correct = false;
@@ -2477,7 +2720,7 @@ pub(super) fn handle(
             let mut match_finished = false;
             let mut other_acct = String::new();
 
-            for m in &mut all {
+            for m in &mut dm_store.dms {
                 if m.id == msg_id && (m.from_account == cur_acct || m.to_account == cur_acct) {
                     let from_a = m.from_account.clone();
                     let to_a = m.to_account.clone();
@@ -2548,7 +2791,10 @@ pub(super) fn handle(
             let Some(msg) = updated else {
                 return respond_err(req, 404, "Poker table not found");
             };
-            save_dms(&all);
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
             let (ver, vocab_snap, vocab_rev) = {
                 let mut st = state_arc.lock().unwrap();
                 st.dm_version = st.dm_version.saturating_add(1);
@@ -2602,15 +2848,21 @@ pub(super) fn handle(
             if msg_id.is_empty() {
                 return respond_err(req, 400, "Missing message_id");
             }
-            let mut all = load_dms();
-            let Some(pos) = all.iter().position(|m| m.id == msg_id) else {
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
+            let Some(pos) = dm_store.dms.iter().position(|m| m.id == msg_id) else {
                 return respond_err(req, 404, "Message not found");
             };
-            if all[pos].from_account != cur_acct {
+            if dm_store.dms[pos].from_account != cur_acct {
                 return respond_err(req, 403, "You can only delete messages you sent");
             }
-            all.remove(pos);
-            save_dms(&all);
+            dm_store.dms.remove(pos);
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
             let ver = {
                 let mut st = state_arc.lock().unwrap();
                 st.dm_version = st.dm_version.saturating_add(1);
@@ -2632,18 +2884,24 @@ pub(super) fn handle(
             };
             let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
             let peer_id = v["peer_id"].as_str().unwrap_or("").trim().to_string();
-            let mut all = load_dms();
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
             let mut changed = false;
-            for m in &mut all {
+            for m in &mut dm_store.dms {
                 if m.to_account == cur_acct && !m.read && (peer_id.is_empty() || m.from_account == peer_id) {
                     m.read = true;
                     changed = true;
                 }
             }
             if changed {
-                save_dms(&all);
+                if let Err(e) = dm_store.commit() {
+                    return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+                }
             }
-            let unread_total = all.iter().filter(|m| m.to_account == cur_acct && !m.read).count();
+            let unread_total = dm_store.dms.iter().filter(|m| m.to_account == cur_acct && !m.read).count();
+            drop(dm_store);
             respond_json(req, 200, &serde_json::json!({ "ok": true, "unread_total": unread_total }));
             return;
         }
@@ -2712,9 +2970,9 @@ pub(super) fn handle(
             let card_id = v["card_id"].as_str().unwrap_or("").trim().to_string();
             let attached_card: Option<MingoCard> = if !card_id.is_empty() {
                 let cf = app_root.join("data").join("cards").join(&cur_acct).join("cards.json");
-                fs::read_to_string(&cf)
+                crate::vocab::load_json_checked::<Vec<MingoCard>>(&cf)
                     .ok()
-                    .and_then(|s| serde_json::from_str::<Vec<MingoCard>>(&s).ok())
+                    .flatten()
                     .and_then(|cs| cs.into_iter().find(|c| c.id == card_id))
             } else {
                 None
@@ -2839,7 +3097,10 @@ pub(super) fn handle(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis())
                 .unwrap_or(0);
-            let mut all = load_dms();
+            let mut dm_store = match DmStoreWrite::open(&dms_file) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("DM store unreadable: {}", e)),
+            };
             let mut sent_msgs = Vec::new();
             for (idx, recip) in recipients.into_iter().enumerate() {
                 let msg = DmMessage {
@@ -2856,10 +3117,13 @@ pub(super) fn handle(
                     poker_game: None,
                     read: false,
                 };
-                all.push(msg.clone());
+                dm_store.dms.push(msg.clone());
                 sent_msgs.push(msg);
             }
-            save_dms(&all);
+            if let Err(e) = dm_store.commit() {
+                return respond_err(req, 500, &format!("Failed saving DM store: {}", e));
+            }
+            drop(dm_store);
             let ver = {
                 let mut st = state_arc.lock().unwrap();
                 st.dm_version = st.dm_version.saturating_add(1);
@@ -2917,8 +3181,7 @@ pub(super) fn handle(
 
             // 2. Live pending Anki Japanese-audio repair banner (e.g. Schoenin's 38 upgraded cards!)
             let cards_file = app_root.join("data").join("cards").join(&caller_acct_id).join("cards.json");
-            if let Ok(raw) = fs::read_to_string(&cards_file) {
-                if let Ok(cards) = serde_json::from_str::<Vec<MingoCard>>(&raw) {
+            if let Ok(Some(cards)) = crate::vocab::load_json_checked::<Vec<MingoCard>>(&cards_file) {
                     let patch_cnt = cards.iter().filter(|c| c.anki_audio_needs_patch).count();
                     if patch_cnt > 0 {
                         let nid = format!("anki-audio-patch-{}", patch_cnt);
@@ -2940,13 +3203,11 @@ pub(super) fn handle(
                             }));
                         }
                     }
-                }
             }
 
             // 3. Live incoming DMs, Word/Card/Content shares, and Word Game / Draw & Guess invites!
             let dms_path = app_root.join("data").join("dms.json");
-            if let Ok(raw) = fs::read_to_string(&dms_path) {
-                if let Ok(dm_msgs) = serde_json::from_str::<Vec<DmMessage>>(&raw) {
+            if let Ok(dm_msgs) = load_dms_cached_checked(&dms_path) {
                     let mut incoming: Vec<&DmMessage> = dm_msgs
                         .iter()
                         .filter(|m| m.to_account == caller_acct_id && m.from_account != caller_acct_id)
@@ -3008,7 +3269,6 @@ pub(super) fn handle(
                             "read": is_read,
                         }));
                     }
-                }
             }
 
             feed.sort_by(|a, b| {
@@ -3025,7 +3285,10 @@ pub(super) fn handle(
         };
 
         if method == Method::Get && path_only == "/api/notifications" {
-            let store = load_notif_store(&app_root, &caller_acct_id);
+            let store = match load_notif_store_checked(&app_root, &caller_acct_id) {
+                Ok(s) => s,
+                Err(e) => return respond_err(req, 500, &format!("Notification store unreadable: {}", e)),
+            };
             let (feed, unread) = build_feed(&store);
             respond_json(req, 200, &serde_json::json!({
                 "ok": true,
@@ -3040,9 +3303,12 @@ pub(super) fn handle(
             let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
             let mark_all = v.get("all").and_then(|x| x.as_bool()).unwrap_or(false);
             let single_id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
-            let mut store = load_notif_store(&app_root, &caller_acct_id);
-            let (cur_feed, _) = build_feed(&store);
-            if let Some(obj) = store.as_object_mut() {
+            let mut notif_w = match NotifStoreWrite::open(&app_root, &caller_acct_id) {
+                Ok(w) => w,
+                Err(e) => return respond_err(req, 500, &format!("Notification store unreadable: {}", e)),
+            };
+            let (cur_feed, _) = build_feed(&notif_w.store);
+            if let Some(obj) = notif_w.store.as_object_mut() {
                 if mark_all {
                     obj.insert("read_all_before".into(), serde_json::json!(timeutil::now_unix_secs()));
                 }
@@ -3069,7 +3335,10 @@ pub(super) fn handle(
                     }
                 }
             }
-            save_notif_store(&app_root, &caller_acct_id, &store);
+            if let Err(e) = notif_w.commit() {
+                return respond_err(req, 500, &format!("Failed saving notification store: {}", e));
+            }
+            let store = notif_w.into_store();
             let (feed, unread) = build_feed(&store);
             respond_json(req, 200, &serde_json::json!({
                 "ok": true,
@@ -3081,4 +3350,160 @@ pub(super) fn handle(
     }
 
     respond_err(req, 404, "Not found");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_dm(id: &str, text: &str) -> DmMessage {
+        DmMessage {
+            id: id.to_string(),
+            from_account: "alice".to_string(),
+            to_account: "bob".to_string(),
+            created_at: "2026-12-14T12:00:00Z".to_string(),
+            text: text.to_string(),
+            card: None,
+            content: None,
+            word: None,
+            game: None,
+            draw_game: None,
+            poker_game: None,
+            read: false,
+        }
+    }
+
+    #[test]
+    fn test_dm_store_fails_closed_on_corrupt_json_and_recovers_from_bak() {
+        let dir = std::env::temp_dir().join(format!("sango_dms_hardening_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let corrupt_dms = dir.join("corrupt_dms.json");
+        fs::write(&corrupt_dms, "{corrupt_dm_json").unwrap();
+
+        assert!(
+            DmStoreWrite::open(&corrupt_dms).is_err(),
+            "DmStoreWrite::open must fail closed on corrupt dms.json"
+        );
+        assert!(
+            load_dms_cached_checked(&corrupt_dms).is_err(),
+            "load_dms_cached_checked must return Err on corrupt dms.json"
+        );
+        // Read-only fallback must NOT poison DMS_MEM cache with empty `[]`!
+        let ro = load_dms_cached(&corrupt_dms);
+        assert!(ro.is_empty());
+        assert!(
+            dms_cached_has_active_timed_game(&corrupt_dms).is_none(),
+            "Corrupt read must NEVER be cached in DMS_MEM"
+        );
+        assert_eq!(
+            fs::read_to_string(&corrupt_dms).unwrap(),
+            "{corrupt_dm_json",
+            "Corrupt dms.json must remain untouched on disk"
+        );
+
+        // Two valid commits create .bak; corrupting primary recovers from .bak
+        let dms_path = dir.join("dms.json");
+        {
+            let mut w = DmStoreWrite::open(&dms_path).unwrap();
+            w.dms.push(sample_dm("dm-1", "first"));
+            w.commit().unwrap();
+        }
+        {
+            let mut w = DmStoreWrite::open(&dms_path).unwrap();
+            w.dms.push(sample_dm("dm-2", "second"));
+            w.commit().unwrap();
+        }
+        assert!(crate::vocab::backup_path_for(&dms_path).exists());
+
+        fs::write(&dms_path, "{{truncated").unwrap();
+        {
+            let mut w = DmStoreWrite::open(&dms_path).unwrap();
+            assert_eq!(w.dms.len(), 1);
+            assert_eq!(w.dms[0].id, "dm-1");
+            w.dms.push(sample_dm("dm-3", "recovered"));
+            w.commit().unwrap();
+        }
+        let reloaded = load_dms_cached_checked(&dms_path).unwrap();
+        assert_eq!(reloaded.len(), 2);
+        assert_eq!(reloaded[0].id, "dm-1");
+        assert_eq!(reloaded[1].id, "dm-3");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_dm_store_concurrent_writes_no_lost_updates() {
+        let dir = std::env::temp_dir().join(format!("sango_dms_concurrent_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dms_path = dir.join("dms.json");
+
+        let p1 = dms_path.clone();
+        let p2 = dms_path.clone();
+        let t1 = std::thread::spawn(move || {
+            for i in 0..15 {
+                let mut w = DmStoreWrite::open(&p1).unwrap();
+                w.dms.push(sample_dm(&format!("a-{}", i), "from-a"));
+                w.commit().unwrap();
+            }
+        });
+        let t2 = std::thread::spawn(move || {
+            for i in 0..15 {
+                let mut w = DmStoreWrite::open(&p2).unwrap();
+                w.dms.push(sample_dm(&format!("b-{}", i), "from-b"));
+                w.commit().unwrap();
+            }
+        });
+        t1.join().unwrap();
+        t2.join().unwrap();
+
+        let final_dms = load_dms_cached_checked(&dms_path).unwrap();
+        assert_eq!(final_dms.len(), 30, "All 30 concurrent DM writes must be preserved");
+        for i in 0..15 {
+            assert!(final_dms.iter().any(|m| m.id == format!("a-{}", i)));
+            assert!(final_dms.iter().any(|m| m.id == format!("b-{}", i)));
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_notif_store_fails_closed_on_corrupt_json_and_recovers_from_bak() {
+        let root = std::env::temp_dir().join(format!("sango_notif_hardening_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let corrupt_p = notif_store_path(&root, "u_corrupt");
+        fs::create_dir_all(corrupt_p.parent().unwrap()).unwrap();
+        fs::write(&corrupt_p, "{corrupt_notif_json").unwrap();
+
+        assert!(NotifStoreWrite::open(&root, "u_corrupt").is_err());
+        assert!(load_notif_store_checked(&root, "u_corrupt").is_err());
+        push_user_notification(&root, "u_corrupt", serde_json::json!({ "id": "n-1", "title": "hi" }));
+        assert_eq!(
+            fs::read_to_string(&corrupt_p).unwrap(),
+            "{corrupt_notif_json",
+            "push_user_notification must refuse to overwrite corrupt file"
+        );
+
+        // .bak recovery test
+        push_user_notification(&root, "u_bak", serde_json::json!({ "id": "n-1", "title": "first" }));
+        push_user_notification(&root, "u_bak", serde_json::json!({ "id": "n-2", "title": "second" }));
+        let p_bak = notif_store_path(&root, "u_bak");
+        assert!(crate::vocab::backup_path_for(&p_bak).exists());
+
+        fs::write(&p_bak, "{{corrupt").unwrap();
+        push_user_notification(&root, "u_bak", serde_json::json!({ "id": "n-3", "title": "third" }));
+        let loaded = load_notif_store_checked(&root, "u_bak").unwrap();
+        let ids: Vec<&str> = loaded["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|x| x.get("id").and_then(|v| v.as_str()))
+            .collect();
+        assert!(ids.contains(&"n-1"), "must recover n-1 from .bak");
+        assert!(ids.contains(&"n-3"), "must persist n-3");
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

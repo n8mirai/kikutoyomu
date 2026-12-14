@@ -1,0 +1,757 @@
+{
+  "version": 1,
+  "recentShips": [
+    {
+      "title": "Grammar Cinema, N5-N1 Chapters & Oracle",
+      "status": "shipped",
+      "impact": "4-beat 60fps Scrollytelling Grammar Cinema, non-linear N5-N1/Spoken chapters & 86 baked Golden Oracle watched-scene lessons with auto Stage 3 hook."
+    },
+    {
+      "title": "Sango Forge IDE (Engine | Atlas | Forge)",
+      "status": "shipped",
+      "impact": "Padlock-gated live Subagent Cubes + @mention SVG arcs, Human Feedback/Bug-Flag Triage & persistent liquid-glass Swarmandeer Command Pill."
+    },
+    {
+      "title": "Bayesian P(g), Boxless UI & Fused Capsule",
+      "status": "shipped",
+      "impact": "Continuous Zipf/Heaps Bayesian P(g) grammar calibration (159/517 settled), spoiler-guarded watched Scene Walkthrough, left-aligned Grammar Book & fused ?/👓/✓ 0.xx capsule."
+    },
+    {
+      "title": "Fail-Closed Storage (D1-D7) & UX-1..8",
+      "status": "shipped",
+      "impact": "Atomic unique-temp + fsync + .bak + 7d/shrink-guard backups, 102/103 Anki translations backfilled & 9-Tier UX Aesthetic Gate."
+    },
+    {
+      "title": "Native Autopilot Queue & Universal RWKV",
+      "status": "shipped",
+      "impact": "Silent all-peer RWKV R(t) 20pt Retention Grade + unified native Autopilot rows with scene frames, playable clip audio, pitch contour & EN sub parity."
+    }
+  ],
+  "blueprints": [
+    {
+      "id": "bp_autopilot_rwkv_v1",
+      "title": "Universal RWKV Grade & Attention Autopilot",
+      "status": "shipped",
+      "summary": "Universal per-user RWKV predictions powering a Consistency+Retention Immersion Grade and an attention- & Poker-sus-primed 0.xx acquisition continuum feeding the Card Creator 'Autopilot · For You' queue.",
+      "accent": "#22D3EE",
+      "phases": [
+        {
+          "id": "P1",
+          "title": "Universal RWKV & Retention Grade",
+          "exit": "Every peer gets RWKV R(t) from synced revlog; Immersion Grade includes 20pt Consistency + Retention pillar"
+        },
+        {
+          "id": "P2",
+          "title": "Attention Telemetry & Poker Sus Priming",
+          "exit": "True attention gating (active playback, JP-only, spaced days) + Poker larp_pct feeds heightened scrutiny into KnowledgeModel"
+        },
+        {
+          "id": "P3",
+          "title": "Bayesian 0.xx Continuum",
+          "exit": "KnowledgeModel fuses prior + kanji + RWKV R(t) + attention + sus into live P(w) ∈ [0.00, 1.00] with auto-transitions"
+        },
+        {
+          "id": "P4",
+          "title": "Autopilot · For You Queue",
+          "exit": "Clean i+1 purple/T1 candidates land in Card Creator queue with 'Autopilot · For You' highlight and user-adjustable daily cap"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "bp_rwkv_hub",
+          "label": "Universal RWKV Hub",
+          "short": "Universal RWKV",
+          "kind": "engine",
+          "parentBiome": "biome_anki",
+          "phase": "P1",
+          "x": 1714,
+          "y": 842,
+          "what": "Per-user RWKV revlog pool on Mac mini so every peer (not just host Anki Desktop) gets live R(t) retrievability and optimal review queues via sango2anki sync.",
+          "touchFiles": [
+            "src/server/routes_anki.rs",
+            "src/anki_tunnel.rs",
+            "src/rwkv_pool.rs"
+          ]
+        },
+        {
+          "id": "bp_grade_retention",
+          "label": "Retention Grade",
+          "short": "Retention Grade",
+          "kind": "feature",
+          "parentBiome": "biome_3d",
+          "phase": "P1",
+          "x": 656,
+          "y": 842,
+          "what": "Rebalances compute_weekly_grade with a 20pt Memory & Retention pillar rewarding daily review consistency + healthy retention sweet spot (85–92%) across all users.",
+          "touchFiles": [
+            "src/server/routes_arena.rs",
+            "src/ui/js/engines/arena3d.js"
+          ]
+        },
+        {
+          "id": "bp_attention",
+          "label": "Attention Telemetry",
+          "short": "Attention",
+          "kind": "feature",
+          "parentBiome": "biome_auto",
+          "phase": "P2",
+          "x": 1714,
+          "y": 442,
+          "what": "Engineered human-attention tracker: verifies active playback, visible tab, JP-only focus, pause/replay & hover latency; caps passive evidence once/ep across spaced days.",
+          "touchFiles": [
+            "src/ui/js/utilities/anime_media.js",
+            "src/ui/js/utilities/youtube_player.js",
+            "src/ui/js/utilities/subtitles_dict.js",
+            "src/attention.rs"
+          ]
+        },
+        {
+          "id": "bp_sus_primer",
+          "label": "Poker Sus Primer",
+          "short": "Sus Primer",
+          "kind": "feature",
+          "parentBiome": "biome_3d",
+          "phase": "P2",
+          "x": 1142,
+          "y": 748,
+          "what": "Feeds Sango Poker larp_pct suspicion & bluff-bust outcomes into KnowledgeModel so high-sus words get extra behavioral scrutiny during playback.",
+          "touchFiles": [
+            "src/server/routes_social.rs",
+            "src/knowledge.rs"
+          ]
+        },
+        {
+          "id": "bp_continuum",
+          "label": "0.xx Continuum",
+          "short": "0.xx Model",
+          "kind": "engine",
+          "parentBiome": "biome_jp",
+          "phase": "P3",
+          "x": 1142,
+          "y": 368,
+          "what": "Upgrades Bayesian log-odds KnowledgeModel with Half-Life decay + RWKV R(t) + attention + sus priming so every word moves continuously along 0.00–1.00 (Unknown ↔ Learning ↔ Known).",
+          "touchFiles": [
+            "src/knowledge.rs",
+            "src/vocab.rs",
+            "src/ui/js/engines/core_vocab.js"
+          ]
+        },
+        {
+          "id": "bp_autopilot_queue",
+          "label": "Autopilot · For You",
+          "short": "For You Queue",
+          "kind": "feature",
+          "parentBiome": "biome_jp",
+          "phase": "P4",
+          "x": 656,
+          "y": 496,
+          "what": "Surfaces clean i+1 purple/T1 sentences inside the Card Creator queue with 'Autopilot · For You' highlighting and a per-user adjustable daily card cap.",
+          "touchFiles": [
+            "src/ui/js/utilities/dict_studio.js",
+            "src/ui/js/utilities/anki_sync.js",
+            "src/models.rs"
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "from": "util_anki",
+          "to": "bp_rwkv_hub",
+          "kind": "rpc",
+          "label": "All-Peer Revlog",
+          "phase": "P1"
+        },
+        {
+          "from": "bp_rwkv_hub",
+          "to": "bp_grade_retention",
+          "kind": "call",
+          "label": "Consistency + R(t)",
+          "phase": "P1"
+        },
+        {
+          "from": "bp_grade_retention",
+          "to": "eng_3d",
+          "kind": "call",
+          "label": "Immersion Grade",
+          "phase": "P1"
+        },
+        {
+          "from": "util_player",
+          "to": "bp_attention",
+          "kind": "http",
+          "label": "Focus & Lookups",
+          "phase": "P2"
+        },
+        {
+          "from": "bp_attention",
+          "to": "bp_continuum",
+          "kind": "call",
+          "label": "Attention Δlogit",
+          "phase": "P2"
+        },
+        {
+          "from": "util_social",
+          "to": "bp_sus_primer",
+          "kind": "call",
+          "label": "Poker larp_pct",
+          "phase": "P2"
+        },
+        {
+          "from": "bp_sus_primer",
+          "to": "bp_continuum",
+          "kind": "call",
+          "label": "Sus Scrutiny",
+          "phase": "P2"
+        },
+        {
+          "from": "bp_rwkv_hub",
+          "to": "bp_continuum",
+          "kind": "call",
+          "label": "RWKV R(t) Anchor",
+          "phase": "P3"
+        },
+        {
+          "from": "bp_continuum",
+          "to": "eng_jp",
+          "kind": "call",
+          "label": "P(w) 0.00–1.00",
+          "phase": "P3"
+        },
+        {
+          "from": "bp_continuum",
+          "to": "bp_autopilot_queue",
+          "kind": "call",
+          "label": "Ranked i+1 Cap",
+          "phase": "P4"
+        },
+        {
+          "from": "bp_autopilot_queue",
+          "to": "util_cards",
+          "kind": "call",
+          "label": "For You Queue",
+          "phase": "P4"
+        }
+      ]
+    },
+    {
+      "id": "bp_grammar_constellation_v1",
+      "title": "Exhaustive Grammar Corpus & Shizumu Map",
+      "status": "shipped",
+      "summary": "Exhaustive Japanese grammar corpus with invisible rarity & 0.xx g+1 intelligence, integrated directly into Dictionary as an ethereal shizumu/ukabu scroll-and-read lesson stream + quiet vertical progress spine & overview knowledge map.",
+      "accent": "#A78BFA",
+      "phases": [
+        {
+          "id": "P1",
+          "title": "Grammar Corpus, Indexer & UX/Eval Gates",
+          "exit": "data/grammar_corpus.json (Tae Kim + JLPT N5-N1 + spoken anime, real .tokens/ rarity) + src/grammar.rs matcher + 09_ux_aesthetic.mjs aesthetic & Shift+Hover gate"
+        },
+        {
+          "id": "P2",
+          "title": "g+1 Vocab-Clarity & Grammar API",
+          "exit": "Silently fuses 0.xx KnowledgeModel continuum + MorphAnalyzer tokenization for watched-media g+1 lines via /api/grammar/{stream,map,point,progress,search}"
+        },
+        {
+          "id": "P3",
+          "title": "Shizumu Lesson Stream & Progress Map",
+          "exit": "Native Dictionary Words | Grammar switch with normal-flow sinking/floating (shizumu/ukabu) reading stream, Shift+Hover tokenized anime lines, borderless hover, and vertical progress spine clicking into monochrome/coral overview map"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "bp_grammar_corpus",
+          "label": "Grammar Corpus",
+          "short": "Grammar Corpus",
+          "kind": "engine",
+          "parentBiome": "biome_jp",
+          "phase": "P1",
+          "x": 652,
+          "y": 360,
+          "what": "Exhaustive 517-pattern natural-language Japanese grammar corpus (Tae Kim arc + JLPT N5-N1 + spoken anime across 7 constellations; 93.8% hit coverage over 20 shows / 593 eps).",
+          "touchFiles": [
+            "data/grammar_corpus.json",
+            "scripts/build_grammar_corpus.mjs",
+            "src/grammar.rs"
+          ]
+        },
+        {
+          "id": "bp_grammar_matcher",
+          "label": "Sudachi Grammar Index",
+          "short": "Pattern Index",
+          "kind": "engine",
+          "parentBiome": "biome_auto",
+          "phase": "P1",
+          "x": 1185,
+          "y": 360,
+          "what": "Real .tokens/ frequency/rarity indexer & deterministic Rust matcher + MorphAnalyzer tokenizer giving every Grammar Book example live Shift+Hover tokens & coral highlight spans.",
+          "touchFiles": [
+            "src/morph.rs",
+            "src/deinflect.rs",
+            "scripts/build_grammar_corpus.mjs",
+            "src/grammar.rs"
+          ]
+        },
+        {
+          "id": "bp_grammar_eval",
+          "label": "UX & Brain Gate",
+          "short": "UX & Brain Gate",
+          "kind": "utility",
+          "parentBiome": "island_factory",
+          "phase": "P1",
+          "x": 652,
+          "y": 842,
+          "what": "Permanent 09_ux_aesthetic.mjs gate enforcing anti-neon restraint, <=2 pill cap, invisible intelligence, 0-overlap across 4 viewports (1440/1280/768/390), Dark+Washi & Shift+Hover parity.",
+          "touchFiles": [
+            "scripts/verify/suites/09_ux_aesthetic.mjs",
+            "scripts/verify/runner.mjs"
+          ]
+        },
+        {
+          "id": "bp_grammar_ranker",
+          "label": "g+1 High-Gain Ranker",
+          "short": "g+1 Ranker",
+          "kind": "feature",
+          "parentBiome": "biome_jp",
+          "phase": "P2",
+          "x": 1185,
+          "y": 642,
+          "what": "Invisible intelligence layer fusing pedagogical order + 0.xx KnowledgeModel continuum + per-account progress to serve /api/grammar/{stream,map,point,progress,search}.",
+          "touchFiles": [
+            "src/knowledge.rs",
+            "src/main.rs",
+            "src/server/mod.rs",
+            "src/grammar.rs",
+            "src/server/routes_grammar.rs"
+          ]
+        },
+        {
+          "id": "bp_grammar_stream",
+          "label": "Shizumu Lesson Stream",
+          "short": "Shizumu Stream",
+          "kind": "feature",
+          "parentBiome": "biome_jp",
+          "phase": "P3",
+          "x": 652,
+          "y": 642,
+          "what": "Native Dictionary (Words | Grammar) normal-flow reading stream where lessons gently sink/float (shizumu/ukabu) with Shift+Hover tokenized anime lines, borderless hover & Card Creator queue.",
+          "touchFiles": [
+            "src/ui/body.html",
+            "src/ui/manifest.txt",
+            "src/ui/js/utilities/dict_studio.js",
+            "src/ui/css/07_grammar_shizumu.css",
+            "src/ui/js/features/grammar_book.js"
+          ]
+        },
+        {
+          "id": "bp_grammar_map",
+          "label": "Progress Spine & Map",
+          "short": "Spine & Map",
+          "kind": "feature",
+          "parentBiome": "biome_jp",
+          "phase": "P3",
+          "x": 1185,
+          "y": 842,
+          "what": "Quiet vertical progress spine alongside the Dictionary stream (collapsing cleanly on mobile) that transitions into a restrained Sango monochrome-ink + coral overview knowledge map.",
+          "touchFiles": [
+            "src/ui/body.html",
+            "src/ui/css/07_grammar_shizumu.css",
+            "src/ui/js/features/grammar_book.js"
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "from": "bp_grammar_corpus",
+          "to": "bp_grammar_matcher",
+          "kind": "call",
+          "label": "745 Rules",
+          "phase": "P1"
+        },
+        {
+          "from": "eng_auto",
+          "to": "bp_grammar_matcher",
+          "kind": "io",
+          "label": ".grammar.json Sidecars",
+          "phase": "P1"
+        },
+        {
+          "from": "bp_grammar_matcher",
+          "to": "bp_grammar_eval",
+          "kind": "call",
+          "label": "400-Cue Canary",
+          "phase": "P1"
+        },
+        {
+          "from": "bp_grammar_matcher",
+          "to": "bp_grammar_ranker",
+          "kind": "call",
+          "label": "Watched Spans",
+          "phase": "P2"
+        },
+        {
+          "from": "eng_jp",
+          "to": "bp_grammar_ranker",
+          "kind": "call",
+          "label": "0.xx Vocab Clarity",
+          "phase": "P2"
+        },
+        {
+          "from": "bp_grammar_ranker",
+          "to": "bp_grammar_stream",
+          "kind": "http",
+          "label": "Silent g+1 Lessons",
+          "phase": "P3"
+        },
+        {
+          "from": "bp_grammar_ranker",
+          "to": "bp_grammar_map",
+          "kind": "http",
+          "label": "Terrain & Progress",
+          "phase": "P3"
+        },
+        {
+          "from": "util_dict",
+          "to": "bp_grammar_stream",
+          "kind": "call",
+          "label": "Words | Grammar",
+          "phase": "P3"
+        },
+        {
+          "from": "util_player",
+          "to": "bp_grammar_stream",
+          "kind": "call",
+          "label": "Subtitle Tail Jump",
+          "phase": "P3"
+        },
+        {
+          "from": "bp_grammar_stream",
+          "to": "bp_grammar_map",
+          "kind": "call",
+          "label": "Progress Spine Tab",
+          "phase": "P3"
+        },
+        {
+          "from": "bp_grammar_stream",
+          "to": "util_cards",
+          "kind": "http",
+          "label": "Quiet Card Queue",
+          "phase": "P3"
+        }
+      ]
+    },
+    {
+      "id": "bp_sango_forge_ide_v1",
+      "title": "Sango Forge IDE (Padlock Hub)",
+      "status": "shipped",
+      "summary": "Shipped: Unified Engine-IDE behind the Engine padlock (Engine | Atlas | Forge) with live subagent cubes, animated @mention arcs & transcript X-Ray, PIN-gated 1:1 Swarmandeer Command Pill, and Human Feedback & Bug-Flag Triage.",
+      "accent": "#F59E0B",
+      "phases": [
+        {
+          "id": "P1",
+          "title": "Padlock Telemetry Tail & Subagent Cubes",
+          "exit": "Owner+PIN-locked GET /api/forge/* tails live members.json, board.jsonl, plan.json & transcript.jsonl; Engine Forge tab renders live Subagent Cubes + animated @mention arcs + cube X-Ray"
+        },
+        {
+          "id": "P2",
+          "title": "1:1 Agent Prompt Tunnel",
+          "exit": "Padlock-gated POST /api/forge/prompt bridges agy / ConversationService + forge_inbox.jsonl so the founder can prompt & steer live swarm agents directly from inside Sango"
+        },
+        {
+          "id": "P3",
+          "title": "Bug-Flag & Feedback Dispatch",
+          "exit": "Human parser flags (jp_flags.jsonl) & feedback triage queue inside Forge with 1-click Dispatch to Forge spawning targeted fix runs"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "bp_forge_tail",
+          "label": "Forge Telemetry Tail",
+          "short": "Forge Tail",
+          "kind": "engine",
+          "parentBiome": "biome_auto",
+          "phase": "P1",
+          "x": 1185,
+          "y": 360,
+          "what": "Owner+PIN-locked live reader of Antigravity members.json, board.jsonl, plan.json & worker transcript.jsonl streaming active swarm telemetry into Engine.",
+          "touchFiles": [
+            "src/server/routes_forge.rs",
+            "src/server/mod.rs"
+          ]
+        },
+        {
+          "id": "bp_forge_cubes",
+          "label": "Subagent Cubes & X-Ray",
+          "short": "Forge Cubes",
+          "kind": "feature",
+          "parentBiome": "biome_auto",
+          "phase": "P1",
+          "x": 1718,
+          "y": 442,
+          "what": "Live Subagent Cubes + animated inter-agent @mention arcs + transcript cube X-Ray inside Engine (Cores | Atlas | Forge).",
+          "touchFiles": [
+            "src/ui/js/features/engine_forge.js",
+            "src/ui/css/08_engine_forge.css",
+            "src/ui/js/utilities/nav_engine.js",
+            "src/ui/js/features/engine_atlas.js",
+            "src/ui/body.html",
+            "src/ui/manifest.txt"
+          ]
+        },
+        {
+          "id": "bp_forge_tunnel",
+          "label": "1:1 Prompt Tunnel",
+          "short": "Prompt Tunnel",
+          "kind": "feature",
+          "parentBiome": "biome_auto",
+          "phase": "P2",
+          "x": 1185,
+          "y": 642,
+          "what": "Padlock-gated 1:1 Prompt Tunnel (agy / ConversationService + forge_inbox.jsonl) to prompt & steer agents directly from inside Sango.",
+          "touchFiles": [
+            "src/server/routes_forge.rs",
+            "src/ui/js/features/engine_forge.js"
+          ]
+        },
+        {
+          "id": "bp_forge_triage",
+          "label": "Flag & Feedback Queue",
+          "short": "Forge Triage",
+          "kind": "feature",
+          "parentBiome": "biome_jp",
+          "phase": "P3",
+          "x": 652,
+          "y": 642,
+          "what": "Human Bug-Flag (jp_flags.jsonl) & Feedback Queue surfaced inside Forge with 1-click Dispatch to Forge.",
+          "touchFiles": [
+            "src/server/routes_dict_vocab.rs",
+            "src/ui/js/features/engine_forge.js"
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "from": "bp_forge_tail",
+          "to": "bp_forge_cubes",
+          "kind": "http",
+          "label": "Live Board & Status",
+          "phase": "P1"
+        },
+        {
+          "from": "bp_forge_cubes",
+          "to": "util_ops",
+          "kind": "call",
+          "label": "Cores | Atlas | Forge",
+          "phase": "P1"
+        },
+        {
+          "from": "bp_forge_cubes",
+          "to": "bp_forge_tunnel",
+          "kind": "http",
+          "label": "PIN-Gated Prompt",
+          "phase": "P2"
+        },
+        {
+          "from": "bp_forge_tunnel",
+          "to": "bp_forge_tail",
+          "kind": "io",
+          "label": "forge_inbox.jsonl",
+          "phase": "P2"
+        },
+        {
+          "from": "util_dict",
+          "to": "bp_forge_triage",
+          "kind": "io",
+          "label": "jp_flags.jsonl",
+          "phase": "P3"
+        },
+        {
+          "from": "bp_forge_triage",
+          "to": "bp_forge_tunnel",
+          "kind": "call",
+          "label": "Dispatch to Forge",
+          "phase": "P3"
+        },
+        {
+          "from": "bp_forge_triage",
+          "to": "util_ops",
+          "kind": "call",
+          "label": "Human Bug Triage",
+          "phase": "P3"
+        }
+      ]
+    },
+    {
+      "id": "bp_cinema_grammar_oracle_v1",
+      "title": "Cinematic Grammar Cinema & Golden Oracle",
+      "status": "shipped",
+      "summary": "Shipped: 4-beat 60fps Scrollytelling Grammar Cinema with watched anime frames, audio & Golden Oracle scene breakdowns, paired with non-linear N5-N1 + Spoken chapters and automatic Stage 3 Oracle cataloguing.",
+      "accent": "#FB7185",
+      "recentShips": [
+        {
+          "title": "Grammar Cinema, N5-N1 Chapters & Oracle",
+          "status": "shipped",
+          "impact": "4-beat 60fps Scrollytelling Grammar Cinema, non-linear N5-N1/Spoken chapters & 86 baked Golden Oracle watched-scene lessons with auto Stage 3 hook."
+        },
+        {
+          "title": "Sango Forge IDE (Engine | Atlas | Forge)",
+          "status": "shipped",
+          "impact": "Padlock-gated live Subagent Cubes + @mention SVG arcs, Human Feedback/Bug-Flag Triage & persistent liquid-glass Swarmandeer Command Pill."
+        },
+        {
+          "title": "Bayesian P(g), Boxless UI & Fused Capsule",
+          "status": "shipped",
+          "impact": "Continuous Zipf/Heaps Bayesian P(g) calibration (159/517 settled), watched Scene Walkthrough, left-aligned Grammar Book & fused ?/👓/✓ capsule."
+        },
+        {
+          "title": "Fail-Closed Storage (D1-D7) & UX-1..8",
+          "status": "shipped",
+          "impact": "Atomic fsync + .bak + 7d/shrink-guard backups, 102/103 Anki eye toggles backfilled & 9-Tier UX Gate."
+        },
+        {
+          "title": "Native Autopilot Queue & Universal RWKV",
+          "status": "shipped",
+          "impact": "Silent all-peer RWKV R(t) 20pt Retention Grade + unified native Autopilot rows with scene frames, clip audio & pitch contour."
+        }
+      ],
+      "phases": [
+        {
+          "id": "P1",
+          "title": "Golden Oracle Baker & Stage 3 Hook",
+          "exit": "scripts/bake_grammar_oracle.mjs bakes >=45 watched scene lessons into data/grammar_oracle.json for Nathan & Schoenin + non-blocking src/oracle.rs post-ingest hook"
+        },
+        {
+          "id": "P2",
+          "title": "Non-Linear Chapters & Oracle Hydration",
+          "exit": "src/grammar.rs + routes_grammar.rs return N5-N1 + Spoken chapter counts/filters and hydrate oracle_lesson, audio_url & frame_url on watched scenes"
+        },
+        {
+          "id": "P3",
+          "title": "60fps Scrollytelling Cinema & Chapter Spine",
+          "exit": "4-beat sticky Scrollytelling Grammar Cinema (Arrival -> Watched Scene -> Oracle Breakdown + Shift+Hover -> Echo/Settle) + N5-N1 non-linear spine passing UX-1..UX-8"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "bp_cg_oracle_baker",
+          "label": "Grammar Oracle Baker",
+          "short": "Oracle Baker",
+          "kind": "utility",
+          "parentBiome": "island_factory",
+          "phase": "P1",
+          "x": 652,
+          "y": 842,
+          "what": "Gemini Flash scene cataloguer baking scene_setup, why_here & spotlight_note into data/grammar_oracle.json (--targeted, --anime/--ep, --all) plus Engine Stage 3 auto-hook.",
+          "touchFiles": [
+            "scripts/bake_grammar_oracle.mjs",
+            "data/grammar_oracle.json",
+            "src/oracle.rs"
+          ]
+        },
+        {
+          "id": "bp_cg_chapters_api",
+          "label": "Chapters & Oracle API",
+          "short": "Chapters API",
+          "kind": "engine",
+          "parentBiome": "biome_jp",
+          "phase": "P2",
+          "x": 1185,
+          "y": 360,
+          "what": "Non-linear N5-N1 + Spoken chapter summaries/filtering and mtime-reloading Golden Oracle scene hydration (oracle_lesson, audio_url, frame_url) in /api/grammar/{stream,map,point}.",
+          "touchFiles": [
+            "src/grammar.rs",
+            "src/server/routes_grammar.rs"
+          ]
+        },
+        {
+          "id": "bp_cg_scrolly_cinema",
+          "label": "Scrollytelling Cinema",
+          "short": "Grammar Cinema",
+          "kind": "feature",
+          "parentBiome": "biome_jp",
+          "phase": "P3",
+          "x": 652,
+          "y": 360,
+          "what": "Scroll-choreographed 60fps sticky Cinema presentation: Ukabu arrival, full-bleed watched anime scene & audio, pause/zoom Golden Oracle breakdown with Shift+Hover tokens & echo settle.",
+          "touchFiles": [
+            "src/ui/js/features/grammar_book.js",
+            "src/ui/css/07_grammar_shizumu.css",
+            "src/ui/body.html"
+          ]
+        },
+        {
+          "id": "bp_cg_chapter_spine",
+          "label": "Non-Linear N5-N1 Spine",
+          "short": "N5-N1 Chapters",
+          "kind": "feature",
+          "parentBiome": "biome_jp",
+          "phase": "P3",
+          "x": 652,
+          "y": 642,
+          "what": "Left-rail non-linear chapter progress rows (All · N5 · N4 · N3 · N2 · N1 · Spoken) with Bayesian settled fill alongside the separate monochrome SVG Constellation Map.",
+          "touchFiles": [
+            "src/ui/js/features/grammar_book.js",
+            "src/ui/css/07_grammar_shizumu.css",
+            "src/ui/body.html"
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "from": "eng_auto",
+          "to": "bp_cg_oracle_baker",
+          "kind": "call",
+          "label": "Stage 3 Post-Ingest",
+          "phase": "P1"
+        },
+        {
+          "from": "bp_cg_oracle_baker",
+          "to": "db_dicts",
+          "kind": "io",
+          "label": "grammar_oracle.json",
+          "phase": "P1"
+        },
+        {
+          "from": "bp_cg_oracle_baker",
+          "to": "bp_cg_chapters_api",
+          "kind": "io",
+          "label": "Baked Scene Lessons",
+          "phase": "P2"
+        },
+        {
+          "from": "eng_jp",
+          "to": "bp_cg_chapters_api",
+          "kind": "call",
+          "label": "Bayesian P(g) & g+1",
+          "phase": "P2"
+        },
+        {
+          "from": "bp_cg_chapters_api",
+          "to": "bp_cg_scrolly_cinema",
+          "kind": "http",
+          "label": "Frame + Audio + Oracle",
+          "phase": "P3"
+        },
+        {
+          "from": "bp_cg_chapters_api",
+          "to": "bp_cg_chapter_spine",
+          "kind": "http",
+          "label": "N5-N1 Chapter Counts",
+          "phase": "P3"
+        },
+        {
+          "from": "bp_cg_chapter_spine",
+          "to": "bp_cg_scrolly_cinema",
+          "kind": "call",
+          "label": "Non-Linear Jump",
+          "phase": "P3"
+        },
+        {
+          "from": "bp_cg_scrolly_cinema",
+          "to": "util_dict",
+          "kind": "call",
+          "label": "Shift+Hover Tokens",
+          "phase": "P3"
+        }
+      ]
+    }
+  ]
+}
