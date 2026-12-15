@@ -1,0 +1,873 @@
+{
+  "schema_version": 1,
+  "jlpt": "N5",
+  "entries": [
+    {
+      "id": "g_mashou_ka",
+      "pattern": "〜ましょうか",
+      "reading": "ましょうか",
+      "meaning_short": "Shall I? / Shall we?",
+      "intuition": "This is your go-to for being helpful or making a group decision. It’s like leaning in and offering your energy to either do something for someone else or to kickstart a plan together.",
+      "structure": "Verb (stem) + ましょうか",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 600,
+      "near": [
+        "g_masen_ka"
+      ],
+      "matchers": {
+        "patterns": [
+          "ましょうか"
+        ],
+        "negative_guards": [
+          "ましょう。"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "窓を閉めましょうか？",
+          "en": "Shall I close the window?",
+          "hl_text": "ましょうか"
+        },
+        {
+          "jp": "明日、映画を見に行きましょうか？",
+          "en": "Shall we go see a movie tomorrow?",
+          "hl_text": "ましょうか"
+        }
+      ]
+    },
+    {
+      "id": "g_no_ga_suki",
+      "pattern": "〜のが好き",
+      "reading": "のがすき",
+      "meaning_short": "like doing something",
+      "intuition": "You can't just 'like' a verb directly in Japanese; you have to turn the action into a 'thing' first. This 'no' acts like a wrapper that turns an entire activity into a noun you can love.",
+      "structure": "Verb (plain) + のが好き",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 601,
+      "near": [
+        "g_ga_suki_kirai"
+      ],
+      "matchers": {
+        "patterns": [
+          "のが好き",
+          "のがすき"
+        ],
+        "negative_guards": [
+          "ことが好き"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "私はアニメを見るのが好きです。",
+          "en": "I like watching anime.",
+          "hl_text": "のが好き"
+        },
+        {
+          "jp": "歌を歌うのが好きですか？",
+          "en": "Do you like singing songs?",
+          "hl_text": "のが好き"
+        }
+      ]
+    },
+    {
+      "id": "g_no_ga_jouzu",
+      "pattern": "〜のが上手",
+      "reading": "のがじょうず",
+      "meaning_short": "be good at doing something",
+      "intuition": "This is how you compliment someone's skills or boast about your own. Just like liking an action, you wrap the verb in 'no' to turn the skill into a noun that 'jouzu' can describe.",
+      "structure": "Verb (plain) + のが上手",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 602,
+      "near": [
+        "g_no_ga_suki"
+      ],
+      "matchers": {
+        "patterns": [
+          "のが上手",
+          "のがじょうず"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "田中さんは料理を作るのが上手です。",
+          "en": "Tanaka-san is good at cooking.",
+          "hl_text": "のが上手"
+        },
+        {
+          "jp": "日本語を話すのが上手ですね！",
+          "en": "You are good at speaking Japanese!",
+          "hl_text": "のが上手"
+        }
+      ]
+    },
+    {
+      "id": "g_no_ga_heta",
+      "pattern": "〜のが下手",
+      "reading": "のがへた",
+      "meaning_short": "be bad at doing something",
+      "intuition": "The humble or critical counterpart to being good at something. It wraps the action you struggle with into a package so you can admit, 'Yeah, I'm pretty clumsy at this.'",
+      "structure": "Verb (plain) + のが下手",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 603,
+      "near": [
+        "g_no_ga_jouzu"
+      ],
+      "matchers": {
+        "patterns": [
+          "のが下手",
+          "のがへた"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "私は絵を描くのが下手です。",
+          "en": "I am bad at drawing pictures.",
+          "hl_text": "のが下手"
+        },
+        {
+          "jp": "泳ぐのが下手だから、海に行きません。",
+          "en": "I'm bad at swimming, so I don't go to the sea.",
+          "hl_text": "のが下手"
+        }
+      ]
+    },
+    {
+      "id": "g_no_wa_adj",
+      "pattern": "〜のは〜だ",
+      "reading": "のは〜だ",
+      "meaning_short": "doing X is [adjective]",
+      "intuition": "This pattern puts the spotlight on an action as the main topic of your sentence. It’s perfect for saying things like 'Studying is hard' or 'Eating is fun' by turning the verb into a subject.",
+      "structure": "Verb (plain) + のは + Adjective + です",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 604,
+      "near": [
+        "g_koto_no_nominal"
+      ],
+      "matchers": {
+        "patterns": [
+          "のは楽しい",
+          "のは難しい",
+          "のは大変"
+        ],
+        "negative_guards": [
+          "のではない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "毎日漢字を練習するのは大変です。",
+          "en": "Practicing Kanji every day is tough.",
+          "hl_text": "のは大変"
+        },
+        {
+          "jp": "一人で旅行するのは楽しいですよ。",
+          "en": "Traveling alone is fun, you know.",
+          "hl_text": "のは楽しい"
+        }
+      ]
+    },
+    {
+      "id": "g_mada_te_imasen",
+      "pattern": "まだ〜ていません",
+      "reading": "まだ〜ていません",
+      "meaning_short": "have not yet done",
+      "intuition": "This is for those 'not yet' moments where the action is expected but hasn't happened. It feels like a state of waiting or an incomplete task that is still on your to-do list.",
+      "structure": "まだ + Verb (te-form) + いません",
+      "constellation": "aspect_regret",
+      "jlpt": "N5",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 605,
+      "near": [
+        "g_te_iru"
+      ],
+      "matchers": {
+        "patterns": [
+          "まだ",
+          "ていません",
+          "ていない"
+        ],
+        "negative_guards": [
+          "まだ〜ます"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "昼ごはんをまだ食べていません。",
+          "en": "I haven't eaten lunch yet.",
+          "hl_text": "まだ食べていません"
+        },
+        {
+          "jp": "その映画はまだ見ていない。",
+          "en": "I haven't seen that movie yet.",
+          "hl_text": "まだ見ていない"
+        }
+      ]
+    },
+    {
+      "id": "g_mou_mashita",
+      "pattern": "もう〜ました",
+      "reading": "もう〜ました",
+      "meaning_short": "already did",
+      "intuition": "Use this when you want to emphasize that a task is finished and off your plate. It’s the satisfying 'done' stamp on an action that happened earlier than now.",
+      "structure": "もう + Verb (past form)",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 1,
+      "register": "neutral",
+      "pedagogical_order": 606,
+      "near": [
+        "g_mada_te_imasen"
+      ],
+      "matchers": {
+        "patterns": [
+          "もう",
+          "ました"
+        ],
+        "negative_guards": [
+          "もう一度",
+          "もうすぐ"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "宿題はもう終わりました。",
+          "en": "I already finished my homework.",
+          "hl_text": "もう終わりました"
+        },
+        {
+          "jp": "もう帰りましたか？",
+          "en": "Did you already go home?",
+          "hl_text": "もう帰りました"
+        }
+      ]
+    },
+    {
+      "id": "g_ni_iku_purpose",
+      "pattern": "〜に（行く/来る）",
+      "reading": "に（いく/くる）",
+      "meaning_short": "go/come to do something",
+      "intuition": "This is the 'mission' particle. It attaches to the stem of a verb to show the specific purpose of your movement — like going to the store specifically *to buy* milk.",
+      "structure": "Verb (stem) + に + 行く / 来る / 帰る",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 607,
+      "near": [
+        "g_ni_target"
+      ],
+      "matchers": {
+        "patterns": [
+          "にいく",
+          "にきました",
+          "にかえります"
+        ],
+        "negative_guards": [
+          "場所に行く"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "デパートへ買い物に行きました。",
+          "en": "I went to the department store to shop.",
+          "hl_text": "買い物に"
+        },
+        {
+          "jp": "日本へ日本語を勉強しに来ました。",
+          "en": "I came to Japan to study Japanese.",
+          "hl_text": "勉強しに"
+        }
+      ]
+    },
+    {
+      "id": "g_dono",
+      "pattern": "どの",
+      "reading": "どの",
+      "meaning_short": "which (pre-noun)",
+      "intuition": "Use this when you're pointing at a group of things and need to narrow it down to one. It always needs a noun to lean on, like 'Which book?' or 'Which person?'",
+      "structure": "どの + Noun",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 1,
+      "register": "neutral",
+      "pedagogical_order": 608,
+      "near": [
+        "g_dore"
+      ],
+      "matchers": {
+        "patterns": [
+          "どの"
+        ],
+        "negative_guards": [
+          "どの方",
+          "どのくらい"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "どの本があなたのですか？",
+          "en": "Which book is yours?",
+          "hl_text": "どの本"
+        },
+        {
+          "jp": "どの人が田中さんですか？",
+          "en": "Which person is Tanaka-san?",
+          "hl_text": "どの人"
+        }
+      ]
+    },
+    {
+      "id": "g_donna",
+      "pattern": "どんな",
+      "reading": "どんな",
+      "meaning_short": "what kind of",
+      "intuition": "This is for when you're curious about the 'vibe' or 'type' of something. You're not just asking 'which one,' but 'what sort of qualities does this thing have?'",
+      "structure": "どんな + Noun",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 1,
+      "register": "neutral",
+      "pedagogical_order": 609,
+      "near": [
+        "g_dono"
+      ],
+      "matchers": {
+        "patterns": [
+          "どんな"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "どんな食べ物が好きですか？",
+          "en": "What kind of food do you like?",
+          "hl_text": "どんな食べ物"
+        },
+        {
+          "jp": "どんな映画を見ますか？",
+          "en": "What kind of movies do you watch?",
+          "hl_text": "どんな映画"
+        }
+      ]
+    },
+    {
+      "id": "g_dou",
+      "pattern": "どう",
+      "reading": "どう",
+      "meaning_short": "how / in what way",
+      "intuition": "The ultimate open-ended question. It asks for an opinion, a state of being, or a general 'how's it going?' vibe about a situation or object.",
+      "structure": "どう + ですか / だ",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 1,
+      "register": "neutral",
+      "pedagogical_order": 610,
+      "near": [
+        "g_dou_yatte"
+      ],
+      "matchers": {
+        "patterns": [
+          "どうですか",
+          "どうだ",
+          "どう思う"
+        ],
+        "negative_guards": [
+          "どうやって",
+          "どうしても"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "テストはどうでしたか？",
+          "en": "How was the test?",
+          "hl_text": "どうでしたか"
+        },
+        {
+          "jp": "日本はどうですか？",
+          "en": "How do you like Japan?",
+          "hl_text": "どうですか"
+        }
+      ]
+    },
+    {
+      "id": "g_dou_yatte",
+      "pattern": "どうやって",
+      "reading": "どうやって",
+      "meaning_short": "how to / by what means",
+      "intuition": "This is the 'instruction manual' question. You use it when you need the step-by-step process or the specific method to get from point A to point B.",
+      "structure": "どうやって + Verb",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 611,
+      "near": [
+        "g_dou"
+      ],
+      "matchers": {
+        "patterns": [
+          "どうやって"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "駅までどうやって行きますか？",
+          "en": "How do you get to the station?",
+          "hl_text": "どうやって"
+        },
+        {
+          "jp": "この漢字はどうやって書きますか？",
+          "en": "How do you write this kanji?",
+          "hl_text": "どうやって"
+        }
+      ]
+    },
+    {
+      "id": "g_itsu",
+      "pattern": "いつ",
+      "reading": "いつ",
+      "meaning_short": "when",
+      "intuition": "The time-seeker. Use this whenever you need a date, a time, or a general moment in the past or future. It’s simple, direct, and essential for making plans.",
+      "structure": "いつ + Verb / ですか",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 1,
+      "register": "neutral",
+      "pedagogical_order": 612,
+      "near": [
+        "g_toki"
+      ],
+      "matchers": {
+        "patterns": [
+          "いつ"
+        ],
+        "negative_guards": [
+          "いつでも",
+          "いつか"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "誕生日はいつですか？",
+          "en": "When is your birthday?",
+          "hl_text": "いつ"
+        },
+        {
+          "jp": "いつ日本へ来ましたか？",
+          "en": "When did you come to Japan?",
+          "hl_text": "いつ"
+        }
+      ]
+    },
+    {
+      "id": "g_doko",
+      "pattern": "どこ",
+      "reading": "どこ",
+      "meaning_short": "where",
+      "intuition": "The location-finder. Whether you're lost or just curious about where someone bought those cool shoes, 'doko' is your primary tool for pinpointing places.",
+      "structure": "どこ + (particle) + Verb / ですか",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 1,
+      "register": "neutral",
+      "pedagogical_order": 613,
+      "near": [
+        "g_dore"
+      ],
+      "matchers": {
+        "patterns": [
+          "どこ"
+        ],
+        "negative_guards": [
+          "どこか",
+          "どこでも"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "トイレはどこですか？",
+          "en": "Where is the toilet?",
+          "hl_text": "どこ"
+        },
+        {
+          "jp": "どこでその靴を買いましたか？",
+          "en": "Where did you buy those shoes?",
+          "hl_text": "どこ"
+        }
+      ]
+    },
+    {
+      "id": "g_dare",
+      "pattern": "だれ",
+      "reading": "だれ",
+      "meaning_short": "who",
+      "intuition": "The person-identifier. Use it to ask about identity. In polite settings, you might hear 'donata,' but 'dare' is the standard N5 way to ask 'Who's that?'",
+      "structure": "だれ + (particle) + Verb / ですか",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 1,
+      "register": "neutral",
+      "pedagogical_order": 614,
+      "near": [
+        "g_dono"
+      ],
+      "matchers": {
+        "patterns": [
+          "だれ"
+        ],
+        "negative_guards": [
+          "だれか",
+          "だれも"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "あの人はだれですか？",
+          "en": "Who is that person?",
+          "hl_text": "だれ"
+        },
+        {
+          "jp": "だれと映画に行きますか？",
+          "en": "Who are you going to the movies with?",
+          "hl_text": "だれ"
+        }
+      ]
+    },
+    {
+      "id": "g_ikutsu",
+      "pattern": "いくつ",
+      "reading": "いくつ",
+      "meaning_short": "how many / how old",
+      "intuition": "This is for counting generic objects or asking for someone's age. It’s the broad 'how many' that works when you don't have a specific counter like 'mai' or 'hon' in mind.",
+      "structure": "いくつ + Verb / ですか",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 1,
+      "register": "neutral",
+      "pedagogical_order": 615,
+      "near": [
+        "g_ikura"
+      ],
+      "matchers": {
+        "patterns": [
+          "いくつ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "りんごをいくつ買いましたか？",
+          "en": "How many apples did you buy?",
+          "hl_text": "いくつ"
+        },
+        {
+          "jp": "お子さんはおいくつですか？",
+          "en": "How old is your child?",
+          "hl_text": "おいくつ"
+        }
+      ]
+    },
+    {
+      "id": "g_ikura",
+      "pattern": "いくら",
+      "reading": "いくら",
+      "meaning_short": "how much (price)",
+      "intuition": "The shopper's best friend. Use this to ask for the price of anything. It’s the essential word for surviving a trip to a Japanese market or store.",
+      "structure": "いくら + ですか",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 1,
+      "register": "neutral",
+      "pedagogical_order": 616,
+      "near": [
+        "g_ikutsu"
+      ],
+      "matchers": {
+        "patterns": [
+          "いくら"
+        ],
+        "negative_guards": [
+          "いくら〜ても"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "このかばんはいくらですか？",
+          "en": "How much is this bag?",
+          "hl_text": "いくら"
+        },
+        {
+          "jp": "全部でいくらになりますか？",
+          "en": "How much will it be in total?",
+          "hl_text": "いくら"
+        }
+      ]
+    },
+    {
+      "id": "g_donogurai",
+      "pattern": "どのぐらい",
+      "reading": "どのぐらい",
+      "meaning_short": "how long / how much",
+      "intuition": "This asks for a quantity or duration that isn't a simple count. It’s for measuring time, distance, or amounts where you're looking for an estimate like 'about three hours.'",
+      "structure": "どのぐらい + Verb / ですか",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 617,
+      "near": [
+        "g_kurai_gurai"
+      ],
+      "matchers": {
+        "patterns": [
+          "どのぐらい",
+          "どのくらい"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "毎日どのぐらい勉強しますか？",
+          "en": "About how long do you study every day?",
+          "hl_text": "どのぐらい"
+        },
+        {
+          "jp": "ここから駅までどのくらいですか？",
+          "en": "About how far is it from here to the station?",
+          "hl_text": "どのくらい"
+        }
+      ]
+    },
+    {
+      "id": "g_sore_kara",
+      "pattern": "それから",
+      "reading": "それから",
+      "meaning_short": "and then / after that",
+      "intuition": "This is the 'next step' connector. It’s like a bridge that carries the listener from one completed action to the next one in a sequence, keeping the story moving forward.",
+      "structure": "Sentence 1. それから、Sentence 2.",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 1,
+      "register": "neutral",
+      "pedagogical_order": 618,
+      "near": [
+        "g_te_kara"
+      ],
+      "matchers": {
+        "patterns": [
+          "それから"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "宿題をしました。それから、テレビを見ました。",
+          "en": "I did my homework. And then, I watched TV.",
+          "hl_text": "それから"
+        },
+        {
+          "jp": "スーパーへ行きました。それから、パンを買いました。",
+          "en": "I went to the supermarket. After that, I bought bread.",
+          "hl_text": "それから"
+        }
+      ]
+    },
+    {
+      "id": "g_dakara",
+      "pattern": "だから",
+      "reading": "だから",
+      "meaning_short": "so / therefore",
+      "intuition": "The 'logical result' starter. It takes everything you just said as a reason and points directly to the conclusion. It’s a strong, clear way to explain why you're doing what you're doing.",
+      "structure": "Sentence 1 (Reason). だから、Sentence 2 (Result).",
+      "constellation": "causation",
+      "jlpt": "N5",
+      "difficulty": 1,
+      "register": "spoken",
+      "pedagogical_order": 619,
+      "near": [
+        "g_kara_reason"
+      ],
+      "matchers": {
+        "patterns": [
+          "だから、",
+          "だから"
+        ],
+        "negative_guards": [
+          "〜だからだ"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "雨が降っています。だから、行きません。",
+          "en": "It's raining. Therefore, I won't go.",
+          "hl_text": "だから"
+        },
+        {
+          "jp": "明日は休みです。だから、遅くまで寝ます。",
+          "en": "Tomorrow is a holiday. So, I will sleep until late.",
+          "hl_text": "だから"
+        }
+      ]
+    },
+    {
+      "id": "g_doushite",
+      "pattern": "どうして",
+      "reading": "どうして",
+      "meaning_short": "why",
+      "intuition": "The curiosity-sparker. Use this to dig for reasons or explanations. It’s slightly softer and more common in daily N5 conversation than the more formal 'naze.'",
+      "structure": "どうして + Verb / ですか",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 1,
+      "register": "neutral",
+      "pedagogical_order": 620,
+      "near": [
+        "g_kara_reason"
+      ],
+      "matchers": {
+        "patterns": [
+          "どうして"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "どうして学校を休みましたか？",
+          "en": "Why were you absent from school?",
+          "hl_text": "どうして"
+        },
+        {
+          "jp": "どうして日本語を勉強しているんですか？",
+          "en": "Why are you studying Japanese?",
+          "hl_text": "どうして"
+        }
+      ]
+    },
+    {
+      "id": "g_goro",
+      "pattern": "〜ごろ",
+      "reading": "ごろ",
+      "meaning_short": "around (time)",
+      "intuition": "This is for when you're being a bit vague about time. It’s like drawing a circle around a specific hour on the clock rather than pointing at the exact minute.",
+      "structure": "Time + ごろ",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 1,
+      "register": "neutral",
+      "pedagogical_order": 621,
+      "near": [
+        "g_kurai_gurai"
+      ],
+      "matchers": {
+        "patterns": [
+          "ごろ"
+        ],
+        "negative_guards": [
+          "ごろごろ"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "三時ごろに会いましょう。",
+          "en": "Let's meet around 3 o'clock.",
+          "hl_text": "三時ごろ"
+        },
+        {
+          "jp": "昨日の夜、十時ごろ寝ました。",
+          "en": "Last night, I went to bed around 10 o'clock.",
+          "hl_text": "十時ごろ"
+        }
+      ]
+    },
+    {
+      "id": "g_zutsu",
+      "pattern": "〜ずつ",
+      "reading": "ずつ",
+      "meaning_short": "each / at a time",
+      "intuition": "This is the 'fair share' particle. It ensures that whatever you're distributing or doing happens in equal, repeated increments, like taking medicine twice a day or giving everyone one candy.",
+      "structure": "Number/Counter + ずつ",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 622,
+      "near": [
+        "g_dake"
+      ],
+      "matchers": {
+        "patterns": [
+          "ずつ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "一つずつ食べてください。",
+          "en": "Please eat them one at a time.",
+          "hl_text": "一つずつ"
+        },
+        {
+          "jp": "毎日、漢字を五つずつ覚えます。",
+          "en": "I memorize five kanji each day.",
+          "hl_text": "五つずつ"
+        }
+      ]
+    },
+    {
+      "id": "g_kute_adj_connect",
+      "pattern": "〜くて",
+      "reading": "くて",
+      "meaning_short": "and (for i-adjectives)",
+      "intuition": "Think of this as the 'te-form' for adjectives. It lets you string multiple descriptions together into one sentence, like saying something is both cheap *and* delicious without stopping for breath.",
+      "structure": "i-Adjective (remove 〜い) + くて",
+      "constellation": "foundations",
+      "jlpt": "N5",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 623,
+      "near": [
+        "g_te_form"
+      ],
+      "matchers": {
+        "patterns": [
+          "くて、",
+          "くて"
+        ],
+        "negative_guards": [
+          "なくて"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "この店は安くておいしいです。",
+          "en": "This shop is cheap and delicious.",
+          "hl_text": "安くて"
+        },
+        {
+          "jp": "今日は天気が良くて、暖かいですね。",
+          "en": "The weather is good and it's warm today, isn't it?",
+          "hl_text": "良くて"
+        }
+      ]
+    }
+  ]
+}

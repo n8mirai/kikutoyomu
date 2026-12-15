@@ -383,11 +383,11 @@ pub fn gemini_generate_fast_dict(
     payload: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     let models = [
-        "gemini-flash-lite-latest",
         "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-flash-latest",
+        "gemini-3.1-flash-lite",
         "gemini-3-flash-preview",
+        "gemini-3.5-flash",
+        "gemini-flash-lite-latest",
     ];
     let mut last_err = String::from("No Gemini model succeeded");
     for m in models {

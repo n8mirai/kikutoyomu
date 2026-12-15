@@ -495,9 +495,17 @@
 .cs-shell,.ds-shell{
   position:relative;z-index:1;
   width:100%;max-width:none;margin:0;display:grid;
-  grid-template-columns:minmax(0,1fr) clamp(320px,24vw,430px);gap:14px;align-items:stretch;
+  grid-template-columns:minmax(0,1fr) 10px var(--cs-rail-w, clamp(320px,24vw,430px));gap:4px;align-items:stretch;
   height:100%;min-height:0;
 }
+.cs-shell.is-rail-collapsed{
+  grid-template-columns:minmax(0,1fr) 10px 0px;gap:0;
+}
+.cs-shell.is-rail-collapsed > .cs-rail{
+  opacity:0;padding-inline:0!important;border-width:0!important;overflow:hidden;pointer-events:none;
+}
+#cards-v-splitter{margin:0!important}
+@media (max-width:980px){.app-v-splitter{display:none!important}}
 .ds-shell{grid-template-columns:minmax(0,1fr) clamp(340px,25vw,450px)}
 .ds-port-search{display:none}
 .cs-editor{
@@ -3196,7 +3204,7 @@ ruby rt{white-space:nowrap}
 :root[data-theme="washi"] .dict-mono-box.mono-qualified .dict-mono-extra{
   border-top-color:rgba(147,51,234,.18);color:#4C1D95;
 }
-/* 3D Card-Flip Stage (matches Compare Profile): Purple 国語辞典 (Front) <-> Hidden English (Back) */
+/* 3D Card-Flip Stage: active face stays in normal flow for .ds-flip-inner (ZERO overlap possible!) */
 .dict-flip-stage,.ds-flip-stage{
   perspective:1800px;width:100%;position:relative;z-index:2;
 }
@@ -3208,10 +3216,27 @@ ruby rt{white-space:nowrap}
 .dict-flip-inner.flipped,.ds-flip-inner.flipped{
   transform:rotateX(-180deg);
 }
-.dict-flip-face,.ds-flip-face{
+.dict-flip-face{
   position:absolute;top:0;left:0;width:100%;box-sizing:border-box;min-width:0;
   backface-visibility:hidden;-webkit-backface-visibility:hidden;
   cursor:pointer;
+}
+.ds-flip-face{
+  width:100%;box-sizing:border-box;min-width:0;
+  backface-visibility:hidden;-webkit-backface-visibility:hidden;
+  cursor:pointer;
+}
+.ds-flip-inner:not(.flipped) > .ds-flip-face.front{
+  position:relative;
+}
+.ds-flip-inner:not(.flipped) > .ds-flip-face.back{
+  position:absolute;top:0;left:0;max-height:100%;overflow:hidden;
+}
+.ds-flip-inner.flipped > .ds-flip-face.back{
+  position:relative;
+}
+.ds-flip-inner.flipped > .ds-flip-face.front{
+  position:absolute;top:0;left:0;max-height:100%;overflow:hidden;
 }
 .dict-flip-face.front,.ds-flip-face.front{transform:rotateX(0deg) translateZ(1px)}
 .dict-flip-face.back,.ds-flip-face.back{transform:rotateX(180deg) translateZ(1px)}
@@ -5417,6 +5442,9 @@ button.btn-pill.pk-gold-btn:hover,
   transition:width .20s var(--smooth),background .18s ease;
   background:linear-gradient(90deg, rgba(168,85,247,.26), rgba(196,181,253,.34));
 }
+.dict-cont-bar.is-fused.is-full .dict-cont-fill{
+  border-radius:999px;
+}
 .dict-cont-bar.is-fused.band-unknown .dict-cont-fill{
   background:linear-gradient(90deg, rgba(148,163,184,.22), rgba(167,139,250,.32));
 }
@@ -5454,6 +5482,9 @@ button.btn-pill.pk-gold-btn:hover,
   opacity:1;
   height:24px;
   background:#FFFFFF;
+}
+.dict-cont-bar.is-fused .dict-cont-thumb.at-edge{
+  opacity:0!important;
 }
 .dict-cont-bar.is-fused .dict-cont-thumb.is-detent{
   animation:contDetentPop .22s var(--spring);
@@ -5596,6 +5627,309 @@ button.btn-pill.pk-gold-btn:hover,
 :root[data-theme="washi"] .dict-cont-bar.is-fused.band-known .dict-cont-segs > button[data-set-st="known"],
 :root[data-theme="washi"] .dict-cont-bar.is-fused.band-known .dict-cont-segs > button[data-ds-st="known"],
 :root[data-theme="washi"] .dict-cont-bar.is-fused.band-known .dict-cont-val{color:#047857!important}
+
+/* ================= PHASE B: LAYER 2 WHOLESALE GRAMMAR SPANS & DUAL #dict-pop ================= */
+/* Unified flush wrapper (.dg-span-wrap): keeps multi-token grammar spans 100% flush, level, and
+   unbroken with the exact same upward-curved rounded underline as .tok.st-unknown, enlarging TOGETHER on hover! */
+.dg-span-wrap{
+  display:inline-block;
+  white-space:nowrap;
+  line-height:1.26;
+  border-radius:6px;
+  vertical-align:baseline;
+  transition:transform .11s cubic-bezier(.22,1,.36,1), background .14s ease, box-shadow .18s ease;
+}
+.dict-body-stack{position:relative}
+/* Clean non-bleed learning-curve grammar span: exact same rounded-edge cradle underline as .tok.st-unknown! */
+.dg-span-wrap.dg-span-curve:not(.dg-span-bleed){
+  box-shadow:inset 0 -1.5px 0 rgba(224,204,255,.78);
+}
+/* Case B Verb-Bleed Taper-Fade Seam (e.g., 見過ごしてれ[ば]いいのに, なっ[て]みせます):
+   Single unbroken bottom taper-fade across the whole wrapper — ZERO seam dot, ZERO vertical step! */
+.dg-span-wrap.dg-span-curve.dg-span-bleed{
+  position:relative;
+}
+.dg-span-wrap.dg-span-curve.dg-span-bleed::after{
+  content:"";
+  position:absolute;
+  left:0;
+  right:0;
+  bottom:0;
+  height:1.5px;
+  border-bottom-right-radius:6px;
+  pointer-events:none;
+  background:linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent calc(max(0%, var(--dg-bleed-pct, 28%) - 18%)),
+    rgba(224,204,255,.42) var(--dg-bleed-pct, 28%),
+    rgba(224,204,255,.82) 100%
+  );
+}
+/* Enlarge & highlight the ENTIRE grammar structure TOGETHER as one connected unit on hover / lookup! */
+.dg-span-wrap.dg-span-curve:hover,
+.dg-span-wrap.is-peer-hover{
+  transform:scale(1.07);
+  position:relative;
+  z-index:4;
+  background:rgba(224,204,255,.11);
+}
+.dg-span-wrap.dg-span-curve .tok:hover,
+.dg-span-wrap.dg-span-curve .tok.active-lookup,
+.dg-span-wrap.is-peer-hover .tok:hover,
+.dg-span-wrap.is-peer-hover .tok.active-lookup{
+  transform:none!important;
+  background:transparent!important;
+}
+.fs-sub-dock .dg-span-wrap.dg-span-curve:not(.dg-span-bleed),
+.stage-sub-dock .dg-span-wrap.dg-span-curve:not(.dg-span-bleed),
+.pip-sub-line .dg-span-wrap.dg-span-curve:not(.dg-span-bleed){
+  box-shadow:inset 0 -2px 0 rgba(232,216,255,.90);
+}
+.fs-sub-dock .dg-span-wrap.dg-span-curve.dg-span-bleed::after,
+.stage-sub-dock .dg-span-wrap.dg-span-curve.dg-span-bleed::after,
+.pip-sub-line .dg-span-wrap.dg-span-curve.dg-span-bleed::after{
+  height:2px;
+  background:linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent calc(max(0%, var(--dg-bleed-pct, 28%) - 18%)),
+    rgba(232,216,255,.48) var(--dg-bleed-pct, 28%),
+    rgba(232,216,255,.92) 100%
+  );
+}
+:root[data-theme="washi"] .dg-span-wrap.dg-span-curve:not(.dg-span-bleed){
+  box-shadow:inset 0 -1.5px 0 rgba(124,58,237,.54);
+}
+:root[data-theme="washi"] .dg-span-wrap.dg-span-curve.dg-span-bleed::after{
+  background:linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent calc(max(0%, var(--dg-bleed-pct, 28%) - 18%)),
+    rgba(124,58,237,.24) var(--dg-bleed-pct, 28%),
+    rgba(124,58,237,.56) 100%
+  );
+}
+:root[data-theme="washi"] .dg-span-wrap.dg-span-curve:hover,
+:root[data-theme="washi"] .dg-span-wrap.is-peer-hover{
+  background:rgba(124,58,237,.09);
+}
+
+/* Dual-Aware #dict-pop Compact Grammar Match Card (Native Liquid Glass hairline card, zero blue!) */
+.dict-grammar-card{
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  padding:9px 11px;
+  border-radius:13px;
+  background:rgba(255,255,255,.045);
+  border:1px solid rgba(224,204,255,.22);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.09);
+}
+.dict-grammar-card.is-settled{
+  background:rgba(255,255,255,.028);
+  border-color:rgba(255,255,255,.11);
+}
+.dgc-top{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  min-width:0;
+}
+.dgc-ident{
+  display:flex;
+  align-items:baseline;
+  gap:6px;
+  min-width:0;
+  flex:1 1 auto;
+  flex-wrap:wrap;
+}
+.dgc-kicker{
+  font-size:9.5px;
+  font-weight:700;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+  color:rgba(224,204,255,.84);
+}
+.dgc-jlpt{
+  font-size:9.5px;
+  font-weight:700;
+  padding:1px 5px;
+  border-radius:999px;
+  background:rgba(224,204,255,.13);
+  border:1px solid rgba(224,204,255,.24);
+  color:rgba(244,236,255,.92);
+}
+.dgc-pat{
+  font-size:13.5px;
+  font-weight:700;
+  color:var(--text);
+  letter-spacing:.01em;
+}
+.dgc-read{
+  font-size:11px;
+  color:var(--muted);
+}
+.dgc-jump{
+  flex:0 0 auto;
+  height:22px;
+  padding:0 8px;
+  border-radius:999px;
+  border:1px solid rgba(255,255,255,.16);
+  background:rgba(255,255,255,.06);
+  color:rgba(255,255,255,.84);
+  font-size:10.5px;
+  font-weight:600;
+  cursor:pointer;
+  transition:background .14s ease, border-color .14s ease, color .14s ease;
+}
+.dgc-jump:hover{
+  background:rgba(255,255,255,.14);
+  border-color:rgba(255,255,255,.32);
+  color:#fff;
+}
+.dgc-mean{
+  font-size:12px;
+  line-height:1.42;
+  color:rgba(255,255,255,.82);
+}
+.dgc-ctrl{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding-top:2px;
+}
+.dgc-seg{
+  display:inline-flex;
+  align-items:center;
+  height:24px;
+  border-radius:999px;
+  border:1px solid rgba(255,255,255,.14);
+  background:rgba(255,255,255,.04);
+  overflow:hidden;
+}
+.dgc-seg > button{
+  height:100%;
+  min-width:34px;
+  padding:0 9px;
+  border:0;
+  background:transparent;
+  color:rgba(255,255,255,.62);
+  font-size:11px;
+  font-weight:700;
+  cursor:pointer;
+  transition:background .14s ease, color .14s ease;
+}
+.dgc-seg > button:hover{
+  background:rgba(255,255,255,.09);
+  color:#fff;
+}
+.dgc-seg > button.on{
+  background:rgba(255,255,255,.14);
+  color:#fff;
+}
+.dict-grammar-card.band-learning .dgc-seg > button.on{
+  background:rgba(245,158,11,.24);
+  color:#fde68a;
+}
+.dict-grammar-card.band-settled .dgc-seg > button.on{
+  background:rgba(16,185,129,.24);
+  color:#6ee7b7;
+}
+.dgc-div{
+  width:1px;
+  height:12px;
+  background:rgba(255,255,255,.12);
+}
+.dgc-prob{
+  font-size:11px;
+  font-weight:700;
+  font-variant-numeric:tabular-nums;
+  color:var(--muted);
+}
+.dict-grammar-card.band-learning .dgc-prob{color:#fde68a}
+.dict-grammar-card.band-settled .dgc-prob{color:#6ee7b7}
+
+/* Porcelain Washi + Glass-Off + Sharp-Corner parity for Dual Grammar Match Card */
+:root[data-theme="washi"] .dict-grammar-card{
+  background:rgba(124,58,237,.045);
+  border-color:rgba(124,58,237,.20);
+  box-shadow:none;
+}
+:root[data-theme="washi"] .dict-grammar-card.is-settled{
+  background:rgba(15,23,42,.025);
+  border-color:rgba(15,23,42,.10);
+}
+:root[data-theme="washi"] .dgc-kicker{color:#6D28D9}
+:root[data-theme="washi"] .dgc-jlpt{
+  background:rgba(124,58,237,.10);
+  border-color:rgba(124,58,237,.22);
+  color:#5B21B6;
+}
+:root[data-theme="washi"] .dgc-mean{color:#334155}
+:root[data-theme="washi"] .dgc-jump{
+  background:rgba(15,23,42,.04);
+  border-color:rgba(15,23,42,.14);
+  color:#334155;
+}
+:root[data-theme="washi"] .dgc-jump:hover{
+  background:rgba(15,23,42,.09);
+  border-color:rgba(15,23,42,.24);
+  color:#0F172A;
+}
+:root[data-theme="washi"] .dgc-seg{
+  background:rgba(15,23,42,.035);
+  border-color:rgba(15,23,42,.12);
+}
+:root[data-theme="washi"] .dgc-seg > button{color:#475569}
+:root[data-theme="washi"] .dgc-seg > button:hover,
+:root[data-theme="washi"] .dgc-seg > button.on{
+  background:rgba(15,23,42,.08);
+  color:#0F172A;
+}
+:root[data-theme="washi"] .dict-grammar-card.band-learning .dgc-seg > button.on{
+  background:rgba(245,158,11,.18);
+  color:#B45309;
+}
+:root[data-theme="washi"] .dict-grammar-card.band-settled .dgc-seg > button.on{
+  background:rgba(16,185,129,.18);
+  color:#047857;
+}
+:root[data-theme="washi"] .dict-grammar-card.band-learning .dgc-prob{color:#B45309}
+:root[data-theme="washi"] .dict-grammar-card.band-settled .dgc-prob{color:#047857}
+:root[data-theme="washi"] .dgc-div{background:rgba(15,23,42,.12)}
+body.no-glass .dict-grammar-card{
+  background:var(--bg1);
+  box-shadow:none;
+}
+body.ui-sharp .dict-grammar-card,
+body.ui-sharp .dgc-jump,
+body.ui-sharp .dgc-seg,
+body.ui-sharp .dgc-jlpt,
+body.ui-sharp .dict-sel-chip{
+  border-radius:3px;
+}
+.dict-sel-chip{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  font-size:10px;
+  font-weight:700;
+  letter-spacing:.03em;
+  padding:1px 7px;
+  border-radius:999px;
+  background:rgba(224,204,255,.14);
+  border:1px solid rgba(224,204,255,.28);
+  color:rgba(244,236,255,.94);
+}
+:root[data-theme="washi"] .dict-sel-chip{
+  background:rgba(124,58,237,.10);
+  border-color:rgba(124,58,237,.24);
+  color:#5B21B6;
+}
+
 
 
 

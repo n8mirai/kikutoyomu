@@ -679,6 +679,20 @@ pub struct DmWordShare {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DmGrammarShare {
+    pub id: String,
+    pub pattern: String,
+    #[serde(default)]
+    pub reading: String,
+    #[serde(default)]
+    pub meaning: String,
+    #[serde(default)]
+    pub jlpt: String,
+    #[serde(default)]
+    pub structure: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DmWordGameItem {
     pub word: String,
     #[serde(default)]
@@ -899,6 +913,8 @@ pub struct DmMessage {
     pub content: Option<DmContentShare>,
     #[serde(default)]
     pub word: Option<DmWordShare>,
+    #[serde(default)]
+    pub grammar: Option<DmGrammarShare>,
     #[serde(default)]
     pub game: Option<DmWordGame>,
     #[serde(default)]

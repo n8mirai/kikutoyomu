@@ -695,14 +695,13 @@ function renderProfileCardsShowcase(pub) {
 function renderProfilePeerWords(pub) {
   const listEl = $('#vp-word-list');
   if (!listEl || !pub) return;
-  const pri = pub.priority_words || [];
   const lrn = pub.learning_words || [];
   const kn = pub.known_words || [];
-  if ($('#vp-tab-pri')) { $('#vp-tab-pri').textContent = `Priority (${pri.length})`; $('#vp-tab-pri').classList.toggle('on', profPeerWordSubTab === 'priority'); }
+  if (profPeerWordSubTab === 'priority') profPeerWordSubTab = 'learning';
   if ($('#vp-tab-lrn')) { $('#vp-tab-lrn').textContent = `Learning (${lrn.length})`; $('#vp-tab-lrn').classList.toggle('on', profPeerWordSubTab === 'learning'); }
   if ($('#vp-tab-kn')) { $('#vp-tab-kn').textContent = `Known (${kn.length})`; $('#vp-tab-kn').classList.toggle('on', profPeerWordSubTab === 'known'); }
   const q = (profDeepQuery || '').trim().toLowerCase();
-  const src = profPeerWordSubTab === 'priority' ? pri : (profPeerWordSubTab === 'learning' ? lrn : kn);
+  const src = profPeerWordSubTab === 'learning' ? lrn : kn;
   const shown = q ? src.filter(w => w.toLowerCase().includes(q)) : src;
   if (!shown.length) {
     listEl.innerHTML = `<div class="sub-empty-box">${q ? `No words matched “${esc(profDeepQuery)}”.` : 'Empty'}</div>`;

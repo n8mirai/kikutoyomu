@@ -1,0 +1,252 @@
+{
+  "schema_version": 1,
+  "jlpt": "N2",
+  "entries": [
+    {
+      "id": "g_wokawakiritoshite",
+      "pattern": "〜を皮切りとして",
+      "reading": "〜をかわきりとして",
+      "meaning_short": "Starting with, beginning with",
+      "intuition": "Think of this as the 'opening act' of a series of events. It marks the very first step in a chain reaction or a sequence of developments, often used when something starts small and then spreads or expands rapidly. It carries a sense of momentum, like the first domino falling.",
+      "structure": "Noun + を皮切りとして",
+      "constellation": "nuance_formal",
+      "jlpt": "N2",
+      "difficulty": 4,
+      "register": "formal",
+      "pedagogical_order": 780,
+      "near": [
+        "g_wokawakirini"
+      ],
+      "matchers": {
+        "patterns": [
+          "を皮切りとして",
+          "を皮切りにして",
+          "を皮切りに"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "このコンサートは東京を皮切りとして、全国各地で開催される予定だ。",
+          "en": "This concert is scheduled to be held across the country, starting with Tokyo.",
+          "hl_text": "東京を皮切りとして"
+        },
+        {
+          "jp": "彼の一言を皮切りとして、会議は激しい議論の場と化した。",
+          "en": "Starting with his comment, the meeting turned into a place of heated debate.",
+          "hl_text": "彼の一言を皮切りとして"
+        }
+      ]
+    },
+    {
+      "id": "g_wokeikitoshte",
+      "pattern": "〜を契機として",
+      "reading": "〜をけいきとして",
+      "meaning_short": "Taking the opportunity of, triggered by",
+      "intuition": "This phrase describes a specific event that acts as a catalyst for change. It's not just 'because of' something; it's about using a particular moment or incident as a turning point to start something new or to shift direction. It feels deliberate and significant, like seizing a moment to initiate progress.",
+      "structure": "Noun + を契機として",
+      "constellation": "nuance_formal",
+      "jlpt": "N2",
+      "difficulty": 4,
+      "register": "formal",
+      "pedagogical_order": 781,
+      "near": [
+        "g_wokeikini"
+      ],
+      "matchers": {
+        "patterns": [
+          "を契機として",
+          "を契機に",
+          "を契機にして"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "この失敗を契機として、私たちは業務プロセスを根本から見直した。",
+          "en": "Taking this failure as an opportunity, we fundamentally reviewed our business processes.",
+          "hl_text": "この失敗を契機として"
+        },
+        {
+          "jp": "留学を契機として、彼女は新しいキャリアの道を歩み始めた。",
+          "en": "Using her study abroad as a turning point, she began walking a new career path.",
+          "hl_text": "留学を契機として"
+        }
+      ]
+    },
+    {
+      "id": "g_dakenoo",
+      "pattern": "〜だけの",
+      "reading": "〜だけの",
+      "meaning_short": "Enough to, worthy of",
+      "intuition": "This pattern highlights that something possesses the exact quality or capacity required for a specific purpose. It’s about 'sufficiency'—having just the right amount of value, strength, or reason to justify an action. It feels like a stamp of approval, confirming that the subject is truly up to the task.",
+      "structure": "Verb/Adjective/Noun + だけの",
+      "constellation": "foundations",
+      "jlpt": "N2",
+      "difficulty": 3,
+      "register": "neutral",
+      "pedagogical_order": 782,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "だけの価値がある",
+          "だけのことはある",
+          "だけの理由がある"
+        ],
+        "negative_guards": [
+          "それだけのこと",
+          "これだけの"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼はそれだけのことをするだけの理由があったはずだ。",
+          "en": "He must have had enough reason to do such a thing.",
+          "hl_text": "するだけの理由"
+        },
+        {
+          "jp": "この映画は、わざわざ映画館で見に行くだけの価値がある。",
+          "en": "This movie is worth going to the theater to see.",
+          "hl_text": "見に行くだけの価値がある"
+        }
+      ]
+    },
+    {
+      "id": "g_douyara_2",
+      "pattern": "どうやら",
+      "reading": "どうやら",
+      "meaning_short": "Apparently, it seems",
+      "intuition": "Use this when you are piecing together clues to form a conclusion. It’s that feeling of 'based on what I see, this is likely the case.' It’s softer than a direct statement, implying you are observing the situation and making a logical guess, often with a slight sense of uncertainty or discovery.",
+      "structure": "どうやら + Sentence (often with 〜ようだ/〜らしい)",
+      "constellation": "spoken",
+      "jlpt": "N2",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 783,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "どうやら〜ようだ",
+          "どうやら〜らしい",
+          "どうやら〜みたいだ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "空が暗くなってきた。どうやら雨が降りそうだ。",
+          "en": "The sky has turned dark. It looks like it's going to rain.",
+          "hl_text": "どうやら雨が降りそうだ"
+        },
+        {
+          "jp": "どうやら彼はこの計画について何も知らされていないようだ。",
+          "en": "Apparently, he hasn't been told anything about this plan.",
+          "hl_text": "どうやら彼は"
+        }
+      ]
+    },
+    {
+      "id": "g_tatoe",
+      "pattern": "たとえ",
+      "reading": "たとえ",
+      "meaning_short": "Even if, no matter",
+      "intuition": "This is the ultimate 'hypothetical' marker. It sets up a scenario that might be extreme or unlikely, and then asserts that the outcome remains unchanged regardless. It feels defiant and resolute, emphasizing that nothing—not even the condition you just mentioned—can alter the final result.",
+      "structure": "たとえ + Verb/Adj (te-form) + も",
+      "constellation": "conditionals",
+      "jlpt": "N2",
+      "difficulty": 3,
+      "register": "neutral",
+      "pedagogical_order": 784,
+      "near": [
+        "g_temo"
+      ],
+      "matchers": {
+        "patterns": [
+          "たとえ〜ても",
+          "たとえ〜でも"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "たとえ失敗しても、挑戦することに意味がある。",
+          "en": "Even if you fail, there is meaning in trying.",
+          "hl_text": "たとえ失敗しても"
+        },
+        {
+          "jp": "たとえどんなに忙しくても、家族との時間は大切にしたい。",
+          "en": "No matter how busy I am, I want to cherish time with my family.",
+          "hl_text": "たとえどんなに忙しくても"
+        }
+      ]
+    },
+    {
+      "id": "g_masaka_2",
+      "pattern": "まさか",
+      "reading": "まさか",
+      "meaning_short": "Surely not, impossible",
+      "intuition": "This is the word for pure disbelief. It’s the exclamation you use when reality clashes with your expectations in a shocking way. Whether it's a pleasant surprise or a dreaded realization, 'masaka' captures that moment of 'I can't believe this is happening' or 'There is no way that is true.'",
+      "structure": "まさか + Sentence (often with 〜とは/〜ない)",
+      "constellation": "spoken",
+      "jlpt": "N2",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 785,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "まさか〜とは思わなかった",
+          "まさか〜ないだろう",
+          "まさかそんな"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "まさか彼が試験に合格するとは思わなかった。",
+          "en": "I never imagined he would pass the exam.",
+          "hl_text": "まさか彼が"
+        },
+        {
+          "jp": "まさか、そんなことが起こるはずがない。",
+          "en": "No way, that couldn't possibly happen.",
+          "hl_text": "まさか、そんなことが"
+        }
+      ]
+    },
+    {
+      "id": "g_semete_2",
+      "pattern": "せめて",
+      "reading": "せめて",
+      "meaning_short": "At least, if only",
+      "intuition": "This word expresses a desire for a minimum standard when the ideal is out of reach. It’s a bit wistful or pleading—you aren't asking for the moon, just for a small, manageable concession. It highlights the gap between what you want and what is actually possible, settling for the bare minimum.",
+      "structure": "せめて + Noun/Verb",
+      "constellation": "nuance_formal",
+      "jlpt": "N2",
+      "difficulty": 3,
+      "register": "neutral",
+      "pedagogical_order": 786,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "せめて〜だけでも",
+          "せめて〜たい",
+          "せめて〜あれば"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "せめてあと一日あれば、もっと良い結果が出せたのに。",
+          "en": "If only I had at least one more day, I could have achieved better results.",
+          "hl_text": "せめてあと一日あれば"
+        },
+        {
+          "jp": "せめて挨拶だけでもしてほしかった。",
+          "en": "I wish they had at least said hello.",
+          "hl_text": "せめて挨拶だけでも"
+        }
+      ]
+    }
+  ]
+}

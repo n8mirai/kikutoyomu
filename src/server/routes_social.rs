@@ -1036,6 +1036,7 @@ pub(super) fn handle(
                 card: None,
                 content: None,
                 word: None,
+                grammar: None,
                 game: Some(DmWordGame {
                     title: "Word Check-Off".to_string(),
                     items,
@@ -1390,6 +1391,7 @@ pub(super) fn handle(
                     card: None,
                     content: None,
                     word: None,
+                    grammar: None,
                     game: None,
                     draw_game: None,
                     poker_game: None,
@@ -1644,6 +1646,7 @@ pub(super) fn handle(
                 card: None,
                 content: None,
                 word: None,
+                grammar: None,
                 game: None,
                 draw_game: Some(crate::models::DmDrawGame {
                     phase: "invite".to_string(),
@@ -2527,6 +2530,7 @@ pub(super) fn handle(
                 card: None,
                 content: None,
                 word: None,
+                grammar: None,
                 game: None,
                 draw_game: None,
                 poker_game: Some(crate::models::DmPokerGame {
@@ -3088,9 +3092,67 @@ pub(super) fn handle(
             } else {
                 None
             };
+            let attached_grammar: Option<DmGrammarShare> = if let Some(gs) = v.get("grammar") {
+                let app_root_g = {
+                    let st = state_arc.lock().unwrap();
+                    st.app_root.clone()
+                };
+                if let Some(raw_id) = gs.as_str().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    let corpus = crate::grammar::load_corpus(&app_root_g);
+                    corpus.get(raw_id).map(|e| DmGrammarShare {
+                        id: e.id.clone(),
+                        pattern: e.pattern.clone(),
+                        reading: e.reading.clone(),
+                        meaning: e.meaning_short.clone(),
+                        jlpt: crate::grammar::entry_chapter_id(e).to_string(),
+                        structure: e.structure.clone(),
+                    })
+                } else if gs.is_object() {
+                    if let Ok(mut gobj) = serde_json::from_value::<DmGrammarShare>(gs.clone()) {
+                        gobj.id = gobj.id.trim().to_string();
+                        gobj.pattern = gobj.pattern.trim().to_string();
+                        if !gobj.id.is_empty() && (gobj.pattern.is_empty() || gobj.meaning.is_empty()) {
+                            let corpus = crate::grammar::load_corpus(&app_root_g);
+                            if let Some(e) = corpus.get(&gobj.id) {
+                                if gobj.pattern.is_empty() {
+                                    gobj.pattern = e.pattern.clone();
+                                }
+                                if gobj.reading.is_empty() {
+                                    gobj.reading = e.reading.clone();
+                                }
+                                if gobj.meaning.is_empty() {
+                                    gobj.meaning = e.meaning_short.clone();
+                                }
+                                if gobj.jlpt.is_empty() {
+                                    gobj.jlpt = crate::grammar::entry_chapter_id(e).to_string();
+                                }
+                                if gobj.structure.is_empty() {
+                                    gobj.structure = e.structure.clone();
+                                }
+                            }
+                        }
+                        if gobj.id.is_empty() && gobj.pattern.is_empty() {
+                            None
+                        } else {
+                            Some(gobj)
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
 
-            if text.is_empty() && attached_card.is_none() && attached_content.is_none() && attached_word.is_none() {
-                return respond_err(req, 400, "Message needs text, a card, content, or a word");
+            if text.is_empty()
+                && attached_card.is_none()
+                && attached_content.is_none()
+                && attached_word.is_none()
+                && attached_grammar.is_none()
+            {
+                return respond_err(req, 400, "Message needs text, a card, content, a word, or grammar");
             }
 
             let base_ms = std::time::SystemTime::now()
@@ -3112,6 +3174,7 @@ pub(super) fn handle(
                     card: attached_card.clone(),
                     content: attached_content.clone(),
                     word: attached_word.clone(),
+                    grammar: attached_grammar.clone(),
                     game: None,
                     draw_game: None,
                     poker_game: None,
@@ -3248,6 +3311,8 @@ pub(super) fn handle(
                             ("dm", format!("{} shared a mined card 「{}」", aname, card.target_word), card.sentence.clone())
                         } else if let Some(ref w) = m.word {
                             ("dm", format!("{} shared the word 「{}」", aname, w.word), w.meaning.clone())
+                        } else if let Some(ref gr) = m.grammar {
+                            ("dm", format!("{} shared grammar 「{}」", aname, gr.pattern), gr.meaning.clone())
                         } else if let Some(ref ct) = m.content {
                             ("dm", format!("{} shared {}", aname, ct.title), ct.subtitle.clone())
                         } else {
@@ -3366,6 +3431,7 @@ mod tests {
             card: None,
             content: None,
             word: None,
+            grammar: None,
             game: None,
             draw_game: None,
             poker_game: None,

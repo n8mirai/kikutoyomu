@@ -401,8 +401,9 @@ async function detectAndOpenGrammarBook(cdp) {
   const ready = await cdp.waitFor(`(() => {
     const st = document.getElementById('dict-grammar-stage');
     if (!st || st.hidden) return false;
-    const lessons = st.querySelectorAll('.dg-lesson, [data-grammar-id], [data-dg-id]');
-    return lessons.length >= 2;
+    const lessons = st.querySelectorAll('.dg-lesson, [data-grammar-id]');
+    const spineRows = document.querySelectorAll('#dg-spine-list .dg-spine-row');
+    return lessons.length >= 1 && spineRows.length >= 2;
   })()`, 8000);
   await sleep(260);
   return { available: true, ready: !!ready };
@@ -1250,27 +1251,41 @@ export async function runUxAestheticSuite(ctx) {
       if (document.querySelectorAll('#dg-stream .dg-cinema-topbar').length > 0) {
         issues.push('dg-cinema-topbar clutter still mounted in Cinema');
       }
-      // 3. Top parallel 3-icon Liquid Glass toggle (Chapters | Cinema | Textbook) aligned with Words | Grammar
-      const viewSeg = document.querySelector('#dict-mode-strip #dg-view-seg');
-      const modeBar = document.getElementById('dict-mode-bar');
+      // 3. Left-rail 3-icon Liquid Glass toggle (Chapters | Cinema | Textbook) tucked cleanly under Words | Grammar
+      const leftRail = document.getElementById('books-left-rail');
+      const viewSeg = document.querySelector('#books-left-rail #dg-view-seg');
+      const modeBar = document.querySelector('#books-left-rail #dict-mode-bar');
+      if (!leftRail || !isVisible(leftRail)) {
+        issues.push('missing persistent #books-left-rail');
+      }
       if (!viewSeg || !isVisible(viewSeg)) {
-        issues.push('missing #dg-view-seg in #dict-mode-strip');
+        issues.push('missing #dg-view-seg inside #books-left-rail');
       } else {
         const btns = viewSeg.querySelectorAll('.dg-view-seg-btn');
         if (btns.length !== 3) issues.push('#dg-view-seg expected 3 icon toggles, got ' + btns.length);
         if (modeBar && isVisible(modeBar)) {
           const vr = viewSeg.getBoundingClientRect();
           const mr = modeBar.getBoundingClientRect();
-          if (Math.abs(vr.top - mr.top) > 2 || Math.abs(vr.height - mr.height) > 2) {
-            issues.push('#dg-view-seg misaligned with #dict-mode-bar (' + vr.top.toFixed(1) + '/' + vr.height.toFixed(1) + ' vs ' + mr.top.toFixed(1) + '/' + mr.height.toFixed(1) + ')');
+          if (vr.top < mr.bottom - 1 || vr.left < mr.left - 3) {
+            issues.push('#dg-view-seg misaligned under #dict-mode-bar (' + vr.left.toFixed(1) + ',' + vr.top.toFixed(1) + ' vs ' + mr.left.toFixed(1) + ',' + mr.bottom.toFixed(1) + ')');
           }
         }
       }
-      // 4. Right-edge vertical N5-N1 tiered progress rail visible
+      // 4. Horizontal N5-N1 tiered progress bar directly beneath Cinema arrows + continuum
       const jlptRail = document.getElementById('dg-jlpt-rail');
       const jlptTiers = jlptRail ? jlptRail.querySelectorAll('.dg-jlpt-tier') : [];
       if (!jlptRail || !isVisible(jlptRail) || jlptTiers.length !== 5) {
         issues.push('#dg-jlpt-rail missing or incomplete (' + jlptTiers.length + '/5 tiers)');
+      } else {
+        const rr = jlptRail.getBoundingClientRect();
+        if (rr.width <= rr.height) {
+          issues.push('#dg-jlpt-rail must be horizontal below dock (got ' + Math.round(rr.width) + 'x' + Math.round(rr.height) + ')');
+        }
+      }
+      // 4b. Top-right Grammar DM + Card parity actions visible in Cinema
+      const topActs = document.querySelector('#dg-stream .dg-top-acts');
+      if (!topActs || !topActs.querySelector('[data-dg-share-dm]') || !topActs.querySelector('[data-dg-make-card]')) {
+        issues.push('Cinema missing top-right DM / Make Card parity actions (.dg-top-acts)');
       }
       // 5. Highlight group (.dg-hl-group) must use positive layout padding (zero overlap with adjacent tokens like 52)
       const hlGrp = document.querySelector('#dg-stream .dg-hl-group');
@@ -1285,7 +1300,7 @@ export async function runUxAestheticSuite(ctx) {
           issues.push('.dg-hl-group overlaps next token "' + (nextEl.textContent || '').trim() + '"');
         }
       }
-      // 6. Clickable step arrows must stay centered to the Cinema content container (<= 3px horizontal delta)
+      // 6. Clickable step arrows + full-pill continuum + Priority/Ignore buttons centered above horizontal N5-N1 bar
       const stepArrows = document.querySelector('#dg-stream .dg-step-arrows');
       const activeBeatLayer = document.querySelector('#dg-stream .dg-beat-layer.is-active') || document.querySelector('#dg-stream .dg-beat-layer');
       if (stepArrows && isVisible(stepArrows) && activeBeatLayer) {
@@ -1294,6 +1309,40 @@ export async function runUxAestheticSuite(ctx) {
         const dxCenter = Math.abs((ar.left + ar.width / 2) - (br.left + br.width / 2));
         if (dxCenter > 3) {
           issues.push('.dg-step-arrows off-center from Cinema stage by ' + dxCenter.toFixed(1) + 'px');
+        }
+        if (jlptRail && isVisible(jlptRail)) {
+          const rr = jlptRail.getBoundingClientRect();
+          if (rr.top < ar.bottom - 4) {
+            issues.push('#dg-jlpt-rail (' + Math.round(rr.top) + ') must sit below .dg-step-arrows (' + Math.round(ar.bottom) + ')');
+          }
+        }
+        const gCont = stepArrows.querySelector('.dg-cont-bar.dict-cont-bar.is-fused');
+        const sBtn = stepArrows.querySelector('.dg-step-btn');
+        const ignBtn = stepArrows.querySelector('[data-dg-toggle-ignore]');
+        if (!ignBtn) {
+          issues.push('Cinema dock missing Ignore (—) parity button');
+        }
+        if (document.querySelector('[data-ds-st="priority"], [data-dg-toggle-priority], [data-ds-rtab="priority"], #vp-tab-pri')) {
+          issues.push('archived Priority UI control still mounted');
+        }
+        if (!gCont || !isVisible(gCont)) {
+          issues.push('missing unified .dg-cont-bar haptic continuum capsule inside Cinema bottom dock');
+        } else {
+          const gr = gCont.getBoundingClientRect();
+          const sr = sBtn ? sBtn.getBoundingClientRect() : null;
+          if (sr && Math.abs(gr.height - sr.height) > 2.5) {
+            issues.push('.dg-cont-bar height (' + gr.height.toFixed(1) + 'px) != .dg-step-btn (' + sr.height.toFixed(1) + 'px)');
+          }
+          if (!gCont.querySelector('.dg-cont-track .dg-cont-val')) {
+            issues.push('.dg-cont-val must live inside .dg-cont-track so 1.00 fills 100% of pill');
+          }
+          const valTxt = (gCont.querySelector('.dg-cont-val')?.textContent || '').trim();
+          if (!/^(?:0\\.\\d\\d|1\\.00)$/.test(valTxt)) {
+            issues.push('.dg-cont-val invalid continuum readout: ' + valTxt);
+          }
+          if (gCont.querySelectorAll('[data-dg-cont-st]').length !== 3) {
+            issues.push('.dg-cont-bar missing 3 regime segments (unseen/reading/settled)');
+          }
         }
       }
       // 7. Canonical Golden Oracle formatter & Spoken Voice vs Forward Explanation sub-beat parser check
@@ -1315,7 +1364,7 @@ export async function runUxAestheticSuite(ctx) {
           issues.push('dgBuildExplanationSubBeats truncated spoken voice quote: ' + sbs[1].text.slice(0, 32));
         }
       }
-      // 8. Left spine rows (>=36px) with Liquid Glass checkmarks & learned ordered above unseen
+      // 8. Left spine double-entendre continuum rows (>=36px) with Liquid Glass checkmarks, DM/Card hover actions & learned above unseen
       const rows = [...document.querySelectorAll('#dg-spine-list .dg-spine-row')];
       if (!rows.length) {
         issues.push('0 spine rows');
@@ -1323,15 +1372,56 @@ export async function runUxAestheticSuite(ctx) {
         const firstH = rows[0].getBoundingClientRect().height;
         if (firstH < 36) issues.push('spine row too cramped (' + Math.round(firstH) + 'px < 36px)');
         if (!rows[0].querySelector('.dg-spine-chk')) issues.push('missing Liquid Glass .dg-spine-chk button');
+        if (!rows[0].querySelector('.dg-row-fill')) issues.push('missing double-entendre .dg-row-fill continuum bar on spine row');
+        if (!rows[0].querySelector('.dg-spine-acts [data-dg-share-dm]') || !rows[0].querySelector('.dg-spine-acts [data-dg-make-card]')) {
+          issues.push('missing DM / Make Card hover actions on grammar spine row');
+        }
         // Learned (settled) items must appear ABOVE upcoming items so user can scroll UP to see previously learned grammar!
         const firstSettledIdx = rows.findIndex(r => r.classList.contains('is-settled'));
-        const firstUnseenIdx = rows.findIndex(r => !r.classList.contains('is-settled'));
+        const firstUnseenIdx = rows.findIndex(r => !r.classList.contains('is-settled') && !r.classList.contains('is-ignored'));
         if (firstSettledIdx !== -1 && firstUnseenIdx !== -1 && firstSettledIdx > firstUnseenIdx) {
           issues.push('settled items appear below unseen items (cannot scroll up to learned grammar)');
         }
       }
       return { checked: true, issues, accVal, rowCount: rows.length };
     })()`);
+
+    // 9. Word Dictionary open-canvas parity & zero #ds-mono-tile / #ds-ex-tile overlap ratchet
+    await openDictionaryWords(cdp);
+    await cdp.eval(`if (typeof dsOpenWord === 'function') dsOpenWord('親しい')`);
+    await sleep(900);
+    const wordOverlapCheck = await cdp.eval(`(() => {
+      const issues = [];
+      const mono = document.getElementById('ds-mono-tile');
+      const ex = document.getElementById('ds-ex-tile');
+      if (mono && !mono.hidden && ex && !ex.hidden) {
+        const mr = mono.getBoundingClientRect();
+        const er = ex.getBoundingClientRect();
+        if (mr.bottom > er.top + 1) {
+          issues.push('#ds-mono-tile overlaps #ds-ex-tile by ' + Math.round(mr.bottom - er.top) + 'px');
+        }
+      }
+      const wordRows = document.querySelectorAll('#ds-rail-list .ds-rail-item');
+      if (wordRows.length > 0) {
+        if (!wordRows[0].querySelector('.ds-row-fill')) {
+          issues.push('Word left-rail rows missing double-entendre .ds-row-fill continuum bar');
+        }
+        const activeRow = document.querySelector('#ds-rail-list .ds-rail-item.on') || wordRows[0];
+        const rr = activeRow.getBoundingClientRect();
+        for (const btn of activeRow.querySelectorAll('.ds-rail-acts button')) {
+          const br = btn.getBoundingClientRect();
+          if (br.width > 0 && br.right > rr.right + 1) {
+            issues.push('Word rail action button clips past right edge (' + Math.round(br.right) + ' > ' + Math.round(rr.right) + ')');
+          }
+        }
+      }
+      const dsTabs = document.getElementById('ds-rail-tabs');
+      if (dsTabs && dsTabs.querySelectorAll('button').length !== 3) {
+        issues.push('#ds-rail-tabs expected 3 pills (Search|Learn|Known), got ' + dsTabs.querySelectorAll('button').length);
+      }
+      return issues;
+    })()`);
+    lgAudit.issues.push(...wordOverlapCheck);
   }
 
   // Restore pristine state for downstream tiers

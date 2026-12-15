@@ -1565,7 +1565,21 @@ if ($('#dm-msgs')) {
       const rd = openDict.dataset.dmOpenRead || '';
       if (w) {
         setTab('books');
+        if (typeof setDictStudioMode === 'function') setDictStudioMode('words');
         if (typeof selectDictStudioWord === 'function') selectDictStudioWord(w, rd, true);
+      }
+      return;
+    }
+    const openGrammar = e.target.closest('[data-dm-open-grammar]');
+    if (openGrammar) {
+      e.stopPropagation();
+      const gid = openGrammar.dataset.dmOpenGrammar || '';
+      if (gid) {
+        setTab('books');
+        if (typeof setDictStudioMode === 'function') setDictStudioMode('grammar');
+        setTimeout(() => {
+          if (typeof dgJumpToGrammarPoint === 'function') dgJumpToGrammarPoint(gid);
+        }, 120);
       }
       return;
     }

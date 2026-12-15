@@ -5,7 +5,11 @@
    DM word sharing & 1-click Anki card creation!
    ============================================================================ */
 let dsQuery = '';
-let dsFilter = 'learning'; // 'all' | 'learning' (unified Calibrate + Mono + Priority + Learn!) | 'priority' | 'known' | 'recent'
+let dsFilter = 'learning'; // 'all' (Search + Recent!) | 'learning' (Learn) | 'known' (Known)
+let dsResultsOffset = 0;
+let dsResultsHasMore = false;
+let dsResultsTotal = 0;
+let dsResultsLoadingMore = false;
 let dsResults = [];
 let dsLearnSkipped = new Set();
 let dsSelectedWord = '';
@@ -21,13 +25,50 @@ let dsSearchSeq = 0;
 let dsDetailSeq = 0;
 let dsExSeq = 0;
 let dsLastCreatedCardId = '';
-let dsRecentWords = (() => {
+function dsRecentStorageKey() {
+  const acct = (typeof activeClientAccountId !== 'undefined' && activeClientAccountId) ? String(activeClientAccountId) : 'default';
+  return `sango_dict_recent_v1:${acct}`;
+}
+function loadDictRecentForAccount() {
   try {
-    const raw = JSON.parse(localStorage.getItem('sango_dict_recent_v1') || '[]');
+    const key = dsRecentStorageKey();
+    let rawStr = localStorage.getItem(key);
+    // One-time migration for legacy default account only (never leaks into peer accounts!)
+    if (!rawStr && key === 'sango_dict_recent_v1:default') {
+      rawStr = localStorage.getItem('sango_dict_recent_v1');
+    }
+    const raw = JSON.parse(rawStr || '[]');
     return Array.isArray(raw) ? raw.slice(0, 40) : [];
   } catch { return []; }
-})();
+}
+let dsRecentWords = loadDictRecentForAccount();
 let dsInited = false;
+
+function resetDictStudioState() {
+  clearTimeout(dsSearchTimer);
+  dsSearchSeq++;
+  dsDetailSeq++;
+  dsExSeq++;
+  dsQuery = '';
+  dsResultsOffset = 0;
+  dsResultsHasMore = false;
+  dsResultsTotal = 0;
+  dsResultsLoadingMore = false;
+  dsResults = [];
+  dsLearnSkipped.clear();
+  dsSelectedWord = '';
+  dsSelectedReading = '';
+  dsEnRevealed = false;
+  dsDetail = null;
+  dsExamples = [];
+  dsExamplesLoading = false;
+  dsPickedExIdx = -1;
+  dsHistoryTrail = [];
+  dsLastCreatedCardId = '';
+  dsRecentWords = loadDictRecentForAccount();
+  if (typeof dictContCache !== 'undefined' && dictContCache instanceof Map) dictContCache.clear();
+  syncDictSearchInputs('');
+}
 
 function syncDictSearchInputs(val) {
   dsQuery = val;
@@ -59,7 +100,7 @@ function recordDictRecent(entry) {
     dict_stars: entry.dict_stars || 0,
   };
   dsRecentWords = [item, ...dsRecentWords.filter(x => x.word !== item.word)].slice(0, 40);
-  try { localStorage.setItem('sango_dict_recent_v1', JSON.stringify(dsRecentWords)); } catch {}
+  try { localStorage.setItem(dsRecentStorageKey(), JSON.stringify(dsRecentWords)); } catch {}
 }
 
 function dsResolveStatus(word, serverStatus = '') {
@@ -88,10 +129,61 @@ function dsRenderStarsHtml(starsVal) {
   return html;
 }
 
+function dsProbForRow(canon, st) {
+  const cached = dictContCache.get(canon)?.data;
+  if (cached && typeof cached.prob === 'number' && Number.isFinite(cached.prob)) {
+    return Math.max(0, Math.min(1, Math.round(cached.prob * 100) / 100));
+  }
+  if (apUiState.probs && typeof apUiState.probs[canon] === 'number' && Number.isFinite(apUiState.probs[canon])) {
+    return Math.max(0, Math.min(1, Math.round(apUiState.probs[canon] * 100) / 100));
+  }
+  if (st === 'known') return 1.00;
+  if (st === 'learning' || st === 'priority') return 0.50;
+  return 0.08;
+}
+
+function dsSyncRailRowLive(word, prob, explicitStatus = '') {
+  const w = String(word || '').trim();
+  if (!w) return;
+  const p = Math.max(0, Math.min(1, Math.round(Number(prob) * 100) / 100));
+  const band = apBandForProb(p);
+  const st = explicitStatus || band;
+  const isKn = st === 'known' || p >= 0.70;
+  const isLrn = !isKn && (st === 'learning' || st === 'priority' || p >= 0.30);
+  document.querySelectorAll(`#ds-rail-list .ds-rail-item[data-ds-canon="${CSS.escape(w)}"]`).forEach(row => {
+    row.dataset.contProb = p.toFixed(2);
+    row.classList.remove('band-unknown', 'band-learning', 'band-known');
+    row.classList.add(`band-${band}`);
+    row.classList.toggle('is-settled', isKn);
+    row.classList.toggle('is-learning', isLrn);
+    const fill = row.querySelector('.ds-row-fill');
+    if (fill) fill.style.transform = `scaleX(${p.toFixed(3)})`;
+    const probEl = row.querySelector('.ds-row-prob');
+    if (probEl) probEl.textContent = p.toFixed(2);
+    const chk = row.querySelector('.ds-rail-chk');
+    if (chk) {
+      chk.classList.toggle('is-settled', isKn);
+      chk.classList.toggle('is-learning', isLrn);
+      chk.setAttribute('aria-pressed', isKn ? 'true' : 'false');
+    }
+    const dot = row.querySelector('.ds-st-dot');
+    if (dot) dot.className = `ds-st-dot ${st}`;
+  });
+}
+
+function dsSyncKnownCountDisplay() {
+  const el = $('#ds-rail-count');
+  if (el && typeof vocab !== 'undefined' && vocab?.known) {
+    el.textContent = `${vocab.known.size.toLocaleString()} known`;
+  }
+}
+
 function renderDictStudioRail() {
   const listEl = $('#ds-rail-list');
   if (!listEl) return;
-  const items = dsFilter === 'recent' && !dsQuery.trim()
+  dsSyncKnownCountDisplay();
+  const showingRecent = (dsFilter === 'all' || dsFilter === 'recent') && !dsQuery.trim();
+  const items = showingRecent
     ? dsRecentWords.map(r => ({
         word: r.word,
         canonical_word: r.canonical_word || r.word,
@@ -105,45 +197,56 @@ function renderDictStudioRail() {
   if (!items.length) {
     const emptyMsg = dsQuery.trim()
       ? `No entries found for “${esc(dsQuery.trim())}”.`
-      : (dsFilter === 'recent'
-        ? 'No recent lookups yet — search any word above.'
-        : (dsFilter === 'all'
-          ? 'Type kanji, hiragana, romaji, or English — or tap Learn / Priority / Known to browse your words.'
-          : `No ${esc(dsFilter)} words yet.`));
-    listEl.innerHTML = `<div style="padding:22px 12px;text-align:center;font-size:12px;color:rgba(255,255,255,.58);line-height:1.5">${emptyMsg}</div>`;
+      : (showingRecent
+        ? 'Type kanji, hiragana, romaji, or English — recent lookups appear here.'
+        : `No ${esc(dsFilter)} words yet.`);
+    listEl.innerHTML = `<div style="padding:22px 12px;text-align:center;font-size:12px;color:var(--faint);line-height:1.5">${emptyMsg}</div>`;
     return;
   }
 
-  listEl.innerHTML = items.map(it => {
+  const recentHdr = showingRecent
+    ? `<div class="dg-spine-divider" aria-hidden="true"><span>Recent</span></div>`
+    : '';
+
+  listEl.innerHTML = recentHdr + items.map(it => {
     const canon = it.canonical_word || it.word;
     const st = dsResolveStatus(canon, it.status || '');
+    const p = dsProbForRow(canon, st);
+    const band = apBandForProb(p);
+    const isKn = st === 'known' || p >= 0.70;
+    const isLrn = !isKn && (st === 'learning' || st === 'priority' || p >= 0.30);
     const on = it.word === dsSelectedWord && (!dsSelectedReading || !it.reading || it.reading === dsSelectedReading);
     const isMono = !!it.is_mono_word;
-    const gloss = it.senses?.[0]?.defs?.slice(0, 3).join('; ') || '';
-    const jlpt = it.jlpt?.[0] ? `<span class="mcard-pill" style="padding:1px 6px;font-size:9.5px">${esc(it.jlpt[0])}</span>` : '';
-    const monoTag = isMono ? `<span class="ds-mono-badge" title="Core 国語辞典 defining word${it.mono_def_hits ? ` · unlocks ${it.mono_def_hits} defs` : ''}">国語</span>` : '';
-    const showQuickKnown = dsFilter === 'learning' && !dsQuery.trim() && st !== 'known';
+    const gloss = it.senses?.[0]?.defs?.slice(0, 2).join('; ') || '';
+    const monoTag = isMono ? `<span class="ds-rail-mono-dot" title="Core 国語辞典 defining word">国</span>` : '';
     return `
-      <div class="ds-rail-item${on ? ' on' : ''}${isMono ? ' is-mono' : ''}" data-ds-pick="${esc(it.word)}" data-ds-read="${esc(it.reading || '')}" role="button" tabindex="0">
-        <div class="ds-rail-row1">
-          <span class="ds-st-dot ${esc(st)}" data-ds-dot="${esc(canon)}" title="${esc(st)}"></span>
-          <span class="ds-rail-w">${esc(it.word)}</span>
-          ${it.reading && it.reading !== it.word ? `<span class="ds-rail-r">${esc(it.reading)}</span>` : ''}
-          ${monoTag}
-          ${jlpt}
+      <div class="ds-rail-item dg-spine-row band-${band}${on ? ' on is-focus' : ''}${isKn ? ' is-settled' : ''}${isLrn ? ' is-learning' : ''}${isMono ? ' is-mono' : ''}" data-ds-pick="${esc(it.word)}" data-ds-read="${esc(it.reading || '')}" data-ds-canon="${esc(canon)}" data-cont-prob="${p.toFixed(2)}" role="listitem" tabindex="0" title="${esc(it.word)} · ${p.toFixed(2)} (drag horizontally to adjust)">
+        <span class="ds-row-fill dg-row-fill" style="transform:scaleX(${p.toFixed(3)})" aria-hidden="true"></span>
+        <button type="button" class="dg-spine-chk ds-rail-chk${isKn ? ' is-settled' : ''}${isLrn ? ' is-learning' : ''}" data-ds-rail-toggle="${esc(canon)}" aria-pressed="${isKn ? 'true' : 'false'}" title="${isKn ? 'Known (click to mark unknown)' : 'Mark known'}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+        </button>
+        <span class="ds-st-dot ${esc(st)}" data-ds-dot="${esc(canon)}" hidden></span>
+        <div class="ds-rail-main">
+          <div class="ds-rail-row1">
+            <span class="ds-rail-w">${esc(it.word)}</span>
+            ${it.reading && it.reading !== it.word ? `<span class="ds-rail-r">${esc(it.reading)}</span>` : ''}
+            ${monoTag}
+          </div>
+          ${gloss ? `<div class="ds-rail-gloss">${esc(gloss)}</div>` : ''}
         </div>
-        <div class="ds-rail-row2">
-          <div class="ds-rail-gloss">${esc(gloss)}</div>
+        <div class="ds-rail-tail">
+          <span class="ds-row-prob dg-row-prob" aria-hidden="true">${p.toFixed(2)}</span>
           <div class="ds-rail-acts">
-            ${showQuickKnown ? `<button type="button" class="cs-ic-btn kn" data-ds-rail-known="${esc(canon)}" title="Mark Known" aria-label="Mark Known" style="font-size:12px;font-weight:800">✓</button>` : ''}
             <button type="button" class="cs-ic-btn" data-ds-rail-dm="${esc(canon)}" title="Send word in DMs" aria-label="Send word">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
             </button>
-            <button type="button" class="cs-ic-btn" data-ds-rail-card="${esc(it.word)}" data-ds-rail-read="${esc(it.reading || '')}" title="Create Anki Card" aria-label="Create Card" style="font-size:14px;font-weight:800">+</button>
+            <button type="button" class="cs-ic-btn" data-ds-rail-card="${esc(it.word)}" data-ds-rail-read="${esc(it.reading || '')}" title="Create Anki Card" aria-label="Create Card" style="font-size:13px;font-weight:800">+</button>
           </div>
         </div>
       </div>`;
-  }).join('');
+  }).join('') + ((!showingRecent && dsResultsHasMore)
+    ? `<button type="button" class="dg-load-more" data-ds-load-more="1" style="margin:8px auto 12px">${dsResultsLoadingMore ? 'Loading…' : `Load more (${items.length.toLocaleString()} / ${dsResultsTotal.toLocaleString()})`}</button>`
+    : '');
 }
 
 // ============================================================================
@@ -646,14 +749,14 @@ function renderDictStudioCrumbs() {
   const el = $('#ds-crumbs');
   if (!el) return;
   if (dsHistoryTrail.length <= 1) {
-    el.innerHTML = `<span style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.52)">Sango Dictionary · Sudachi</span>`;
+    el.innerHTML = `<span class="ds-crumb-title">Sango Dictionary · Sudachi</span>`;
     return;
   }
   el.innerHTML = dsHistoryTrail.slice(-5).map((h, idx, arr) => {
     const isLast = idx === arr.length - 1;
     return isLast
-      ? `<span class="ds-crumb" style="background:rgba(255,255,255,.18);color:#fff;cursor:default">${esc(h.word)}</span>`
-      : `<button type="button" class="ds-crumb" data-ds-crumb="${esc(h.word)}" data-ds-crumb-read="${esc(h.reading || '')}">${esc(h.word)}</button><span style="color:rgba(255,255,255,.35);font-size:11px">›</span>`;
+      ? `<span class="ds-crumb is-cur">${esc(h.word)}</span>`
+      : `<button type="button" class="ds-crumb" data-ds-crumb="${esc(h.word)}" data-ds-crumb-read="${esc(h.reading || '')}">${esc(h.word)}</button><span class="ds-crumb-sep">›</span>`;
   }).join('');
 }
 
@@ -755,20 +858,20 @@ function renderDictStudioDetail() {
   const metaParts = [];
   if (isMonoWord) {
     const h = Number(dsDetail.mono_def_hits || 0);
-    metaParts.push(`<span class="ds-pill mono-core">国語辞典${h > 0 ? ` · ${h} defs` : ''}</span>`);
+    metaParts.push(`<span class="ds-meta-bit is-mono">国語辞典${h > 0 ? ` · ${h} defs` : ''}</span>`);
   }
-  if (e.jlpt?.length) metaParts.push(`<span class="ds-pill jlpt">${esc(e.jlpt[0])}</span>`);
-  metaParts.push(`<span class="ds-pill">${dsRenderStarsHtml(dsDetail.dict_stars)}</span>`);
-  if (e.freq?.jpdb) metaParts.push(`<span class="ds-pill freq">JPDB #${Number(e.freq.jpdb).toLocaleString()}</span>`);
-  if (e.freq?.bccwj) metaParts.push(`<span class="ds-pill freq">BCCWJ #${Number(e.freq.bccwj).toLocaleString()}</span>`);
-  if (dsDetail.library_hits > 0) metaParts.push(`<span class="ds-pill lib">${dsDetail.library_hits}× in your anime</span>`);
+  if (e.jlpt?.length) metaParts.push(`<span class="ds-meta-bit">${esc(e.jlpt[0])}</span>`);
+  metaParts.push(`<span class="ds-meta-bit">${dsRenderStarsHtml(dsDetail.dict_stars)}</span>`);
+  if (e.freq?.jpdb) metaParts.push(`<span class="ds-meta-bit">JPDB #${Number(e.freq.jpdb).toLocaleString()}</span>`);
+  if (e.freq?.bccwj) metaParts.push(`<span class="ds-meta-bit">BCCWJ #${Number(e.freq.bccwj).toLocaleString()}</span>`);
+  if (dsDetail.library_hits > 0) metaParts.push(`<span class="ds-meta-bit">${dsDetail.library_hits}× in your anime</span>`);
   if (e.other_forms?.length) {
     const alts = e.other_forms.slice(0, 4).map(f => f.word === e.word ? f.reading : f.word).filter(Boolean);
-    if (alts.length) metaParts.push(`<span class="ds-pill alt">Also: ${esc(alts.join(' · '))}</span>`);
+    if (alts.length) metaParts.push(`<span class="ds-meta-bit is-jp">Also ${esc(alts.join(' · '))}</span>`);
   }
   const dsMetaEl = $('#ds-meta-strip');
   if (dsMetaEl) {
-    dsMetaEl.innerHTML = metaParts.join('');
+    dsMetaEl.innerHTML = metaParts.join('<span class="ds-meta-sep" aria-hidden="true">·</span>');
     if (typeof hydrateDictStudioContinuumPill === 'function') {
       hydrateDictStudioContinuumPill(dsMetaEl, canon, e.reading || '');
     }
@@ -871,13 +974,24 @@ function renderDictStudioDetail() {
   renderDictStudioExamples();
 }
 
-async function runDictStudioSearch(autoSelectFirst = false) {
-  const mySeq = ++dsSearchSeq;
+async function runDictStudioSearch(autoSelectFirst = false, append = false) {
+  const mySeq = append ? dsSearchSeq : ++dsSearchSeq;
   const q = dsQuery.trim();
   const filt = dsFilter;
   if ($('#ds-learn-refresh')) $('#ds-learn-refresh').hidden = !(filt === 'learning' && !q);
 
-  if (filt === 'recent' && !q) {
+  if (!append) {
+    dsResultsOffset = 0;
+    dsResultsHasMore = false;
+    dsResultsTotal = 0;
+    dsResultsLoadingMore = false;
+  } else {
+    if (dsResultsLoadingMore || !dsResultsHasMore) return;
+    dsResultsLoadingMore = true;
+  }
+
+  if (!q && (filt === 'all' || filt === 'recent')) {
+    dsResults = [];
     if ($('#ds-romaji-hint')) $('#ds-romaji-hint').hidden = true;
     renderDictStudioRail();
     if (autoSelectFirst && !dsSelectedWord && dsRecentWords.length) {
@@ -885,31 +999,42 @@ async function runDictStudioSearch(autoSelectFirst = false) {
     }
     return;
   }
-  if (!q && filt === 'all') {
-    dsResults = [];
-    if ($('#ds-romaji-hint')) $('#ds-romaji-hint').hidden = true;
-    renderDictStudioRail();
-    return;
-  }
   try {
     let res;
+    const pageLimit = (!q && filt === 'known') ? 80 : 48;
     if (!q && filt === 'learning') {
-      // Unified Calibrate + Monolingual Dictionary Words + Priority + Learning feed!
+      // Unified Calibrate + Monolingual Dictionary Words + Learning feed!
       const p = new URLSearchParams({ limit: '48' });
       if (dsLearnSkipped.size) p.set('exclude', [...dsLearnSkipped].join(','));
       res = await api(`/api/dict/learn?${p.toString()}`);
     } else {
       const params = new URLSearchParams();
       if (q) params.set('q', q);
-      if (filt && filt !== 'recent') params.set('filter', filt);
-      params.set('limit', '40');
+      if (filt && filt !== 'recent' && filt !== 'all') params.set('filter', filt);
+      params.set('limit', String(pageLimit));
+      if (append && dsResultsOffset > 0) params.set('offset', String(dsResultsOffset));
       res = await api(`/api/dict/search?${params.toString()}`);
     }
     if (mySeq !== dsSearchSeq) return;
-    dsResults = res.results || [];
-    if ($('#ds-rail-count') && res.dict_words) {
-      $('#ds-rail-count').textContent = `${Math.round(res.dict_words / 1000)}k`;
+    const incoming = res.results || [];
+    if (append) {
+      const seen = new Set(dsResults.map(r => `${r.word}|${r.reading || ''}`));
+      for (const r of incoming) {
+        const k = `${r.word}|${r.reading || ''}`;
+        if (!seen.has(k)) {
+          seen.add(k);
+          dsResults.push(r);
+        }
+      }
+      dsResultsOffset += pageLimit;
+    } else {
+      dsResults = incoming;
+      dsResultsOffset = pageLimit;
     }
+    dsResultsHasMore = !!res.has_more;
+    dsResultsTotal = Number(res.total || dsResults.length);
+    dsResultsLoadingMore = false;
+    dsSyncKnownCountDisplay();
     const rHint = $('#ds-romaji-hint');
     if (rHint) {
       if (q && res.romaji_kana) {
@@ -1022,6 +1147,15 @@ async function createCardFromDict(word, reading = '', exampleObj = null, openStu
       body: JSON.stringify(payload),
     });
     const card = res.card;
+    if (card && card.id && typeof sangoRegisterCardUndo === 'function') {
+      sangoRegisterCardUndo(card.id, `Card 「${targetWord}」`, () => {
+        if (dsLastCreatedCardId === card.id) {
+          dsLastCreatedCardId = '';
+          const openBtn = $('#ds-top-open-cs');
+          if (openBtn) openBtn.hidden = true;
+        }
+      });
+    }
     if (res.vocab) {
       loadVocabFromState(res.vocab, res.vocab_rev);
       const canonTarget = (res.canonical_target || targetWord).trim();
@@ -1155,34 +1289,63 @@ function initDictStudioBindings() {
     runDictStudioSearch(false);
   });
 
-  $('#ds-rail-list')?.addEventListener('click', e => {
-    const knBtn = e.target.closest('[data-ds-rail-known]');
-    if (knBtn) {
-      e.stopPropagation();
-      const w = knBtn.dataset.dsRailKnown;
-      if (w) setWordStatus(w, 'known');
-      return;
-    }
-    const dmBtn = e.target.closest('[data-ds-rail-dm]');
-    if (dmBtn) {
-      e.stopPropagation();
-      const w = dmBtn.dataset.dsRailDm;
-      openDmSharePop(dmBtn, { word: w }, `Word 「${w}」`);
-      return;
-    }
-    const cardBtn = e.target.closest('[data-ds-rail-card]');
-    if (cardBtn) {
-      e.stopPropagation();
-      createCardFromDict(cardBtn.dataset.dsRailCard, cardBtn.dataset.dsRailRead || '', null, false, cardBtn);
-      return;
-    }
-    const item = e.target.closest('[data-ds-pick]');
-    if (!item) return;
-    selectDictStudioWord(item.dataset.dsPick, item.dataset.dsRead || '', true);
-    if (window.matchMedia('(max-width: 900px), (max-aspect-ratio: 10/11)').matches) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  });
+  const dsRailListEl = $('#ds-rail-list');
+  if (dsRailListEl) {
+    dsBindRailRowDrag(dsRailListEl);
+    dsRailListEl.addEventListener('scroll', () => {
+      if (!dsResultsHasMore || dsResultsLoadingMore) return;
+      if (dsRailListEl.scrollTop + dsRailListEl.clientHeight >= dsRailListEl.scrollHeight - 240) {
+        runDictStudioSearch(false, true);
+      }
+    }, { passive: true });
+    dsRailListEl.addEventListener('click', e => {
+      const moreBtn = e.target.closest('[data-ds-load-more]');
+      if (moreBtn) {
+        e.stopPropagation();
+        runDictStudioSearch(false, true);
+        return;
+      }
+      const togBtn = e.target.closest('[data-ds-rail-toggle]');
+      if (togBtn) {
+        e.stopPropagation();
+        const w = togBtn.dataset.dsRailToggle;
+        if (w) {
+          const curSt = dsResolveStatus(w);
+          const nextSt = curSt === 'known' ? 'unknown' : 'known';
+          const nextP = apProbForManualStatus(nextSt);
+          dsSyncRailRowLive(w, nextP, nextSt);
+          setWordStatus(w, nextSt);
+        }
+        return;
+      }
+      const knBtn = e.target.closest('[data-ds-rail-known]');
+      if (knBtn) {
+        e.stopPropagation();
+        const w = knBtn.dataset.dsRailKnown;
+        if (w) setWordStatus(w, 'known');
+        return;
+      }
+      const dmBtn = e.target.closest('[data-ds-rail-dm]');
+      if (dmBtn) {
+        e.stopPropagation();
+        const w = dmBtn.dataset.dsRailDm;
+        openDmSharePop(dmBtn, { word: w }, `Word 「${w}」`);
+        return;
+      }
+      const cardBtn = e.target.closest('[data-ds-rail-card]');
+      if (cardBtn) {
+        e.stopPropagation();
+        createCardFromDict(cardBtn.dataset.dsRailCard, cardBtn.dataset.dsRailRead || '', null, false, cardBtn);
+        return;
+      }
+      const item = e.target.closest('[data-ds-pick]');
+      if (!item) return;
+      selectDictStudioWord(item.dataset.dsPick, item.dataset.dsRead || '', true);
+      if (window.matchMedia('(max-width: 900px), (max-aspect-ratio: 10/11)').matches) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+  }
 
   bindUnifiedTokLookup($('#ds-stage'));
   bindUnifiedTokLookup($('#clip-pop'));
@@ -1804,6 +1967,9 @@ async function mineAutopilotCandidate(word) {
       body: JSON.stringify(payload),
     });
     const card = res.card;
+    if (card && card.id && typeof sangoRegisterCardUndo === 'function') {
+      sangoRegisterCardUndo(card.id, `Card 「${w}」`);
+    }
     if (res.vocab) {
       loadVocabFromState(res.vocab, res.vocab_rev);
       refreshVocabHighlights();
@@ -2128,6 +2294,7 @@ function updateContinuumBarLive(bar, prob, detentPulse = false) {
   bar.dataset.contProb = p.toFixed(2);
   bar.classList.remove('band-unknown', 'band-learning', 'band-known');
   bar.classList.add(`band-${band}`);
+  bar.classList.toggle('is-full', p >= 0.99);
   const valEl = bar.querySelector('.dict-cont-val');
   if (valEl) valEl.textContent = p.toFixed(2);
   const fillEl = bar.querySelector('.dict-cont-fill');
@@ -2135,6 +2302,7 @@ function updateContinuumBarLive(bar, prob, detentPulse = false) {
   const thumbEl = bar.querySelector('.dict-cont-thumb');
   if (thumbEl) {
     thumbEl.style.left = `${pct}%`;
+    thumbEl.classList.toggle('at-edge', p <= 0.02 || p >= 0.95);
     if (detentPulse) {
       thumbEl.classList.remove('is-detent');
       void thumbEl.offsetWidth;
@@ -2159,10 +2327,11 @@ function apSyncBarsForWord(word, prob, explicitBand = '') {
   document.querySelectorAll(`.dict-cont-bar[data-cont-word="${CSS.escape(w)}"]`).forEach(el => {
     if (!el.classList.contains('is-dragging')) updateContinuumBarLive(el, p);
   });
+  dsSyncRailRowLive(w, p, band);
 }
 
 function apProbForManualStatus(st) {
-  if (st === 'known') return 0.95;
+  if (st === 'known') return 1.00;
   if (st === 'learning' || st === 'priority') return 0.50;
   if (st === 'unknown') return 0.05;
   return null;
@@ -2221,15 +2390,22 @@ function bindContinuumDrag(rootEl) {
     return apApplyMagneticDetent((clientX - r.left) / r.width);
   };
 
+  rootEl.addEventListener('dragstart', e => {
+    if (e.target instanceof Element && e.target.closest('.dict-cont-bar')) e.preventDefault();
+  });
+
   rootEl.addEventListener('pointerdown', e => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
     const targetEl = e.target instanceof Element ? e.target : null;
     const track = targetEl ? targetEl.closest('.dict-cont-track') : null;
     if (!track) return;
     const bar = track.closest('.dict-cont-bar');
     if (!bar) return;
 
+    e.preventDefault();
     const startX = e.clientX;
     let moved = false;
+    let committed = false;
     const word = bar.dataset.contWord || '';
     let lastBand = apBandForProb(Number(bar.dataset.contProb || 0));
     let curProb = Number(bar.dataset.contProb || 0);
@@ -2254,6 +2430,7 @@ function bindContinuumDrag(rootEl) {
       const curBand = apBandForProb(curProb);
       const crossed = curBand !== lastBand;
       updateContinuumBarLive(bar, curProb, crossed);
+      if (word) dsSyncRailRowLive(word, curProb, curBand);
       if (crossed) {
         apPlayContinuumDetentTick(curBand);
         lastBand = curBand;
@@ -2261,22 +2438,26 @@ function bindContinuumDrag(rootEl) {
     };
 
     const onEnd = ev => {
+      if (committed) return;
+      committed = true;
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onEnd);
       window.removeEventListener('pointercancel', onEnd);
+      track.removeEventListener('lostpointercapture', onEnd);
       if (!moved) return;
       bar.classList.remove('is-dragging');
-      try { if (track.hasPointerCapture(ev.pointerId)) track.releasePointerCapture(ev.pointerId); } catch {}
+      try { if (ev && typeof ev.pointerId === 'number' && track.hasPointerCapture(ev.pointerId)) track.releasePointerCapture(ev.pointerId); } catch {}
       // Suppress trailing synthetic click on underlying status button after a drag scrub
       const swallowClick = ce => { ce.preventDefault(); ce.stopImmediatePropagation(); };
       bar.addEventListener('click', swallowClick, { capture: true, once: true });
-      setTimeout(() => bar.removeEventListener('click', swallowClick, { capture: true }), 80);
+      setTimeout(() => bar.removeEventListener('click', swallowClick, { capture: true }), 90);
       commitContinuumBarValue(bar, word, curProb);
     };
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onEnd);
     window.addEventListener('pointercancel', onEnd);
+    track.addEventListener('lostpointercapture', onEnd);
   });
 
   rootEl.addEventListener('keydown', e => {
@@ -2296,6 +2477,96 @@ function bindContinuumDrag(rootEl) {
     const cur = Number(bar.dataset.contProb || 0);
     const next = Math.max(0, Math.min(1, Math.round((cur + delta) * 100) / 100));
     commitContinuumBarValue(bar, bar.dataset.contWord || '', next);
+  });
+}
+
+function dsBindRailRowDrag(listEl) {
+  if (!listEl || listEl._dsRailDragBound) return;
+  listEl._dsRailDragBound = true;
+
+  listEl.addEventListener('dragstart', e => {
+    if (e.target instanceof Element && e.target.closest('.ds-rail-item')) e.preventDefault();
+  });
+
+  listEl.addEventListener('pointerdown', e => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const targetEl = e.target instanceof Element ? e.target : null;
+    if (!targetEl || targetEl.closest('button')) return;
+    const row = targetEl.closest('.ds-rail-item[data-ds-canon]');
+    if (!row) return;
+    const canon = row.dataset.dsCanon || '';
+    if (!canon) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let scrubbing = false;
+    let aborted = false;
+    let committed = false;
+    let curProb = Number(row.dataset.contProb || 0);
+    let lastBand = apBandForProb(curProb);
+
+    const onMove = ev => {
+      if (aborted) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!scrubbing) {
+        if (Math.abs(dy) >= 8 && Math.abs(dy) >= Math.abs(dx)) {
+          aborted = true;
+          cleanup();
+          return;
+        }
+        if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+        scrubbing = true;
+        row.classList.add('is-scrubbing');
+        try { row.setPointerCapture(ev.pointerId); } catch {}
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) {
+            if (!window.__sangoTickAc) window.__sangoTickAc = new AC();
+            if (window.__sangoTickAc.state === 'suspended') window.__sangoTickAc.resume().catch(() => {});
+          }
+        } catch {}
+      }
+      const r = row.getBoundingClientRect();
+      if (!r.width) return;
+      curProb = apApplyMagneticDetent((ev.clientX - r.left) / r.width);
+      const curBand = apBandForProb(curProb);
+      const crossed = curBand !== lastBand;
+      dsSyncRailRowLive(canon, curProb, curBand);
+      document.querySelectorAll(`.dict-cont-bar[data-cont-word="${CSS.escape(canon)}"]`).forEach(bar => {
+        updateContinuumBarLive(bar, curProb, crossed);
+      });
+      if (crossed) {
+        apPlayContinuumDetentTick(curBand);
+        lastBand = curBand;
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      row.removeEventListener('lostpointercapture', finish);
+    };
+
+    const finish = ev => {
+      if (committed) return;
+      committed = true;
+      cleanup();
+      if (!scrubbing) return;
+      row.classList.remove('is-scrubbing');
+      try { if (ev && typeof ev.pointerId === 'number' && row.hasPointerCapture(ev.pointerId)) row.releasePointerCapture(ev.pointerId); } catch {}
+      const swallowClick = ce => { ce.preventDefault(); ce.stopImmediatePropagation(); };
+      row.addEventListener('click', swallowClick, { capture: true, once: true });
+      setTimeout(() => row.removeEventListener('click', swallowClick, { capture: true }), 100);
+      const cap = document.querySelector(`.dict-cont-bar[data-cont-word="${CSS.escape(canon)}"]`);
+      commitContinuumBarValue(cap, canon, curProb);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    row.addEventListener('lostpointercapture', finish);
   });
 }
 
@@ -2351,15 +2622,20 @@ function insertContinuumBarIntoPop(popEl, word, data) {
 
 async function attachContinuumBarToPop(popEl) {
   if (!popEl) return;
-  if (popEl.id === 'dict-pop' && !popEl.classList.contains('open')) return;
+  if ((popEl.id === 'dict-pop' || popEl.id === 'dict-sub-pop') && !popEl.classList.contains('open')) return;
   if (popEl.id === 'pip-dict-body' && popEl.hidden) return;
   const wordEl = popEl.querySelector('.dict-word');
   const stBar = popEl.querySelector('.dict-status-bar');
   if (!wordEl || !stBar) return;
 
-  const activeWord = (typeof popWord === 'string' && popWord.trim())
-    ? popWord.trim()
-    : (wordEl.textContent || '').trim();
+  const resolvePopWord = el => {
+    const dsW = (el.dataset.popActiveWord || '').trim();
+    if (dsW) return dsW;
+    if (el.id === 'dict-sub-pop' && typeof subPopWord === 'string' && subPopWord.trim()) return subPopWord.trim();
+    if (el.id !== 'dict-sub-pop' && typeof popWord === 'string' && popWord.trim()) return popWord.trim();
+    return (el.querySelector('.dict-word')?.textContent || '').trim();
+  };
+  const activeWord = resolvePopWord(popEl);
   if (!activeWord) return;
   const reading = (popEl.querySelector('.dict-read')?.textContent || '').trim();
 
@@ -2380,11 +2656,9 @@ async function attachContinuumBarToPop(popEl) {
 
   const mySeq = ++dictContFetchSeq;
   const data = await fetchWordContinuumCached(activeWord, reading);
-  if (!data || mySeq !== dictContFetchSeq) return;
-  if (popEl.id === 'dict-pop' && !popEl.classList.contains('open')) return;
-  const curWordNow = (typeof popWord === 'string' && popWord.trim())
-    ? popWord.trim()
-    : (popEl.querySelector('.dict-word')?.textContent || '').trim();
+  if (!data) return;
+  if ((popEl.id === 'dict-pop' || popEl.id === 'dict-sub-pop') && !popEl.classList.contains('open')) return;
+  const curWordNow = resolvePopWord(popEl);
   if (curWordNow !== activeWord) return;
   insertContinuumBarIntoPop(popEl, activeWord, data);
 }
@@ -2424,9 +2698,10 @@ function initDictPopContinuumUi() {
       const stBtn = targetEl ? targetEl.closest('[data-set-st]') : null;
       if (!stBtn) return;
       const st = stBtn.getAttribute('data-set-st') || '';
-      const w = (typeof popWord === 'string' && popWord.trim())
-        ? popWord.trim()
-        : (el.querySelector('.dict-word')?.textContent || '').trim();
+      const w = (el.dataset.popActiveWord || '').trim()
+        || (el.id === 'dict-sub-pop' && typeof subPopWord === 'string' ? subPopWord.trim() : '')
+        || (el.id !== 'dict-sub-pop' && typeof popWord === 'string' ? popWord.trim() : '')
+        || (el.querySelector('.dict-word')?.textContent || '').trim();
       if (!w) return;
       const mapped = apProbForManualStatus(st);
       if (mapped !== null) {
@@ -2438,6 +2713,7 @@ function initDictPopContinuumUi() {
     });
   };
   watchPop($('#dict-pop'));
+  watchPop($('#dict-sub-pop'));
   watchPop($('#pip-dict-body'));
 
   // 2-Way Sync: Dictionary Studio status buttons -> animate continuum bar immediately

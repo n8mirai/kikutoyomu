@@ -87,7 +87,7 @@ function renderDmsView(preserveScroll = false) {
     const delBtnHtml = isMe
       ? `<button type="button" class="dm-del-btn" data-dm-del="${esc(m.id)}" title="Delete message" aria-label="Delete message"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`
       : '';
-    const isRich = !!(m.game || m.draw_game || m.poker_game || m.card || m.content || m.word);
+    const isRich = !!(m.game || m.draw_game || m.poker_game || m.card || m.content || m.word || m.grammar);
     return `
       <div class="dm-row ${isMe ? 'me' : 'them'}${(m.game || m.draw_game || m.poker_game) ? ' game-row' : ''}${isRich ? ' rich-row' : ''}" data-dm-msg-id="${esc(m.id)}">
         ${m.game ? renderDmGameHtml(m, meAcct, peer) : ''}
@@ -96,6 +96,7 @@ function renderDmsView(preserveScroll = false) {
         ${m.card ? renderDmCardHtml(m.card, isMe, m.from_account) : ''}
         ${m.content ? renderDmContentHtml(m.content) : ''}
         ${m.word ? renderDmWordHtml(m.word) : ''}
+        ${m.grammar ? renderDmGrammarHtml(m.grammar) : ''}
         ${m.text ? `<div class="dm-bubble">${renderDmClickableJpText(m.text, m.text_tokens)}</div>` : ''}
         <div class="dm-meta-row">${delBtnHtml}<span class="dm-ts">${esc(tStr)}</span></div>
       </div>`;

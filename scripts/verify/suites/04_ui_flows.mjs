@@ -97,6 +97,32 @@ export async function runUiFlowsSuite(ctx) {
     JSON.stringify(devIconCheck),
   );
 
+  // 2c. Profile-Switch Isolation Ratchet (/sweep profile-isolation): switching accounts must flush
+  // Dictionary Studio Learn/Known lists, Grammar Book, dictClientCache, dictContCache, and Undo stack!
+  const isoCheck = await cdp.eval(`(async () => {
+    const origId = activeClientAccountId || 'default';
+    if (typeof setTab === 'function') setTab('books');
+    if (typeof setDictStudioMode === 'function') setDictStudioMode('words');
+    await new Promise(r => setTimeout(r, 450));
+    const nathanLen = Array.isArray(dsResults) ? dsResults.length : 0;
+    if (typeof dictContCache !== 'undefined') dictContCache.set('__iso_probe__', { data: { prob: 0.99 }, ts: Date.now() });
+    if (typeof dictClientCache !== 'undefined') dictClientCache.set('__iso_probe__', { entries: [] });
+    if (typeof sangoPushUndo === 'function') sangoPushUndo('__iso_probe__', () => {});
+    setClientAccountId('__iso_peer_probe__');
+    const dsCleared = Array.isArray(dsResults) && dsResults.length === 0 && !dsSelectedWord;
+    const dgCleared = Array.isArray(dgPoints) && dgPoints.length === 0 && !dgLoadedAcctId;
+    const contCleared = typeof dictContCache === 'undefined' || !dictContCache.has('__iso_probe__');
+    const dictCleared = typeof dictClientCache === 'undefined' || !dictClientCache.has('__iso_probe__');
+    const undoCleared = typeof sangoUndoStack === 'undefined' || sangoUndoStack.length === 0;
+    setClientAccountId(origId);
+    return { nathanLen, dsCleared, dgCleared, contCleared, dictCleared, undoCleared };
+  })()`);
+  reporter.check(
+    'Profile-switch isolation: Dictionary Learn, Grammar Book, continuum/dict caches & undo reset cleanly',
+    isoCheck.dsCleared && isoCheck.dgCleared && isoCheck.contCleared && isoCheck.dictCleared && isoCheck.undoCleared,
+    JSON.stringify(isoCheck),
+  );
+
   // 3. Profile -> Words deep tab pagination (never dumps 10k DOM nodes at once!)
   await cdp.gotoView('profile', 'stats');
   const vocabCheck = await cdp.eval(`(async () => {
@@ -238,10 +264,41 @@ export async function runUiFlowsSuite(ctx) {
       closeDictPop(false);
     }
 
+    // Ratchet C (Phase C): Arbitrary character selection + Shift opens Direct-to-Define #dict-pop cleanly
+    // (stripping ruby <rt> furigana & surfacing Grammar Match Card when highlighted text is a grammar pattern!)
+    let selPopOpened = false, selHasChip = false, selHasDefOrGrammar = false, selTextPicked = '';
+    const visToks = [...document.querySelectorAll('#local-stage-sub .tok[data-word], .sub-row .tok[data-word]')].filter(t => {
+      if (t.dataset.annot === '1' || (t.dataset.surf || '').length < 2) return false;
+      const r = t.getBoundingClientRect();
+      return r.width > 4 && r.height > 4 && r.top >= 0 && r.bottom <= window.innerHeight;
+    });
+    if (visToks.length) {
+      const t0 = visToks[0];
+      const range = document.createRange();
+      range.selectNodeContents(t0);
+      const s = window.getSelection();
+      s.removeAllRanges();
+      s.addRange(range);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true, bubbles: true, cancelable: true }));
+      for (let w = 0; w < 20; w++) {
+        await new Promise(res => setTimeout(res, 120));
+        const dp = document.getElementById('dict-pop');
+        if (dp && dp.classList.contains('open') && !(dp.querySelector('.dict-def-main')?.textContent || '').includes('Looking up')) {
+          selPopOpened = true;
+          selHasChip = !!dp.querySelector('.dict-sel-chip');
+          selHasDefOrGrammar = !!(dp.querySelector('.dict-def-main, .dict-mono-def, .dict-grammar-card'));
+          selTextPicked = popMeta?.selectedText || '';
+          break;
+        }
+      }
+      s.removeAllRanges();
+      closeDictPop(false);
+    }
+
     // Cleanly stop video/audio playback so background media decoder doesn't steal GPU/CPU from later Arena 3D FPS check!
     if (typeof clearLocalMedia === 'function') clearLocalMedia();
     await new Promise(res => setTimeout(res, 120));
-    return { triedWord, popOpened, contBarPresent, contText, hasMono, nestedOpened, nestedAligned, mainBtnCount, nestedBtnCount, holdHeld, holdAnchorAttached, holdSnappedOnClose, compCount, compDrilledWord, compNoVocabCollision };
+    return { triedWord, popOpened, contBarPresent, contText, hasMono, nestedOpened, nestedAligned, mainBtnCount, nestedBtnCount, holdHeld, holdAnchorAttached, holdSnappedOnClose, compCount, compDrilledWord, compNoVocabCollision, selPopOpened, selHasChip, selHasDefOrGrammar, selTextPicked };
   })()`);
   const contBarOk = dictFlow.contBarPresent && /\b[01]\.\d{2}\b/.test(dictFlow.contText) && /(Unknown|Learning|Known)/i.test(dictFlow.contText);
   reporter.check(
@@ -253,6 +310,11 @@ export async function runUiFlowsSuite(ctx) {
     'Dictionary Stage Lookup holds frozen through incoming subtitles & compound pills never collide with Known',
     dictFlow.holdHeld && dictFlow.holdAnchorAttached && dictFlow.holdSnappedOnClose && dictFlow.compCount >= 2 && dictFlow.compDrilledWord === '取る' && dictFlow.compNoVocabCollision,
     `held=${dictFlow.holdHeld}, attached=${dictFlow.holdAnchorAttached}, snapped=${dictFlow.holdSnappedOnClose}, comps=${dictFlow.compCount}, drilled="${dictFlow.compDrilledWord}", noCollision=${dictFlow.compNoVocabCollision}`,
+  );
+  reporter.check(
+    'Phase C Direct-to-Define: arbitrary character selection + Shift opens #dict-pop cleanly',
+    dictFlow.selPopOpened && dictFlow.selHasChip && dictFlow.selHasDefOrGrammar,
+    `sel="${dictFlow.selTextPicked}", pop=${dictFlow.selPopOpened}, chip=${dictFlow.selHasChip}, resolved=${dictFlow.selHasDefOrGrammar}`,
   );
 
   // 6. ImmersionTube (/youtube) shelves, chevron & search/PFP non-overlap
@@ -473,6 +535,29 @@ export async function runUiFlowsSuite(ctx) {
     pillBefore.btns.join(',') === 'anime,yt,anki' && ankiHub.visible && pillDrift <= 2 &&
     ankiHub.overflow <= 2 && (ankiHub.connected ? ankiHub.deckRows >= 1 : ankiHub.hasConnectCard),
     `pills=[${pillBefore.btns.join(',')}], drift=${pillDrift}px, connected=${ankiHub.connected}, decks=${ankiHub.deckRows}, overflow=${ankiHub.overflow}px`,
+  );
+
+  // 8b. Platform-wide adjustable fault-line splitters (/sweep pane-splitters ratchet)
+  const faultSweep = await cdp.eval(`(() => {
+    const ids = ['local-v-splitter', 'local-h-splitter', 'yt-v-splitter', 'yt-h-splitter', 'books-v-splitter', 'cards-v-splitter', 'forge-v-splitter'];
+    const present = ids.filter(id => !!document.getElementById(id));
+    const appBound = ['books-v-splitter', 'cards-v-splitter', 'forge-v-splitter']
+      .filter(id => !!document.getElementById(id)?.dataset?.flBound);
+    // Exercise live resize + reset on books-rail fault line
+    let resizedOk = false;
+    if (typeof syncAppFaultLineState === 'function') {
+      syncAppFaultLineState('books-rail', { size: 340, locked: null }, false);
+      const w1 = document.getElementById('books-unified-shell')?.style.getPropertyValue('--books-rail-w');
+      syncAppFaultLineState('books-rail', { size: null, locked: null }, false);
+      const w2 = document.getElementById('books-unified-shell')?.style.getPropertyValue('--books-rail-w');
+      resizedOk = (w1 === '340px' && !w2);
+    }
+    return { presentCount: present.length, expected: ids.length, appBoundCount: appBound.length, resizedOk };
+  })()`);
+  reporter.check(
+    'Platform-wide adjustable fault-line splitters bound across Media, Dict/Grammar, Cards & Forge',
+    faultSweep.presentCount === faultSweep.expected && faultSweep.appBoundCount === 3 && faultSweep.resizedOk,
+    `splitters=${faultSweep.presentCount}/${faultSweep.expected}, appBound=${faultSweep.appBoundCount}/3, liveResize=${faultSweep.resizedOk}`,
   );
 
   // 9. Zero runtime JS exceptions, console errors, or unexpected 4xx/5xx API failures across all flows!

@@ -10,8 +10,10 @@
       { "file": "scripts/sango-chart.mjs", "role": "Living 2-Level Building-Stack Blueprint Generator" },
       { "file": "scripts/sango-eval.mjs", "role": "354k-Cue Japanese Subtitle & Brain Corpus Evaluator" },
       { "file": "scripts/sango-golden-eval.mjs", "role": "Golden AI Teacher-Student Canary & Disagreement Miner" },
-      { "file": "scripts/build_grammar_corpus.mjs", "role": "Exhaustive Grammar Corpus Curator & .tokens/ Rarity Indexer" },
-      { "file": "scripts/bake_grammar_oracle.mjs", "role": "Golden Oracle Grammar Scene Cataloguer (Targeted & Post-Ingest)" },
+      { "file": "scripts/build_grammar_corpus.mjs", "role": "Exhaustive 746-Point Grammar Corpus Curator & .tokens/ Rarity Indexer" },
+      { "file": "scripts/expand_grammar_corpus.mjs", "role": "Modular JLPT/Spoken Grammar Pack Expander (JLPTSensei + Bunpro Parity)" },
+      { "file": "scripts/audit_grammar_precision.mjs", "role": "Monotonic Gemini Grammar Cue Precision Auditor & Guard Ratchet" },
+      { "file": "scripts/bake_grammar_oracle.mjs", "role": "Golden Oracle Grammar Scene Cataloguer (Full-Catalog & Post-Ingest)" },
       { "file": "scripts/verify/runner.mjs", "role": "8-Tier Verification Orchestrator" },
       { "file": "scripts/verify/lib/static_analysis.mjs", "role": "tsc, CSS, DOM, Arch & Terse-Chrome Gates" },
       { "file": "scripts/verify/lib/cdp.mjs", "role": "Zero-Dep Chrome DevTools Driver" },
@@ -57,9 +59,9 @@
       "id": "eng_jp",
       "layer": "engine",
       "name": "Japanese Engine",
-      "tagline": "Sudachi · Bayesian 0.xx Continuum · 517 Grammar · SSoT",
+      "tagline": "Sudachi · Bayesian 0.xx Continuum · 746 Grammar · SSoT",
       "importance": 1.0,
-      "what": "Core linguistic brain: Vibrato/Sudachi tokenization, Yomitan deinflection, JMdict/monolingual lookup, Bayesian 0.xx Continuum, 517-point Grammar Engine (g+1 ranker), 100%-truth scoring & Known/Purple/Flex SSoT.",
+      "what": "Core linguistic brain: Vibrato/Sudachi tokenization, Yomitan deinflection, JMdict/monolingual lookup, Bayesian 0.xx Continuum, 746-point Grammar Engine (g+1 ranker & Layer 2 spans), 100%-truth scoring & Known/Purple/Flex SSoT.",
       "uiFiles": [
         { "file": "src/ui/js/engines/core_vocab.js", "role": "Client Vocab Sets, Theme & API Core" }
       ],
@@ -77,7 +79,8 @@
         { "file": "src/server/scoring.rs", "role": "Monolingual 100%-Truth Scorer" },
         { "file": "src/vocab.rs", "role": "Atomic Disjoint Vocab Store" },
         { "file": "src/knowledge.rs", "role": "KnownWordEngine SSoT & Bayes Purple" },
-        { "file": "src/grammar.rs", "role": "Exhaustive Grammar Engine, g+1 Ranker & Progress Store" }
+        { "file": "src/grammar.rs", "role": "Exhaustive Grammar Engine, g+1 Ranker & Progress Store" },
+        { "file": "src/grammar_spans.rs", "role": "Layer 2 Non-Destructive Wholesale Grammar Spans & Verb-Bleed Detector" }
       ],
       "dbs": ["db_dicts", "db_user"]
     },
@@ -360,7 +363,7 @@
       "kind": "Read-Only Disk DBs",
       "importance": 0.92,
       "scanPaths": ["data/jmdict-eng.json", "data/jmnedict.json", "data/monolingual-ja.tsv", "data/pitch_accents.tsv", "data/jlpt.tsv", "data/grammar_corpus.json", "data/grammar_oracle.json", "data/sudachi", "data/dictionaries"],
-      "what": "Static linguistic databases loaded into Rust RAM on startup: JMdict, JMnedict, monolingual Kokugo, pitch accents, JLPT, 517-point Grammar Corpus & Sudachi.",
+      "what": "Static linguistic databases loaded into Rust RAM on startup: JMdict, JMnedict, monolingual Kokugo, pitch accents, JLPT, 746-point Grammar Corpus & Sudachi.",
       "stores": ["jmdict-eng.json (113 MB)", "jmnedict.json (159 MB)", "monolingual-ja.tsv + grammar_corpus.json", "pitch_accents.tsv + sudachi/"]
     },
     {

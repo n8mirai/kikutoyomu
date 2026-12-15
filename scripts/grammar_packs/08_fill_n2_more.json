@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "id": "g_niwa_oyobanai",
+      "pattern": "〜には及ばない",
+      "reading": "にはおよばない",
+      "meaning_short": "there is no need to",
+      "intuition": "When you want to reassure someone that a drastic measure is completely unnecessary, this pattern steps in. It tells the listener they don't need to reach that level of effort or worry, keeping things calm and reassuring.",
+      "structure": "[Verb dictionary form / Noun] + には及ばない",
+      "constellation": "nuance_formal",
+      "jlpt": "N2",
+      "difficulty": 4,
+      "register": "formal",
+      "pedagogical_order": 820,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "には及ばない",
+          "にはおよばない",
+          "に及ばない"
+        ],
+        "negative_guards": [
+          "及ばない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "わざわざ来ていただくには及ばない。",
+          "en": "There is no need for you to go out of your way to come.",
+          "hl_text": "には及ばない"
+        },
+        {
+          "jp": "心配するには及ばないよ。",
+          "en": "There's no need to worry about it.",
+          "hl_text": "するには及ばない"
+        }
+      ]
+    },
+    {
+      "id": "g_to_itte_mo_kagon_de_wa_nai",
+      "pattern": "〜といっても過言ではない",
+      "reading": "といってもかごんではない",
+      "meaning_short": "it is no exaggeration to say",
+      "intuition": "Use this when you want to make a bold, impactful statement and stand firmly behind it. It adds serious weight to your assertion, telling people that even if it sounds extreme, it is absolute truth.",
+      "structure": "[Sentence / Noun] + といっても過言ではない",
+      "constellation": "nuance_formal",
+      "jlpt": "N2",
+      "difficulty": 4,
+      "register": "formal",
+      "pedagogical_order": 821,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "といっても過言ではない",
+          "と言っても過言ではない",
+          "過言ではない"
+        ],
+        "negative_guards": [
+          "過言だ"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼は天才だといっても過言ではない。",
+          "en": "It is no exaggeration to say that he is a genius.",
+          "hl_text": "といっても過言ではない"
+        },
+        {
+          "jp": "これは今年最大の事件といっても過言ではない。",
+          "en": "It is no exaggeration to say this is the biggest incident of the year.",
+          "hl_text": "といっても過言ではない"
+        }
+      ]
+    },
+    {
+      "id": "g_kimi",
+      "pattern": "〜きみ",
+      "reading": "きみ",
+      "meaning_short": "showing a slight tendency of",
+      "intuition": "This suffix catches a subtle vibe or a faint tendency starting to show on someone or something. It feels observant, like noticing a tiny hint of fatigue or awkwardness before anyone else does.",
+      "structure": "[Verb stem / Noun] + 気味（きみ）",
+      "constellation": "aspect_regret",
+      "jlpt": "N2",
+      "difficulty": 4,
+      "register": "neutral",
+      "pedagogical_order": 822,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "気味",
+          "きみ",
+          "ぎみ"
+        ],
+        "negative_guards": [
+          "気味悪い"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "最近、少し疲れ気味だ。",
+          "en": "Lately, I've been feeling a little tired.",
+          "hl_text": "疲れ気味"
+        },
+        {
+          "jp": "彼は新製品の売れ行きに焦り気味のようだ。",
+          "en": "He seems to be showing a slight sign of impatience regarding the new product's sales.",
+          "hl_text": "焦り気味"
+        }
+      ]
+    },
+    {
+      "id": "g_ppoku",
+      "pattern": "〜っぽく",
+      "reading": "っぽく",
+      "meaning_short": "in a way like, -ish",
+      "intuition": "This turns any noun or stem into a casual, vivid description of style or behavior. It captures that quintessential vibe or characteristic in a very natural, everyday conversational stroke.",
+      "structure": "[Noun / Verb stem / Adj stem] + っぽく",
+      "constellation": "spoken",
+      "jlpt": "N2",
+      "difficulty": 4,
+      "register": "spoken",
+      "pedagogical_order": 823,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "っぽく",
+          "ぽく"
+        ],
+        "negative_guards": [
+          "っぽい"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "子供っぽく話さないでよ。",
+          "en": "Don't talk in such a childish way.",
+          "hl_text": "子供っぽく"
+        },
+        {
+          "jp": "もっと大人っぽく振る舞いなさい。",
+          "en": "Act a bit more grown-up.",
+          "hl_text": "大人っぽく"
+        }
+      ]
+    }
+  ]
+}

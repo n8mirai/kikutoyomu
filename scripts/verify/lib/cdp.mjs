@@ -178,6 +178,9 @@ export class ChromeDriver {
       return this.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
     }
     if (reading) data = browserFixtures.get(pathname) ?? this.visualFixtures?.get(pathname);
+    else if (pathname === '/api/grammar/translate-examples') {
+      data = { ok: true, translations: {} };
+    }
     else if (simulatedWrites.has(pathname) || pathname.startsWith('/api/dms/') ||
              (pathname.startsWith('/api/synopsis/') && pathname.endsWith('/generate'))) {
       data = { ok: true };

@@ -1,0 +1,1316 @@
+{
+  "schema_version": 1,
+  "jlpt": "Spoken",
+  "entries": [
+    {
+      "id": "g_yan",
+      "pattern": "〜やん",
+      "reading": "やん",
+      "meaning_short": "Kansai-ben equivalent of isn't it",
+      "intuition": "This is the Kansai dialect equivalent of the standard Tokyo 'jan'. It adds a warm, casual, and slightly punchy flavor to your statements when you are pointing something out to a friend, essentially saying 'right?' or 'come on, it is!'.",
+      "structure": "Noun/Adjective/Verb + やん",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 1020,
+      "near": [
+        "g_neen"
+      ],
+      "matchers": {
+        "patterns": [
+          "やんか",
+          "やんけ",
+          "そうやん",
+          "違うやん"
+        ],
+        "negative_guards": [
+          "やんちゃ"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "これ、おいしいやん！",
+          "en": "This is delicious, right!",
+          "hl_text": "おいしいやん"
+        },
+        {
+          "jp": "嘘やん、マジで？",
+          "en": "No way, seriously?",
+          "hl_text": "嘘やん"
+        }
+      ]
+    },
+    {
+      "id": "g_haru",
+      "pattern": "〜はる",
+      "reading": "はる",
+      "meaning_short": "Kansai-ben polite honorific verb suffix",
+      "intuition": "A uniquely Kansai way to show respect to someone while keeping things conversational and warm. Instead of standard polite forms, you attach this to the continuative stem to show that an esteemed person is doing the action.",
+      "structure": "Verb-stem + はる",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1021,
+      "near": [
+        "g_shiharu"
+      ],
+      "matchers": {
+        "patterns": [
+          "はる",
+          "言いはる",
+          "来はる",
+          "見はる"
+        ],
+        "negative_guards": [
+          "〜春",
+          "〜貼る"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "先生もう帰りはったで。",
+          "en": "The teacher has already gone home.",
+          "hl_text": "帰りはった"
+        },
+        {
+          "jp": "お母ちゃんが作ったはるわ。",
+          "en": "Mom is making it.",
+          "hl_text": "作ったはる"
+        }
+      ]
+    },
+    {
+      "id": "g_hen",
+      "pattern": "〜へん",
+      "reading": "へん",
+      "meaning_short": "Kansai-ben negative verb ending",
+      "intuition": "This is the classic Western Japan equivalent of the standard negative ending 'nai'. It slides off the tongue easily and gives your speech an instantly recognizable Kansai rhythm when negating verbs.",
+      "structure": "Verb (A-column) + へん",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 1022,
+      "near": [
+        "g_toru"
+      ],
+      "matchers": {
+        "patterns": [
+          "知らんへん",
+          "食べへん",
+          "行かへん",
+          "分かれへん"
+        ],
+        "negative_guards": [
+          "〜へんろ",
+          "〜へんす"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "そんなん知らんへんわ。",
+          "en": "I don't know anything about that.",
+          "hl_text": "知らんへん"
+        },
+        {
+          "jp": "今日はどこも行かへんよ。",
+          "en": "I'm not going anywhere today.",
+          "hl_text": "行かへん"
+        }
+      ]
+    },
+    {
+      "id": "g_toru",
+      "pattern": "〜とる",
+      "reading": "とる",
+      "meaning_short": "Kansai-ben contraction of teiru",
+      "intuition": "When Western Japanese speakers want to express an ongoing action or resulting state, they compress 'te iru' into 'toru'. It feels punchy, grounded, and very idiomatic to daily life in Osaka and surrounding regions.",
+      "structure": "Verb-te + る -> とる",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 1023,
+      "near": [
+        "g_temau"
+      ],
+      "matchers": {
+        "patterns": [
+          "持っとる",
+          "言っとる",
+          "知っとる",
+          "食べとる"
+        ],
+        "negative_guards": [
+          "取っとる",
+          "採っとる"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "何言うとるねん！",
+          "en": "What are you talking about!",
+          "hl_text": ""
+        },
+        {
+          "jp": "ちゃんと見とるからな。",
+          "en": "I'm watching you carefully.",
+          "hl_text": "見とる"
+        }
+      ]
+    },
+    {
+      "id": "g_nahare",
+      "pattern": "〜なはれ",
+      "reading": "なはれ",
+      "meaning_short": "Kansai-ben soft imperative command",
+      "intuition": "An old-school, friendly Kansai command form that tells someone to do something without sounding too harsh. It carries a theatrical, merchant-town vibe often heard in traditional jokes or old drama dialogue.",
+      "structure": "Verb-stem + なはれ",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1024,
+      "near": [
+        "g_haru"
+      ],
+      "matchers": {
+        "patterns": [
+          "言いなはれ",
+          "買いなはれ",
+          "見なはれ",
+          "しなはれ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "まあ、気楽にしなはれ。",
+          "en": "Well, take it easy.",
+          "hl_text": "しなはれ"
+        },
+        {
+          "jp": "これ見てみなはれ！",
+          "en": "Look at this!",
+          "hl_text": "みなはれ"
+        }
+      ]
+    },
+    {
+      "id": "g_shiharu",
+      "pattern": "〜しはる",
+      "reading": "しはる",
+      "meaning_short": "Kansai-ben honorific to do",
+      "intuition": "The specific honorific form for the verb 'suru' in Kansai dialect. Instead of saying 'sarete iru' or standard polite equivalents, you use this to respectfully describe someone else's actions.",
+      "structure": "Noun + を + しはる",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 1025,
+      "near": [
+        "g_haru"
+      ],
+      "matchers": {
+        "patterns": [
+          "何しはる",
+          "勉強しはる",
+          "お仕事しはる"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "社長はもうお仕事しはるわ。",
+          "en": "The company president is already working.",
+          "hl_text": "仕事しはる"
+        },
+        {
+          "jp": "何しはるんですか？",
+          "en": "What are you doing? (polite/Kansai)",
+          "hl_text": "しはる"
+        }
+      ]
+    },
+    {
+      "id": "g_ten",
+      "pattern": "〜てん",
+      "reading": "てん",
+      "meaning_short": "Kansai-ben past explanatory ending",
+      "intuition": "A casual Kansai contraction of the past-tense explanatory form 'te ita' or 'tanda' used to explain a situation or give a casual excuse to someone.",
+      "structure": "Verb-te + ん",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1026,
+      "near": [
+        "g_yan"
+      ],
+      "matchers": {
+        "patterns": [
+          "言うてん",
+          "見てん",
+          "知ってん",
+          "待ってん"
+        ],
+        "negative_guards": [
+          "聞いてんか"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "さっきそう言うてん。",
+          "en": "I told you that earlier.",
+          "hl_text": "言うてん"
+        },
+        {
+          "jp": "ずっと寝てんもん。",
+          "en": "I've been sleeping the whole time.",
+          "hl_text": "寝てん"
+        }
+      ]
+    },
+    {
+      "id": "g_neen",
+      "pattern": "〜ねん",
+      "reading": "ねん",
+      "meaning_short": "Kansai-ben explanatory sentence ender",
+      "intuition": "A staple of Kansai speech, 'nen' replaces standard 'nanda' or explanatory 'no'. It adds emotional weight and insistence to whatever you are explaining, demanding the listener's agreement.",
+      "structure": "Clause + ねん",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 1027,
+      "near": [
+        "g_yan"
+      ],
+      "matchers": {
+        "patterns": [
+          "違うねん",
+          "そうやねん",
+          "知らんねん",
+          "行くねん"
+        ],
+        "negative_guards": [
+          "青年",
+          "老年"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "違うねん、話を聞いてくれ！",
+          "en": "No, that's not it, listen to me!",
+          "hl_text": "違うねん"
+        },
+        {
+          "jp": "今から帰るねん。",
+          "en": "I'm heading back right now.",
+          "hl_text": "帰るねん"
+        }
+      ]
+    },
+    {
+      "id": "g_ketsukaru",
+      "pattern": "〜けつかる",
+      "reading": "けつかる",
+      "meaning_short": "Extremely rude vulgar auxiliary verb",
+      "intuition": "A very rough, derogatory Kansai-origin auxiliary attached to another verb to show intense contempt, anger, or disgust toward someone's actions. It basically treats the person's action as an offensive nuisance.",
+      "structure": "Verb-te + けつかる",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 4,
+      "register": "spoken",
+      "pedagogical_order": 1028,
+      "near": [
+        "g_sarasu",
+        "g_yoru"
+      ],
+      "matchers": {
+        "patterns": [
+          "何しやがって",
+          "文句言いやがって",
+          "サボりやがって"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "何笑いけつかるねん！",
+          "en": "What the hell are you laughing at!",
+          "hl_text": "笑いけつかる"
+        },
+        {
+          "jp": "人の邪魔しやがって…いや、けつかって。",
+          "en": "Getting in my way... damn it.",
+          "hl_text": "しやがって"
+        }
+      ]
+    },
+    {
+      "id": "g_sarasu",
+      "pattern": "〜さらす",
+      "reading": "さらす",
+      "meaning_short": "Rough hostile auxiliary meaning to do",
+      "intuition": "A harsh, aggressive Kansai vulgarism used to describe someone doing something brazen or annoying. It turns an ordinary verb into an act of blatant defiance or cheekiness.",
+      "structure": "Verb-te + さらす",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 4,
+      "register": "spoken",
+      "pedagogical_order": 1029,
+      "near": [
+        "g_ketsukaru",
+        "g_yoru"
+      ],
+      "matchers": {
+        "patterns": [
+          "言いさらす",
+          "やりさらす",
+          "ほざきさらす"
+        ],
+        "negative_guards": [
+          "晒す"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "何ほざきさらしてんねん。",
+          "en": "What kind of nonsense are you spouting?",
+          "hl_text": ""
+        },
+        {
+          "jp": "ウソつきやがって…言いさらして。",
+          "en": "Lying to my face like that...",
+          "hl_text": "言いさらして"
+        }
+      ]
+    },
+    {
+      "id": "g_temau",
+      "pattern": "〜てまう",
+      "reading": "てまう",
+      "meaning_short": "Kansai contraction of te shimau",
+      "intuition": "The Western Japan speed-run version of 'te shimau'. It rolls off the tongue effortlessly when you do something by accident, finish something completely, or express deep regret.",
+      "structure": "Verb-te + まう",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 1030,
+      "near": [
+        "g_toru"
+      ],
+      "matchers": {
+        "patterns": [
+          "食べてまう",
+          "忘れてまう",
+          "言うてまう",
+          "失くしてまう"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "全部食べてまうわ。",
+          "en": "I'm going to end up eating all of it.",
+          "hl_text": "食べてまう"
+        },
+        {
+          "jp": "うっかり言うてもうた。",
+          "en": "I accidentally went and said it.",
+          "hl_text": "言うてもうた"
+        }
+      ]
+    },
+    {
+      "id": "g_too",
+      "pattern": "〜とー",
+      "reading": "とー",
+      "meaning_short": "Western continuous state marker",
+      "intuition": "A relaxed, drawn-out western phonetic contraction of 'te iru' or 'te ou'. It gives speech a laid-back, country-side or Chugoku/Kansai flavor indicating ongoing states.",
+      "structure": "Verb-te + る -> とー",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1031,
+      "near": [
+        "g_toru"
+      ],
+      "matchers": {
+        "patterns": [
+          "知っとー",
+          "言っとー",
+          "見とー",
+          "持っとー"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "そんなん知っとーよ。",
+          "en": "I already know about that.",
+          "hl_text": "知っとー"
+        },
+        {
+          "jp": "何を見とーるん？",
+          "en": "What are you looking at?",
+          "hl_text": "見とー"
+        }
+      ]
+    },
+    {
+      "id": "g_yoru",
+      "pattern": "〜よる",
+      "reading": "よる",
+      "meaning_short": "Kansai-ben objective disdainful action marker",
+      "intuition": "Added to a verb stem to show that someone is doing something—usually something annoying, cheeky, or unexpected. It carries a mix of exasperation and condescension from the speaker.",
+      "structure": "Verb-te + よる",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1032,
+      "near": [
+        "g_ketsukaru",
+        "g_sarasu"
+      ],
+      "matchers": {
+        "patterns": [
+          "言いよる",
+          "笑いよる",
+          "泣きよる",
+          "しよる"
+        ],
+        "negative_guards": [
+          "寄る"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "あいつ、勝手に食べやがった…食べきりよる。",
+          "en": "That guy just went ahead and ate it...",
+          "hl_text": "食べきりよる"
+        },
+        {
+          "jp": "子どもが泣きよった。",
+          "en": "The kid started crying (and it's a nuisance).",
+          "hl_text": "泣きよった"
+        }
+      ]
+    },
+    {
+      "id": "g_nka",
+      "pattern": "〜んか",
+      "reading": "んか",
+      "meaning_short": "Rough masculine question or command",
+      "intuition": "A rough, assertive question marker used heavily in tough-guy or delinquent speech. It challenges the listener or demands an immediate, submissive response.",
+      "structure": "Verb/Noun + んか",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1033,
+      "near": [
+        "g_nnja"
+      ],
+      "matchers": {
+        "patterns": [
+          "やるのか",
+          "文句あんのか",
+          "喧嘩売ってんのか"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "やるのか、オラ？",
+          "en": "You wanna go, punk?",
+          "hl_text": "やるのか"
+        },
+        {
+          "jp": "何見てんだよ、文句あんのか？",
+          "en": "What are you looking at, you got a problem?",
+          "hl_text": "あんのか"
+        }
+      ]
+    },
+    {
+      "id": "g_nnja",
+      "pattern": "〜んじゃ",
+      "reading": "んじゃ",
+      "meaning_short": "Archaic old man assertive copula",
+      "intuition": "The stereotypical speech pattern of gruff grandfathers or anime characters portraying old sages. It combines explanatory nuance with assertive confidence to state absolute facts.",
+      "structure": "Noun/Verb-plain + んじゃ",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1034,
+      "near": [
+        "g_noja",
+        "g_nka"
+      ],
+      "matchers": {
+        "patterns": [
+          "そうじゃ",
+          "違うんじゃ",
+          "知らんのか"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "わしがやったんじゃ。",
+          "en": "I am the one who did it.",
+          "hl_text": "やったんじゃ"
+        },
+        {
+          "jp": "それが世の中じゃよ。",
+          "en": "That's just how the world works.",
+          "hl_text": "じゃよ"
+        }
+      ]
+    },
+    {
+      "id": "g_noja",
+      "pattern": "〜のじゃ",
+      "reading": "のじゃ",
+      "meaning_short": "Archaic noble explanatory copula",
+      "intuition": "A classic fictional speech pattern used by wise old masters, gods, or fantasy spirits. It frames every statement as a gentle, dignified piece of divine wisdom or explanation.",
+      "structure": "Plain form + のじゃ",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "literary",
+      "pedagogical_order": 1035,
+      "near": [
+        "g_nnja"
+      ],
+      "matchers": {
+        "patterns": [
+          "なのだ",
+          "なのである",
+          "のじゃ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "わしには分かるのじゃ。",
+          "en": "I am able to understand it.",
+          "hl_text": "分かるのじゃ"
+        },
+        {
+          "jp": "心配するでないのじゃ。",
+          "en": "There is no need for you to worry.",
+          "hl_text": "ないのじゃ"
+        }
+      ]
+    },
+    {
+      "id": "g_teokure",
+      "pattern": "〜ておくれ",
+      "reading": "ておくれ",
+      "meaning_short": "Soft old-fashioned request please do",
+      "intuition": "A warm, maternal, or traditional request form where you ask someone to do a favor for you. It sounds gentle, slightly antiquated, and full of emotional care.",
+      "structure": "Verb-te + おくれ",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1036,
+      "near": [
+        "g_tukaasai"
+      ],
+      "matchers": {
+        "patterns": [
+          "見ておくれ",
+          "教えておくれ",
+          "待っておくれ"
+        ],
+        "negative_guards": [
+          "手遅れ"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "もう少し待っておくれ。",
+          "en": "Please wait just a little longer.",
+          "hl_text": "待っておくれ"
+        },
+        {
+          "jp": "本当のことを教えておくれよ。",
+          "en": "Please tell me the truth.",
+          "hl_text": "教えておくれ"
+        }
+      ]
+    },
+    {
+      "id": "g_tukaasai",
+      "pattern": "〜てつかあさい",
+      "reading": "てつかあさい",
+      "meaning_short": "Hiroshima-ben western polite request",
+      "intuition": "A distinctly regional, polite request form from the Chugoku region (like Hiroshima). It blends politeness with warm local flavor when asking someone to perform an action for you.",
+      "structure": "Verb-te + つかあさい",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1037,
+      "near": [
+        "g_teokure"
+      ],
+      "matchers": {
+        "patterns": [
+          "見てつかあさい",
+          "聞いてつかあさい",
+          "言うてつかあさい"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "これを見てつかあさい。",
+          "en": "Please take a look at this.",
+          "hl_text": "見てつかあさい"
+        },
+        {
+          "jp": "ちょっと手伝ってつかあさい。",
+          "en": "Please give me a little hand.",
+          "hl_text": "手伝ってつかあさい"
+        }
+      ]
+    },
+    {
+      "id": "g_zaru",
+      "pattern": "〜ざる",
+      "reading": "ざる",
+      "meaning_short": "Archaic negative attributive form",
+      "intuition": "An archaic negative suffix used to modify nouns directly, equivalent to modern 'nai' or 'nai de'. It frequently pops up in idioms, historical novels, and formal literary writing.",
+      "structure": "Verb-stem (suru -> せざる) + ざる",
+      "constellation": "causation",
+      "jlpt": "Spoken",
+      "difficulty": 4,
+      "register": "literary",
+      "pedagogical_order": 1038,
+      "near": [
+        "g_maji"
+      ],
+      "matchers": {
+        "patterns": [
+          "せざる",
+          "知らざる",
+          "得ざる",
+          "絶えず"
+        ],
+        "negative_guards": [
+          "ざるそば"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "知らざるを知らずと言え。",
+          "en": "Say what you do not know as unknown.",
+          "hl_text": "知らざる"
+        },
+        {
+          "jp": "それは許されざる行為だ。",
+          "en": "That is an unforgivable act.",
+          "hl_text": "許されざる"
+        }
+      ]
+    },
+    {
+      "id": "g_maji",
+      "pattern": "〜まじ",
+      "reading": "まじ",
+      "meaning_short": "Archaic negative volitional prohibitive",
+      "intuition": "An classical auxiliary expressing strong negative volition or impossibility—meaning 'must not' or 'will not'. You'll see it in period dramas, literature, or when speakers want to sound archaic and stern.",
+      "structure": "Verb (dictionary form) + まじ",
+      "constellation": "aspect_regret",
+      "jlpt": "Spoken",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 1039,
+      "near": [
+        "g_zaru"
+      ],
+      "matchers": {
+        "patterns": [
+          "言うまじ",
+          "あるまじき",
+          "許すまじ"
+        ],
+        "negative_guards": [
+          "マジで"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "プロとしてあるまじき失態だ。",
+          "en": "That is a blunder that should never happen for a professional.",
+          "hl_text": "あるまじき"
+        },
+        {
+          "jp": "決して忘るまじ。",
+          "en": "I must never forget this.",
+          "hl_text": "忘るまじ"
+        }
+      ]
+    },
+    {
+      "id": "g_zoyo",
+      "pattern": "〜ぞよ",
+      "reading": "ぞよ",
+      "meaning_short": "Archaic, noble, or wise-sounding emphatic sentence ender",
+      "intuition": "This is the classic speech pattern of wise elders, nobles, or mystical beings in anime and period dramas. It carries a sense of authority and age, softening the bluntness of 'zo' while adding a dignified, slightly detached, and ancient flavor to your statement.",
+      "structure": "Verb/Adj/Noun + ぞよ",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 1040,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "行くぞよ",
+          "知らぬぞよ",
+          "そうぞよ",
+          "よいぞよ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "余の力を見せてやるぞよ。",
+          "en": "I shall show you my power.",
+          "hl_text": "見せてやるぞよ"
+        },
+        {
+          "jp": "それは知らぬぞよ。",
+          "en": "I know nothing of that.",
+          "hl_text": "知らぬぞよ"
+        }
+      ]
+    },
+    {
+      "id": "g_wai",
+      "pattern": "〜わい",
+      "reading": "わい",
+      "meaning_short": "Rough, masculine, or elderly emphatic sentence ender",
+      "intuition": "This is a classic 'old man' ending that sounds gruff, self-assured, and slightly nostalgic. It adds a layer of personal conviction to a sentence, often used when the speaker is asserting their own opinion or reflecting on something with a bit of seasoned grit.",
+      "structure": "Verb/Adj/Noun + わい",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1041,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "そうわい",
+          "知らんわい",
+          "いいわい",
+          "行くわい"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "わしは知らんわい。",
+          "en": "I don't know anything about it.",
+          "hl_text": "知らんわい"
+        },
+        {
+          "jp": "もう寝るわい。",
+          "en": "I'm going to sleep now.",
+          "hl_text": "寝るわい"
+        }
+      ]
+    },
+    {
+      "id": "g_teyo",
+      "pattern": "〜てよ",
+      "reading": "てよ",
+      "meaning_short": "Feminine, soft, or pleading command/request",
+      "intuition": "This is a slightly old-fashioned or cutesy way to turn a request into a soft command. It sounds like a gentle nudge or a playful demand, often used by characters who want to be heard without sounding overly aggressive or bossy.",
+      "structure": "Te-form verb + よ",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 1042,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "見てよ",
+          "貸してよ",
+          "教えてよ",
+          "待ってよ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "ねえ、こっち向いてよ。",
+          "en": "Hey, look at me.",
+          "hl_text": "向いてよ"
+        },
+        {
+          "jp": "早くしてよ。",
+          "en": "Hurry up, will you?",
+          "hl_text": "してよ"
+        }
+      ]
+    },
+    {
+      "id": "g_asobase",
+      "pattern": "〜あそばせ",
+      "reading": "あそばせ",
+      "meaning_short": "Highly elegant, noble, or haughty imperative",
+      "intuition": "This is the ultimate 'ojou-sama' (noble lady) grammar. It turns a standard verb into a command, but wraps it in such extreme politeness that it sounds haughty, refined, and completely detached from commoner speech. It's used to give orders while maintaining an air of superiority.",
+      "structure": "Verb (stem) + あそばせ",
+      "constellation": "nuance_formal",
+      "jlpt": "Spoken",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 1043,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "ご覧あそばせ",
+          "お聞きあそばせ",
+          "お帰りあそばせ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "よくご覧あそばせ。",
+          "en": "Please take a good look.",
+          "hl_text": "ご覧あそばせ"
+        },
+        {
+          "jp": "さあ、お帰りあそばせ。",
+          "en": "Now, be off with you.",
+          "hl_text": "お帰りあそばせ"
+        }
+      ]
+    },
+    {
+      "id": "g_tamae",
+      "pattern": "〜たまえ",
+      "reading": "たまえ",
+      "meaning_short": "Gentlemanly, superior-to-inferior soft command",
+      "intuition": "This is the classic 'boss' or 'mentor' command. It's authoritative but not harsh; it implies that the speaker is in a position to guide or instruct the listener. It sounds intellectual, slightly old-fashioned, and very masculine.",
+      "structure": "Verb (stem) + たまえ",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1044,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "しなさい",
+          "やめたまえ",
+          "考えたまえ",
+          "来たまえ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "落ち着いて考えたまえ。",
+          "en": "Calm down and think about it.",
+          "hl_text": "考えたまえ"
+        },
+        {
+          "jp": "もうやめたまえ。",
+          "en": "Stop that now.",
+          "hl_text": "やめたまえ"
+        }
+      ]
+    },
+    {
+      "id": "g_nahanna",
+      "pattern": "〜なはんな",
+      "reading": "なはんな",
+      "meaning_short": "Kansai-ben soft prohibition",
+      "intuition": "This is a gentle, slightly pleading way to tell someone not to do something in the Kansai dialect. It lacks the harshness of 'suruna' and instead feels like a soft, almost motherly or friendly request to refrain from an action.",
+      "structure": "Verb (stem) + なはんな",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1045,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "しなはんな",
+          "見なはんな",
+          "言わなはんな"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "そんなこと言わなはんな。",
+          "en": "Don't say things like that.",
+          "hl_text": "言わなはんな"
+        },
+        {
+          "jp": "無理しなはんな。",
+          "en": "Don't push yourself.",
+          "hl_text": "しなはんな"
+        }
+      ]
+    },
+    {
+      "id": "g_dawasa",
+      "pattern": "〜だわさ",
+      "reading": "だわさ",
+      "meaning_short": "Old-fashioned, character-specific emphatic",
+      "intuition": "This is a quirky, slightly dated, and very distinct sentence ender often used by specific character archetypes (like the 'nosy neighbor' or 'eccentric aunt'). It adds a layer of 'I'm telling you!' or 'It's like this!' that feels very assertive and slightly theatrical.",
+      "structure": "Noun/Na-adj + だわさ / Verb + わさ",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1046,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "そうだわさ",
+          "知ってるわさ",
+          "いいわさ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "それが真実だわさ。",
+          "en": "That's the truth, I tell you.",
+          "hl_text": "だわさ"
+        },
+        {
+          "jp": "知ってるわさ。",
+          "en": "I know it, obviously.",
+          "hl_text": "知ってるわさ"
+        }
+      ]
+    },
+    {
+      "id": "g_tenjane",
+      "pattern": "〜てんじゃねえ",
+      "reading": "てんじゃねえ",
+      "meaning_short": "Rough, aggressive 'Don't be doing that'",
+      "intuition": "This is the quintessential 'delinquent' or 'angry' contraction of 'te iru no de wa nai'. It's aggressive, dismissive, and very informal. Use this when you are genuinely annoyed or trying to sound intimidating.",
+      "structure": "Te-form verb + んじゃねえ",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 1047,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "見てんじゃねえ",
+          "やってんじゃねえ",
+          "ふざけてんじゃねえ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "こっち見てんじゃねえよ。",
+          "en": "Don't look at me.",
+          "hl_text": "見てんじゃねえ"
+        },
+        {
+          "jp": "ふざけてんじゃねえ。",
+          "en": "Don't mess with me.",
+          "hl_text": "ふざけてんじゃねえ"
+        }
+      ]
+    },
+    {
+      "id": "g_tenno",
+      "pattern": "〜てんの",
+      "reading": "てんの",
+      "meaning_short": "Casual contraction of 'te iru no'",
+      "intuition": "This is a very common, casual way to ask 'What are you doing?' or 'Are you doing X?'. It's the standard, relaxed way to use the progressive form in everyday conversation, stripping away the formality of 'te iru no'.",
+      "structure": "Te-form verb + んの",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 1,
+      "register": "spoken",
+      "pedagogical_order": 1048,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "何してんの",
+          "寝てんの",
+          "食べてんの"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "何してんの？",
+          "en": "What are you doing?",
+          "hl_text": "してんの"
+        },
+        {
+          "jp": "まだ寝てんの？",
+          "en": "Are you still sleeping?",
+          "hl_text": "寝てんの"
+        }
+      ]
+    },
+    {
+      "id": "g_nahareya",
+      "pattern": "〜なはれや",
+      "reading": "なはれや",
+      "meaning_short": "Kansai-ben friendly suggestion or command",
+      "intuition": "This is a classic Kansai-ben imperative that sounds friendly, encouraging, and slightly pushy in a good way. It's often used when giving advice or suggesting someone do something, with a warm, communal vibe typical of Osaka speech.",
+      "structure": "Verb (stem) + なはれや",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 1049,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "食べなはれや",
+          "やりなはれや",
+          "行きなはれや"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "もっと食べなはれや。",
+          "en": "Go ahead and eat more.",
+          "hl_text": "食べなはれや"
+        },
+        {
+          "jp": "さっさとやりなはれや。",
+          "en": "Just get on with it.",
+          "hl_text": "やりなはれや"
+        }
+      ]
+    },
+    {
+      "id": "g_shina",
+      "pattern": "〜しな",
+      "reading": "しな",
+      "meaning_short": "Casual, shortened imperative",
+      "intuition": "This is a very casual, slightly blunt way to give a command. It's often used between friends or by someone who is in a hurry. It feels like a quick, no-nonsense instruction that cuts straight to the point.",
+      "structure": "Verb (stem) + な",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 1050,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "しな",
+          "見な",
+          "食べな",
+          "行きな"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "早く食べな。",
+          "en": "Eat up.",
+          "hl_text": "食べな"
+        },
+        {
+          "jp": "さっさと行きな。",
+          "en": "Just go.",
+          "hl_text": "行きな"
+        }
+      ]
+    },
+    {
+      "id": "g_tenjan",
+      "pattern": "〜てんじゃん",
+      "reading": "てんじゃん",
+      "meaning_short": "Casual 'You are doing ..., right?'",
+      "intuition": "This is a very common, slightly accusatory or confirming way to point out what someone is doing. It's the casual version of 'te iru n ja nai', used to call someone out on their behavior or to confirm a suspicion.",
+      "structure": "Te-form verb + んじゃん",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 1051,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "やってんじゃん",
+          "見てんじゃん",
+          "知ってんじゃん"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "嘘ついてんじゃん。",
+          "en": "You're lying, aren't you?",
+          "hl_text": "ついてんじゃん"
+        },
+        {
+          "jp": "知ってんじゃん。",
+          "en": "You know it, don't you?",
+          "hl_text": "知ってんじゃん"
+        }
+      ]
+    },
+    {
+      "id": "g_nakyaa",
+      "pattern": "〜なきゃあ",
+      "reading": "なきゃあ",
+      "meaning_short": "Colloquial emphatic 'must'",
+      "intuition": "This is a drawn-out, emphatic version of 'nakya' (must). It adds a sense of resignation or heavy obligation, as if the speaker is really feeling the weight of the task they have to do.",
+      "structure": "Negative verb (nai) -> nakya -> nakyaa",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 1052,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "行かなきゃあ",
+          "しなきゃあ",
+          "言わなきゃあ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "もう行かなきゃあ。",
+          "en": "I really have to go now.",
+          "hl_text": "行かなきゃあ"
+        },
+        {
+          "jp": "早くしなきゃあ。",
+          "en": "I really have to hurry.",
+          "hl_text": "しなきゃあ"
+        }
+      ]
+    },
+    {
+      "id": "g_tageru",
+      "pattern": "〜たげる",
+      "reading": "たげる",
+      "meaning_short": "Casual contraction of 'te ageru'",
+      "intuition": "This is a super casual, slightly cutesy contraction of 'te ageru' (to do a favor for someone). It sounds very friendly and informal, often used when you're doing something for a friend or someone you're close to.",
+      "structure": "Te-form verb + あげる -> たげる",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 1053,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "してあげる",
+          "見せてあげる",
+          "教えてあげる"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "教えてあげる。",
+          "en": "I'll tell you.",
+          "hl_text": "教えてあげる"
+        },
+        {
+          "jp": "やってあげるよ。",
+          "en": "I'll do it for you.",
+          "hl_text": "やってあげる"
+        }
+      ]
+    },
+    {
+      "id": "g_tahougaee",
+      "pattern": "〜たほうがええ",
+      "reading": "たほうがええ",
+      "meaning_short": "Kansai-ben 'better to do'",
+      "intuition": "This is the Kansai dialect equivalent of 'ta hou ga ii'. It sounds a bit more relaxed and conversational, carrying the same advice-giving nuance but with that distinct regional flavor.",
+      "structure": "Past verb + ほうがええ",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 1054,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "行ったほうがええ",
+          "食べたほうがええ",
+          "言ったほうがええ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "早く行ったほうがええで。",
+          "en": "You'd better go quickly.",
+          "hl_text": "行ったほうがええ"
+        },
+        {
+          "jp": "やめたほうがええよ。",
+          "en": "You'd better stop.",
+          "hl_text": "やめたほうがええ"
+        }
+      ]
+    },
+    {
+      "id": "g_temahen",
+      "pattern": "〜てまへん",
+      "reading": "てまへん",
+      "meaning_short": "Kansai-ben polite negative continuous",
+      "intuition": "This is a polite, slightly old-fashioned Kansai-ben way to say 'I am not doing...'. It sounds very distinct and is often associated with traditional Kyoto or Osaka speech, carrying a sense of polite distance.",
+      "structure": "Te-form verb + まへん",
+      "constellation": "spoken",
+      "jlpt": "Spoken",
+      "difficulty": 4,
+      "register": "formal",
+      "pedagogical_order": 1055,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "してまへん",
+          "見てまへん",
+          "知ってまへん"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "何もしてまへん。",
+          "en": "I am not doing anything.",
+          "hl_text": "してまへん"
+        },
+        {
+          "jp": "知りまへん。",
+          "en": "I don't know.",
+          "hl_text": "知りまへん"
+        }
+      ]
+    }
+  ]
+}

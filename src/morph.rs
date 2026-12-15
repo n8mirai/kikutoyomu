@@ -1052,20 +1052,68 @@ impl MorphAnalyzer {
                 }
                 if cur.pos == "接頭詞" && i + 1 < raw_tokens.len() {
                     let next = &raw_tokens[i + 1];
-                    // Also handle polite `お + 願い[動詞/名詞]` -> `お願い` (so `お願いします` isn't split into `お + 願う + する`!)
-                    if cur.surface == "お" && next.surface == "願い" {
-                        out.push(MorphToken {
-                            surface: "お願い".into(),
-                            lemma: "お願い".into(),
-                            pos: "名詞".into(),
-                            sub_pos: "一般".into(),
-                            reading: "おねがい".into(),
-                            ignore: false,
-                            content: true,
-                            annotation: false,
-                        });
-                        i += 2;
-                        continue;
+                    let strip_elong = |s: &str| -> String {
+                        s.chars()
+                            .filter(|&c| !matches!(c, 'ー' | '〜' | '～' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ'))
+                            .collect()
+                    };
+                    // General dictionary-driven 3-token honorific + suffix merge (covers prolonged/casual
+                    // `おかあさーん` -> `お母さん`, `おにいちゃーん` -> `お兄ちゃん`, `おつかれさーま` -> `お疲れ様`, etc.
+                    // purely via JMdict with ZERO hardcoded word lists!)
+                    if matches!(cur.surface.as_str(), "お" | "ご") && i + 2 < raw_tokens.len() {
+                        let next2 = &raw_tokens[i + 2];
+                        let n2_is_suffix = next2.sub_pos == "接尾"
+                            || matches!(strip_elong(&next2.surface).as_str(), "さん" | "ちゃん" | "さま" | "様" | "くん" | "君");
+                        if n2_is_suffix {
+                            let raw_merged = format!("{}{}{}", cur.surface, next.surface, next2.surface);
+                            let norm_merged = strip_elong(&raw_merged);
+                            if let Some(e) = dict.and_then(|d| {
+                                d.lookup_exact_best(&norm_merged, &norm_merged, None)
+                                    .filter(|e| e.is_common || e.reading == norm_merged)
+                            }) {
+                                out.push(MorphToken {
+                                    surface: raw_merged,
+                                    lemma: e.word.clone(),
+                                    pos: "名詞".into(),
+                                    sub_pos: "一般".into(),
+                                    reading: if e.reading.is_empty() { norm_merged } else { e.reading },
+                                    ignore: false,
+                                    content: !is_wordmap_stopword(&e.word),
+                                    annotation: false,
+                                });
+                                i += 3;
+                                continue;
+                            }
+                        }
+                    }
+                    // General dictionary-driven 2-token `お/ご + X` merge for BOTH kanji and pure-hiragana
+                    // common JMdict words (e.g., `お願い`, `おいで`, `おかえり`, `おやすみ`, `おはよう`, `ごめん`, etc.!)
+                    if matches!(cur.surface.as_str(), "お" | "ご")
+                        && !matches!(next.pos.as_str(), "記号" | "助詞" | "助動詞")
+                        && !matches!(next.sub_pos.as_str(), "数" | "非自立" | "代名詞" | "特殊" | "固有名詞")
+                    {
+                        let raw_merged = format!("{}{}", cur.surface, next.surface);
+                        let norm_merged = strip_elong(&raw_merged);
+                        let cand_read = strip_elong(&format!("{}{}", cur.reading, next.reading));
+                        if let Some(canon_read) = dict.and_then(|d| d.match_compound_with_reading(&norm_merged, &cand_read, true)) {
+                            let canon_lem = dict
+                                .and_then(|d| d.lookup_exact_best(&norm_merged, &canon_read, None))
+                                .filter(|e| e.is_common)
+                                .map(|e| e.word)
+                                .unwrap_or_else(|| norm_merged.clone());
+                            out.push(MorphToken {
+                                surface: raw_merged,
+                                lemma: canon_lem.clone(),
+                                pos: "名詞".into(),
+                                sub_pos: "一般".into(),
+                                reading: canon_read,
+                                ignore: false,
+                                content: !is_wordmap_stopword(&canon_lem),
+                                annotation: false,
+                            });
+                            i += 2;
+                            continue;
+                        }
                     }
                     if next.pos == "名詞"
                         && !matches!(next.sub_pos.as_str(), "数" | "非自立" | "代名詞" | "特殊" | "固有名詞")

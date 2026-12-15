@@ -1,0 +1,1002 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "id": "g_nadotoiu",
+      "pattern": "〜などという",
+      "reading": "などという",
+      "meaning_short": "Things like (dismissive/surprised)",
+      "intuition": "This pattern adds a layer of distance or disbelief to the noun that follows. It's not just saying 'things like X,' but rather 'I can't believe something like X even exists' or 'it's absurd to call it that.' Use it when you want to express disdain, shock, or a sense of triviality about a specific topic.",
+      "structure": "Noun + などという + Noun",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 955,
+      "near": [
+        "なんて"
+      ],
+      "matchers": {
+        "patterns": [
+          "などという話",
+          "などという事",
+          "などというもの",
+          "などという人",
+          "などという言葉"
+        ],
+        "negative_guards": [
+          "などというものではない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼がそんなことなどという嘘をつくはずがない。",
+          "en": "There is no way he would tell a lie like that.",
+          "hl_text": "などという"
+        },
+        {
+          "jp": "幽霊などというものは存在しないと信じている。",
+          "en": "I believe that things like ghosts do not exist.",
+          "hl_text": "などという"
+        }
+      ]
+    },
+    {
+      "id": "g_nanimonosono",
+      "pattern": "〜何するものぞ",
+      "reading": "なにするものぞ",
+      "meaning_short": "Who cares about / certainly not",
+      "intuition": "This is a dramatic, rhetorical way to dismiss something entirely. It feels like a samurai or a character in a period drama declaring, 'Who would ever be afraid of such a thing?' It carries a strong sense of defiance or absolute negation, emphasizing that the speaker is completely unbothered by the subject.",
+      "structure": "Verb (dictionary form) + 何するものぞ",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 956,
+      "near": [
+        "ものか"
+      ],
+      "matchers": {
+        "patterns": [
+          "恐れる何するものぞ",
+          "負ける何するものぞ",
+          "ひるむ何するものぞ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "これしきの困難、恐れる何するものぞ。",
+          "en": "A difficulty like this? Who cares! I'm not afraid of it.",
+          "hl_text": "何するものぞ"
+        },
+        {
+          "jp": "敵の数など、ひるむ何するものぞ。",
+          "en": "The number of enemies? Who cares! I will not flinch.",
+          "hl_text": "何するものぞ"
+        }
+      ]
+    },
+    {
+      "id": "g_narabini",
+      "pattern": "〜ならびに",
+      "reading": "ならびに",
+      "meaning_short": "And / as well as",
+      "intuition": "Think of this as a very formal, stiff version of 'and' (soshite/oyobi). It is almost exclusively used in official documents, legal texts, or formal announcements to connect two items of equal importance. It sounds professional and precise, lacking the casual flow of everyday conjunctions.",
+      "structure": "Noun + ならびに + Noun",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 957,
+      "near": [
+        "および",
+        "ならびに"
+      ],
+      "matchers": {
+        "patterns": [
+          "社長ならびに社員",
+          "保護者ならびに生徒",
+          "日時ならびに場所",
+          "氏名ならびに住所"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "当日は、保護者ならびに教職員の皆様にご出席いただけます。",
+          "en": "On the day, guardians as well as faculty members are invited to attend.",
+          "hl_text": "ならびに"
+        },
+        {
+          "jp": "日時ならびに場所は、後日改めてご連絡いたします。",
+          "en": "The date and time, as well as the location, will be communicated at a later date.",
+          "hl_text": "ならびに"
+        }
+      ]
+    },
+    {
+      "id": "g_niitaru",
+      "pattern": "〜にいたる",
+      "reading": "にいたる",
+      "meaning_short": "Reach the point of",
+      "intuition": "This phrase marks the culmination of a process or a surprising extreme. It’s used to describe a situation that has progressed to a specific, often unexpected or noteworthy, end point. It carries a sense of 'it went this far,' emphasizing the extent or the final destination of a sequence of events.",
+      "structure": "Noun + にいたる",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 958,
+      "near": [
+        "に達する"
+      ],
+      "matchers": {
+        "patterns": [
+          "議論は紛糾するに至る",
+          "解決に至る",
+          "破滅に至る",
+          "結論に至る"
+        ],
+        "negative_guards": [
+          "に至るまで"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "話し合いは、ついに決裂するに至った。",
+          "en": "The discussion finally reached the point of collapse.",
+          "hl_text": "に至った"
+        },
+        {
+          "jp": "その問題は、裁判沙汰に至るまで大きくなってしまった。",
+          "en": "The problem grew to the point of becoming a lawsuit.",
+          "hl_text": "に至る"
+        }
+      ]
+    },
+    {
+      "id": "g_niitarumade",
+      "pattern": "〜にいたるまで",
+      "reading": "にいたるまで",
+      "meaning_short": "Even including / up to",
+      "intuition": "This is used to emphasize the scope of something, highlighting that even the most unexpected or trivial items are included. It's like saying, 'It covered everything, even down to X.' It’s perfect for describing thoroughness or an exhaustive range of things, often with a hint of surprise at how far the range extends.",
+      "structure": "Noun + にいたるまで",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 959,
+      "near": [
+        "まで"
+      ],
+      "matchers": {
+        "patterns": [
+          "髪の先から足の先まで",
+          "小さな部品に至るまで",
+          "服装に至るまで",
+          "細部に至るまで"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼は、服装から言葉遣いに至るまで完璧だった。",
+          "en": "He was perfect, from his attire down to his choice of words.",
+          "hl_text": "に至るまで"
+        },
+        {
+          "jp": "この本は、歴史から科学に至るまで幅広く扱っている。",
+          "en": "This book covers a wide range, from history to science.",
+          "hl_text": "に至るまで"
+        }
+      ]
+    },
+    {
+      "id": "g_niitatteha",
+      "pattern": "〜にいたっては",
+      "reading": "にいたっては",
+      "meaning_short": "As for (extreme case)",
+      "intuition": "Use this when you want to single out a specific, usually extreme or surprising, example from a group. It’s like saying, 'Regarding X, it’s a whole different story.' It often introduces a situation that is more intense, worse, or more remarkable than the others you've mentioned, creating a strong contrast.",
+      "structure": "Noun + にいたっては",
+      "constellation": "contrast",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 960,
+      "near": [
+        "に関しては",
+        "については"
+      ],
+      "matchers": {
+        "patterns": [
+          "彼にいたっては",
+          "この件にいたっては",
+          "昨年にいたっては",
+          "被害にいたっては"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "他の学生は静かだったが、彼にいたっては騒ぎ出した。",
+          "en": "The other students were quiet, but as for him, he started making a scene.",
+          "hl_text": "にいたっては"
+        },
+        {
+          "jp": "被害状況は深刻で、全壊にいたっては修復不可能だ。",
+          "en": "The damage is severe; as for the total destruction, it is beyond repair.",
+          "hl_text": "にいたっては"
+        }
+      ]
+    },
+    {
+      "id": "g_nikakawaru",
+      "pattern": "〜にかかわる",
+      "reading": "にかかわる",
+      "meaning_short": "Affects / relates to",
+      "intuition": "This phrase is used for serious matters—things that have a significant impact on someone's life, reputation, or a major project. It's not just 'related to' in a casual sense; it implies that the subject is deeply connected to the outcome or the integrity of the object. It carries weight and gravity.",
+      "structure": "Noun + にかかわる",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 961,
+      "near": [
+        "に関係する"
+      ],
+      "matchers": {
+        "patterns": [
+          "命にかかわる",
+          "名誉にかかわる",
+          "プライバシーにかかわる",
+          "重大なことにかかわる"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "それは私の名誉にかかわる問題だ。",
+          "en": "That is a matter that affects my honor.",
+          "hl_text": "にかかわる"
+        },
+        {
+          "jp": "命にかかわる病気なので、すぐに手術が必要だ。",
+          "en": "It is a life-threatening illness, so surgery is needed immediately.",
+          "hl_text": "命にかかわる"
+        }
+      ]
+    },
+    {
+      "id": "g_nikatakunai",
+      "pattern": "〜にかたくない",
+      "reading": "にかたくない",
+      "meaning_short": "Not hard to (imagine/understand)",
+      "intuition": "This is a classic N1 pattern almost exclusively paired with verbs like 'imagine' (souzou suru) or 'understand' (rikai suru). It’s a formal way of saying 'it is easy to imagine.' It sounds sophisticated and is often used in essays or formal speech to state that a conclusion is obvious based on the evidence provided.",
+      "structure": "Verb (dictionary form) + にかたくない",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 962,
+      "near": [
+        "容易に〜できる"
+      ],
+      "matchers": {
+        "patterns": [
+          "想像にかたくない",
+          "理解にかたくない",
+          "推測にかたくない"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼がどれほど苦労したかは、想像にかたくない。",
+          "en": "It is not hard to imagine how much he struggled.",
+          "hl_text": "想像にかたくない"
+        },
+        {
+          "jp": "この結果が何を意味するかは、理解にかたくない。",
+          "en": "It is not hard to understand what this result means.",
+          "hl_text": "理解にかたくない"
+        }
+      ]
+    },
+    {
+      "id": "g_nikamakete",
+      "pattern": "〜にかまけて",
+      "reading": "にかまけて",
+      "meaning_short": "Preoccupied with",
+      "intuition": "This pattern describes being so absorbed in one thing that you neglect everything else. It carries a slight nuance of 'getting carried away' or 'being too busy with X to do what you really should be doing.' It’s often used as an excuse or a self-deprecating explanation for why something was forgotten or ignored.",
+      "structure": "Noun + にかまけて",
+      "constellation": "aspect_regret",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 963,
+      "near": [
+        "に夢中になって"
+      ],
+      "matchers": {
+        "patterns": [
+          "仕事にかまけて",
+          "遊びにかまけて",
+          "忙しさにかまけて",
+          "家事にかまけて"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "仕事にかまけて、家族との時間を大切にしていなかった。",
+          "en": "I was so preoccupied with work that I didn't value time with my family.",
+          "hl_text": "仕事にかまけて"
+        },
+        {
+          "jp": "忙しさにかまけて、返信が遅れてしまいました。",
+          "en": "I was so caught up in being busy that my reply was delayed.",
+          "hl_text": "忙しさにかまけて"
+        }
+      ]
+    },
+    {
+      "id": "g_te_mae_ni_wa",
+      "pattern": "〜て前には",
+      "reading": "てまえには",
+      "meaning_short": "Before doing something (with negative consequence)",
+      "intuition": "This pattern sets up a scenario where doing a specific action brings about an inevitable, usually unfavorable outcome or responsibility. It carries a heavy sense of inevitability and social obligation.",
+      "structure": "Verb-te + 前には",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 935,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "て前には",
+          "で前には"
+        ],
+        "negative_guards": [
+          "手前"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "約束して前には、絶対に守らなければならない。",
+          "en": "Before making a promise, you must absolutely keep it.",
+          "hl_text": "して前には"
+        },
+        {
+          "jp": "こう言い出しておいて前には、引き下がれない。",
+          "en": "Given that I've brought this up, I can't back down now.",
+          "hl_text": "おいて前には"
+        }
+      ]
+    },
+    {
+      "id": "g_towa_iu_monono",
+      "pattern": "〜とはいうものの",
+      "reading": "とはいうものの",
+      "meaning_short": "Granted that, even so",
+      "intuition": "You acknowledge a fact or general rule, but immediately pivot to reality with a contrasting reservation. It sounds thoughtful, balanced, and slightly hesitant.",
+      "structure": "Plain form / Noun + とはいうものの",
+      "constellation": "contrast",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 936,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "とはいうものの"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "春とはいうものの、まだまだ寒い日が続く。",
+          "en": "Granted that it is spring, cold days continue to linger.",
+          "hl_text": "とはいうものの"
+        },
+        {
+          "jp": "プロとはいうものの、このミスは許されない。",
+          "en": "Even granted that he is a professional, this mistake is unforgivable.",
+          "hl_text": "とはいうものの"
+        }
+      ]
+    },
+    {
+      "id": "g_tsuttatteiru",
+      "pattern": "〜つっ立っている",
+      "reading": "つったっている",
+      "meaning_short": "Standing idly or stubbornly",
+      "intuition": "This vivid verb describes someone standing rigidly in one spot, often awkwardly or uselessly without doing anything helpful. It paints a slightly annoyed picture in your mind.",
+      "structure": "Verb-stamu stem + っ立っている",
+      "constellation": "aspect_regret",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "spoken",
+      "pedagogical_order": 937,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "つっ立っている",
+          "つっ立って",
+          "つっ立った"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "いつまでもそこでつっ立っていないで、手伝いなさい。",
+          "en": "Don't just stand there idly forever, come help out.",
+          "hl_text": "つっ立っていないで"
+        },
+        {
+          "jp": "彼は邪魔なところでつっ立っていた。",
+          "en": "He was standing around uselessly right in the way.",
+          "hl_text": "つっ立っていた"
+        }
+      ]
+    },
+    {
+      "id": "g_temae",
+      "pattern": "〜手前",
+      "reading": "てまえ",
+      "meaning_short": "Given the circumstances / face-saving duty",
+      "intuition": "You feel compelled to act a certain way because of your social position, a previous statement, or how others perceive you. Your honor or pride is on the line.",
+      "structure": "Verb-plain / Noun-no + 手前",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 938,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "手前",
+          "手前味噌"
+        ],
+        "negative_guards": [
+          "手前味噌"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "子供の手前、恥ずかしい姿は見せられない。",
+          "en": "Given that I am a parent, I cannot show a shameful side of myself.",
+          "hl_text": "手前"
+        },
+        {
+          "jp": "引き受けた手前、途中で投げ出すわけにはいかない。",
+          "en": "Given that I accepted the task, I cannot abandon it halfway.",
+          "hl_text": "手前"
+        }
+      ]
+    },
+    {
+      "id": "g_temaemiso",
+      "pattern": "〜手前味噌",
+      "reading": "てまえみそ",
+      "meaning_short": "Self-praise, blowing one's own horn",
+      "intuition": "A fixed expression used when you are about to praise your own work or family, acknowledging with modest humor that you are biased. It softens self-flattery.",
+      "structure": "Noun / Fixed idiom 手前味噌",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 939,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "手前味噌"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "手前味噌ではございますが、我が社の製品は最高品質です。",
+          "en": "Praising my own product may sound biased, but our company's items are of the highest quality.",
+          "hl_text": "手前味噌"
+        },
+        {
+          "jp": "手前味噌で申し訳ないが、この料理は我ながら上手くできた。",
+          "en": "Forgive my self-praise, but I managed to cook this really well myself.",
+          "hl_text": "手前味噌"
+        }
+      ]
+    },
+    {
+      "id": "g_towa_1",
+      "pattern": "〜とは",
+      "reading": "とは",
+      "meaning_short": "To think that... (expressing strong surprise)",
+      "intuition": "You stand in disbelief at an unexpected reality, reflecting on how shocking or profound a situation turns out to be. It carries deep emotional weight.",
+      "structure": "Plain form + とは",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 940,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "とは"
+        ],
+        "negative_guards": [
+          "とはいうものの"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "まさか彼が試験に落ちるとは思っていなかった。",
+          "en": "I never imagined that he would fail the exam.",
+          "hl_text": "とは"
+        },
+        {
+          "jp": "一晩でこんなに雪が積もるとは驚きだ。",
+          "en": "It is astonishing that so much snow piled up in just one night.",
+          "hl_text": "とは"
+        }
+      ]
+    },
+    {
+      "id": "g_toyuto",
+      "pattern": "〜というと",
+      "reading": "というと",
+      "meaning_short": "Speaking of, when you say...",
+      "intuition": "You pick up on a word or topic just mentioned and expand on it, or use it to bring a representative example to mind. It bridges thoughts naturally.",
+      "structure": "Noun / Plain form + いうと",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 941,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "というと",
+          "といえば"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "日本料理というと、やはり寿司や天ぷらが有名だ。",
+          "en": "Speaking of Japanese cuisine, sushi and tempura are naturally famous.",
+          "hl_text": "というと"
+        },
+        {
+          "jp": "京都に行くというと、どのお寺を思い浮かべますか？",
+          "en": "When you say you're going to Kyoto, which temple comes to mind?",
+          "hl_text": "というと"
+        }
+      ]
+    },
+    {
+      "id": "g_toiu_mono_janai",
+      "pattern": "〜というものじゃない",
+      "reading": "というものじゃない",
+      "meaning_short": "It doesn't mean that...",
+      "intuition": "You push back against a sweeping generalization or absolute rule, pointing out that life is more nuanced and exceptions apply.",
+      "structure": "Plain form + というものじゃない",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 942,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "というものじゃない",
+          "というものではない"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "お金持ちなら何でも買えるというものじゃない。",
+          "en": "It doesn't mean that just because you're rich you can buy anything.",
+          "hl_text": "というものじゃない"
+        },
+        {
+          "jp": "努力すれば必ず成功するというものでもない。",
+          "en": "It's not as though you're guaranteed success just by trying hard.",
+          "hl_text": "というものでもない"
+        }
+      ]
+    },
+    {
+      "id": "g_toiu_wake_ni_wa_ikanai",
+      "pattern": "〜というわけにはいかない",
+      "reading": "というわけにはいかない",
+      "meaning_short": "Cannot afford to, must not...",
+      "intuition": "Circumstances, social rules, or moral obligations prevent you from doing something you might otherwise want or expect to do.",
+      "structure": "Verb-dictionary + というわけにはいかない",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 943,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "というわけにはいかない"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "今日は大切な会議があるから、休むわけにはいかない。",
+          "en": "There's an important meeting today, so I cannot afford to take a day off.",
+          "hl_text": ""
+        },
+        {
+          "jp": "上司の誘いだから、断るわけにはいかない。",
+          "en": "Since it's an invitation from the boss, I can't really turn it down.",
+          "hl_text": ""
+        }
+      ]
+    },
+    {
+      "id": "g_toiu_mono_ga_aru",
+      "pattern": "〜というものがある",
+      "reading": "というものがある",
+      "meaning_short": "There is such a thing as...",
+      "intuition": "You highlight the existence of a profound abstract concept, universal truth, or shared human feeling that frames the current situation.",
+      "structure": "Noun / Clause + というものがある",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 944,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "というものがある"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "人生にはどうしても越えられない壁というものがある。",
+          "en": "In life, there is indeed such a thing as a barrier you simply cannot cross.",
+          "hl_text": "というものがある"
+        },
+        {
+          "jp": "何事にもタイミングというものがある。",
+          "en": "There is such a thing as timing in everything.",
+          "hl_text": "というものがある"
+        }
+      ]
+    },
+    {
+      "id": "g_to_minasu",
+      "pattern": "〜とみなす",
+      "reading": "とみなす",
+      "meaning_short": "Regard as, consider to be",
+      "intuition": "You make a formal, objective judgment or official determination that something equals something else in legal or structural terms.",
+      "structure": "Noun / Plain form + とみなす",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 945,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "とみなす",
+          "とみなされる"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "無断欠席の場合は、辞退したとみなします。",
+          "en": "In case of unexcused absence, it will be regarded as a withdrawal.",
+          "hl_text": "とみなします"
+        },
+        {
+          "jp": "この年齢まで未婚であれば、独身とみなされる。",
+          "en": "If unmarried by this age, one is regarded as single.",
+          "hl_text": "とみなされる"
+        }
+      ]
+    },
+    {
+      "id": "g_to_mieru",
+      "pattern": "〜とみえる",
+      "reading": "とみえる",
+      "meaning_short": "It appears that, looks as though",
+      "intuition": "Based on visible clues or external evidence, you deduce that a certain condition is true, often with a literary or observational nuance.",
+      "structure": "Plain form + とみえる",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 946,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "とみえる"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼はよほど疲れているとみえて、電車でずっと寝ている。",
+          "en": "It appears he is extremely tired, as he has been sleeping the whole train ride.",
+          "hl_text": "とみえて"
+        },
+        {
+          "jp": "留守とみえて、何度ノックしても返事がない。",
+          "en": "It looks like nobody is home, as there is no answer no matter how many times I knock.",
+          "hl_text": "とみえて"
+        }
+      ]
+    },
+    {
+      "id": "g_to_douji_ni",
+      "pattern": "〜と同時に",
+      "reading": "とどうじに",
+      "meaning_short": "At the same time as, while also...",
+      "intuition": "Two actions or states happen right alongside each other, or something possesses dual qualities simultaneously.",
+      "structure": "Noun / Verb-dictionary + と同時に",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 947,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "と同時に"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "ベルが鳴ると同時に、生徒たちは教室から飛び出した。",
+          "en": "At the same time the bell rang, the students rushed out of the classroom.",
+          "hl_text": "と同時に"
+        },
+        {
+          "jp": "彼は優秀な研究者であると同時に、優れた経営者でもある。",
+          "en": "He is an exceptional researcher and at the same time an excellent manager.",
+          "hl_text": "と同時に"
+        }
+      ]
+    },
+    {
+      "id": "g_doushi",
+      "pattern": "〜どうし",
+      "reading": "どうし",
+      "meaning_short": "Between themselves, among...",
+      "intuition": "You group similar people or things together, emphasizing mutual interaction or shared characteristics within that specific circle.",
+      "structure": "Noun + どうし",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 948,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "どうし",
+          "同士"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "学生どうしで話し合って決めてください。",
+          "en": "Please discuss it among yourselves as students and decide.",
+          "hl_text": "どうしで"
+        },
+        {
+          "jp": "この二人は昔からの友人どうしだ。",
+          "en": "These two are longtime friends with each other.",
+          "hl_text": "どうしだ"
+        }
+      ]
+    },
+    {
+      "id": "g_doori",
+      "pattern": "〜どおり",
+      "reading": "どおり",
+      "meaning_short": "Just as, exactly according to",
+      "intuition": "An action or outcome mirrors a plan, expectation, or instruction without any deviation. Everything fits the template.",
+      "structure": "Noun-no / Verb-ta / Noun + どおり",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 949,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "どおり",
+          "通り"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "計画どおりに工事が進んでいる。",
+          "en": "The construction is proceeding exactly as planned.",
+          "hl_text": "どおりに"
+        },
+        {
+          "jp": "私の言ったとおりにやってみてください。",
+          "en": "Please try doing it just as I said.",
+          "hl_text": "とおりに"
+        }
+      ]
+    },
+    {
+      "id": "g_nai_koto_ni_wa_hajimaranai",
+      "pattern": "〜ないことにははじまらない",
+      "reading": "ないことにははじまらない",
+      "meaning_short": "Can't start without doing...",
+      "intuition": "Nothing can move forward until a foundational prerequisite is met. It highlights absolute necessity with blunt firmness.",
+      "structure": "Verb-nai stem + ないことにははじまらない",
+      "constellation": "conditionals",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "spoken",
+      "pedagogical_order": 950,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "ないことにははじまらない",
+          "ないことには始まらない"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "実際にやってみないことにははじまらない。",
+          "en": "Nothing starts until you actually try doing it.",
+          "hl_text": "ないことにははじまらない"
+        },
+        {
+          "jp": "予算が決まらないことには計画は進まない。",
+          "en": "Without a budget decided, the project won't move forward.",
+          "hl_text": "ないことには"
+        }
+      ]
+    },
+    {
+      "id": "g_nai_made_mo",
+      "pattern": "〜ないまでも",
+      "reading": "ないまでも",
+      "meaning_short": "Even if not to the extreme of...",
+      "intuition": "You concede that while an ideal or extreme action isn't achieved, a lesser or more moderate version of it certainly is.",
+      "structure": "Verb-nai + までも",
+      "constellation": "contrast",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 951,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "ないまでも"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "毎日とは言わないまでも、週に一度は運動したい。",
+          "en": "Even if not every day, I want to exercise at least once a week.",
+          "hl_text": "ないまでも"
+        },
+        {
+          "jp": "プロではないまでも、かなりの腕前だ。",
+          "en": "Even if not a professional, he has considerable skill.",
+          "hl_text": "ないまでも"
+        }
+      ]
+    },
+    {
+      "id": "g_naku_wa_nai",
+      "pattern": "〜なくはない",
+      "reading": "なくはない",
+      "meaning_short": "It's not that I don't / It's not impossible",
+      "intuition": "You softly admit to a feeling or possibility that you might otherwise try to hide or dismiss. It avoids a flat 'no'.",
+      "structure": "Verb-nai / Adj-ku + ないことはない",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 952,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "なくはない",
+          "ないこともない"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "辛い食べ物が嫌いなわけではないが、得意でもなくはない…いや、好きだ。",
+          "en": "It's not that I dislike spicy food, I can eat it... actually, I like it.",
+          "hl_text": "なくはない"
+        },
+        {
+          "jp": "少し手伝ってもらえれば、できないことはない。",
+          "en": "If you help me a bit, it's not like it can't be done.",
+          "hl_text": "ないことはない"
+        }
+      ]
+    },
+    {
+      "id": "g_nashi_ni",
+      "pattern": "〜なしに",
+      "reading": "なしに",
+      "meaning_short": "Without doing...",
+      "intuition": "Skipping a usual step or missing a crucial element, something is done directly. It highlights the absence of a prerequisite.",
+      "structure": "Noun / Verb-u + ことなしに",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 953,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "なしに",
+          "なしで",
+          "ことなしに"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "事前の相談なしに計画を進めるのは危険だ。",
+          "en": "Advancing the plan without prior consultation is dangerous.",
+          "hl_text": "なしに"
+        },
+        {
+          "jp": "涙なしには見られない感動的な映画だった。",
+          "en": "It was a touching movie that you couldn't watch without tears.",
+          "hl_text": "なしには"
+        }
+      ]
+    },
+    {
+      "id": "g_nashi_de_wa",
+      "pattern": "〜なしでは",
+      "reading": "なしでは",
+      "meaning_short": "Without... (cannot achieve result)",
+      "intuition": "This strongly emphasizes that a certain outcome is completely impossible unless that specific missing element is present.",
+      "structure": "Noun + なしでは",
+      "constellation": "conditionals",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 954,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "なしでは"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼の協力なしでは、このプロジェクトの成功はあり得ない。",
+          "en": "Without his cooperation, the success of this project would be impossible.",
+          "hl_text": "なしでは"
+        },
+        {
+          "jp": "現代社会はインターネットなしでは成り立たない。",
+          "en": "Modern society cannot function without the internet.",
+          "hl_text": "なしでは"
+        }
+      ]
+    }
+  ]
+}

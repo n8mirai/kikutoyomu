@@ -1,0 +1,2790 @@
+{
+  "schema_version": 1,
+  "audited_cues": 1098,
+  "ok": 936,
+  "flagged": 162,
+  "entries": [
+    {
+      "id": "g_no_da_nda",
+      "pattern": "〜のだ / 〜んだ",
+      "matchers": {
+        "patterns": [
+          "んだ。",
+          "んだよ",
+          "んだね",
+          "んだって",
+          "んです",
+          "のだ。",
+          "のです",
+          "なんです"
+        ],
+        "negative_guards": [
+          "んだけど",
+          "んですが",
+          "んだから",
+          "んだもん",
+          "んじゃない",
+          "んじゃねえ",
+          "なんだ"
+        ]
+      }
+    },
+    {
+      "id": "g_kara_reason",
+      "pattern": "〜から (Reason)",
+      "matchers": {
+        "patterns": [
+          "ですから",
+          "ますから",
+          "たから"
+        ],
+        "negative_guards": [
+          "からには",
+          "からして",
+          "からすると",
+          "から言って",
+          "からこそ",
+          "てから",
+          "んだから",
+          "ものだから",
+          "ことだから",
+          "いいから",
+          "ないから",
+          "痛いから"
+        ]
+      }
+    },
+    {
+      "id": "g_te_mo",
+      "pattern": "〜ても / 〜でも",
+      "matchers": {
+        "patterns": [
+          "ても",
+          "くても",
+          "なくても"
+        ],
+        "negative_guards": [
+          "てもいい",
+          "でもいい",
+          "ても差し支えない",
+          "としても",
+          "にしても",
+          "なくてもいい",
+          "でも、",
+          "それでも",
+          "いつでも",
+          "誰でも",
+          "何でも",
+          "でも"
+        ]
+      }
+    },
+    {
+      "id": "g_ga_subject",
+      "pattern": "〜が",
+      "matchers": {
+        "patterns": [
+          "誰が",
+          "何が",
+          "雨が",
+          "風が",
+          "声が",
+          "気が"
+        ],
+        "negative_guards": [
+          "ですが",
+          "ますが",
+          "だが",
+          "ながら",
+          "がる",
+          "がち",
+          "時間が"
+        ]
+      }
+    },
+    {
+      "id": "g_no_possessive",
+      "pattern": "〜の",
+      "matchers": {
+        "patterns": [
+          "私の",
+          "俺の",
+          "君の",
+          "彼の",
+          "みんなの"
+        ],
+        "negative_guards": [
+          "のに",
+          "ので",
+          "のだ",
+          "のか",
+          "のは",
+          "のが",
+          "のを",
+          "あの",
+          "この",
+          "その"
+        ]
+      }
+    },
+    {
+      "id": "g_hodo_nai",
+      "pattern": "〜ほど〜ない",
+      "matchers": {
+        "patterns": [
+          "ほどじゃない",
+          "ほどではない",
+          "ほど難しくない",
+          "ほど怖くない",
+          "ほど寒くない",
+          "ほど高くない"
+        ],
+        "negative_guards": [
+          "ほどのことではない",
+          "食事ほど",
+          "ほどほど",
+          "ほど"
+        ]
+      }
+    },
+    {
+      "id": "g_mae_ni",
+      "pattern": "〜前に",
+      "matchers": {
+        "patterns": [
+          "まえに"
+        ],
+        "negative_guards": [
+          "目の前に",
+          "駅前に",
+          "年前に",
+          "日前に",
+          "分前に",
+          "時間前に",
+          "お前に",
+          "前に",
+          "おまえ",
+          "捕まえ",
+          "まえに"
+        ]
+      }
+    },
+    {
+      "id": "g_aida",
+      "pattern": "〜間 / 〜間に",
+      "matchers": {
+        "patterns": [
+          "間、",
+          "間は",
+          "あいだに"
+        ],
+        "negative_guards": [
+          "人間",
+          "時間",
+          "空間",
+          "瞬間",
+          "週間",
+          "年間",
+          "仲間",
+          "間違い",
+          "間に",
+          "ころあい"
+        ]
+      }
+    },
+    {
+      "id": "g_tara_cond",
+      "pattern": "〜たら (Realized Conditional)",
+      "matchers": {
+        "patterns": [
+          "なったら",
+          "あったら",
+          "行ったら",
+          "見たら",
+          "なかったら",
+          "だったら",
+          "かったら"
+        ],
+        "negative_guards": [
+          "としたら",
+          "と思ったら",
+          "かと思ったら",
+          "たら最後",
+          "ったら",
+          "ときたら",
+          "と来たら",
+          "失敗した"
+        ]
+      }
+    },
+    {
+      "id": "g_te_aru",
+      "pattern": "〜てある",
+      "matchers": {
+        "patterns": [
+          "てあった",
+          "であった",
+          "てあります"
+        ],
+        "negative_guards": [
+          "ではない",
+          "ではあるまいし",
+          "なんてあるの",
+          "あるがまま",
+          "である"
+        ]
+      }
+    },
+    {
+      "id": "g_nakute_wa_ikenai",
+      "pattern": "〜なくてはいけない",
+      "matchers": {
+        "patterns": [
+          "なくてはいけない",
+          "なくてはいけません",
+          "なくちゃいけない"
+        ],
+        "negative_guards": [
+          "なくてはならない"
+        ]
+      }
+    },
+    {
+      "id": "g_sou_da_hearsay",
+      "pattern": "〜そうだ (Hearsay)",
+      "matchers": {
+        "patterns": [
+          "るそうだ",
+          "たそうだ",
+          "だそうだ",
+          "るそうです",
+          "たそうです",
+          "だそうです"
+        ],
+        "negative_guards": [
+          "かわいそう",
+          "気が合いそう"
+        ]
+      }
+    },
+    {
+      "id": "g_mon",
+      "pattern": "〜もん / 〜もの",
+      "matchers": {
+        "patterns": [
+          "だもん",
+          "たもん",
+          "いもん",
+          "ないもん",
+          "だもの"
+        ],
+        "negative_guards": [
+          "もんだ",
+          "もんか",
+          "ものだ",
+          "ものか",
+          "ものだから",
+          "ものの",
+          "ものなら",
+          "ものを",
+          "るもん",
+          "もの"
+        ]
+      }
+    },
+    {
+      "id": "g_you_ni_purpose",
+      "pattern": "〜ように (Purpose)",
+      "matchers": {
+        "patterns": [
+          "忘れないように",
+          "聞こえるように",
+          "間に合うように",
+          "風邪を引かないように",
+          "ように、",
+          "ますように"
+        ],
+        "negative_guards": [
+          "ようにする",
+          "ようになる",
+          "ように見える",
+          "できるように"
+        ]
+      }
+    },
+    {
+      "id": "g_to_shite_mo_casual",
+      "pattern": "〜たって / 〜だって (Spoken 'Even If')",
+      "matchers": {
+        "patterns": [
+          "だって、",
+          "くたって",
+          "なくたって",
+          "言ったって",
+          "やったって",
+          "考えたって",
+          "待ったって"
+        ],
+        "negative_guards": [
+          "だってば",
+          "なんだって",
+          "誰だって",
+          "俺だって",
+          "私だって",
+          "何だって",
+          "どう見たって"
+        ]
+      }
+    },
+    {
+      "id": "g_tte_ba_topic",
+      "pattern": "〜って (Spoken Topic / Quote)",
+      "matchers": {
+        "patterns": [
+          "って本当",
+          "って知ってる",
+          "ってすごい",
+          "って何",
+          "って誰"
+        ],
+        "negative_guards": [
+          "ってば",
+          "っていうか",
+          "ってこと",
+          "ってわけ",
+          "だって",
+          "たって",
+          "っていい",
+          "習ってさ",
+          "なってさ"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_yotte",
+      "pattern": "〜によって / 〜により",
+      "matchers": {
+        "patterns": [
+          "によって",
+          "による",
+          "によっては"
+        ],
+        "negative_guards": [
+          "よりによって",
+          "言うことに"
+        ]
+      }
+    },
+    {
+      "id": "g_tabi_ni",
+      "pattern": "〜たびに",
+      "matchers": {
+        "patterns": [
+          "たびに"
+        ],
+        "negative_guards": [
+          "このたび",
+          "この度",
+          "たびたび",
+          "一度に",
+          "内心",
+          "程度に"
+        ]
+      }
+    },
+    {
+      "id": "g_ue_de",
+      "pattern": "〜上で",
+      "matchers": {
+        "patterns": [
+          "上での"
+        ],
+        "negative_guards": [
+          "胸の上",
+          "進化上",
+          "以上で",
+          "地上",
+          "壇上"
+        ]
+      }
+    },
+    {
+      "id": "g_te_koso",
+      "pattern": "〜てこそ",
+      "matchers": {
+        "patterns": [
+          "てこそ"
+        ],
+        "negative_guards": [
+          "今でこそ",
+          "でこそ"
+        ]
+      }
+    },
+    {
+      "id": "g_ijou_wa",
+      "pattern": "〜以上は / 〜以上",
+      "matchers": {
+        "patterns": [
+          "である以上"
+        ],
+        "negative_guards": [
+          "それ以上",
+          "これ以上",
+          "半分以上",
+          "時間以上",
+          "年以上",
+          "回以上",
+          "以上に",
+          "以上は",
+          "収穫"
+        ]
+      }
+    },
+    {
+      "id": "g_mono_dakara",
+      "pattern": "〜ものだから / 〜もんだから",
+      "matchers": {
+        "patterns": [
+          "もんだから",
+          "ものですから",
+          "もので、"
+        ],
+        "negative_guards": [
+          "ような",
+          "ものだから"
+        ]
+      }
+    },
+    {
+      "id": "g_bakari_ni",
+      "pattern": "〜ばかりに",
+      "matchers": {
+        "patterns": [
+          "ばかりに"
+        ],
+        "negative_guards": [
+          "ものばかりに",
+          "ばかりに"
+        ]
+      }
+    },
+    {
+      "id": "g_dake_ni",
+      "pattern": "〜だけに",
+      "matchers": {
+        "patterns": [
+          "だけに"
+        ],
+        "negative_guards": [
+          "だけでなく",
+          "が人間だけに",
+          "のためだけに",
+          "だけに"
+        ]
+      }
+    },
+    {
+      "id": "g_dake_wa",
+      "pattern": "〜だけは",
+      "matchers": {
+        "patterns": [
+          "これだけは",
+          "それだけは",
+          "君だけは",
+          "これだけには"
+        ],
+        "negative_guards": [
+          "だけではなく",
+          "だけは"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_shitagatte",
+      "pattern": "〜に従って",
+      "matchers": {
+        "patterns": [
+          "にしたがって",
+          "にしたがい"
+        ],
+        "negative_guards": [
+          "もんにつけて",
+          "に従い"
+        ]
+      }
+    },
+    {
+      "id": "g_gatai",
+      "pattern": "〜がたい",
+      "matchers": {
+        "patterns": [
+          "がたい",
+          "がたかった",
+          "信じがたい",
+          "許しがたい",
+          "忘れがたい",
+          "理解しがたい",
+          "耐えがたい"
+        ],
+        "negative_guards": [
+          "ありがたい",
+          "有り難い",
+          "に難くない",
+          "ありがたく",
+          "捨て難い"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_atari",
+      "pattern": "〜にあたり / 〜にあたって",
+      "matchers": {
+        "patterns": [
+          "にあたり",
+          "にあたって"
+        ],
+        "negative_guards": [
+          "風に当たり",
+          "僕に当たり",
+          "に当たって"
+        ]
+      }
+    },
+    {
+      "id": "g_wo_megutte",
+      "pattern": "〜をめぐって",
+      "matchers": {
+        "patterns": [
+          "をめぐって",
+          "をめぐる"
+        ],
+        "negative_guards": [
+          "中を巡る",
+          "を巡って"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_hanshite",
+      "pattern": "〜に反して",
+      "matchers": {
+        "patterns": [
+          "に反し",
+          "にはんして"
+        ],
+        "negative_guards": [
+          "に反する",
+          "反してしまう"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_shite_mo",
+      "pattern": "〜にしても",
+      "matchers": {
+        "patterns": [
+          "にしても"
+        ],
+        "negative_guards": [
+          "元気にしてもらえる",
+          "退学にしてもらえば"
+        ]
+      }
+    },
+    {
+      "id": "g_nuki_de",
+      "pattern": "〜抜きで",
+      "matchers": {
+        "patterns": [
+          "ぬきで",
+          "わさび抜き",
+          "冗談抜き"
+        ],
+        "negative_guards": [
+          "を抜きにして",
+          "は抜きにして",
+          "五人抜き",
+          "ゴボウ抜き"
+        ]
+      }
+    },
+    {
+      "id": "g_koto_dakara",
+      "pattern": "〜ことだから",
+      "matchers": {
+        "patterns": [
+          "事だから"
+        ],
+        "negative_guards": [
+          "引いたらことだから",
+          "仕事だから",
+          "事が事だから",
+          "事だから"
+        ]
+      }
+    },
+    {
+      "id": "g_mono_dewa_nai",
+      "pattern": "〜ものではない",
+      "matchers": {
+        "patterns": [
+          "ものではありません"
+        ],
+        "negative_guards": [
+          "くれるもんじゃない",
+          "ものではない"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_tsuke",
+      "pattern": "〜につけ",
+      "matchers": {
+        "patterns": [
+          "見るにつけ",
+          "聞くにつけ",
+          "思うにつけ"
+        ],
+        "negative_guards": [
+          "身につけ",
+          "気をつけ",
+          "名づけ",
+          "火をつけ",
+          "先につける",
+          "悪魔につけられた",
+          "つけても",
+          "つけて"
+        ]
+      }
+    },
+    {
+      "id": "g_toshitemo_dokoro",
+      "pattern": "〜たところで",
+      "matchers": {
+        "patterns": [
+          "だところで"
+        ],
+        "negative_guards": [
+          "着いたところで",
+          "終わったところで",
+          "始めたところで",
+          "戻ったところ",
+          "出してきたところ",
+          "進んだところで"
+        ]
+      }
+    },
+    {
+      "id": "g_koto_ni_shite_iru",
+      "pattern": "〜ことにしている / 〜ことになっている",
+      "matchers": {
+        "patterns": [
+          "ことにしている",
+          "ことにしていた",
+          "ことになっていた"
+        ],
+        "negative_guards": [
+          "ことになってる",
+          "ことになっている"
+        ]
+      }
+    },
+    {
+      "id": "g_koto_da_exclamation",
+      "pattern": "〜ことだ / 〜こと (Heartfelt Exclamation)",
+      "matchers": {
+        "patterns": [
+          "なんて美しい",
+          "なんと美しい"
+        ],
+        "negative_guards": [
+          "ことから",
+          "ということか",
+          "ことだろう",
+          "ということでしょうか"
+        ]
+      }
+    },
+    {
+      "id": "g_kara_itte",
+      "pattern": "〜から言って",
+      "matchers": {
+        "patterns": [
+          "から言うと",
+          "からいって",
+          "からいえば"
+        ],
+        "negative_guards": [
+          "から言っ",
+          "勝ってから"
+        ]
+      }
+    },
+    {
+      "id": "g_tsumori_de",
+      "pattern": "〜つもりで",
+      "matchers": {
+        "patterns": [
+          "つもりで"
+        ],
+        "negative_guards": [
+          "利用するつもりで",
+          "するつもり",
+          "つもりでいる",
+          "つもりです"
+        ]
+      }
+    },
+    {
+      "id": "g_te_made",
+      "pattern": "〜てまで",
+      "matchers": {
+        "patterns": [
+          "でまで"
+        ],
+        "negative_guards": [
+          "果てまで",
+          "でまで"
+        ]
+      }
+    },
+    {
+      "id": "g_soba_kara",
+      "pattern": "〜そばから",
+      "matchers": {
+        "patterns": [
+          "そばから"
+        ],
+        "negative_guards": [
+          "片っ端から",
+          "端から端まで",
+          "そばから"
+        ]
+      }
+    },
+    {
+      "id": "g_tatoe_temo",
+      "pattern": "たとえ〜ても",
+      "matchers": {
+        "patterns": [
+          "例え"
+        ],
+        "negative_guards": [
+          "例えば",
+          "たとえば",
+          "例え話",
+          "たとえよ",
+          "例えるなら"
+        ]
+      }
+    },
+    {
+      "id": "g_moshi_tara",
+      "pattern": "もし〜たら / もしも〜なら",
+      "matchers": {
+        "patterns": [
+          "もしも",
+          "もし、",
+          "もし明日",
+          "もし時間",
+          "もし俺",
+          "もし君"
+        ],
+        "negative_guards": [
+          "もしもし",
+          "もしかして",
+          "もしかすると",
+          "もしかしたら",
+          "もし私"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_makasete",
+      "pattern": "〜に任せて",
+      "matchers": {
+        "patterns": [
+          "に任せて",
+          "にまかせて"
+        ],
+        "negative_guards": [
+          "私に任せて",
+          "俺に任せて",
+          "僕に任せて",
+          "任せる",
+          "任せて"
+        ]
+      }
+    },
+    {
+      "id": "g_hodo_no_koto_dewa_nai",
+      "pattern": "〜ほどのことではない",
+      "matchers": {
+        "patterns": [
+          "ほどのことではない",
+          "ほどのことじゃない",
+          "ほどのことはない"
+        ],
+        "negative_guards": [
+          "ほどでもない"
+        ]
+      }
+    },
+    {
+      "id": "g_oru",
+      "pattern": "おる",
+      "matchers": {
+        "patterns": [
+          "おる",
+          "おります"
+        ],
+        "negative_guards": [
+          "おらない",
+          "しおって",
+          "目立っておった",
+          "魔入って"
+        ]
+      }
+    },
+    {
+      "id": "g_koto_wa_nai_n1_wake",
+      "pattern": "〜てみれば",
+      "matchers": {
+        "patterns": [
+          "てみれば",
+          "でみれば",
+          "てみると",
+          "言われてみれば",
+          "考えてみれば",
+          "思ってみれば"
+        ],
+        "negative_guards": [
+          "生きてみると",
+          "やってみると",
+          "挟んでみるとか"
+        ]
+      }
+    },
+    {
+      "id": "g_dono",
+      "pattern": "どの",
+      "matchers": {
+        "patterns": [
+          "どの"
+        ],
+        "negative_guards": [
+          "どの方",
+          "どのくらい",
+          "ほど",
+          "どのように",
+          "どのみち",
+          "カイゼルどの"
+        ]
+      }
+    },
+    {
+      "id": "g_meku",
+      "pattern": "〜めく",
+      "matchers": {
+        "patterns": [
+          "春め",
+          "秋め",
+          "謎めい",
+          "皮肉めい",
+          "冗談めい",
+          "めいた",
+          "めいて"
+        ],
+        "negative_guards": [
+          "ひしめく",
+          "きらめく",
+          "ときめく",
+          "ざわめく",
+          "うごめく",
+          "はためく",
+          "うごめいて",
+          "ヒラめいた",
+          "うめいて",
+          "わめいて",
+          "ひらめいた",
+          "ひしめいて"
+        ]
+      }
+    },
+    {
+      "id": "g_buru",
+      "pattern": "〜ぶる",
+      "matchers": {
+        "patterns": [
+          "大人ぶ",
+          "いい子ぶ",
+          "偉ぶ",
+          "上品ぶ",
+          "通ぶ",
+          "もったいぶ",
+          "ぶって",
+          "ぶるな"
+        ],
+        "negative_guards": [
+          "かぶる",
+          "やぶる",
+          "なぶる",
+          "ゆさぶる",
+          "おぶって",
+          "かぶって"
+        ]
+      }
+    },
+    {
+      "id": "g_itsu",
+      "pattern": "いつ",
+      "matchers": {
+        "patterns": [
+          "いつ"
+        ],
+        "negative_guards": [
+          "いつでも",
+          "いつか",
+          "いつも",
+          "そいつ"
+        ]
+      }
+    },
+    {
+      "id": "g_ikutsu",
+      "pattern": "いくつ",
+      "matchers": {
+        "patterns": [
+          "いくつ"
+        ],
+        "negative_guards": [
+          "いくつか",
+          "いくつもの"
+        ]
+      }
+    },
+    {
+      "id": "g_goro",
+      "pattern": "〜ごろ",
+      "matchers": {
+        "patterns": [
+          "ごろ"
+        ],
+        "negative_guards": [
+          "ごろごろ",
+          "常日ごろ",
+          "日ごろ",
+          "今ごろ",
+          "手ごろ",
+          "ごろうじろ",
+          "近ごろ"
+        ]
+      }
+    },
+    {
+      "id": "g_nnja",
+      "pattern": "〜んじゃ",
+      "matchers": {
+        "patterns": [
+          "知らんのか"
+        ],
+        "negative_guards": [
+          "そうじゃ",
+          "そうじゃん",
+          "違うんじゃない"
+        ]
+      }
+    },
+    {
+      "id": "g_ikandeni",
+      "pattern": "〜いかんで / 〜いかんによって",
+      "matchers": {
+        "patterns": [
+          "いかんによって"
+        ],
+        "negative_guards": [
+          "いかんともしがたい",
+          "いかん"
+        ]
+      }
+    },
+    {
+      "id": "g_ikanda",
+      "pattern": "〜いかんだ",
+      "matchers": {
+        "patterns": [
+          "いかんだ"
+        ],
+        "negative_guards": [
+          "いかんともしがたい",
+          "いかん"
+        ]
+      }
+    },
+    {
+      "id": "g_ishi",
+      "pattern": "〜いし",
+      "matchers": {
+        "patterns": [
+          "いし"
+        ],
+        "negative_guards": [
+          "しやがって",
+          "したら"
+        ]
+      }
+    },
+    {
+      "id": "g_kuruto",
+      "pattern": "〜くると",
+      "matchers": {
+        "patterns": [
+          "くると"
+        ],
+        "negative_guards": [
+          "くるところ",
+          "てくると",
+          "乗り込んでくる",
+          "迎えにくる"
+        ]
+      }
+    },
+    {
+      "id": "g_temae",
+      "pattern": "〜手前",
+      "matchers": {
+        "patterns": [
+          "手前"
+        ],
+        "negative_guards": [
+          "手前味噌",
+          "の手前",
+          "手前にある"
+        ]
+      }
+    },
+    {
+      "id": "g_towa_1",
+      "pattern": "〜とは",
+      "matchers": {
+        "patterns": [
+          "とは"
+        ],
+        "negative_guards": [
+          "とはいうものの",
+          "ってこと",
+          "ということは"
+        ]
+      }
+    },
+    {
+      "id": "g_toyuto",
+      "pattern": "〜というと",
+      "matchers": {
+        "patterns": [
+          "というと"
+        ],
+        "negative_guards": [
+          "ため",
+          "いざというとき"
+        ]
+      }
+    },
+    {
+      "id": "g_toiu_mono_janai",
+      "pattern": "〜というものじゃない",
+      "matchers": {
+        "patterns": [
+          "というものじゃない"
+        ],
+        "negative_guards": [
+          "というもの"
+        ]
+      }
+    },
+    {
+      "id": "g_noja",
+      "pattern": "〜のじゃ",
+      "matchers": {
+        "patterns": [
+          "なのである"
+        ],
+        "negative_guards": [
+          "のじゃま",
+          "なのだ",
+          "なのである"
+        ]
+      }
+    },
+    {
+      "id": "g_shina",
+      "pattern": "〜しな",
+      "matchers": {
+        "patterns": [
+          "行きな"
+        ],
+        "negative_guards": [
+          "しない",
+          "しなさい",
+          "見なさい",
+          "食べなきゃ",
+          "行きなさい"
+        ]
+      }
+    },
+    {
+      "id": "g_tageru",
+      "pattern": "〜たげる",
+      "matchers": {
+        "patterns": [
+          "見せてあげる"
+        ],
+        "negative_guards": [
+          "してあげる",
+          "教えてあげる",
+          "見せてあげる"
+        ]
+      }
+    },
+    {
+      "id": "g_doushi",
+      "pattern": "〜どうし",
+      "matchers": {
+        "patterns": [
+          "同士"
+        ],
+        "negative_guards": [
+          "どうして",
+          "どうしたら"
+        ]
+      }
+    },
+    {
+      "id": "g_nashi_ni",
+      "pattern": "〜なしに",
+      "matchers": {
+        "patterns": [
+          "なしに"
+        ],
+        "negative_guards": [
+          "なしで",
+          "いやおうなしに",
+          "台なし"
+        ]
+      }
+    },
+    {
+      "id": "g_kimi",
+      "pattern": "〜きみ",
+      "matchers": {
+        "patterns": [
+          "気味",
+          "きみ"
+        ],
+        "negative_guards": [
+          "気味悪い",
+          "口裏",
+          "不気味",
+          "いい気味",
+          "きみ"
+        ]
+      }
+    },
+    {
+      "id": "g_mon_da",
+      "pattern": "〜もんだ / 〜ものだ",
+      "matchers": {
+        "patterns": [
+          "もんだよ",
+          "もんだね",
+          "ものだね",
+          "ものだな"
+        ],
+        "negative_guards": [
+          "たいものだ",
+          "というものだ",
+          "くらいのものだ",
+          "ものだった",
+          "生き残っての",
+          "ものです"
+        ]
+      }
+    },
+    {
+      "id": "g_gurai_nara",
+      "pattern": "〜ぐらいなら / 〜くらいなら",
+      "matchers": {
+        "patterns": [
+          "ぐらいなら"
+        ],
+        "negative_guards": [
+          "くらいなら",
+          "これぐらい",
+          "一回ぐらい",
+          "ぐらいなら"
+        ]
+      }
+    },
+    {
+      "id": "g_to_ieba",
+      "pattern": "〜といえば",
+      "matchers": {
+        "patterns": [
+          "といえば",
+          "と言えば",
+          "そういえば",
+          "そう言えば"
+        ],
+        "negative_guards": [
+          "かと言えば",
+          "かといえば",
+          "そういえば"
+        ]
+      }
+    },
+    {
+      "id": "g_gachi",
+      "pattern": "〜がち",
+      "matchers": {
+        "patterns": [
+          "がちだ",
+          "がちな",
+          "がちに",
+          "がちで",
+          "がちになる",
+          "忘れがち",
+          "遅れがち",
+          "病気がち"
+        ],
+        "negative_guards": [
+          "ありがち",
+          "がちで"
+        ]
+      }
+    },
+    {
+      "id": "g_sokonau",
+      "pattern": "〜損ねる / 〜損なう",
+      "matchers": {
+        "patterns": [
+          "そこね"
+        ],
+        "negative_guards": [
+          "見損な",
+          "機嫌",
+          "出来損ない",
+          "あそこ",
+          "すぐそこ"
+        ]
+      }
+    },
+    {
+      "id": "g_mada_te_imasen",
+      "pattern": "まだ〜ていません",
+      "matchers": {
+        "patterns": [
+          "まだ"
+        ],
+        "negative_guards": [
+          "まだ〜ます",
+          "まだ"
+        ]
+      }
+    },
+    {
+      "id": "g_ga_hoshii",
+      "pattern": "〜がほしい",
+      "matchers": {
+        "patterns": [
+          "がほしい",
+          "が欲しい",
+          "ほしいんだ",
+          "欲しいんだ",
+          "ほしくない",
+          "欲しくない"
+        ],
+        "negative_guards": [
+          "てほしい",
+          "て欲しい",
+          "でほしい",
+          "で欲しい",
+          "ほしくない"
+        ]
+      }
+    },
+    {
+      "id": "g_tai",
+      "pattern": "〜たい",
+      "matchers": {
+        "patterns": [
+          "たい。",
+          "たいな",
+          "たいよ",
+          "たいんだ",
+          "たいです",
+          "たくない",
+          "たかった",
+          "たくなかった"
+        ],
+        "negative_guards": [
+          "みたい",
+          "たいへん",
+          "たいした",
+          "たいせつ",
+          "たいものだ",
+          "たいな"
+        ]
+      }
+    },
+    {
+      "id": "g_te_kara",
+      "pattern": "〜てから",
+      "matchers": {
+        "patterns": [
+          "てから",
+          "でから"
+        ],
+        "negative_guards": [
+          "てからでないと",
+          "てからというもの",
+          "てから"
+        ]
+      }
+    },
+    {
+      "id": "g_toki",
+      "pattern": "〜とき",
+      "matchers": {
+        "patterns": [
+          "とき",
+          "時、",
+          "時に",
+          "時は",
+          "ときの"
+        ],
+        "negative_guards": [
+          "ときどき",
+          "時々",
+          "時間",
+          "時代",
+          "時計",
+          "同時",
+          "一時",
+          "時は"
+        ]
+      }
+    },
+    {
+      "id": "g_made_ni",
+      "pattern": "〜までに",
+      "matchers": {
+        "patterns": [
+          "までに"
+        ],
+        "negative_guards": [
+          "今までに",
+          "ほどまでに"
+        ]
+      }
+    },
+    {
+      "id": "g_node",
+      "pattern": "〜ので",
+      "matchers": {
+        "patterns": [
+          "なので"
+        ],
+        "negative_guards": [
+          "のではないか"
+        ]
+      }
+    },
+    {
+      "id": "g_kara_made",
+      "pattern": "〜から〜まで",
+      "matchers": {
+        "patterns": [
+          "からまで",
+          "朝から夜まで",
+          "最初から最後まで",
+          "今から",
+          "これから",
+          "ここまで",
+          "そこまで"
+        ],
+        "negative_guards": [
+          "からには",
+          "からして",
+          "からすると",
+          "からこそ",
+          "までもない",
+          "からの"
+        ]
+      }
+    },
+    {
+      "id": "g_te_iku",
+      "pattern": "〜ていく",
+      "matchers": {
+        "patterns": [
+          "ていく",
+          "でいく",
+          "ていった",
+          "でいった",
+          "ていきます",
+          "ていこう"
+        ],
+        "negative_guards": [
+          "先回り"
+        ]
+      }
+    },
+    {
+      "id": "g_te_kureru",
+      "pattern": "〜てくれる",
+      "matchers": {
+        "patterns": [
+          "でくれる",
+          "てくれた",
+          "でくれた",
+          "てくれて",
+          "でくれて",
+          "てくれます"
+        ],
+        "negative_guards": [
+          "てくれるな",
+          "にしてくれる"
+        ]
+      }
+    },
+    {
+      "id": "g_causative",
+      "pattern": "Causative Form (〜させる / 〜せる)",
+      "matchers": {
+        "patterns": [
+          "させる",
+          "させた",
+          "させて",
+          "せてくれ",
+          "せてください",
+          "行かせる",
+          "待たせて"
+        ],
+        "negative_guards": [
+          "させられる",
+          "させられた",
+          "許せない"
+        ]
+      }
+    },
+    {
+      "id": "g_tokoro_da",
+      "pattern": "〜ところだ",
+      "matchers": {
+        "patterns": [
+          "ところだ",
+          "ところです",
+          "ところだった",
+          "ところを"
+        ],
+        "negative_guards": [
+          "たところで",
+          "ところ"
+        ]
+      }
+    },
+    {
+      "id": "g_imperative",
+      "pattern": "Imperative & Prohibitive (〜ろ / 〜え / 〜な)",
+      "matchers": {
+        "patterns": [
+          "逃げろ",
+          "走れ",
+          "待て",
+          "黙れ",
+          "やめろ",
+          "止まれ",
+          "行くな",
+          "触るな",
+          "諦めるな",
+          "見ろ"
+        ],
+        "negative_guards": [
+          "てみろ",
+          "てくれるな",
+          "な侮辱"
+        ]
+      }
+    },
+    {
+      "id": "g_tteba",
+      "pattern": "〜ってば",
+      "matchers": {
+        "patterns": [
+          "だってば"
+        ],
+        "negative_guards": [
+          "ってばかり",
+          "ってばっか",
+          "ってばか",
+          "持ってば",
+          "教わるってば",
+          "私ってば"
+        ]
+      }
+    },
+    {
+      "id": "g_ttara",
+      "pattern": "〜ったら",
+      "matchers": {
+        "patterns": [
+          "ったらもう",
+          "私ったら",
+          "あんたったら",
+          "あなたったら"
+        ],
+        "negative_guards": [
+          "言ったら",
+          "行ったら",
+          "買ったら",
+          "会ったら",
+          "なったら",
+          "あったら",
+          "知ったら",
+          "持ったら",
+          "取ったら",
+          "待ったら",
+          "やったら",
+          "入ったら",
+          "帰ったら",
+          "終わったら",
+          "始まったら",
+          "と思ったら",
+          "かと思ったら",
+          "会わなかったら",
+          "食ったら"
+        ]
+      }
+    },
+    {
+      "id": "g_rashii",
+      "pattern": "〜らしい",
+      "matchers": {
+        "patterns": [
+          "らしく",
+          "らしかった",
+          "らしくない"
+        ],
+        "negative_guards": [
+          "素晴らしい",
+          "すばらしい",
+          "珍しい",
+          "めずらしい",
+          "誇らしい",
+          "愛らしい",
+          "バカらしい"
+        ]
+      }
+    },
+    {
+      "id": "g_you_ni_suru",
+      "pattern": "〜ようにする",
+      "matchers": {
+        "patterns": [
+          "ようにする",
+          "ようにした",
+          "ようにします",
+          "ようにしよう"
+        ],
+        "negative_guards": [
+          "ようにしてあった",
+          "ようにしていた"
+        ]
+      }
+    },
+    {
+      "id": "g_dasu",
+      "pattern": "〜出す",
+      "matchers": {
+        "patterns": [
+          "笑い出し",
+          "泣き出し",
+          "走り出し",
+          "降り出し",
+          "話し出し",
+          "歌い出し"
+        ],
+        "negative_guards": [
+          "思い出す",
+          "思い出し",
+          "見つけ出す",
+          "飛び出し",
+          "動き出し"
+        ]
+      }
+    },
+    {
+      "id": "g_volitional",
+      "pattern": "〜よう / 〜おう (Volitional Form)",
+      "matchers": {
+        "patterns": [
+          "行こう",
+          "しよう",
+          "見よう",
+          "食べよう",
+          "帰ろう",
+          "話そう",
+          "頑張ろう",
+          "待とう",
+          "始めよう"
+        ],
+        "negative_guards": [
+          "ように",
+          "ようだ",
+          "ようと",
+          "ようが",
+          "しようなんて"
+        ]
+      }
+    },
+    {
+      "id": "g_yori_no_hou_ga",
+      "pattern": "〜より〜のほうが",
+      "matchers": {
+        "patterns": [
+          "のほうが",
+          "の方が"
+        ],
+        "negative_guards": [
+          "よりによって",
+          "もとより",
+          "というより",
+          "なにより",
+          "何より",
+          "により",
+          "ことにより"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_suru",
+      "pattern": "〜にする / 〜くする",
+      "matchers": {
+        "patterns": [
+          "にする",
+          "にします",
+          "にしよう",
+          "くする",
+          "くした",
+          "くして"
+        ],
+        "negative_guards": [
+          "ようにする",
+          "ことにする",
+          "気にする",
+          "別にする",
+          "にしては",
+          "にしても",
+          "にしろ",
+          "縦にした"
+        ]
+      }
+    },
+    {
+      "id": "g_sa_particle",
+      "pattern": "〜さ",
+      "matchers": {
+        "patterns": [
+          "んださ",
+          "ものさ",
+          "もんさ",
+          "いいさ",
+          "大丈夫さ",
+          "あのさ",
+          "でもさ",
+          "だってさ"
+        ],
+        "negative_guards": [
+          "さあ",
+          "さすが",
+          "さらに",
+          "さまざま",
+          "のさば"
+        ]
+      }
+    },
+    {
+      "id": "g_na_ender",
+      "pattern": "〜な / 〜なあ (Emotive Reflection)",
+      "matchers": {
+        "patterns": [
+          "だなあ",
+          "だな。",
+          "たなあ",
+          "いなあ",
+          "すごいな",
+          "懐かしいな"
+        ],
+        "negative_guards": [
+          "ないで",
+          "ながら",
+          "なら",
+          "など",
+          "なぜ",
+          "なに",
+          "なにか",
+          "なんて",
+          "なんか",
+          "いいなり"
+        ]
+      }
+    },
+    {
+      "id": "g_te_kureru_na",
+      "pattern": "〜てくれるな",
+      "matchers": {
+        "patterns": [
+          "でくれるな",
+          "てくれんな",
+          "でくれんな"
+        ],
+        "negative_guards": [
+          "おごってくれるなら",
+          "許してくれるなんて"
+        ]
+      }
+    },
+    {
+      "id": "g_te_yaru",
+      "pattern": "〜てやる",
+      "matchers": {
+        "patterns": [
+          "でやる",
+          "てやった",
+          "でやった",
+          "てやろう",
+          "てやれ"
+        ],
+        "negative_guards": [
+          "仕掛けてやる"
+        ]
+      }
+    },
+    {
+      "id": "g_te_miro",
+      "pattern": "〜てみろ",
+      "matchers": {
+        "patterns": [
+          "てみろ",
+          "でみろ",
+          "でみな",
+          "てごらん"
+        ],
+        "negative_guards": [
+          "てみなさい"
+        ]
+      }
+    },
+    {
+      "id": "g_mon_ka",
+      "pattern": "〜もんか / 〜ものか",
+      "matchers": {
+        "patterns": [
+          "もんか",
+          "もんですか"
+        ],
+        "negative_guards": [
+          "ものですか",
+          "ものか"
+        ]
+      }
+    },
+    {
+      "id": "g_to_kite_wa",
+      "pattern": "〜ときたら",
+      "matchers": {
+        "patterns": [
+          "ときたら"
+        ],
+        "negative_guards": [
+          "と来たら"
+        ]
+      }
+    },
+    {
+      "id": "g_dake_mashi",
+      "pattern": "〜だけましだ",
+      "matchers": {
+        "patterns": [
+          "だけマシ"
+        ],
+        "negative_guards": [
+          "だけまし"
+        ]
+      }
+    },
+    {
+      "id": "g_ppanashi",
+      "pattern": "〜っぱなし",
+      "matchers": {
+        "patterns": [
+          "っぱなし"
+        ],
+        "negative_guards": [
+          "野放し",
+          "解放し"
+        ]
+      }
+    },
+    {
+      "id": "g_gimi",
+      "pattern": "〜ぎみ",
+      "matchers": {
+        "patterns": [
+          "ぎみ",
+          "気味だ",
+          "気味な",
+          "風邪気味",
+          "疲れ気味",
+          "緊張気味"
+        ],
+        "negative_guards": [
+          "不気味",
+          "気味悪",
+          "いい気味"
+        ]
+      }
+    },
+    {
+      "id": "g_te_naranai",
+      "pattern": "〜てならない",
+      "matchers": {
+        "patterns": [
+          "でならない",
+          "くてならない",
+          "てなりません",
+          "でなりません",
+          "くてなりません"
+        ],
+        "negative_guards": [
+          "なくてはならない",
+          "なければならない",
+          "生きてならない"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_tsuite",
+      "pattern": "〜について",
+      "matchers": {
+        "patterns": [
+          "については",
+          "についても",
+          "についての"
+        ],
+        "negative_guards": [
+          "父について",
+          "レベルについて"
+        ]
+      }
+    },
+    {
+      "id": "g_wari_ni",
+      "pattern": "〜わりに",
+      "matchers": {
+        "patterns": [
+          "わりに",
+          "わりには",
+          "割には"
+        ],
+        "negative_guards": [
+          "代わりに",
+          "かわりに",
+          "終わりに",
+          "時間割"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_shite_wa",
+      "pattern": "〜にしては",
+      "matchers": {
+        "patterns": [
+          "にしては"
+        ],
+        "negative_guards": [
+          "一緒に"
+        ]
+      }
+    },
+    {
+      "id": "g_monono",
+      "pattern": "〜ものの",
+      "matchers": {
+        "patterns": [
+          "ものの"
+        ],
+        "negative_guards": [
+          "ものの中",
+          "ものの見方",
+          "もののけ",
+          "子どもの",
+          "本物の",
+          "偽物の",
+          "食べ物の",
+          "飲み物の",
+          "買い物の",
+          "着物の",
+          "荷物の",
+          "建物の",
+          "動物の",
+          "植物の",
+          "もののはず"
+        ]
+      }
+    },
+    {
+      "id": "g_tsutsu_mo",
+      "pattern": "〜つつも",
+      "matchers": {
+        "patterns": [
+          "つつも"
+        ],
+        "negative_guards": [
+          "つもりか"
+        ]
+      }
+    },
+    {
+      "id": "g_bakari_ka",
+      "pattern": "〜ばかりか",
+      "matchers": {
+        "patterns": [
+          "ばかりか"
+        ],
+        "negative_guards": [
+          "遊んでばかり",
+          "ばかりかけて"
+        ]
+      }
+    },
+    {
+      "id": "g_koto_wa_koto_da",
+      "pattern": "〜ことは〜が",
+      "matchers": {
+        "patterns": [
+          "ことはあるが",
+          "ことはあるけど",
+          "ことはできるが",
+          "ことは知っているが",
+          "ことは好きだが",
+          "ことは読んだが"
+        ],
+        "negative_guards": [
+          "ない"
+        ]
+      }
+    },
+    {
+      "id": "g_koto_da_advice",
+      "pattern": "〜ことだ (Core Advice)",
+      "matchers": {
+        "patterns": [
+          "ことだ。",
+          "ことです。",
+          "ことだね"
+        ],
+        "negative_guards": [
+          "ということだ",
+          "ものことだ",
+          "同じこと",
+          "ことだ"
+        ]
+      }
+    },
+    {
+      "id": "g_kaneru",
+      "pattern": "〜かねる",
+      "matchers": {
+        "patterns": [
+          "かねる",
+          "かねます",
+          "かねた",
+          "分かりかね",
+          "わかりかね",
+          "言いかね",
+          "賛成しかね",
+          "待ちかね"
+        ],
+        "negative_guards": [
+          "かねない",
+          "かねて"
+        ]
+      }
+    },
+    {
+      "id": "g_te_wa_irarenai",
+      "pattern": "〜てはいられない",
+      "matchers": {
+        "patterns": [
+          "てはいられない",
+          "ではいられない",
+          "てはいられません",
+          "ちゃいられない"
+        ],
+        "negative_guards": [
+          "生きていられない"
+        ]
+      }
+    },
+    {
+      "id": "g_muki",
+      "pattern": "〜向き",
+      "matchers": {
+        "patterns": [
+          "向きの",
+          "向きに",
+          "夏向き",
+          "冬向き",
+          "一人暮らし向き",
+          "初心者向き"
+        ],
+        "negative_guards": [
+          "前向き",
+          "後ろ向き",
+          "上向き",
+          "下向き",
+          "横向き",
+          "向き"
+        ]
+      }
+    },
+    {
+      "id": "g_wo_moto_ni",
+      "pattern": "〜をもとに",
+      "matchers": {
+        "patterns": [
+          "をもとに",
+          "を基に"
+        ],
+        "negative_guards": [
+          "元に戻す",
+          "元に戻した"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_shiro",
+      "pattern": "〜にしろ / 〜にせよ",
+      "matchers": {
+        "patterns": [
+          "にせよ"
+        ],
+        "negative_guards": [
+          "いいかげんにしろ"
+        ]
+      }
+    },
+    {
+      "id": "g_shidai_ni",
+      "pattern": "〜次第に",
+      "matchers": {
+        "patterns": [
+          "しだいに"
+        ],
+        "negative_guards": [
+          "事と次第"
+        ]
+      }
+    },
+    {
+      "id": "g_mono_ga_aru",
+      "pattern": "〜ものがある",
+      "matchers": {
+        "patterns": [
+          "ものがあります",
+          "ものがあった"
+        ],
+        "negative_guards": [
+          "たいものがある",
+          "食べるものがある",
+          "買うものがある",
+          "見るものがある",
+          "飲むものがある",
+          "らしきもの"
+        ]
+      }
+    },
+    {
+      "id": "g_sue_ni",
+      "pattern": "〜末に",
+      "matchers": {
+        "patterns": [
+          "の末、",
+          "た末、",
+          "すえに"
+        ],
+        "negative_guards": [
+          "週末",
+          "月末",
+          "年末",
+          "期末",
+          "粗末"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_oite",
+      "pattern": "〜において / 〜における",
+      "matchers": {
+        "patterns": [
+          "における",
+          "においては",
+          "においても"
+        ],
+        "negative_guards": [
+          "ところにおいて"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_tsurete",
+      "pattern": "〜につれて",
+      "matchers": {
+        "patterns": [
+          "につれて",
+          "につれ"
+        ],
+        "negative_guards": [
+          "連れてく",
+          "連れてきた"
+        ]
+      }
+    },
+    {
+      "id": "g_te_hajimete",
+      "pattern": "〜て初めて",
+      "matchers": {
+        "patterns": [
+          "で初めて",
+          "てはじめて",
+          "ではじめて"
+        ],
+        "negative_guards": [
+          "てみて初めて",
+          "初めて",
+          "で初めて"
+        ]
+      }
+    },
+    {
+      "id": "g_mono_wo",
+      "pattern": "〜ものを",
+      "matchers": {
+        "patterns": [
+          "ものを。"
+        ],
+        "negative_guards": [
+          "食べ物を",
+          "飲み物を",
+          "買い物を",
+          "荷物を",
+          "建物を",
+          "着物を",
+          "贈り物を",
+          "忘れ物を",
+          "生き物を",
+          "本物を",
+          "偽物を",
+          "ものを"
+        ]
+      }
+    },
+    {
+      "id": "g_wo_hajime",
+      "pattern": "〜をはじめ",
+      "matchers": {
+        "patterns": [
+          "をはじめとして",
+          "をはじめとする"
+        ],
+        "negative_guards": [
+          "始める",
+          "はじめて"
+        ]
+      }
+    },
+    {
+      "id": "g_kara_shite",
+      "pattern": "〜からして",
+      "matchers": {
+        "patterns": [
+          "からして"
+        ],
+        "negative_guards": [
+          "からして"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_tsuki",
+      "pattern": "〜につき",
+      "matchers": {
+        "patterns": [
+          "につき"
+        ],
+        "negative_guards": [
+          "について",
+          "につきて",
+          "につきあえる"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_kagiri",
+      "pattern": "〜に限り",
+      "matchers": {
+        "patterns": [
+          "にかぎり"
+        ],
+        "negative_guards": [
+          "に限らず",
+          "に限る",
+          "に限って",
+          "に限ります"
+        ]
+      }
+    },
+    {
+      "id": "g_wo_yoso_ni",
+      "pattern": "〜をよそに",
+      "matchers": {
+        "patterns": [
+          "を余所に"
+        ],
+        "negative_guards": [
+          "心をよそに"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_terashite",
+      "pattern": "〜に照らして",
+      "matchers": {
+        "patterns": [
+          "に照らし",
+          "にてらして"
+        ],
+        "negative_guards": [
+          "時に照らして"
+        ]
+      }
+    },
+    {
+      "id": "g_uchi_ni",
+      "pattern": "〜うちに",
+      "matchers": {
+        "patterns": [
+          "うちに",
+          "ないうちに",
+          "ているうちに"
+        ],
+        "negative_guards": [
+          "そのうち",
+          "家の",
+          "か〜ないかのうちに",
+          "時間内に",
+          "内に"
+        ]
+      }
+    },
+    {
+      "id": "g_nakya_nakucha",
+      "pattern": "〜なきゃ / 〜なくちゃ",
+      "matchers": {
+        "patterns": [
+          "なくちゃ"
+        ],
+        "negative_guards": [
+          "なきゃよかった",
+          "そうじゃなきゃ",
+          "あんなきゃしゃ"
+        ]
+      }
+    },
+    {
+      "id": "g_wa_oroka",
+      "pattern": "〜はおろか",
+      "matchers": {
+        "patterns": [
+          "はおろか"
+        ],
+        "negative_guards": [
+          "者は愚か"
+        ]
+      }
+    },
+    {
+      "id": "g_you_dewa",
+      "pattern": "〜ようでは",
+      "matchers": {
+        "patterns": [
+          "ようでは",
+          "ようじゃ"
+        ],
+        "negative_guards": [
+          "消えたようじゃ",
+          "ようではないか"
+        ]
+      }
+    },
+    {
+      "id": "g_tokoro_ga",
+      "pattern": "ところが",
+      "matchers": {
+        "patterns": [
+          "ところが"
+        ],
+        "negative_guards": [
+          "ところ"
+        ]
+      }
+    },
+    {
+      "id": "g_shitagatte",
+      "pattern": "したがって / それゆえ",
+      "matchers": {
+        "patterns": [
+          "従って",
+          "それゆえ",
+          "それ故"
+        ],
+        "negative_guards": [
+          "に従って",
+          "したがっ"
+        ]
+      }
+    },
+    {
+      "id": "g_kara_ni_kakete",
+      "pattern": "〜から〜にかけて",
+      "matchers": {
+        "patterns": [
+          "にかけて"
+        ],
+        "negative_guards": [
+          "にかけては",
+          "気にかけて",
+          "言葉にかけて",
+          "命にかけて",
+          "罠にかけて"
+        ]
+      }
+    },
+    {
+      "id": "g_to_iu_no_wa",
+      "pattern": "〜というのは",
+      "matchers": {
+        "patterns": [
+          "というのは",
+          "と言うのは"
+        ],
+        "negative_guards": [
+          "披露"
+        ]
+      }
+    },
+    {
+      "id": "g_wo_motte",
+      "pattern": "〜をもって",
+      "matchers": {
+        "patterns": [
+          "を以て",
+          "をもちまして"
+        ],
+        "negative_guards": [
+          "もって歩いてる"
+        ]
+      }
+    },
+    {
+      "id": "g_nari_ni",
+      "pattern": "〜なりに",
+      "matchers": {
+        "patterns": [
+          "自分なりに",
+          "私なりに",
+          "彼なりに",
+          "それなりに"
+        ],
+        "negative_guards": [
+          "いきなり",
+          "いいなり",
+          "かなりの"
+        ]
+      }
+    },
+    {
+      "id": "g_to_atte",
+      "pattern": "〜とあって",
+      "matchers": {
+        "patterns": [
+          "とあっては"
+        ],
+        "negative_guards": [
+          "ことあって"
+        ]
+      }
+    },
+    {
+      "id": "g_to_kuru_to",
+      "pattern": "〜とくると",
+      "matchers": {
+        "patterns": [
+          "とくると"
+        ],
+        "negative_guards": [
+          "となると"
+        ]
+      }
+    },
+    {
+      "id": "g_dani",
+      "pattern": "〜だに",
+      "matchers": {
+        "patterns": [
+          "想像だに",
+          "思い出すだに",
+          "考えるだに",
+          "夢にだに"
+        ],
+        "negative_guards": [
+          "微動だに"
+        ]
+      }
+    },
+    {
+      "id": "g_te_wa_kuru",
+      "pattern": "〜ては (Repetitive Habit)",
+      "matchers": {
+        "patterns": [
+          "書いては",
+          "見ては",
+          "思い出しでは",
+          "振り返っては",
+          "立ち止まっては"
+        ],
+        "negative_guards": [
+          "てはいけない",
+          "てはいられない",
+          "てはだめ",
+          "てはダメ",
+          "考えては",
+          "食べては"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_chigai_wa_nai_sore",
+      "pattern": "〜ばかりで",
+      "matchers": {
+        "patterns": [
+          "ばっかりで"
+        ],
+        "negative_guards": [
+          "ばかりでなく",
+          "ばかりではなく",
+          "ばっかり"
+        ]
+      }
+    },
+    {
+      "id": "g_toshitara_mosukoshi",
+      "pattern": "〜としたって / 〜にしたところで",
+      "matchers": {
+        "patterns": [
+          "にしたところで"
+        ],
+        "negative_guards": [
+          "ちゃんとした"
+        ]
+      }
+    },
+    {
+      "id": "g_tsumori_nai",
+      "pattern": "〜気はない / 〜気がある",
+      "matchers": {
+        "patterns": [
+          "気はない",
+          "気がない",
+          "気がある",
+          "気になる",
+          "気になった"
+        ],
+        "negative_guards": [
+          "元気",
+          "天気",
+          "病気",
+          "電気",
+          "空気",
+          "人気",
+          "雰囲気",
+          "勇気",
+          "本気",
+          "やる気"
+        ]
+      }
+    },
+    {
+      "id": "g_marude_nai",
+      "pattern": "まるで〜ない / さっぱり〜ない",
+      "matchers": {
+        "patterns": [
+          "まるでわか",
+          "まるで知ら",
+          "まるで覚え",
+          "まるででき",
+          "まるでダメ"
+        ],
+        "negative_guards": [
+          "さっぱりした",
+          "さっぱりして",
+          "さっぱり"
+        ]
+      }
+    },
+    {
+      "id": "g_mosu",
+      "pattern": "申す",
+      "matchers": {
+        "patterns": [
+          "申す",
+          "申します",
+          "申した"
+        ],
+        "negative_guards": [
+          "申さない",
+          "申し訳"
+        ]
+      }
+    },
+    {
+      "id": "g_itasu",
+      "pattern": "致す",
+      "matchers": {
+        "patterns": [
+          "致します",
+          "致した",
+          "致して"
+        ],
+        "negative_guards": [
+          "致さない",
+          "一致"
+        ]
+      }
+    },
+    {
+      "id": "g_mou_mashita",
+      "pattern": "もう〜ました",
+      "matchers": {
+        "patterns": [
+          "もう"
+        ],
+        "negative_guards": [
+          "もう一度",
+          "もうすぐ",
+          "もう"
+        ]
+      }
+    },
+    {
+      "id": "g_ni_iku_purpose",
+      "pattern": "〜に（行く/来る）",
+      "matchers": {
+        "patterns": [
+          "にきました",
+          "にかえります"
+        ],
+        "negative_guards": [
+          "場所に行く",
+          "肌にいく"
+        ]
+      }
+    },
+    {
+      "id": "g_dare",
+      "pattern": "だれ",
+      "matchers": {
+        "patterns": [
+          "だれ"
+        ],
+        "negative_guards": [
+          "だれか",
+          "だれも",
+          "だれ"
+        ]
+      }
+    },
+    {
+      "id": "g_ikura",
+      "pattern": "いくら",
+      "matchers": {
+        "patterns": [
+          "いくら"
+        ],
+        "negative_guards": [
+          "いくら〜ても",
+          "いくら"
+        ]
+      }
+    },
+    {
+      "id": "g_sore_kara",
+      "pattern": "それから",
+      "matchers": {
+        "patterns": [
+          "それから"
+        ],
+        "negative_guards": [
+          "それから"
+        ]
+      }
+    },
+    {
+      "id": "g_taradoudesuka",
+      "pattern": "〜たらどうですか",
+      "matchers": {
+        "patterns": [
+          "たらどうですか"
+        ],
+        "negative_guards": [
+          "どうですか",
+          "たらどう"
+        ]
+      }
+    },
+    {
+      "id": "g_yan",
+      "pattern": "〜やん",
+      "matchers": {
+        "patterns": [
+          "やんけ",
+          "そうやん",
+          "違うやん"
+        ],
+        "negative_guards": [
+          "やんちゃ",
+          "耐えれやん"
+        ]
+      }
+    },
+    {
+      "id": "g_haru",
+      "pattern": "〜はる",
+      "matchers": {
+        "patterns": [
+          "言いはる",
+          "来はる",
+          "見はる"
+        ],
+        "negative_guards": [
+          "〜春",
+          "〜貼る",
+          "はるか"
+        ]
+      }
+    },
+    {
+      "id": "g_nka",
+      "pattern": "〜んか",
+      "matchers": {
+        "patterns": [
+          "文句あんのか",
+          "喧嘩売ってんのか"
+        ],
+        "negative_guards": [
+          "やるのか"
+        ]
+      }
+    },
+    {
+      "id": "g_zaru",
+      "pattern": "〜ざる",
+      "matchers": {
+        "patterns": [
+          "せざる",
+          "知らざる",
+          "得ざる"
+        ],
+        "negative_guards": [
+          "ざるそば",
+          "絶えず"
+        ]
+      }
+    },
+    {
+      "id": "g_tamae",
+      "pattern": "〜たまえ",
+      "matchers": {
+        "patterns": [
+          "やめたまえ",
+          "考えたまえ",
+          "来たまえ"
+        ],
+        "negative_guards": [
+          "しなさい"
+        ]
+      }
+    },
+    {
+      "id": "g_kotoshirazu",
+      "pattern": "〜ことしらず",
+      "matchers": {
+        "patterns": [
+          "苦労知らず",
+          "恥知らず",
+          "無知知らず"
+        ],
+        "negative_guards": [
+          "知らない",
+          "知らずに",
+          "世間知らず"
+        ]
+      }
+    },
+    {
+      "id": "g_ja_nakatta",
+      "pattern": "〜じゃなかった",
+      "matchers": {
+        "patterns": [
+          "ではなかった",
+          "じゃありませんでした"
+        ],
+        "negative_guards": []
+      }
+    },
+    {
+      "id": "g_ni_shitatte",
+      "pattern": "〜にしたって",
+      "matchers": {
+        "patterns": [
+          "にしたって"
+        ],
+        "negative_guards": []
+      }
+    },
+    {
+      "id": "g_nai_mono_ka",
+      "pattern": "〜ないものか / 〜ないものだろうか",
+      "matchers": {
+        "patterns": [
+          "ないものだろうか",
+          "ないもんか",
+          "ないものかしら"
+        ],
+        "negative_guards": []
+      }
+    }
+  ]
+}

@@ -1565,8 +1565,90 @@ function loadPlayerPaneStates() {
   });
   window.addEventListener('blur', () => endPaneDrag(true));
 
+  // Register platform-wide adjustable fault-line splitters (/sweep pane-splitters)
+  function initAppFaultLines() {
+    // 1. Dictionary & Grammar Book left navigation rail
+    const booksShell = $('#books-unified-shell');
+    const booksSplit = $('#books-v-splitter');
+    if (booksShell && booksSplit) {
+      registerAppFaultLine('books-rail', {
+        axis: 'v',
+        splitter: booksSplit,
+        container: booksShell,
+        minViewport: 861,
+        minPrimary: 210,
+        minSecondary: 360,
+        snapStartPx: 140,
+        labels: { primary: 'Sidebar', secondary: 'Stage' },
+        onApply: ({ size, locked }) => {
+          const collapsed = locked === 'start';
+          booksShell.classList.toggle('is-rail-collapsed', collapsed);
+          if (!collapsed && typeof size === 'number' && isFinite(size) && size >= 210) {
+            booksShell.style.setProperty('--books-rail-w', `${Math.round(size)}px`);
+          } else {
+            booksShell.style.removeProperty('--books-rail-w');
+          }
+        },
+      });
+    }
+
+    // 2. Card Creator / Anki Studio queue rail (right side)
+    const cardsShell = $('#v-cards > .cs-shell');
+    const cardsSplit = $('#cards-v-splitter');
+    if (cardsShell && cardsSplit) {
+      registerAppFaultLine('cards-rail', {
+        axis: 'v',
+        splitter: cardsSplit,
+        container: cardsShell,
+        minViewport: 981,
+        minPrimary: 380,
+        minSecondary: 250,
+        snapEndPx: 170,
+        labels: { primary: 'Editor', secondary: 'Your Cards' },
+        onApply: ({ size, locked }) => {
+          const collapsed = locked === 'end';
+          cardsShell.classList.toggle('is-rail-collapsed', collapsed);
+          if (!collapsed && typeof size === 'number' && isFinite(size)) {
+            const totalW = cardsShell.getBoundingClientRect().width;
+            const railW = totalW > 0 ? Math.max(250, Math.min(580, Math.round(totalW - size))) : null;
+            if (railW) cardsShell.style.setProperty('--cs-rail-w', `${railW}px`);
+          } else {
+            cardsShell.style.removeProperty('--cs-rail-w');
+          }
+        },
+      });
+    }
+
+    // 3. Sango Forge IDE Human Triage rail (right side)
+    const forgeWs = $('#engine-forge-view .ef-workspace');
+    const forgeSplit = $('#forge-v-splitter');
+    if (forgeWs && forgeSplit) {
+      registerAppFaultLine('forge-triage', {
+        axis: 'v',
+        splitter: forgeSplit,
+        container: forgeWs,
+        minViewport: 981,
+        minPrimary: 380,
+        minSecondary: 260,
+        snapEndPx: 170,
+        labels: { primary: 'Swarm', secondary: 'Human Triage' },
+        onApply: ({ size, locked }) => {
+          const collapsed = locked === 'end';
+          forgeWs.classList.toggle('is-rail-collapsed', collapsed);
+          if (!collapsed && typeof size === 'number' && isFinite(size)) {
+            const totalW = forgeWs.getBoundingClientRect().width;
+            const railW = totalW > 0 ? Math.max(260, Math.min(580, Math.round(totalW - size))) : null;
+            if (railW) forgeWs.style.setProperty('--ef-triage-w', `${railW}px`);
+          } else {
+            forgeWs.style.removeProperty('--ef-triage-w');
+          }
+        },
+      });
+    }
+  }
+
   // Defer initial state hydration until after all modular UI scripts initialize their top-level bindings
-  setTimeout(() => { loadPlayerPaneStates(); }, 0);
+  setTimeout(() => { initAppFaultLines(); loadPlayerPaneStates(); }, 0);
 })();
 
 /* ================= APP-WIDE VIDEO / AUDIO MODE + CURTAIN FLIP TRANSITION ================= */

@@ -222,7 +222,7 @@ body::before{
   white-space:nowrap;
   transition:transform .11s cubic-bezier(.22,1,.36,1);
 }
-.stage-sub-dock .tok,.fs-sub-dock .tok,.pip-sub-line .tok{user-select:none;-webkit-user-select:none}
+.stage-sub-dock .tok,.fs-sub-dock .tok,.pip-sub-line .tok{user-select:text;-webkit-user-select:text}
 .sub-text .tok:hover,.sub-text .tok.active-lookup,
 .stage-sub-dock .tok:hover,.stage-sub-dock .tok.active-lookup,
 .fs-sub-dock .tok:hover,.fs-sub-dock .tok.active-lookup,

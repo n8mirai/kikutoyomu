@@ -354,6 +354,12 @@ pub(super) fn record_yt_channel_fingerprint(
     }
 }
 
+pub(super) struct GrammarSpanCtx<'a> {
+    pub corpus: &'a crate::grammar::GrammarCorpus,
+    pub progress: &'a crate::grammar::GrammarProgress,
+    pub cached_probs: Option<&'a HashMap<String, f64>>,
+}
+
 pub(super) fn tokenize_cues(
     cues: &[subs::SubtitleCue],
     morph_arc: &Arc<SharedStore<MorphAnalyzer>>,
@@ -372,6 +378,31 @@ pub(super) fn tokenize_cues(
         series_names,
         vocab,
         None,
+        None,
+    )
+    .0
+}
+
+pub(super) fn tokenize_cues_with_grammar(
+    cues: &[subs::SubtitleCue],
+    morph_arc: &Arc<SharedStore<MorphAnalyzer>>,
+    jmdict_arc: &Arc<SharedStore<LocalJmDict>>,
+    jmnedict_arc: &Arc<SharedStore<LocalNameDict>>,
+    freq_arc: &Arc<SharedStore<FreqStore>>,
+    series_names: Option<&HashSet<String>>,
+    vocab: &VocabStore,
+    grammar_ctx: Option<&GrammarSpanCtx<'_>>,
+) -> Vec<serde_json::Value> {
+    tokenize_cues_with_oracle(
+        cues,
+        morph_arc,
+        jmdict_arc,
+        jmnedict_arc,
+        freq_arc,
+        series_names,
+        vocab,
+        None,
+        grammar_ctx,
     )
     .0
 }
@@ -385,6 +416,7 @@ pub(super) fn tokenize_cues_with_oracle(
     series_names: Option<&HashSet<String>>,
     vocab: &VocabStore,
     oracle: Option<&crate::oracle::EpisodeOracle>,
+    grammar_ctx: Option<&GrammarSpanCtx<'_>>,
 ) -> (Vec<serde_json::Value>, usize) {
     let dict_guard = jmdict_arc.lock().unwrap();
     let name_guard = jmnedict_arc.lock().unwrap();
@@ -397,7 +429,7 @@ pub(super) fn tokenize_cues_with_oracle(
     let mut total_oracle_applied = 0usize;
     let out: Vec<serde_json::Value> = cues.iter()
         .map(|c| {
-            let tokens: Vec<serde_json::Value> = if let Some(ref analyzer) = *guard {
+            let (tokens, grammar_spans): (Vec<serde_json::Value>, Vec<crate::grammar_spans::GrammarSpan>) = if let Some(ref analyzer) = *guard {
                 let mut raw_toks = analyzer.tokenize_line_full(&c.text, dict_ref, name_ref, series_names);
                 let oracle_notes: Vec<Option<(String, String)>> = if let Some(or) = oracle {
                     let (applied, notes) = or.apply_to_tokens(&c.text, &mut raw_toks);
@@ -409,7 +441,18 @@ pub(super) fn tokenize_cues_with_oracle(
                 } else {
                     vec![None; raw_toks.len()]
                 };
-                raw_toks
+                // Layer 2: Non-destructive wholesale grammar spans over Track 1 tokens
+                let gspans = if let Some(gctx) = grammar_ctx {
+                    crate::grammar_spans::detect_and_stamp_spans(
+                        &raw_toks,
+                        gctx.corpus,
+                        gctx.progress,
+                        gctx.cached_probs,
+                    )
+                } else {
+                    Vec::new()
+                };
+                let tok_vals = raw_toks
                     .into_iter()
                     .enumerate()
                     .map(|(ti, mut tk): (usize, MorphToken)| {
@@ -469,16 +512,22 @@ pub(super) fn tokenize_cues_with_oracle(
                         }
                         obj
                     })
-                    .collect()
+                    .collect();
+                (tok_vals, gspans)
             } else {
-                Vec::new()
+                (Vec::new(), Vec::new())
             };
-            serde_json::json!({
+            let mut cue_obj = serde_json::json!({
                 "start": c.start,
                 "end": c.end,
                 "text": c.text,
                 "tokens": tokens,
-            })
+            });
+            if !grammar_spans.is_empty() {
+                cue_obj["grammar_spans"] = serde_json::to_value(&grammar_spans)
+                    .unwrap_or_else(|_| serde_json::Value::Array(Vec::new()));
+            }
+            cue_obj
         })
         .collect();
     (out, total_oracle_applied)

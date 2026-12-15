@@ -13,8 +13,8 @@ pub const LIKELY_KNOWN_THRESHOLD: f64 = 0.66;
 /// Bayesian 0.xx Continuum band thresholds (`< 0.30` Unknown, `0.30..0.70` Learning, `>= 0.70` Known).
 pub const CONTINUUM_UNKNOWN_MAX: f64 = 0.30;
 pub const CONTINUUM_KNOWN_MIN: f64 = 0.70;
-pub const CONTINUUM_GRADUATE_MIN: f64 = 0.74;
-pub const CONTINUUM_RWKV_GRADUATE_R: f64 = 0.85;
+pub const CONTINUUM_GRADUATE_MIN: f64 = 0.88;
+pub const CONTINUUM_RWKV_GRADUATE_R: f64 = 0.90;
 
 /// Behavioral & memory evidence fed into `KnowledgeModel::predict_continuum_prob`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -67,29 +67,33 @@ pub fn rwkv_anchor_logit(r: f64) -> f64 {
 
 /// Decides whether `auto_transitions` should shift a word between Unknown / Learning / Known.
 /// Explicit `Ignored` and `Priority` clicks are ALWAYS respected and never overwritten.
+/// Conservative high-confidence gates: prefers RWKV truth or multi-day consistent evidence over noisy single hovers!
 pub fn evaluate_continuum_transition(
     current: WordStatus,
     prob: f64,
     evidence: &ContinuumEvidence,
 ) -> Option<WordStatus> {
-    if evidence.override_prob.is_some() {
-        return None;
-    }
     match current {
         WordStatus::Ignored | WordStatus::Priority => None,
         WordStatus::Unknown | WordStatus::Learning => {
+            // High-confidence RWKV graduation (verified Anki/RWKV retention with zero recent lookups)
             let strong_rwkv = evidence
                 .rwkv_r
-                .is_some_and(|r| r >= CONTINUUM_RWKV_GRADUATE_R);
-            let spaced_mastery = prob >= CONTINUUM_GRADUATE_MIN
-                && evidence.attentive_days >= 2
+                .is_some_and(|r| r >= CONTINUUM_RWKV_GRADUATE_R)
                 && evidence.lookups == 0
-                && evidence.sus_scrutiny <= 0.5;
+                && prob >= 0.80;
+            // High-confidence immersion graduation (3+ distinct attentive days, zero lookups, calm sus)
+            let spaced_mastery = evidence.override_prob.is_none()
+                && prob >= CONTINUUM_GRADUATE_MIN
+                && evidence.attentive_days >= 3
+                && evidence.lookups == 0
+                && evidence.sus_scrutiny <= 0.35;
             if strong_rwkv || spaced_mastery {
                 Some(WordStatus::Known)
             } else if current == WordStatus::Unknown
-                && prob >= CONTINUUM_UNKNOWN_MAX
-                && (evidence.attentive_days >= 1 || evidence.lookups >= 1 || evidence.rwkv_r.is_some())
+                && evidence.override_prob.is_none()
+                && (evidence.rwkv_r.is_some()
+                    || (prob >= 0.35 && evidence.attentive_days >= 2 && evidence.lookups >= 1))
             {
                 Some(WordStatus::Learning)
             } else {
@@ -97,9 +101,11 @@ pub fn evaluate_continuum_transition(
             }
         }
         WordStatus::Known => {
-            let poker_busted = evidence.sus_scrutiny >= 0.85 && prob < 0.55;
-            let repeatedly_looked_up = evidence.lookups >= 2 && prob < 0.50;
-            if poker_busted || repeatedly_looked_up {
+            // Only demote Known when RWKV genuinely shows a lapse, Poker caught a bluff, or 3+ real lookups!
+            let rwkv_lapsed = evidence.rwkv_r.is_some_and(|r| r <= 0.42) && prob < 0.50;
+            let poker_busted = evidence.sus_scrutiny >= 0.90 && prob < 0.48;
+            let repeatedly_looked_up = evidence.override_prob.is_none() && evidence.lookups >= 3 && prob < 0.42;
+            if rwkv_lapsed || poker_busted || repeatedly_looked_up {
                 Some(WordStatus::Learning)
             } else {
                 None
@@ -605,20 +611,6 @@ impl KnowledgeModel {
         if trimmed.is_empty() {
             return 0.0;
         }
-        if let Some(ov) = evidence.override_prob {
-            if ov.is_finite() {
-                return ((ov.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0);
-            }
-        }
-        let raw_prior = self.base_prior_logit(trimmed, reading, dict, freq);
-
-        // When RWKV / Anki state exists, it is the strongest anchor so a rare word mastered in Anki
-        // isn't crushed by a rare-band prior, while a lapsed common word is pulled down honestly.
-        let (prior_eff, rwkv_logit) = match evidence.rwkv_r {
-            Some(r) => (raw_prior.clamp(-1.5, 1.5), rwkv_anchor_logit(r)),
-            None => (raw_prior, 0.0),
-        };
-
         let sus = evidence.sus_scrutiny.clamp(0.0, 1.0);
         let passive_mult = if sus > 0.5 {
             (1.0 - (sus - 0.5) * 1.4).clamp(0.20, 1.0)
@@ -633,6 +625,38 @@ impl KnowledgeModel {
         let eff_passive = evidence.passive_delta.clamp(0.0, 2.4) * passive_mult;
         let eff_lookup = evidence.lookup_delta.abs().min(4.0) * lookup_mult;
         let sus_drag = if sus > 0.5 { (sus - 0.5) * 1.4 } else { 0.0 };
+
+        // Living manual override: anchors the exact displayed prob when no new RWKV/behavioral evidence exists,
+        // while still allowing strong RWKV truth or real attention signals to pull it honestly over time!
+        if let Some(ov) = evidence.override_prob {
+            if ov.is_finite() {
+                let ov_c = ((ov.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0);
+                let has_live_signal = evidence.rwkv_r.is_some()
+                    || eff_passive > 0.01
+                    || eff_lookup > 0.01
+                    || sus_drag > 0.01;
+                if !has_live_signal {
+                    return ov_c;
+                }
+                let ov_logit = {
+                    let p_safe = ov_c.clamp(0.04, 0.96);
+                    (p_safe / (1.0 - p_safe)).ln()
+                };
+                let rwkv_pull = evidence.rwkv_r.map(rwkv_anchor_logit).unwrap_or(0.0);
+                let z = ov_logit + rwkv_pull + (eff_passive * 0.65) - (eff_lookup * 0.65) - (sus_drag * 0.85);
+                let p = 1.0 / (1.0 + (-z).exp());
+                return ((p.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0);
+            }
+        }
+
+        let raw_prior = self.base_prior_logit(trimmed, reading, dict, freq);
+
+        // When RWKV / Anki state exists, it is the strongest anchor so a rare word mastered in Anki
+        // isn't crushed by a rare-band prior, while a lapsed common word is pulled down honestly.
+        let (prior_eff, rwkv_logit) = match evidence.rwkv_r {
+            Some(r) => (raw_prior.clamp(-1.5, 1.5), rwkv_anchor_logit(r)),
+            None => (raw_prior, 0.0),
+        };
 
         let z = prior_eff + rwkv_logit + eff_passive - eff_lookup - sus_drag;
         let p = 1.0 / (1.0 + (-z).exp());
@@ -1363,8 +1387,8 @@ mod tests {
         assert_eq!(
             evaluate_continuum_transition(
                 WordStatus::Unknown,
-                0.76,
-                &ContinuumEvidence { attentive_days: 2, ..Default::default() }
+                0.90,
+                &ContinuumEvidence { attentive_days: 3, ..Default::default() }
             ),
             Some(WordStatus::Known)
         );
@@ -1592,27 +1616,35 @@ mod tests {
         }
         let km = KnowledgeModel::build_with_freq(&vocab, None);
 
-        let ov_known = ContinuumEvidence {
-            override_prob: Some(1.0),
-            lookup_delta: 2.5,
-            lookups: 3,
-            ..Default::default()
-        };
-        let p1 = km.predict_continuum_prob_for_vocab(&vocab, "冒険", "ぼうけん", None, None, &ov_known);
-        assert!((p1 - 1.0).abs() < 1e-9);
-        assert_eq!(continuum_band(p1), "known");
-        assert_eq!(evaluate_continuum_transition(WordStatus::Known, p1, &ov_known), None);
-
-        let ov_mid = ContinuumEvidence {
+        // 1. Manual override with NO conflicting live signal preserves exact user-chosen prob
+        let ov_exact = ContinuumEvidence {
             override_prob: Some(0.554),
-            rwkv_r: Some(0.92),
             ..Default::default()
         };
-        let p2 = km.predict_continuum_prob_for_vocab(&vocab, "冒険", "ぼうけん", None, None, &ov_mid);
-        assert!((p2 - 0.55).abs() < 1e-9);
-        assert_eq!(continuum_band(p2), "learning");
-        assert_eq!(evaluate_continuum_transition(WordStatus::Learning, p2, &ov_mid), None);
+        let p_exact = km.predict_continuum_prob_for_vocab(&vocab, "冒険", "ぼうけん", None, None, &ov_exact);
+        assert!((p_exact - 0.55).abs() < 1e-9);
+        assert_eq!(continuum_band(p_exact), "learning");
 
+        // 2. Living override: strong RWKV mastery (R=0.95) smoothly pulls a manual 0.55 override UP into Known!
+        let ov_rwkv_up = ContinuumEvidence {
+            override_prob: Some(0.55),
+            rwkv_r: Some(0.95),
+            ..Default::default()
+        };
+        let p_up = km.predict_continuum_prob_for_vocab(&vocab, "冒険", "ぼうけん", None, None, &ov_rwkv_up);
+        assert!(p_up > 0.85, "strong RWKV must lift manual mid override: got {}", p_up);
+        assert_eq!(evaluate_continuum_transition(WordStatus::Learning, p_up, &ov_rwkv_up), Some(WordStatus::Known));
+
+        // 3. Living override: RWKV lapse (R=0.10) honestly pulls a manual 1.00 override DOWN into Learning!
+        let ov_rwkv_down = ContinuumEvidence {
+            override_prob: Some(1.0),
+            rwkv_r: Some(0.10),
+            ..Default::default()
+        };
+        let p_down = km.predict_continuum_prob_for_vocab(&vocab, "冒険", "ぼうけん", None, None, &ov_rwkv_down);
+        assert!(p_down < 0.55, "RWKV lapse must pull manual known override down: got {}", p_down);
+
+        // 4. Negative manual clamp stays at 0.00 cleanly
         let ov_low = ContinuumEvidence {
             override_prob: Some(-0.2),
             ..Default::default()

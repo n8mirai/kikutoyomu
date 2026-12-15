@@ -6,7 +6,7 @@
    ============================================================================ */
 
 let dgMode = 'words'; // 'words' | 'grammar'
-let dgViewMode = 'cinema'; // 'cinema' | 'notes' (Textbook)
+let dgViewMode = 'notes'; // 'notes' (Textbook default) | 'cinema' (Watched-Episode Special)
 let dgInited = false;
 let dgLoading = false;
 let dgLoadingMore = false;
@@ -43,6 +43,10 @@ let dgCinemaSyncingScroll = false;
 let dgCinemaCache = null;
 let dgCinemaBeat = 1;
 let dgCinemaAutoPlayedId = '';
+let dgCinemaAutoPlay = false;
+let dgCinemaAutoTimer = 0;
+let dgModeSwapTimer = 0;
+const DG_POPCORN_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 9.5a2.4 2.4 0 0 1 2.2-3.3 2.7 2.7 0 0 1 4.9-.5 2.5 2.5 0 0 1 4.4 1.2 2.2 2.2 0 0 1 .2 2.6"/><path d="M5.5 9.5h13l-1.7 10.6a1.4 1.4 0 0 1-1.4 1.2H8.6a1.4 1.4 0 0 1-1.4-1.2L5.5 9.5z"/><line x1="9.6" y1="9.5" x2="10.4" y2="21.3"/><line x1="14.4" y1="9.5" x2="13.6" y2="21.3"/></svg>`;
 let dgCinemaReplayedId = '';
 let dgCinemaAutoAdvancing = false;
 let dgCinemaHandoffTimer = 0;
@@ -238,6 +242,91 @@ function dgStepCinemaDetent(delta) {
     return;
   }
   dgAnimateCinemaToP(detents[nextIdx], 320);
+}
+
+function dgSyncAutoPlayBtn() {
+  document.querySelectorAll('[data-dg-autoplay-toggle]').forEach(btn => {
+    btn.classList.toggle('is-autoplay-on', !!dgCinemaAutoPlay);
+    btn.setAttribute('aria-pressed', dgCinemaAutoPlay ? 'true' : 'false');
+    btn.title = dgCinemaAutoPlay ? 'Pause Cinema auto-play (P)' : 'Auto-play Cinema lesson (P)';
+    btn.innerHTML = dgCinemaAutoPlay
+      ? `<svg viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><rect x="6.5" y="5.5" width="4" height="13" rx="1.2"/><rect x="13.5" y="5.5" width="4" height="13" rx="1.2"/></svg>`
+      : `<svg viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><polygon points="8 5.5 19 12 8 18.5 8 5.5"/></svg>`;
+  });
+}
+
+function dgStopCinemaAutoPlay() {
+  clearTimeout(dgCinemaAutoTimer);
+  dgCinemaAutoTimer = 0;
+  if (dgCinemaAutoPlay) {
+    dgCinemaAutoPlay = false;
+    dgSyncAutoPlayBtn();
+  }
+}
+
+function dgCinemaAutoDelayMs() {
+  const b = dgCinemaBeat || 1;
+  if (b === 1) return 1800;
+  if (b === 2) return 2250;
+  if (b === 3) {
+    const seg = document.querySelector('#dg-stream-track .dg-b3-subbeat.is-active, #dg-stream-track [data-dg-b3-seg].is-active');
+    const words = seg ? String(seg.textContent || '').trim().split(/\s+/).filter(Boolean).length : 12;
+    return Math.max(2600, Math.min(5800, Math.round(words * 240 + 1350)));
+  }
+  if (b === 4 || b === 6) {
+    const vid = $('#dg-cinema-video');
+    if (vid && Number.isFinite(vid.duration) && vid.duration > 0.5) {
+      const rem = Math.max(0.6, vid.duration - (vid.currentTime || 0));
+      return Math.min(12000, Math.round((rem + 0.75) * 1000));
+    }
+    return 4800;
+  }
+  if (b === 5) {
+    const seg = document.querySelector('#dg-stream-track .dg-b5-subbeat.is-active, #dg-stream-track [data-dg-b5-seg].is-active');
+    const words = seg ? String(seg.textContent || '').trim().split(/\s+/).filter(Boolean).length : 14;
+    return Math.max(2800, Math.min(6200, Math.round(words * 245 + 1500)));
+  }
+  return 2600;
+}
+
+function dgScheduleCinemaAutoStep() {
+  clearTimeout(dgCinemaAutoTimer);
+  if (!dgCinemaAutoPlay || dgMode !== 'grammar' || dgMapOpen || dgViewMode !== 'cinema') return;
+  const delay = dgCinemaAutoDelayMs();
+  dgCinemaAutoTimer = setTimeout(() => {
+    if (!dgCinemaAutoPlay || dgMode !== 'grammar' || dgMapOpen || dgViewMode !== 'cinema') return;
+    const detents = dgCinemaTimeline.detents || [];
+    if (!detents.length) { dgStopCinemaAutoPlay(); return; }
+    const p = dgCinemaAnim ? dgCinemaAnim.to : dgCinemaTargetP;
+    let curIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < detents.length; i++) {
+      const d = Math.abs(detents[i] - p);
+      if (d < bestDist) { bestDist = d; curIdx = i; }
+    }
+    const nextIdx = curIdx + 1;
+    if (nextIdx >= detents.length) {
+      dgStopCinemaAutoPlay();
+      return;
+    }
+    dgAnimateCinemaToP(detents[nextIdx], 560);
+    setTimeout(() => {
+      if (dgCinemaAutoPlay) dgScheduleCinemaAutoStep();
+    }, 620);
+  }, delay);
+}
+
+function dgStartCinemaAutoPlay() {
+  if (dgMode !== 'grammar' || dgMapOpen || dgViewMode !== 'cinema') return;
+  dgUserGestured = true;
+  dgCinemaAutoPlay = true;
+  dgSyncAutoPlayBtn();
+  dgScheduleCinemaAutoStep();
+}
+
+function dgToggleCinemaAutoPlay() {
+  if (dgCinemaAutoPlay) dgStopCinemaAutoPlay();
+  else dgStartCinemaAutoPlay();
 }
 
 const DG_CONSTELLATION_ANCHORS = {
@@ -513,7 +602,7 @@ function renderGrammarTokensHtml(tokens, opts = {}) {
     const hlCls = inHl ? ' dg-hl' : '';
 
     if (inHl && !inHlGroup) {
-      out += '<span class="dg-hl-group">';
+      out += '<span class="dg-span-wrap dg-span-curve dg-hl-group" data-dg-hl="1">';
       inHlGroup = true;
     } else if (!inHl && inHlGroup) {
       out += '</span>';
@@ -542,6 +631,7 @@ function renderGrammarTokensHtml(tokens, opts = {}) {
 }
 
 function dgStopCinemaAudio() {
+  dgStopCinemaAutoPlay();
   dgPauseCinemaVideo(false);
   if (dgCinemaAudio) {
     try {
@@ -699,8 +789,8 @@ function dgRenderJlptRail() {
     const active = dgChapter.toUpperCase() === tid;
     return `
       <button type="button" class="dg-jlpt-tier${active ? ' on' : ''}" data-dg-jlpt-tier="${tid}" title="${tid} · ${settled} / ${total} settled (${pct}%)" aria-label="${tid} ${pct}% settled">
-        <span class="dg-jlpt-bar" aria-hidden="true"><span class="dg-jlpt-fill" style="--dg-pct:${pct}%;height:${pct}%"></span></span>
         <span class="dg-jlpt-lbl">${tid}</span>
+        <span class="dg-jlpt-bar" aria-hidden="true"><span class="dg-jlpt-fill" style="--dg-pct:${pct}%;width:${pct}%"></span></span>
       </button>`;
   }).join('');
 }
@@ -716,16 +806,41 @@ function dgRenderChapters() {
 function dgOrderedSpineItems() {
   const source = dgSpine.length
     ? dgSpine
-    : dgPoints.map(p => ({ id: p.id, pattern: p.pattern, state: p.state, constellation: p.constellation, jlpt: p.jlpt }));
-  // Put previously learned (settled) grammar points ABOVE the active/upcoming frontier
-  // so scrolling UP in the left tab immediately reveals everything you've already learned!
+    : dgPoints.map(p => ({
+        id: p.id,
+        pattern: p.pattern,
+        state: p.state,
+        continuum_prob: p.continuum_prob,
+        priority: !!p.priority,
+        ignored: !!p.ignored,
+        constellation: p.constellation,
+        jlpt: p.jlpt,
+      }));
+  // Learned (settled) ABOVE active frontier so scrolling UP reveals learned grammar;
+  // Ignored (—) sits calmly at the bottom.
   const learned = [];
   const upcoming = [];
+  const ignored = [];
   for (const item of source) {
-    if (item.state === 'settled') learned.push(item);
+    if (item.ignored) ignored.push(item);
+    else if (item.state === 'settled') learned.push(item);
     else upcoming.push(item);
   }
-  return [...learned, ...upcoming];
+  return [...learned, ...upcoming, ...ignored];
+}
+
+function dgGetWatchedCinemaExample(pt) {
+  if (!pt || !Array.isArray(pt.examples)) return null;
+  for (const ex of pt.examples) {
+    if (ex && ex.seen_by_user && ex.anime_id && ex.ep_id && (dgResolveFrameUrl(ex) || dgResolveClipUrl(ex))) {
+      return ex;
+    }
+  }
+  return null;
+}
+
+function dgPointHasWatchedCinema(pt) {
+  return !!dgGetWatchedCinemaExample(pt);
 }
 
 function dgSyncViewSegButtons() {
@@ -735,6 +850,8 @@ function dgSyncViewSegButtons() {
   const isCh = !!dgMapOpen;
   const isCin = !isCh && dgViewMode === 'cinema';
   const isTb = !isCh && dgViewMode === 'notes';
+  const focusedPt = dgPointIndex.get(dgFocusedId) || dgPoints[0] || null;
+  const hasWatchedCinema = dgPointHasWatchedCinema(focusedPt);
   if (chBtn) {
     chBtn.classList.toggle('on', isCh);
     chBtn.setAttribute('aria-selected', isCh ? 'true' : 'false');
@@ -742,7 +859,11 @@ function dgSyncViewSegButtons() {
   }
   if (cBtn) {
     cBtn.classList.toggle('on', isCin);
+    cBtn.classList.toggle('has-watched-cinema', hasWatchedCinema);
     cBtn.setAttribute('aria-selected', isCin ? 'true' : 'false');
+    cBtn.title = hasWatchedCinema
+      ? 'Cinema unlocked from an episode you watched'
+      : 'Cinema (unlocks when you watch an episode with this grammar)';
   }
   if (tBtn) {
     tBtn.classList.toggle('on', isTb);
@@ -765,26 +886,56 @@ function dgRenderSpine() {
     return;
   }
 
-  let dividerInserted = false;
-  const hasBoth = ordered.some(x => x.state === 'settled') && ordered.some(x => x.state !== 'settled');
+  let upDividerInserted = false;
+  let ignDividerInserted = false;
+  const hasLearned = ordered.some(x => !x.ignored && x.state === 'settled');
+  const hasUpcoming = ordered.some(x => !x.ignored && x.state !== 'settled');
+
+  const dmSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`;
 
   listEl.innerHTML = ordered.map(item => {
     const id = String(item.id || '');
+    const p = dgResolveProb(item);
+    const band = dgBandForProb(p);
     const isFocus = id === dgFocusedId;
-    const isSettled = item.state === 'settled';
+    const isIgnored = !!item.ignored;
+    const isSettled = !isIgnored && (item.state === 'settled' || p >= DG_SETTLED_MIN);
+    const isLearning = !isIgnored && !isSettled && (item.state === 'reading' || p >= DG_LEARNING_MIN);
+    const isQueued = dgQueuedKeys.has(`pt:${id}`);
     let divider = '';
-    if (hasBoth && !dividerInserted && !isSettled) {
-      dividerInserted = true;
+    if (!isIgnored && !isSettled && !upDividerInserted && hasLearned) {
+      upDividerInserted = true;
       divider = `<div class="dg-spine-divider" aria-hidden="true"><span>Up next</span></div>`;
+    } else if (isIgnored && !ignDividerInserted && (hasLearned || hasUpcoming)) {
+      ignDividerInserted = true;
+      divider = `<div class="dg-spine-divider is-ign" aria-hidden="true"><span>Ignored</span></div>`;
     }
+    const chkIcon = isIgnored
+      ? '<span aria-hidden="true" style="font-size:11px;line-height:1">—</span>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+    const hasCinema = dgPointHasWatchedCinema(dgPointIndex.get(id));
+    const cinemaOutHtml = hasCinema
+      ? `<button type="button" class="dg-spine-cinema-out" data-dg-launch-cinema="${esc(id)}" title="Cinema unlocked from an episode you watched — click to watch" aria-label="Launch unlocked Cinema scene">${DG_POPCORN_SVG}</button>`
+      : `<span class="dg-spine-cinema-spacer" aria-hidden="true"></span>`;
     return `${divider}
-      <div class="dg-spine-row${isFocus ? ' is-focus' : ''}${isSettled ? ' is-settled' : ''}" data-dg-spine-row="${esc(id)}" data-dg-id="${esc(id)}" role="listitem">
-        <button type="button" class="dg-spine-chk${isSettled ? ' is-settled' : ''}" data-dg-spine-check="${esc(id)}" aria-pressed="${isSettled ? 'true' : 'false'}" title="${isSettled ? 'Learned (click to uncheck)' : 'Mark learned'}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-        </button>
-        <button type="button" class="dg-spine-item${isFocus ? ' is-focus' : ''}${isSettled ? ' is-settled' : ''}" data-dg-spine-id="${esc(id)}" title="${esc(item.pattern || '')}">
-          <span class="dg-spine-lbl">${esc(item.pattern || '')}</span>
-        </button>
+      <div class="dg-spine-entry">
+        <div class="dg-spine-row band-${band}${isFocus ? ' is-focus' : ''}${isSettled ? ' is-settled' : ''}${isLearning ? ' is-learning' : ''}${isIgnored ? ' is-ignored' : ''}" data-dg-spine-row="${esc(id)}" data-dg-id="${esc(id)}" data-cont-prob="${p.toFixed(2)}" role="listitem" title="${esc(item.pattern || '')} · ${p.toFixed(2)} (drag horizontally to adjust)">
+          <span class="dg-row-fill" style="transform:scaleX(${p.toFixed(3)})" aria-hidden="true"></span>
+          <button type="button" class="dg-spine-chk${isSettled ? ' is-settled' : ''}${isLearning ? ' is-learning' : ''}${isIgnored ? ' is-ignored' : ''}" data-dg-spine-check="${esc(id)}" aria-pressed="${isSettled ? 'true' : 'false'}" title="${isSettled ? 'Settled (click to mark unknown)' : 'Mark settled'}">
+            ${chkIcon}
+          </button>
+          <button type="button" class="dg-spine-item${isFocus ? ' is-focus' : ''}${isSettled ? ' is-settled' : ''}${isIgnored ? ' is-ignored' : ''}" data-dg-spine-id="${esc(id)}" title="${esc(item.pattern || '')}">
+            <span class="dg-spine-lbl">${esc(item.pattern || '')}</span>
+          </button>
+          <div class="dg-spine-tail">
+            <span class="dg-row-prob" aria-hidden="true">${p.toFixed(2)}</span>
+            <div class="dg-spine-acts">
+              <button type="button" class="cs-ic-btn" data-dg-share-dm="${esc(id)}" title="Send grammar in DMs" aria-label="Send grammar in DMs">${dmSvg}</button>
+              <button type="button" class="cs-ic-btn${isQueued ? ' is-queued' : ''}" data-dg-make-card="${esc(id)}" title="${isQueued ? 'Queued in Card Creator' : 'Create Anki Card'}" aria-label="Create Anki Card">${isQueued ? '✓' : '+'}</button>
+            </div>
+          </div>
+        </div>
+        ${cinemaOutHtml}
       </div>`;
   }).join('');
 
@@ -871,6 +1022,331 @@ function dgFormatProseHtml(text, opts = {}) {
 
 function dgExampleKey(ptId, idx) {
   return `${ptId}::${idx}`;
+}
+
+const DG_LEARNING_MIN = 0.30;
+const DG_SETTLED_MIN = 0.82;
+
+function dgBandForProb(prob) {
+  const p = Number(prob);
+  if (!Number.isFinite(p) || p < DG_LEARNING_MIN) return 'unknown';
+  if (p < DG_SETTLED_MIN) return 'learning';
+  return 'known';
+}
+
+function dgStateForProb(prob) {
+  const p = Number(prob);
+  if (!Number.isFinite(p) || p < DG_LEARNING_MIN) return 'unseen';
+  if (p < DG_SETTLED_MIN) return 'reading';
+  return 'settled';
+}
+
+function dgProbForState(st) {
+  if (st === 'settled') return 1.00;
+  if (st === 'reading') return 0.52;
+  return 0.08;
+}
+
+function dgResolveProb(pt) {
+  if (!pt) return 0.12;
+  if (typeof pt.continuum_prob === 'number' && Number.isFinite(pt.continuum_prob)) {
+    return Math.max(0, Math.min(1, Math.round(pt.continuum_prob * 100) / 100));
+  }
+  return dgProbForState(pt.state);
+}
+
+function dgApplyMagneticDetent(rawRatio) {
+  const r = Math.max(0, Math.min(1, Number(rawRatio) || 0));
+  if (r <= 0.015) return 0;
+  if (r >= 0.985) return 1;
+  if (Math.abs(r - DG_LEARNING_MIN) <= 0.025) {
+    return Math.round((DG_LEARNING_MIN + (r - DG_LEARNING_MIN) * 0.24) * 100) / 100;
+  }
+  if (Math.abs(r - DG_SETTLED_MIN) <= 0.025) {
+    return Math.round((DG_SETTLED_MIN + (r - DG_SETTLED_MIN) * 0.24) * 100) / 100;
+  }
+  return Math.round(r * 100) / 100;
+}
+
+function dgSyncSpineRowLive(gid, prob, explicitState = '') {
+  const id = String(gid || '');
+  if (!id) return;
+  const p = Math.max(0, Math.min(1, Math.round(Number(prob) * 100) / 100));
+  const band = dgBandForProb(p);
+  const st = explicitState || dgStateForProb(p);
+  const settledNow = st === 'settled' || p >= DG_SETTLED_MIN;
+  const learningNow = !settledNow && (st === 'reading' || p >= DG_LEARNING_MIN);
+  const spineRow = document.querySelector(`#dg-spine-list .dg-spine-row[data-dg-spine-row="${CSS.escape(id)}"]`);
+  if (!spineRow) return;
+  spineRow.dataset.contProb = p.toFixed(2);
+  spineRow.classList.remove('band-unknown', 'band-learning', 'band-known');
+  spineRow.classList.add(`band-${band}`);
+  spineRow.classList.toggle('is-settled', settledNow);
+  spineRow.classList.toggle('is-learning', learningNow);
+  const fill = spineRow.querySelector('.dg-row-fill');
+  if (fill) fill.style.transform = `scaleX(${p.toFixed(3)})`;
+  const probEl = spineRow.querySelector('.dg-row-prob');
+  if (probEl) probEl.textContent = p.toFixed(2);
+  const chk = spineRow.querySelector('.dg-spine-chk');
+  if (chk) {
+    chk.classList.toggle('is-settled', settledNow);
+    chk.classList.toggle('is-learning', learningNow);
+    chk.setAttribute('aria-pressed', settledNow ? 'true' : 'false');
+    chk.title = settledNow ? 'Settled (click to mark unknown)' : 'Mark settled';
+  }
+  const itemBtn = spineRow.querySelector('.dg-spine-item');
+  if (itemBtn) itemBtn.classList.toggle('is-settled', settledNow);
+}
+
+function dgUpdateContinuumBarLive(bar, prob, detentPulse = false) {
+  if (!bar) return;
+  const p = Math.max(0, Math.min(1, Math.round(Number(prob) * 100) / 100));
+  const pct = Math.round(p * 100);
+  const band = dgBandForProb(p);
+  const st = dgStateForProb(p);
+  bar.dataset.contProb = p.toFixed(2);
+  bar.classList.remove('band-unknown', 'band-learning', 'band-known');
+  bar.classList.add(`band-${band}`);
+  bar.classList.toggle('is-full', p >= 0.99);
+  const valEl = bar.querySelector('.dg-cont-val');
+  if (valEl) valEl.textContent = p.toFixed(2);
+  const fillEl = bar.querySelector('.dict-cont-fill');
+  if (fillEl) fillEl.style.width = `${pct}%`;
+  const thumbEl = bar.querySelector('.dict-cont-thumb');
+  if (thumbEl) {
+    thumbEl.style.left = `${pct}%`;
+    thumbEl.classList.toggle('at-edge', p <= 0.02 || p >= 0.95);
+    if (detentPulse) {
+      thumbEl.classList.remove('is-detent');
+      void thumbEl.offsetWidth;
+      thumbEl.classList.add('is-detent');
+      setTimeout(() => thumbEl.classList.remove('is-detent'), 230);
+    }
+  }
+  const trackEl = bar.querySelector('.dg-cont-track');
+  if (trackEl) trackEl.setAttribute('aria-valuenow', p.toFixed(2));
+  bar.querySelectorAll('[data-dg-cont-st]').forEach(btn => {
+    const on = btn.getAttribute('data-dg-cont-st') === st;
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+function dgBuildContinuumBarHtml(pt, extraCls = '') {
+  const id = String((pt && pt.id) || '');
+  const p = dgResolveProb(pt);
+  const pct = Math.round(p * 100);
+  const band = dgBandForProb(p);
+  const st = dgStateForProb(p);
+  const cls = extraCls ? ` ${extraCls}` : '';
+  const edgeCls = (p <= 0.02 || p >= 0.95) ? ' at-edge' : '';
+  return `
+    <div class="dg-cont-bar dict-cont-bar is-fused band-${band}${p >= 0.99 ? ' is-full' : ''}${cls}" data-dg-cont-id="${esc(id)}" data-cont-prob="${p.toFixed(2)}">
+      <div class="dg-cont-track dict-cont-track" role="slider" tabindex="0" aria-label="Grammar acquisition continuum" aria-valuemin="0" aria-valuemax="1" aria-valuenow="${p.toFixed(2)}" title="Click status or drag 0.00–1.00">
+        <div class="dict-cont-fill" style="width:${pct}%"></div>
+        <span class="dict-cont-tick t30" aria-hidden="true"></span>
+        <span class="dict-cont-tick t82" aria-hidden="true"></span>
+        <span class="dict-cont-thumb${edgeCls}" style="left:${pct}%" aria-hidden="true"></span>
+        <div class="dg-cont-segs dict-cont-segs">
+          <button type="button" class="${st === 'unseen' ? 'on' : ''}" data-dg-cont-st="unseen" aria-pressed="${st === 'unseen' ? 'true' : 'false'}" title="Unknown (nudges core anchor word down)" aria-label="Unknown">?</button>
+          <button type="button" class="${st === 'reading' ? 'on' : ''}" data-dg-cont-st="reading" aria-pressed="${st === 'reading' ? 'true' : 'false'}" title="Learning (active on today's curve)" aria-label="Learning">め</button>
+          <button type="button" class="${st === 'settled' ? 'on' : ''}" data-dg-cont-st="settled" aria-pressed="${st === 'settled' ? 'true' : 'false'}" title="Settled / Known (≥ 0.82)" aria-label="Known">✓</button>
+        </div>
+        <span class="dg-cont-val dict-cont-val">${p.toFixed(2)}</span>
+      </div>
+    </div>`;
+}
+
+function dgBindContinuumDrag(rootEl) {
+  if (!rootEl || rootEl._dgContDragBound) return;
+  rootEl._dgContDragBound = true;
+
+  const probFromPointer = (track, clientX) => {
+    const r = track.getBoundingClientRect();
+    if (!r.width) return 0;
+    return dgApplyMagneticDetent((clientX - r.left) / r.width);
+  };
+
+  rootEl.addEventListener('dragstart', e => {
+    if (e.target instanceof Element && e.target.closest('.dg-cont-bar')) e.preventDefault();
+  });
+
+  rootEl.addEventListener('pointerdown', e => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const targetEl = e.target instanceof Element ? e.target : null;
+    const track = targetEl ? targetEl.closest('.dg-cont-track') : null;
+    if (!track) return;
+    const bar = track.closest('.dg-cont-bar');
+    if (!bar) return;
+
+    const gid = bar.dataset.dgContId || '';
+    if (!gid) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    let moved = false;
+    let committed = false;
+    let curProb = Number(bar.dataset.contProb || 0);
+    let lastBand = dgBandForProb(curProb);
+
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        if (!window.__sangoTickAc) window.__sangoTickAc = new AC();
+        if (window.__sangoTickAc.state === 'suspended') window.__sangoTickAc.resume().catch(() => {});
+      }
+    } catch {}
+
+    const onMove = ev => {
+      if (!moved && Math.abs(ev.clientX - startX) < 5) return;
+      if (!moved) {
+        moved = true;
+        bar.classList.add('is-dragging');
+        try { track.setPointerCapture(ev.pointerId); } catch {}
+      }
+      curProb = probFromPointer(track, ev.clientX);
+      const curBand = dgBandForProb(curProb);
+      const crossed = curBand !== lastBand;
+      dgUpdateContinuumBarLive(bar, curProb, crossed);
+      dgSyncSpineRowLive(gid, curProb);
+      if (crossed) {
+        if (typeof apPlayContinuumDetentTick === 'function') apPlayContinuumDetentTick(curBand);
+        lastBand = curBand;
+      }
+    };
+
+    const finish = ev => {
+      if (committed) return;
+      committed = true;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      track.removeEventListener('lostpointercapture', finish);
+      if (!moved) return;
+      bar.classList.remove('is-dragging');
+      try { if (ev && typeof ev.pointerId === 'number' && track.hasPointerCapture(ev.pointerId)) track.releasePointerCapture(ev.pointerId); } catch {}
+      const swallowClick = ce => { ce.preventDefault(); ce.stopImmediatePropagation(); };
+      bar.addEventListener('click', swallowClick, { capture: true, once: true });
+      setTimeout(() => bar.removeEventListener('click', swallowClick, { capture: true }), 90);
+      dgPersistGrammarState(gid, dgStateForProb(curProb), false, curProb);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    track.addEventListener('lostpointercapture', finish);
+  });
+
+  rootEl.addEventListener('keydown', e => {
+    const targetEl = e.target instanceof Element ? e.target : null;
+    const track = targetEl ? targetEl.closest('.dg-cont-track') : null;
+    if (!track) return;
+    const bar = track.closest('.dg-cont-bar');
+    if (!bar) return;
+    let delta = 0;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') delta = 0.05;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') delta = -0.05;
+    else if (e.key === 'Home') delta = -1;
+    else if (e.key === 'End') delta = 1;
+    if (!delta) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const cur = Number(bar.dataset.contProb || 0);
+    const next = Math.max(0, Math.min(1, Math.round((cur + delta) * 100) / 100));
+    const gid = bar.dataset.dgContId || '';
+    dgUpdateContinuumBarLive(bar, next, false);
+    dgSyncSpineRowLive(gid, next);
+    dgPersistGrammarState(gid, dgStateForProb(next), false, next);
+  });
+}
+
+function dgBindSpineRowDrag(listEl) {
+  if (!listEl || listEl._dgSpineDragBound) return;
+  listEl._dgSpineDragBound = true;
+
+  listEl.addEventListener('dragstart', e => {
+    if (e.target instanceof Element && e.target.closest('.dg-spine-row')) e.preventDefault();
+  });
+
+  listEl.addEventListener('pointerdown', e => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const targetEl = e.target instanceof Element ? e.target : null;
+    if (!targetEl || targetEl.closest('.dg-spine-chk, .dg-spine-acts')) return;
+    const row = targetEl.closest('.dg-spine-row[data-dg-spine-row]');
+    if (!row) return;
+    const gid = row.dataset.dgSpineRow || '';
+    if (!gid) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let scrubbing = false;
+    let aborted = false;
+    let committed = false;
+    let curProb = Number(row.dataset.contProb || 0);
+    let lastBand = dgBandForProb(curProb);
+
+    const onMove = ev => {
+      if (aborted) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!scrubbing) {
+        // Require a deliberate horizontal drag (>= 24px and strongly horizontal) so casual clicks NEVER accidentally scrub a grammar point to Known!
+        if (Math.abs(dy) >= 8 && Math.abs(dy) >= Math.abs(dx)) {
+          aborted = true;
+          cleanup();
+          return;
+        }
+        if (Math.abs(dx) < 24 || Math.abs(dx) < Math.abs(dy) * 2.2) return;
+        scrubbing = true;
+        row.classList.add('is-scrubbing');
+        try { row.setPointerCapture(ev.pointerId); } catch {}
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) {
+            if (!window.__sangoTickAc) window.__sangoTickAc = new AC();
+            if (window.__sangoTickAc.state === 'suspended') window.__sangoTickAc.resume().catch(() => {});
+          }
+        } catch {}
+      }
+      const r = row.getBoundingClientRect();
+      if (!r.width) return;
+      curProb = dgApplyMagneticDetent((ev.clientX - r.left) / r.width);
+      const curBand = dgBandForProb(curProb);
+      const crossed = curBand !== lastBand;
+      dgSyncSpineRowLive(gid, curProb);
+      document.querySelectorAll(`.dg-cont-bar[data-dg-cont-id="${CSS.escape(gid)}"]`).forEach(bar => {
+        dgUpdateContinuumBarLive(bar, curProb, crossed);
+      });
+      if (crossed) {
+        if (typeof apPlayContinuumDetentTick === 'function') apPlayContinuumDetentTick(curBand);
+        lastBand = curBand;
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      row.removeEventListener('lostpointercapture', finish);
+    };
+
+    const finish = ev => {
+      if (committed) return;
+      committed = true;
+      cleanup();
+      if (!scrubbing) return;
+      row.classList.remove('is-scrubbing');
+      try { if (ev && typeof ev.pointerId === 'number' && row.hasPointerCapture(ev.pointerId)) row.releasePointerCapture(ev.pointerId); } catch {}
+      const swallowClick = ce => { ce.preventDefault(); ce.stopImmediatePropagation(); };
+      row.addEventListener('click', swallowClick, { capture: true, once: true });
+      setTimeout(() => row.removeEventListener('click', swallowClick, { capture: true }), 100);
+      dgPersistGrammarState(gid, dgStateForProb(curProb), false, curProb);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    row.addEventListener('lostpointercapture', finish);
+  });
 }
 
 function dgViewToggleHtml() {
@@ -1395,11 +1871,25 @@ function dgRenderCinemaHtml(pt) {
   const runPx = dgIsMobileFlow() ? Math.round(tl.totalPx * 0.48) : Math.round(tl.totalPx);
   const runwayStyle = ` style="height:calc(${runPx}px + var(--dg-stream-h, calc(100dvh - 72px)))"`;
 
+  const isPri = !!pt.priority && !pt.ignored;
+  const isIgn = !!pt.ignored;
+  const ptQueued = dgQueuedKeys.has(`pt:${id}`);
+
   return `
-    <article class="dg-lesson is-focus is-cinema${isSettled ? ' is-settled' : ''}" data-grammar-id="${esc(id)}">
+    <article class="dg-lesson is-focus is-cinema${isSettled ? ' is-settled' : ''}${isPri ? ' is-priority' : ''}${isIgn ? ' is-ignored' : ''}" data-grammar-id="${esc(id)}">
       ${prevHandoffHtml}
       <div class="dg-cinema-runway"${runwayStyle}>
         <div class="dg-cinema-viewport" data-beat="1" data-cinema-id="${esc(id)}">
+          <div class="dg-top-acts" aria-label="Grammar actions">
+            <button type="button" class="cs-shot-dm-btn dg-act-btn" data-dg-share-dm="${esc(id)}" title="Send grammar in DMs" aria-label="Send grammar in DMs">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+            <button type="button" class="cs-shot-dm-btn dg-act-btn${ptQueued ? ' is-queued' : ''}" data-dg-make-card="${esc(id)}" title="${ptQueued ? 'Queued in Card Creator' : 'Create Anki Card for this grammar'}" aria-label="Create Anki Card">
+              ${ptQueued
+                ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>'
+                : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>'}
+            </button>
+          </div>
           <div class="dg-cinema-stage">
             <!-- BEAT 1: GRAMMAR PARTICLE ONLY (Single unbroken monumental line, ukabu/shizumu) -->
             <section class="dg-beat-layer dg-b1" aria-label="Grammar particle">
@@ -1441,7 +1931,7 @@ function dgRenderCinemaHtml(pt) {
                           <div class="dg-ex-jp" data-dg-jp-pt="${esc(id)}" data-dg-jp-idx="0">${jpHtml}</div>
                           <div class="dg-ex-acts">${addBtnHtml}</div>
                         </div>
-                        ${(en || srcText) ? `<div class="dg-ex-sub">${en ? `<span class="dg-ex-en">${esc(en)}</span>` : ''}${srcText ? `<span class="dg-ex-src">${esc(srcText)}</span>` : ''}</div>` : ''}
+                        ${(en || srcText || jp) ? `<div class="dg-ex-sub">${en ? `<span class="dg-ex-en">${esc(en)}</span>` : `<span class="dg-ex-en is-translating" data-dg-need-en="${esc(jp)}"></span>`}${srcText ? `<span class="dg-ex-src">${esc(srcText)}</span>` : ''}</div>` : ''}
                       </div>
                     </div>
                   </div>
@@ -1464,10 +1954,15 @@ function dgRenderCinemaHtml(pt) {
               <button type="button" class="dg-beat-dot-btn" data-dg-beat-jump="6" title="Replay"><span class="dg-beat-dot-lbl">Replay</span><span class="dg-beat-dot-pip"></span></button>
             </div>
 
-            <div class="dg-step-arrows" aria-label="Step through beats">
+            <div class="dg-step-arrows" aria-label="Cinema navigation and continuum">
               <button type="button" class="dg-step-btn" data-dg-step-detent="-1" title="Previous beat (←)" aria-label="Previous beat">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
               </button>
+              <button type="button" class="dg-step-btn dg-autoplay-btn${dgCinemaAutoPlay ? ' is-autoplay-on' : ''}" data-dg-autoplay-toggle="1" aria-pressed="${dgCinemaAutoPlay ? 'true' : 'false'}" title="Auto-play Cinema lesson (P)" aria-label="Auto-play Cinema">
+                <svg viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><polygon points="8 5.5 19 12 8 18.5 8 5.5"/></svg>
+              </button>
+              ${dgBuildContinuumBarHtml(pt, 'is-cinema-dock')}
+              <button type="button" class="dg-side-btn is-ign${isIgn ? ' on' : ''}" data-dg-toggle-ignore="${esc(id)}" aria-pressed="${isIgn ? 'true' : 'false'}" title="${isIgn ? 'Ignored (click to restore)' : 'Ignore (skip in active queue)'}" aria-label="Ignore">—</button>
               <button type="button" class="dg-step-btn" data-dg-step-detent="1" title="Next beat (→)" aria-label="Next beat">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
               </button>
@@ -1503,7 +1998,8 @@ function dgRenderLessonHtml(pt) {
   const reading = String(pt.reading || '');
   const showReading = reading && reading !== pattern && reading !== pattern.replace(/^[〜～]+/, '');
 
-  const patternHtml = Array.isArray(pt.pattern_tokens) && pt.pattern_tokens.length
+  const hasAsciiSpaces = /[A-Za-z]\s+[A-Za-z]/.test(pattern);
+  const patternHtml = (!hasAsciiSpaces && Array.isArray(pt.pattern_tokens) && pt.pattern_tokens.length)
     ? renderGrammarTokensHtml(pt.pattern_tokens, { sentence: pattern, hideKnownFuri: true })
     : esc(pattern);
 
@@ -1578,9 +2074,10 @@ function dgRenderLessonHtml(pt) {
       ? `<div class="dg-scene-beat is-next"${sceneOpen ? '' : ' hidden'}><div class="dg-scene-jp">${esc(nextJp)}</div>${nextEn ? `<div class="dg-scene-en">${esc(nextEn)}</div>` : ''}</div>`
       : '';
 
-    const subHtml = (en || srcText || seenHtml || sceneBtnHtml)
-      ? `<div class="dg-ex-sub">${en ? `<span class="dg-ex-en">${esc(en)}</span>` : ''}${srcText ? `<span class="dg-ex-src">${esc(srcText)}</span>` : ''}${seenHtml}${sceneBtnHtml}</div>`
-      : '';
+    const enHtml = en
+      ? `<span class="dg-ex-en">${esc(en)}</span>`
+      : `<span class="dg-ex-en is-translating" data-dg-need-en="${esc(jp)}"></span>`;
+    const subHtml = `<div class="dg-ex-sub">${enHtml}${srcText ? `<span class="dg-ex-src">${esc(srcText)}</span>` : ''}${seenHtml}${sceneBtnHtml}</div>`;
 
     const oracleWhisper = ol && ol.why_here
       ? `<div class="dg-notes-oracle">${ol.scene_setup ? `<strong>${dgFormatProseHtml(ol.scene_setup)}</strong> ` : ''}${dgFormatProseHtml(ol.why_here)}</div>`
@@ -1599,20 +2096,65 @@ function dgRenderLessonHtml(pt) {
       </div>`;
   }).join('');
 
+  const isPri = !!pt.priority && !pt.ignored;
+  const isIgn = !!pt.ignored;
+  const ptQueued = dgQueuedKeys.has(`pt:${id}`);
+  const watchedEx = dgGetWatchedCinemaExample(pt);
+  const watchedTitle = watchedEx ? String(watchedEx.show_title || watchedEx.anime_title || '').trim() : '';
+  const watchedEp = watchedEx ? String(watchedEx.ep_label || '').trim() : '';
+  const watchedSrc = watchedTitle ? `${watchedTitle}${watchedEp ? ` · ${watchedEp}` : ''}` : 'Watched episode';
+  const cinemaHeroHtml = watchedEx
+    ? `<button type="button" class="dg-cinema-hero-orb-btn" data-dg-launch-cinema="${esc(id)}" title="Cinema unlocked · ${esc(watchedSrc)}" aria-label="Watch Cinema (${esc(watchedSrc)})">
+         ${DG_POPCORN_SVG}
+       </button>`
+    : '';
   return `
-    <article class="dg-lesson${isFocus ? ' is-focus' : ''}${isSettled ? ' is-settled' : ''}" data-grammar-id="${esc(id)}">
+    <article class="dg-lesson${isFocus ? ' is-focus' : ''}${isSettled ? ' is-settled' : ''}${isPri ? ' is-priority' : ''}${isIgn ? ' is-ignored' : ''}${watchedEx ? ' has-cinema-unlock' : ''}" data-grammar-id="${esc(id)}">
       <header class="dg-head">
+        ${cinemaHeroHtml}
         <div class="dg-title-group">
           <h2 class="dg-pattern">${patternHtml}</h2>
           ${showReading ? `<span class="dg-reading">${esc(reading)}</span>` : ''}
           ${pt.meaning_short ? `<span class="dg-gloss">${esc(pt.meaning_short)}</span>` : ''}
         </div>
-        <button type="button" class="dg-settle-btn${isSettled ? ' is-settled' : ''}" data-dg-settle="${esc(id)}" aria-pressed="${isSettled ? 'true' : 'false'}">${isSettled ? 'Settled ✓' : 'Mark settled'}</button>
       </header>
       ${pt.intuition ? dgRenderNotesProseHtml(pt.intuition) : ''}
+      <div class="dg-lesson-ctrl-row">
+        <div class="dg-head-ctrl">
+          ${dgBuildContinuumBarHtml(pt, 'is-textbook-head')}
+          <button type="button" class="dg-side-btn is-ign${isIgn ? ' on' : ''}" data-dg-toggle-ignore="${esc(id)}" aria-pressed="${isIgn ? 'true' : 'false'}" title="${isIgn ? 'Ignored (click to restore)' : 'Ignore (skip in active queue)'}" aria-label="Ignore">—</button>
+          <button type="button" class="dg-side-btn" data-dg-share-dm="${esc(id)}" title="Send grammar in DMs" aria-label="Send grammar in DMs">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          </button>
+          <button type="button" class="dg-side-btn${ptQueued ? ' is-queued' : ''}" data-dg-make-card="${esc(id)}" title="${ptQueued ? 'Queued in Card Creator' : 'Create Anki Card for this grammar'}" aria-label="Create Anki Card">
+            ${ptQueued
+              ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>'
+              : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>'}
+          </button>
+        </div>
+      </div>
       ${metaHtml}
       ${examplesHtml ? `<div class="dg-examples">${examplesHtml}</div>` : ''}
     </article>`;
+}
+
+function dgRenderCinemaLockedHtml(pt) {
+  const id = String((pt && pt.id) || '');
+  const pat = String((pt && pt.pattern) || '');
+  const unlockedPeer = dgPoints.find(p => p && p.id !== id && dgPointHasWatchedCinema(p)) || null;
+  const peerBtn = unlockedPeer
+    ? `<button type="button" class="dg-cinema-lock-btn is-primary" data-dg-launch-cinema="${esc(unlockedPeer.id)}">✦ Jump to unlocked scene · ${esc(unlockedPeer.pattern || '')}</button>`
+    : '';
+  return `
+    <div class="dg-cinema-locked" data-grammar-id="${esc(id)}">
+      <div class="dg-cinema-locked-spark" aria-hidden="true">✦</div>
+      <h2 class="dg-cinema-locked-title">${esc(pat)}</h2>
+      <p class="dg-cinema-locked-desc">Cinema unlocks automatically once you watch an episode featuring this grammar — zero spoilers from unwatched episodes.</p>
+      <div class="dg-cinema-locked-acts">
+        <button type="button" class="dg-cinema-lock-btn" data-dg-view-mode="notes">Read in Textbook</button>
+        ${peerBtn}
+      </div>
+    </div>`;
 }
 
 function dgBindCinemaFrameFallback() {
@@ -1651,6 +2193,14 @@ function dgRenderStream() {
   if (dgViewMode === 'cinema') {
     const focused = dgPointIndex.get(dgFocusedId) || dgPoints[0];
     if (focused && focused.id !== dgFocusedId) dgFocusedId = focused.id;
+
+    if (!dgPointHasWatchedCinema(focused)) {
+      dgStopCinemaAudio();
+      if (stream) stream.classList.remove('is-cinema-mode');
+      track.innerHTML = dgRenderCinemaLockedHtml(focused);
+      dgSyncViewSegButtons();
+      return;
+    }
 
     track.innerHTML = dgRenderCinemaHtml(focused);
 
@@ -1694,7 +2244,64 @@ function dgRenderStream() {
   }
 
   dgHydrateMissingTokens();
+  dgHydrateMissingExampleEn();
   dgUpdateFocusVisuals();
+}
+
+const dgEnHydrateInFlight = new Set();
+async function dgHydrateMissingExampleEn() {
+  const missing = [];
+  const seen = new Set();
+  // Always prioritize the currently focused lesson FIRST so on-screen examples translate immediately!
+  const focusedPt = dgFocusedId ? dgPointIndex.get(dgFocusedId) : null;
+  const orderedPts = focusedPt
+    ? [focusedPt, ...dgPoints.filter(p => p && p.id !== focusedPt.id)]
+    : dgPoints;
+  for (const pt of orderedPts) {
+    for (const ex of (pt.examples || [])) {
+      const jp = String((ex && ex.jp) || '').trim();
+      const en = String((ex && ex.en) || '').trim();
+      if (jp && !en && !seen.has(jp) && !dgEnHydrateInFlight.has(jp)) {
+        seen.add(jp);
+        missing.push(jp);
+        if (missing.length >= 16) break;
+      }
+    }
+    if (missing.length >= 16) break;
+  }
+  if (!missing.length) return;
+  missing.forEach(s => dgEnHydrateInFlight.add(s));
+  try {
+    const res = await api('/api/grammar/translate-examples', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sentences: missing }),
+    });
+    const map = (res && res.translations && typeof res.translations === 'object') ? res.translations : {};
+    let applied = 0;
+    for (const pt of dgPoints) {
+      for (const ex of (pt.examples || [])) {
+        const jp = String((ex && ex.jp) || '').trim();
+        if (jp && !String(ex.en || '').trim() && typeof map[jp] === 'string' && map[jp].trim()) {
+          ex.en = map[jp].trim();
+          applied++;
+        }
+      }
+    }
+    if (applied > 0) {
+      document.querySelectorAll('[data-dg-need-en]').forEach(el => {
+        const jp = (el.getAttribute('data-dg-need-en') || '').trim();
+        if (jp && typeof map[jp] === 'string' && map[jp].trim()) {
+          el.textContent = map[jp].trim();
+          el.classList.remove('is-translating');
+          el.removeAttribute('data-dg-need-en');
+        }
+      });
+    }
+  } catch {
+  } finally {
+    missing.forEach(s => dgEnHydrateInFlight.delete(s));
+  }
 }
 
 function dgSyncCinemaViewportHeight() {
@@ -2178,6 +2785,7 @@ function dgSetFocusedId(id, markReadingDelayed = true) {
   if (!nextId || nextId === dgFocusedId) return;
   dgFocusedId = nextId;
   dgUpdateFocusVisuals();
+  dgHydrateMissingExampleEn();
   clearTimeout(dgReadingMarkTimer);
   if (markReadingDelayed) {
     dgReadingMarkTimer = setTimeout(() => {
@@ -2276,6 +2884,18 @@ function dgScrollLessonIntoFocus(id, smooth = true) {
   }
 }
 
+async function openGrammarPointInStudio(gid) {
+  const targetId = String(gid || '').trim();
+  if (!targetId) return;
+  if (typeof setTab === 'function') setTab('books');
+  if (typeof setDictStudioMode === 'function') setDictStudioMode('grammar');
+  const acctId = dgActiveAccountId();
+  if (!dgPoints.length || dgLoadedAcctId !== acctId) {
+    await loadGrammarStream(false);
+  }
+  await dgJumpToGrammarPoint(targetId);
+}
+
 async function dgJumpToGrammarPoint(id) {
   const targetId = String(id || '').trim();
   if (!targetId) return;
@@ -2320,14 +2940,31 @@ function dgSetViewMode(nextMode) {
     dgSyncViewSegButtons();
     return;
   }
+  clearTimeout(dgModeSwapTimer);
   dgStopCinemaAudio();
-  dgViewMode = m;
-  dgSyncViewSegButtons();
-  dgRenderStream();
-  const stream = $('#dg-stream');
-  if (stream && dgViewMode === 'notes') stream.scrollTop = 0;
-  if (dgViewMode === 'notes' && dgFocusedId) {
-    requestAnimationFrame(() => dgScrollLessonIntoFocus(dgFocusedId, false));
+  const track = $('#dg-stream-track');
+  const applySwap = () => {
+    dgViewMode = m;
+    dgSyncViewSegButtons();
+    dgRenderStream();
+    const stream = $('#dg-stream');
+    if (stream && dgViewMode === 'notes') stream.scrollTop = 0;
+    if (dgViewMode === 'notes' && dgFocusedId) {
+      requestAnimationFrame(() => dgScrollLessonIntoFocus(dgFocusedId, false));
+    }
+    if (track) {
+      track.classList.remove('is-mode-shizumu');
+      track.classList.add('is-mode-ukabu');
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => track.classList.remove('is-mode-ukabu'));
+      });
+    }
+  };
+  if (track && dgPoints.length) {
+    track.classList.add('is-mode-shizumu');
+    dgModeSwapTimer = setTimeout(applySwap, 165);
+  } else {
+    applySwap();
   }
 }
 
@@ -2345,7 +2982,7 @@ function dgSelectChapter(chapterId) {
   loadGrammarStream(true);
 }
 
-async function dgPromoteGrammarWordsToKnown(targetId, ptOpt) {
+async function dgPromoteGrammarWordsToKnown(targetId, ptOpt, promotedSnaps = null) {
   if (typeof setWordStatus !== 'function') return [];
   let pt = ptOpt || dgPointIndex.get(targetId) || null;
   if (!pt || !Array.isArray(pt.pattern_tokens) || !pt.pattern_tokens.length) {
@@ -2369,7 +3006,14 @@ async function dgPromoteGrammarWordsToKnown(targetId, ptOpt) {
     seen.add(w);
     const cur = typeof getWordStatus === 'function' ? getWordStatus(w) : '';
     if (cur !== 'known' && cur !== 'ignore') {
-      setWordStatus(w, 'known', reading || '', true);
+      if (Array.isArray(promotedSnaps)) {
+        promotedSnaps.push({ word: w, prevStatus: cur || 'unknown', reading: reading || '' });
+      }
+      if (typeof sangoWithoutUndo === 'function') {
+        sangoWithoutUndo(() => setWordStatus(w, 'known', reading || '', true));
+      } else {
+        setWordStatus(w, 'known', reading || '', true);
+      }
       promoted.push(w);
     }
   };
@@ -2404,25 +3048,71 @@ async function dgPromoteGrammarWordsToKnown(targetId, ptOpt) {
   return promoted;
 }
 
-async function dgPersistGrammarState(id, nextState, silent = false) {
+async function dgPersistGrammarState(id, nextState, silent = false, explicitProb = null) {
   const targetId = String(id || '');
   if (!targetId) return;
+  if (!silent) clearTimeout(dgReadingMarkTimer);
   const pt = dgPointIndex.get(targetId);
-  const prevState = pt ? pt.state : 'unseen';
-  const wasSettled = prevState === 'settled';
-  const willSettle = nextState === 'settled';
+  const spineItem = dgSpine.find(s => s.id === targetId);
+  const mapNode = dgMapNodes.find(n => n.id === targetId);
 
-  // When marking a grammar point known/settled, also update the user's known word space
-  // with the parsed Japanese words/particles that make up this grammar point!
-  if (willSettle && !wasSettled) {
-    dgPromoteGrammarWordsToKnown(targetId, pt);
+  const hasProb = typeof explicitProb === 'number' && Number.isFinite(explicitProb);
+  const clampedProb = hasProb ? Math.max(0, Math.min(1, Math.round(explicitProb * 100) / 100)) : null;
+  const resolvedState = hasProb ? dgStateForProb(clampedProb) : nextState;
+
+  const spanSnap = (typeof ensureGrammarSpanCacheAcct === 'function') ? (ensureGrammarSpanCacheAcct()[targetId] || null) : null;
+  const prevState = (pt && pt.state) || (spineItem && spineItem.state) || (spanSnap && spanSnap.state) || 'unseen';
+  const prevProb = (pt || spineItem)
+    ? dgResolveProb(pt || spineItem)
+    : (spanSnap && typeof spanSnap.prob === 'number' ? spanSnap.prob : 0);
+  const wasSettled = prevState === 'settled';
+  const willSettle = resolvedState === 'settled';
+
+  const promotedWordSnaps = [];
+  if (!silent && typeof sangoPushUndo === 'function') {
+    const undoPat = String((pt && pt.pattern) || (spineItem && spineItem.pattern) || (spanSnap && spanSnap.pattern) || targetId);
+    const undoPrevState = prevState;
+    const undoPrevProb = prevProb;
+    if (undoPrevState !== resolvedState || (hasProb && Math.abs(undoPrevProb - clampedProb) >= 0.01)) {
+      sangoPushUndo(`${undoPat} → ${hasProb ? clampedProb.toFixed(2) : resolvedState}`, async () => {
+        await dgPersistGrammarState(targetId, undoPrevState, false, undoPrevProb);
+        if (promotedWordSnaps.length && typeof setWordStatus === 'function') {
+          for (const snap of promotedWordSnaps) {
+            if (typeof sangoWithoutUndo === 'function') {
+              sangoWithoutUndo(() => setWordStatus(snap.word, snap.prevStatus, snap.reading, true));
+            } else {
+              setWordStatus(snap.word, snap.prevStatus, snap.reading, true);
+            }
+          }
+        }
+      });
+    }
   }
 
-  if (pt) pt.state = nextState;
-  const spineItem = dgSpine.find(s => s.id === targetId);
-  if (spineItem) spineItem.state = nextState;
-  const mapNode = dgMapNodes.find(n => n.id === targetId);
-  if (mapNode) mapNode.state = nextState;
+  // When marking a grammar point known/settled, also update the user's known word space
+  // with the parsed Japanese words/particles that make up this grammar point (bundled into the same atomic undo)!
+  if (willSettle && !wasSettled) {
+    dgPromoteGrammarWordsToKnown(targetId, pt, promotedWordSnaps);
+  }
+
+  const optimisticProb = hasProb
+    ? clampedProb
+    : (resolvedState === 'reading' && silent
+      ? dgResolveProb(pt || spineItem)
+      : dgProbForState(resolvedState));
+
+  if (pt) {
+    pt.state = resolvedState;
+    if (hasProb || !(resolvedState === 'reading' && silent)) pt.continuum_prob = optimisticProb;
+  }
+  if (spineItem) {
+    spineItem.state = resolvedState;
+    if (hasProb || !(resolvedState === 'reading' && silent)) spineItem.continuum_prob = optimisticProb;
+  }
+  if (mapNode) {
+    mapNode.state = resolvedState;
+    if (hasProb || !(resolvedState === 'reading' && silent)) mapNode.continuum_prob = optimisticProb;
+  }
 
   if (wasSettled !== willSettle) {
     const delta = willSettle ? 1 : -1;
@@ -2434,37 +3124,68 @@ async function dgPersistGrammarState(id, nextState, silent = false) {
     }
   }
 
-  // Update DOM in place without scroll jump
-  const lessonEl = document.querySelector(`#dg-stream-track .dg-lesson[data-grammar-id="${CSS.escape(targetId)}"]`);
-  if (lessonEl) {
-    lessonEl.classList.toggle('is-settled', willSettle);
-    lessonEl.querySelectorAll('.dg-settle-btn').forEach(btn => {
-      btn.classList.toggle('is-settled', willSettle);
-      btn.setAttribute('aria-pressed', willSettle ? 'true' : 'false');
-      btn.textContent = willSettle ? 'Settled ✓' : 'Mark settled';
-    });
-  }
-  const spineRow = document.querySelector(`#dg-spine-list .dg-spine-row[data-dg-spine-row="${CSS.escape(targetId)}"]`);
-  if (spineRow) {
-    spineRow.classList.toggle('is-settled', willSettle);
-    const chk = spineRow.querySelector('.dg-spine-chk');
-    if (chk) {
-      chk.classList.toggle('is-settled', willSettle);
-      chk.setAttribute('aria-pressed', willSettle ? 'true' : 'false');
-      chk.title = willSettle ? 'Learned (click to uncheck)' : 'Mark learned';
+  const syncDomProb = (st, pr) => {
+    const settledNow = st === 'settled' || pr >= DG_SETTLED_MIN;
+    const lessonEl = document.querySelector(`#dg-stream-track .dg-lesson[data-grammar-id="${CSS.escape(targetId)}"]`);
+    if (lessonEl) {
+      lessonEl.classList.toggle('is-settled', settledNow);
     }
-    const itemBtn = spineRow.querySelector('.dg-spine-item');
-    if (itemBtn) itemBtn.classList.toggle('is-settled', willSettle);
-  }
+    document.querySelectorAll(`.dg-cont-bar[data-dg-cont-id="${CSS.escape(targetId)}"]`).forEach(bar => {
+      if (!bar.classList.contains('is-dragging')) dgUpdateContinuumBarLive(bar, pr, false);
+    });
+    dgSyncSpineRowLive(targetId, pr, st);
+    if (typeof refreshGrammarSpanHighlights === 'function') {
+      const ignNow = !!(pt?.ignored ?? spineItem?.ignored ?? mapNode?.ignored ?? spanSnap?.ignored);
+      refreshGrammarSpanHighlights(targetId, pr, st, ignNow);
+    }
+  };
+
+  syncDomProb(resolvedState, optimisticProb);
   dgSyncSettledDisplay();
   dgRenderChapters();
+
+  const bodyObj = { id: targetId, state: resolvedState };
+  if (hasProb) {
+    bodyObj.prob = clampedProb;
+  } else if (!(resolvedState === 'reading' && silent)) {
+    bodyObj.prob = optimisticProb;
+  }
 
   try {
     const res = await api('/api/grammar/progress', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: targetId, state: nextState }),
+      body: JSON.stringify(bodyObj),
     });
+    if (res && typeof res.continuum_prob === 'number' && Number.isFinite(res.continuum_prob)) {
+      let serverProb = Math.max(0, Math.min(1, Math.round(res.continuum_prob * 100) / 100));
+      let serverState = res.state || dgStateForProb(serverProb);
+      // Passive focus ('reading' + silent) must NEVER flip an active grammar point into green Known/settled!
+      if (resolvedState === 'reading' && silent && !wasSettled) {
+        serverProb = Math.min(serverProb, 0.80);
+        if (serverState === 'settled') serverState = 'reading';
+      }
+      if (pt) {
+        pt.continuum_prob = serverProb;
+        pt.state = serverState;
+        if (typeof res.priority === 'boolean') pt.priority = res.priority;
+        if (typeof res.ignored === 'boolean') pt.ignored = res.ignored;
+      }
+      if (spineItem) {
+        spineItem.continuum_prob = serverProb;
+        spineItem.state = serverState;
+        if (typeof res.priority === 'boolean') spineItem.priority = res.priority;
+        if (typeof res.ignored === 'boolean') spineItem.ignored = res.ignored;
+      }
+      if (mapNode) {
+        mapNode.continuum_prob = serverProb;
+        mapNode.state = serverState;
+        if (typeof res.priority === 'boolean') mapNode.priority = res.priority;
+        if (typeof res.ignored === 'boolean') mapNode.ignored = res.ignored;
+      }
+      syncDomProb(serverState, serverProb);
+      dgSyncFlagDom(targetId, !!(pt?.priority ?? spineItem?.priority), !!(pt?.ignored ?? spineItem?.ignored));
+    }
     if (res && typeof res.settled_count === 'number') {
       dgSettledCount = res.settled_count;
       dgSyncSettledDisplay();
@@ -2474,6 +3195,23 @@ async function dgPersistGrammarState(id, nextState, silent = false) {
       dgRenderChapters();
     }
     if (res && typeof res.total === 'number') dgTotal = res.total;
+    if (res && Array.isArray(res.punished_words) && res.punished_words.length) {
+      for (const pw of res.punished_words) {
+        if (!pw || !pw.word || typeof pw.prob !== 'number') continue;
+        if (typeof dictContCache !== 'undefined' && dictContCache instanceof Map) {
+          dictContCache.delete(pw.word);
+        }
+        window.dispatchEvent(new CustomEvent('sango:continuum-updated', {
+          detail: { word: pw.word, prob: pw.prob, band: pw.band || '' },
+        }));
+      }
+      if (!silent) {
+        const summary = res.punished_words
+          .map(pw => `${pw.word} → ${Number(pw.prob).toFixed(2)}`)
+          .join(', ');
+        toast(`Core anchor nudged: ${summary}`);
+      }
+    }
     if (dgMapOpen) dgRenderMap();
   } catch (err) {
     if (!silent) toast('Could not save progress');
@@ -2706,6 +3444,227 @@ function dgToggleMap(forceOpen = null) {
   }
 }
 
+function dgSyncFlagDom(gid, isPri, isIgn) {
+  const id = String(gid || '');
+  if (!id) return;
+  const escId = CSS.escape(id);
+  document.querySelectorAll(`[data-dg-toggle-priority="${escId}"]`).forEach(btn => {
+    btn.classList.toggle('on', !!isPri);
+    btn.setAttribute('aria-pressed', isPri ? 'true' : 'false');
+    btn.title = isPri ? 'Priority active (click to clear)' : 'Priority (float to top of queue)';
+  });
+  document.querySelectorAll(`[data-dg-toggle-ignore="${escId}"]`).forEach(btn => {
+    btn.classList.toggle('on', !!isIgn);
+    btn.setAttribute('aria-pressed', isIgn ? 'true' : 'false');
+    btn.title = isIgn ? 'Ignored (click to restore)' : 'Ignore (skip in active queue)';
+  });
+  const lessonEl = document.querySelector(`#dg-stream-track .dg-lesson[data-grammar-id="${escId}"]`);
+  if (lessonEl) {
+    lessonEl.classList.toggle('is-priority', !!isPri);
+    lessonEl.classList.toggle('is-ignored', !!isIgn);
+  }
+}
+
+async function dgToggleGrammarFlag(gid, flag) {
+  const targetId = String(gid || '');
+  if (!targetId) return;
+  const pt = dgPointIndex.get(targetId);
+  const spineItem = dgSpine.find(s => s.id === targetId);
+  const mapNode = dgMapNodes.find(n => n.id === targetId);
+  const curPri = !!(pt?.priority ?? spineItem?.priority ?? mapNode?.priority);
+  const curIgn = !!(pt?.ignored ?? spineItem?.ignored ?? mapNode?.ignored);
+  const nextPri = flag === 'priority' ? !curPri : (flag === 'ignored' && !curIgn ? false : curPri);
+  const nextIgn = flag === 'ignored' ? !curIgn : (flag === 'priority' && !curPri ? false : curIgn);
+  const pat = String((pt && pt.pattern) || (spineItem && spineItem.pattern) || targetId);
+
+  if (pt) { pt.priority = nextPri; pt.ignored = nextIgn; }
+  if (spineItem) { spineItem.priority = nextPri; spineItem.ignored = nextIgn; }
+  if (mapNode) { mapNode.priority = nextPri; mapNode.ignored = nextIgn; }
+  dgSyncFlagDom(targetId, nextPri, nextIgn);
+  dgRenderSpine();
+  dgSyncSpineActive(false);
+
+  if (typeof sangoPushUndo === 'function') {
+    sangoPushUndo(`${pat} (${nextIgn ? 'ignored' : 'restored'})`, async () => {
+      await dgToggleGrammarFlag(targetId, flag);
+    });
+  }
+
+  const body = { id: targetId };
+  if (flag === 'priority') body.priority = nextPri;
+  else body.ignored = nextIgn;
+
+  try {
+    const res = await api('/api/grammar/progress', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const srvPri = typeof res?.priority === 'boolean' ? res.priority : nextPri;
+    const srvIgn = typeof res?.ignored === 'boolean' ? res.ignored : nextIgn;
+    if (pt) { pt.priority = srvPri; pt.ignored = srvIgn; }
+    if (spineItem) { spineItem.priority = srvPri; spineItem.ignored = srvIgn; }
+    if (mapNode) { mapNode.priority = srvPri; mapNode.ignored = srvIgn; }
+    dgSyncFlagDom(targetId, srvPri, srvIgn);
+    dgRenderSpine();
+    dgSyncSpineActive(false);
+    if (typeof refreshGrammarSpanHighlights === 'function') {
+      const curPr = dgResolveProb(pt || spineItem || mapNode);
+      const curSt = (pt && pt.state) || (spineItem && spineItem.state) || dgStateForProb(curPr);
+      refreshGrammarSpanHighlights(targetId, curPr, curSt, srvIgn);
+    }
+    if (dgMapOpen) dgRenderMap();
+    if (flag === 'priority') {
+      toast(srvPri ? `Priority ★ 「${pat}」` : `Cleared priority on 「${pat}」`);
+    } else {
+      toast(srvIgn ? `Ignored — 「${pat}」` : `Restored 「${pat}」`);
+    }
+  } catch (err) {
+    toast('Could not update grammar flag');
+    console.warn('grammar flag error', err);
+  }
+}
+
+function dgShareGrammarInDm(gid, anchorEl) {
+  const id = String(gid || '');
+  if (!id || typeof openDmSharePop !== 'function') return;
+  const pt = dgPointIndex.get(id);
+  const sp = dgSpine.find(s => s.id === id);
+  const pat = String((pt && pt.pattern) || (sp && sp.pattern) || id);
+  const payload = pt
+    ? {
+        grammar: {
+          id,
+          pattern: pat,
+          reading: String(pt.reading || ''),
+          meaning: String(pt.meaning_short || ''),
+          jlpt: dgNormalizeChapter(pt.jlpt, pt.constellation) || String(pt.jlpt || ''),
+          structure: String(pt.structure || ''),
+        },
+      }
+    : { grammar: id };
+  openDmSharePop(anchorEl, payload, `Grammar 「${pat}」`);
+}
+
+async function dgQueueGrammarPointCard(ptId, triggerBtn) {
+  const id = String(ptId || '');
+  if (!id) return;
+  const key = `pt:${id}`;
+  if (dgQueuedKeys.has(key)) {
+    toast('Already queued in Card Creator');
+    return;
+  }
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.style.opacity = '.55';
+  }
+  try {
+    let pt = dgPointIndex.get(id);
+    if (!pt) {
+      const resPt = await api(`/api/grammar/point?id=${encodeURIComponent(id)}`);
+      if (resPt && resPt.point) {
+        pt = resPt.point;
+        dgPointIndex.set(id, pt);
+      }
+    }
+    if (!pt) {
+      toast('Could not load grammar point');
+      return;
+    }
+    const examples = Array.isArray(pt.examples) ? pt.examples : [];
+    const ex = examples.find(e => e && e.seen_by_user && e.anime_id && (e.ep_id || e.episode_id))
+      || examples.find(e => e && e.anime_id && (e.ep_id || e.episode_id))
+      || examples[0]
+      || null;
+    const pat = String(pt.pattern || id).trim();
+    const meaningParts = [];
+    if (pt.meaning_short) meaningParts.push(String(pt.meaning_short).trim());
+    if (pt.structure) meaningParts.push(`[${String(pt.structure).trim()}]`);
+    const contextualMeaning = meaningParts.join(' · ');
+    const jlptLbl = dgNormalizeChapter(pt.jlpt, pt.constellation) || String(pt.jlpt || '').trim();
+    const contextualPos = jlptLbl ? `Grammar · ${jlptLbl}` : 'Grammar';
+
+    const animeId = ex ? String(ex.anime_id || '') : '';
+    const epId = ex ? String(ex.ep_id || ex.episode_id || '') : '';
+    const startSec = ex ? Number(ex.start_sec ?? ex.start_secs ?? 0) : 0;
+    const endSec = ex ? Number(ex.end_sec ?? ex.end_secs ?? (startSec + 3.5)) : 0;
+    const showTitle = ex ? String(ex.show_title || ex.anime_title || 'Anime') : '';
+    const epLabel = ex ? String(ex.ep_label || '') : '';
+
+    const payload = (animeId && epId && ex)
+      ? {
+          source_kind: 'anime',
+          source_id: animeId,
+          source_title: epLabel ? `${showTitle} · ${epLabel}` : showTitle,
+          episode_id: epId,
+          start_secs: startSec,
+          end_secs: endSec,
+          sentence: String(ex.jp || pat),
+          target_word: pat,
+          explicit_target: true,
+          contextual_meaning: contextualMeaning,
+          contextual_reading: String(pt.reading || ''),
+          contextual_pos: contextualPos,
+        }
+      : {
+          source_kind: 'manual',
+          source_title: `Grammar · ${pat}`,
+          sentence: (ex && ex.jp) ? String(ex.jp) : pat,
+          target_word: pat,
+          explicit_target: true,
+          contextual_meaning: contextualMeaning,
+          contextual_reading: String(pt.reading || ''),
+          contextual_pos: contextualPos,
+        };
+
+    const res = await api('/api/cards', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (res && res.vocab && typeof loadVocabFromState === 'function') {
+      loadVocabFromState(res.vocab, res.vocab_rev);
+      if (typeof refreshVocabHighlights === 'function') refreshVocabHighlights();
+    }
+    if (res && res.card) {
+      dgQueuedKeys.add(key);
+      if (res.card.id && typeof sangoRegisterCardUndo === 'function') {
+        sangoRegisterCardUndo(res.card.id, `Card 「${pat}」`, () => {
+          dgQueuedKeys.delete(key);
+          document.querySelectorAll(`[data-dg-make-card="${CSS.escape(id)}"]`).forEach(btn => {
+            btn.classList.remove('is-queued');
+            btn.title = 'Create Anki Card for this grammar';
+            btn.innerHTML = btn.classList.contains('cs-ic-btn')
+              ? '+'
+              : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+          });
+        });
+      }
+      if (typeof mingoCards !== 'undefined' && Array.isArray(mingoCards)) {
+        mingoCards = [res.card, ...mingoCards.filter(c => c.id !== res.card.id)];
+        mingoCardsLoaded = true;
+      }
+      if (typeof rebuildMinedSentenceMap === 'function') rebuildMinedSentenceMap();
+      if (typeof syncCardsNavBadge === 'function') syncCardsNavBadge(false);
+      document.querySelectorAll(`[data-dg-make-card="${CSS.escape(id)}"]`).forEach(btn => {
+        btn.classList.add('is-queued');
+        btn.title = 'Queued in Card Creator';
+        btn.innerHTML = btn.classList.contains('cs-ic-btn')
+          ? '✓'
+          : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+      });
+      toast(`Queued grammar card 「${pat}」`);
+    }
+  } catch (err) {
+    toast(`Queue failed: ${(err && err.message) || 'error'}`);
+  } finally {
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.style.opacity = '';
+    }
+  }
+}
+
 async function dgQueueExampleCard(ptId, idx, triggerBtn) {
   const pt = dgPointIndex.get(ptId);
   if (!pt || !Array.isArray(pt.examples) || !pt.examples[idx]) return;
@@ -2771,6 +3730,16 @@ async function dgQueueExampleCard(ptId, idx, triggerBtn) {
     }
     if (res && res.card) {
       dgQueuedKeys.add(key);
+      if (res.card.id && typeof sangoRegisterCardUndo === 'function') {
+        sangoRegisterCardUndo(res.card.id, `Card 「${targetWord}」`, () => {
+          dgQueuedKeys.delete(key);
+          if (triggerBtn) {
+            triggerBtn.classList.remove('is-queued');
+            triggerBtn.title = 'Queue sentence in Card Creator';
+            triggerBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+          }
+        });
+      }
       if (typeof mingoCards !== 'undefined' && Array.isArray(mingoCards)) {
         mingoCards = [res.card, ...mingoCards.filter(c => c.id !== res.card.id)];
         mingoCardsLoaded = true;
@@ -2802,17 +3771,40 @@ function dgStepFocus(delta) {
   if (target) dgScrollLessonIntoFocus(target.id, dgViewMode !== 'cinema');
 }
 
+function resetGrammarBookState() {
+  if (typeof dgStopCinemaAudio === 'function') dgStopCinemaAudio();
+  dgStreamSeq++;
+  dgLoading = false;
+  dgPoints = [];
+  dgPointIndex.clear();
+  dgSpine = [];
+  dgChapters = [];
+  dgMapNodes = [];
+  dgMapLoaded = false;
+  dgLoadedAcctId = '';
+  dgFocusedId = '';
+  dgSettledCount = 0;
+  dgTotal = 0;
+  dgCinemaAutoPlayedId = '';
+}
+
 function setDictStudioMode(mode) {
   const next = mode === 'grammar' ? 'grammar' : 'words';
   if (next !== 'grammar') dgStopCinemaAudio();
   dgMode = next;
   const pane = $('#v-books');
   const stage = $('#dict-grammar-stage');
+  const dsStage = $('#ds-stage');
+  const dsRailPanel = $('#ds-rail-panel');
+  const dgSpinePanel = $('#dg-spine');
   const wordsBtn = $('#dict-mode-words');
   const gramBtn = $('#dict-mode-grammar');
 
   if (pane) pane.classList.toggle('is-grammar-mode', next === 'grammar');
   if (stage) stage.hidden = next !== 'grammar';
+  if (dsStage) dsStage.hidden = next === 'grammar';
+  if (dsRailPanel) dsRailPanel.hidden = next === 'grammar';
+  if (dgSpinePanel) dgSpinePanel.hidden = next !== 'grammar';
   if (wordsBtn) {
     wordsBtn.classList.toggle('on', next === 'words');
     wordsBtn.setAttribute('aria-selected', next === 'words' ? 'true' : 'false');
@@ -2937,30 +3929,65 @@ function initGrammarBookBindings() {
     dgSelectChapter(dgChapter.toUpperCase() === tid.toUpperCase() ? '' : tid);
   });
 
-  // Spine navigation + Liquid Glass checkmark toggle
-  $('#dg-spine-list')?.addEventListener('click', e => {
-    const chk = e.target.closest('[data-dg-spine-check]');
-    if (chk) {
-      e.stopPropagation();
-      const gid = chk.getAttribute('data-dg-spine-check') || '';
-      const sp = dgSpine.find(s => s.id === gid) || dgPointIndex.get(gid);
-      const nextState = (sp && sp.state === 'settled') ? 'reading' : 'settled';
-      dgPersistGrammarState(gid, nextState, false);
-      return;
-    }
-    const btn = e.target.closest('[data-dg-spine-id]');
-    if (!btn) return;
-    dgJumpToGrammarPoint(btn.dataset.dgSpineId);
-  });
+  // Spine navigation + Liquid Glass checkmark toggle + horizontal continuum row scrub
+  const spineListEl = $('#dg-spine-list');
+  if (spineListEl) {
+    dgBindSpineRowDrag(spineListEl);
+    spineListEl.addEventListener('click', e => {
+      const cinOut = e.target.closest('[data-dg-launch-cinema]');
+      if (cinOut) {
+        e.stopPropagation();
+        const gid = cinOut.getAttribute('data-dg-launch-cinema') || '';
+        dgUserGestured = true;
+        if (gid) dgFocusedId = gid;
+        dgSetViewMode('cinema');
+        return;
+      }
+      const dmBtn = e.target.closest('[data-dg-share-dm]');
+      if (dmBtn) {
+        e.stopPropagation();
+        dgShareGrammarInDm(dmBtn.dataset.dgShareDm || '', dmBtn);
+        return;
+      }
+      const mkBtn = e.target.closest('[data-dg-make-card]');
+      if (mkBtn) {
+        e.stopPropagation();
+        dgQueueGrammarPointCard(mkBtn.dataset.dgMakeCard || '', mkBtn);
+        return;
+      }
+      const chk = e.target.closest('[data-dg-spine-check]');
+      if (chk) {
+        e.stopPropagation();
+        const gid = chk.getAttribute('data-dg-spine-check') || '';
+        const sp = dgSpine.find(s => s.id === gid) || dgPointIndex.get(gid);
+        const nextState = (sp && sp.state === 'settled') ? 'unseen' : 'settled';
+        dgPersistGrammarState(gid, nextState, false, dgProbForState(nextState));
+        return;
+      }
+      const row = e.target.closest('[data-dg-spine-id], .dg-spine-row[data-dg-spine-row]');
+      if (!row) return;
+      const gid = row.dataset.dgSpineId || row.dataset.dgSpineRow || '';
+      if (gid) dgJumpToGrammarPoint(gid);
+    });
+  }
 
-  // Reading stream & Cinema Shift+Hover + click interactions
+  // Reading stream & Cinema Shift+Hover + click + haptic continuum interactions
   const streamEl = $('#dg-stream');
   if (streamEl) {
     if (typeof bindUnifiedTokLookup === 'function') bindUnifiedTokLookup(streamEl);
+    dgBindContinuumDrag(streamEl);
+    if (typeof ResizeObserver === 'function' && !streamEl._dgResizeObs) {
+      streamEl._dgResizeObs = new ResizeObserver(() => {
+        const h = streamEl.clientHeight;
+        if (h > 120) streamEl.style.setProperty('--dg-stream-h', `${h}px`);
+      });
+      streamEl._dgResizeObs.observe(streamEl);
+    }
     streamEl.addEventListener('scroll', dgScheduleFocalCheck, { passive: true });
-    streamEl.addEventListener('wheel', () => { clearTimeout(dgCinemaSnapTimer); dgCinemaAnim = null; }, { passive: true });
+    streamEl.addEventListener('wheel', () => { dgStopCinemaAutoPlay(); clearTimeout(dgCinemaSnapTimer); dgCinemaAnim = null; }, { passive: true });
     let dgTouchX = 0, dgTouchY = 0;
     streamEl.addEventListener('touchstart', ev => {
+      dgStopCinemaAutoPlay();
       clearTimeout(dgCinemaSnapTimer);
       dgCinemaAnim = null;
       if (ev.touches && ev.touches.length === 1) {
@@ -2983,6 +4010,13 @@ function initGrammarBookBindings() {
       if (chBtn) {
         e.stopPropagation();
         dgSelectChapter(chBtn.getAttribute('data-dg-chapter') || '');
+        return;
+      }
+
+      const autoBtn = e.target.closest('[data-dg-autoplay-toggle]');
+      if (autoBtn) {
+        e.stopPropagation();
+        dgToggleCinemaAutoPlay();
         return;
       }
 
@@ -3072,6 +4106,16 @@ function initGrammarBookBindings() {
         return;
       }
 
+      const launchCinBtn = e.target.closest('[data-dg-launch-cinema]');
+      if (launchCinBtn) {
+        e.stopPropagation();
+        const gid = launchCinBtn.getAttribute('data-dg-launch-cinema') || '';
+        dgUserGestured = true;
+        if (gid) dgFocusedId = gid;
+        dgSetViewMode('cinema');
+        return;
+      }
+
       const sceneBtn = e.target.closest('[data-dg-scene-key]');
       if (sceneBtn) {
         e.stopPropagation();
@@ -3107,13 +4151,56 @@ function initGrammarBookBindings() {
         return;
       }
 
+      const priBtn = e.target.closest('[data-dg-toggle-priority]');
+      if (priBtn) {
+        e.stopPropagation();
+        dgToggleGrammarFlag(priBtn.dataset.dgTogglePriority || '', 'priority');
+        return;
+      }
+      const ignBtn = e.target.closest('[data-dg-toggle-ignore]');
+      if (ignBtn) {
+        e.stopPropagation();
+        dgToggleGrammarFlag(ignBtn.dataset.dgToggleIgnore || '', 'ignored');
+        return;
+      }
+      const dmBtn = e.target.closest('[data-dg-share-dm]');
+      if (dmBtn) {
+        e.stopPropagation();
+        dgShareGrammarInDm(dmBtn.dataset.dgShareDm || '', dmBtn);
+        return;
+      }
+      const mkBtn = e.target.closest('[data-dg-make-card]');
+      if (mkBtn) {
+        e.stopPropagation();
+        dgQueueGrammarPointCard(mkBtn.dataset.dgMakeCard || '', mkBtn);
+        return;
+      }
+
+      const contStBtn = e.target.closest('[data-dg-cont-st]');
+      if (contStBtn) {
+        e.stopPropagation();
+        const bar = contStBtn.closest('.dg-cont-bar');
+        const gid = (bar && bar.dataset.dgContId) || '';
+        const st = contStBtn.getAttribute('data-dg-cont-st') || 'reading';
+        const targetProb = dgProbForState(st);
+        if (bar) dgUpdateContinuumBarLive(bar, targetProb, true);
+        if (typeof apPlayContinuumDetentTick === 'function') apPlayContinuumDetentTick(dgBandForProb(targetProb));
+        if (gid) dgPersistGrammarState(gid, st, false, targetProb);
+        return;
+      }
+
+      if (e.target.closest('.dg-cont-bar')) {
+        e.stopPropagation();
+        return;
+      }
+
       const settleBtn = e.target.closest('[data-dg-settle]');
       if (settleBtn) {
         e.stopPropagation();
         const gid = settleBtn.dataset.dgSettle || '';
         const pt = dgPointIndex.get(gid);
-        const nextState = (pt && pt.state === 'settled') ? 'reading' : 'settled';
-        dgPersistGrammarState(gid, nextState, false);
+        const nextState = (pt && pt.state === 'settled') ? 'unseen' : 'settled';
+        dgPersistGrammarState(gid, nextState, false, dgProbForState(nextState));
         return;
       }
 
@@ -3142,8 +4229,8 @@ function initGrammarBookBindings() {
       }
 
       // Click-through Cinema lessons (Desktop & Mobile!):
-      // Clicking the Cinema stage outside subtitle tokens/buttons steps smoothly to the next (or left-20% / Shift -> previous) beat!
-      if (dgViewMode === 'cinema' && !dgMapOpen && !e.target.closest('button, a, input') && (!e.target.closest('.tok, .sango-tok') || e.target.closest('.dg-b1-pattern'))) {
+      // Clicking the Cinema stage outside subtitle tokens/buttons/continuum steps smoothly to the next (or left-20% / Shift -> previous) beat!
+      if (dgViewMode === 'cinema' && !dgMapOpen && !e.target.closest('button, a, input, .dg-cont-bar') && (!e.target.closest('.tok, .sango-tok') || e.target.closest('.dg-b1-pattern'))) {
         const sel = window.getSelection ? String(window.getSelection() || '').trim() : '';
         if (!sel) {
           const stageEl = e.target.closest('.dg-cinema-stage');
@@ -3185,7 +4272,7 @@ function initGrammarBookBindings() {
       dgToggleMap(false);
       return;
     }
-    if (tag === 'input' || tag === 'textarea' || (document.activeElement && document.activeElement.isContentEditable)) return;
+    if (tag === 'input' || tag === 'textarea' || (document.activeElement && (document.activeElement.isContentEditable || document.activeElement.closest('.dg-cont-bar')))) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     if (e.key === 'm' || e.key === 'M') {
@@ -3193,12 +4280,17 @@ function initGrammarBookBindings() {
       dgToggleMap();
     } else if (!dgMapOpen && dgViewMode === 'cinema' && !dgIsMobileFlow() && (e.key === 'ArrowRight' || e.key === 'ArrowDown')) {
       e.preventDefault();
+      dgStopCinemaAutoPlay();
       dgUserGestured = true;
       dgStepCinemaDetent(1);
     } else if (!dgMapOpen && dgViewMode === 'cinema' && !dgIsMobileFlow() && (e.key === 'ArrowLeft' || e.key === 'ArrowUp')) {
       e.preventDefault();
+      dgStopCinemaAutoPlay();
       dgUserGestured = true;
       dgStepCinemaDetent(-1);
+    } else if (!dgMapOpen && dgViewMode === 'cinema' && (e.key === 'p' || e.key === 'P')) {
+      e.preventDefault();
+      dgToggleCinemaAutoPlay();
     } else if (!dgMapOpen && dgViewMode === 'cinema' && e.key === ' ' && (dgCinemaBeat === 4 || dgCinemaBeat === 6)) {
       e.preventDefault();
       dgUserGestured = true;
@@ -3214,8 +4306,8 @@ function initGrammarBookBindings() {
     } else if (!dgMapOpen && (e.key === 's' || e.key === 'S') && dgFocusedId) {
       e.preventDefault();
       const pt = dgPointIndex.get(dgFocusedId);
-      const nextState = (pt && pt.state === 'settled') ? 'reading' : 'settled';
-      dgPersistGrammarState(dgFocusedId, nextState, false);
+      const nextState = (pt && pt.state === 'settled') ? 'unseen' : 'settled';
+      dgPersistGrammarState(dgFocusedId, nextState, false, dgProbForState(nextState));
     }
   });
 }

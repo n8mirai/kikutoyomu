@@ -1,0 +1,474 @@
+{
+  "schema_version": 1,
+  "jlpt": "N3",
+  "entries": [
+    {
+      "id": "g_tsuideni",
+      "pattern": "〜ついでに",
+      "reading": "ついでに",
+      "meaning_short": "While you're at it, incidentally",
+      "intuition": "Think of this as a convenient 'two birds with one stone' connector. You are already planning to do one action, so you tack on a secondary, smaller task because it's efficient or handy. It captures that casual, opportunistic feeling of getting extra value out of a trip or a chore you were already committed to.",
+      "structure": "Verb-dict/ta + ついでに / Noun + のついでに",
+      "constellation": "spoken",
+      "jlpt": "N3",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 710,
+      "near": [
+        "g_nagara"
+      ],
+      "matchers": {
+        "patterns": [
+          "買い物ついでに",
+          "散歩のついでに",
+          "行くついでに",
+          "寄ったついでに"
+        ],
+        "negative_guards": [
+          "次いで",
+          "順次"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "コンビニに行くついでに、手紙を出してきてくれる？",
+          "en": "Since you're going to the convenience store, could you mail this letter for me?",
+          "hl_text": "行くついでに"
+        },
+        {
+          "jp": "駅まで歩くついでに、少し買い物をしてきた。",
+          "en": "I did some shopping while walking to the station.",
+          "hl_text": "歩くついでに"
+        }
+      ]
+    },
+    {
+      "id": "g_kiki",
+      "pattern": "〜きき",
+      "reading": "きき",
+      "meaning_short": "Accustomed to, used to doing",
+      "intuition": "This suffix describes a state of being deeply habituated to an action. It's not just that you do it often; it's that the action has become second nature, almost like a reflex or a deeply ingrained part of your daily rhythm. It implies a sense of familiarity that borders on being automatic.",
+      "structure": "Verb-stem + きき",
+      "constellation": "foundations",
+      "jlpt": "N3",
+      "difficulty": 3,
+      "register": "neutral",
+      "pedagogical_order": 711,
+      "near": [
+        "g_nareteiru"
+      ],
+      "matchers": {
+        "patterns": [
+          "使いきき",
+          "見きき",
+          "聞きき"
+        ],
+        "negative_guards": [
+          "聞ききき",
+          "ききき"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "この道具は使いききしているから、説明書はいらないよ。",
+          "en": "I'm so used to using this tool that I don't need the manual.",
+          "hl_text": "使いきき"
+        },
+        {
+          "jp": "毎日見ききしている景色だから、特に何も感じない。",
+          "en": "It's a view I'm so accustomed to seeing that I don't feel anything special.",
+          "hl_text": "見きき"
+        }
+      ]
+    },
+    {
+      "id": "g_kko",
+      "pattern": "〜っこ",
+      "reading": "っこ",
+      "meaning_short": "Child, native, or small thing suffix",
+      "intuition": "This suffix adds a sense of endearment, smallness, or sometimes a slightly playful, informal tone. When attached to nouns, it often transforms them into something 'little' or 'native to a place.' It softens the noun, making it feel more approachable, cute, or specific to a local context.",
+      "structure": "Noun + っこ",
+      "constellation": "spoken",
+      "jlpt": "N3",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 712,
+      "near": [
+        "g_chan"
+      ],
+      "matchers": {
+        "patterns": [
+          "江戸っ子",
+          "負けず嫌いっこ",
+          "いたずらっこ"
+        ],
+        "negative_guards": [
+          "っこない",
+          "どっこい"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼は根っからの江戸っ子で、お祭りが大好きだ。",
+          "en": "He is a true-blue Edokko (native of old Tokyo) and loves festivals.",
+          "hl_text": "江戸っ子"
+        },
+        {
+          "jp": "近所のいたずらっこたちが、また庭で遊んでいる。",
+          "en": "The mischievous kids from the neighborhood are playing in the garden again.",
+          "hl_text": "いたずらっこ"
+        }
+      ]
+    },
+    {
+      "id": "g_osoregaaru",
+      "pattern": "〜おそれがある",
+      "reading": "おそれがある",
+      "meaning_short": "Risk or fear of something bad",
+      "intuition": "Use this when you want to sound objective and serious about a potential negative outcome. It’s not just a guess; it’s a warning based on evidence or logic. It carries a formal weight, often found in news reports or official warnings, signaling that a situation is precarious.",
+      "structure": "Verb-dict + おそれがある / Noun + のおそれがある",
+      "constellation": "nuance_formal",
+      "jlpt": "N3",
+      "difficulty": 3,
+      "register": "formal",
+      "pedagogical_order": 713,
+      "near": [
+        "g_kamoshirenai"
+      ],
+      "matchers": {
+        "patterns": [
+          "倒れるおそれがある",
+          "被害が出るおそれがある",
+          "遅れるおそれがある"
+        ],
+        "negative_guards": [
+          "恐れ",
+          "恐れる"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "台風の影響で、川が氾濫するおそれがある。",
+          "en": "Due to the typhoon, there is a risk that the river will overflow.",
+          "hl_text": "氾濫するおそれがある"
+        },
+        {
+          "jp": "このままでは、計画が失敗するおそれがある。",
+          "en": "If things continue like this, there is a risk the plan will fail.",
+          "hl_text": "失敗するおそれがある"
+        }
+      ]
+    },
+    {
+      "id": "g_womotoshite",
+      "pattern": "〜を基にして",
+      "reading": "をもとにして",
+      "meaning_short": "Based on, founded upon",
+      "intuition": "This pattern highlights the foundation or the raw material from which something new is created. It implies a structured process where the 'base' provides the core logic, data, or inspiration for the final result. It sounds professional and is perfect for explaining the origin of a project or theory.",
+      "structure": "Noun + を基にして",
+      "constellation": "foundations",
+      "jlpt": "N3",
+      "difficulty": 3,
+      "register": "neutral",
+      "pedagogical_order": 714,
+      "near": [
+        "g_ni_motozuite"
+      ],
+      "matchers": {
+        "patterns": [
+          "事実を基にして",
+          "データを基にして",
+          "小説を基にして"
+        ],
+        "negative_guards": [
+          "元にして",
+          "本にして"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "この映画は、実際にあった事件を基にして作られた。",
+          "en": "This movie was made based on an actual event.",
+          "hl_text": "事件を基にして"
+        },
+        {
+          "jp": "アンケートの結果を基にして、新しい商品を開発する。",
+          "en": "We will develop a new product based on the survey results.",
+          "hl_text": "結果を基にして"
+        }
+      ]
+    },
+    {
+      "id": "g_teirai",
+      "pattern": "〜て以来",
+      "reading": "ていらい",
+      "meaning_short": "Ever since the time of",
+      "intuition": "This grammar marks a definitive starting point in the past that has continued to influence the present. It emphasizes the duration or the ongoing state since that specific event occurred. It feels reflective, often used when looking back at a life-changing moment or a significant change in circumstances.",
+      "structure": "Verb-te + 以来",
+      "constellation": "aspect_regret",
+      "jlpt": "N3",
+      "difficulty": 3,
+      "register": "neutral",
+      "pedagogical_order": 715,
+      "near": [
+        "g_kono_kata"
+      ],
+      "matchers": {
+        "patterns": [
+          "卒業して以来",
+          "会って以来"
+        ],
+        "negative_guards": [
+          "以来ずっと",
+          "以来の"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "日本に来て以来、一度も故郷に帰っていない。",
+          "en": "Ever since I came to Japan, I haven't returned to my hometown once.",
+          "hl_text": "来て以来"
+        },
+        {
+          "jp": "彼と別れて以来、連絡を取っていない。",
+          "en": "I haven't been in contact with him ever since we broke up.",
+          "hl_text": "別れて以来"
+        }
+      ]
+    },
+    {
+      "id": "g_monotosuru",
+      "pattern": "〜ものとする",
+      "reading": "ものとする",
+      "meaning_short": "Shall be, rules specify",
+      "intuition": "This is the language of contracts, rules, and formal agreements. It doesn't describe what *is* happening, but rather what *must* be considered the case. It creates a rigid, authoritative framework, effectively saying 'let this be the rule' or 'we define this as such.'",
+      "structure": "Verb-dict + ものとする",
+      "constellation": "nuance_formal",
+      "jlpt": "N3",
+      "difficulty": 4,
+      "register": "formal",
+      "pedagogical_order": 716,
+      "near": [
+        "g_koto_to_suru"
+      ],
+      "matchers": {
+        "patterns": [
+          "契約は有効なものとする",
+          "会議は午後とする",
+          "参加者は無料とする"
+        ],
+        "negative_guards": [
+          "ものとしない",
+          "ものだった"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "この契約は、署名した日から有効なものとする。",
+          "en": "This contract shall be effective from the date of signing.",
+          "hl_text": "有効なものとする"
+        },
+        {
+          "jp": "会議の開始時間は、午前十時とする。",
+          "en": "The meeting start time shall be 10:00 AM.",
+          "hl_text": "午前十時とする"
+        }
+      ]
+    },
+    {
+      "id": "g_nitaenai",
+      "pattern": "〜に耐えない",
+      "reading": "にたえない",
+      "meaning_short": "Unbearable, cannot stand",
+      "intuition": "Use this when something is so intense—whether it's physical pain, emotional distress, or a loud noise—that you simply cannot endure it any longer. It conveys a sense of reaching a breaking point where your capacity to tolerate the situation has completely run out.",
+      "structure": "Noun + に耐えない",
+      "constellation": "aspect_regret",
+      "jlpt": "N3",
+      "difficulty": 4,
+      "register": "formal",
+      "pedagogical_order": 717,
+      "near": [
+        "g_gaman_dekinai"
+      ],
+      "matchers": {
+        "patterns": [
+          "騒音に耐えない",
+          "悲しみに耐えない",
+          "空腹に耐えない"
+        ],
+        "negative_guards": [
+          "耐えられない",
+          "耐えがたい"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "あまりの悲しみに耐えない様子だった。",
+          "en": "He looked like he couldn't bear the immense sadness.",
+          "hl_text": "悲しみに耐えない"
+        },
+        {
+          "jp": "この騒音には耐えない。",
+          "en": "I cannot stand this noise.",
+          "hl_text": "騒音には耐えない"
+        }
+      ]
+    },
+    {
+      "id": "g_niataisuru",
+      "pattern": "〜に値する",
+      "reading": "にあたいする",
+      "meaning_short": "Deserving of, worthy of",
+      "intuition": "This is a high-register way of saying something is 'worth' a certain level of praise, effort, or attention. It implies an objective assessment of value. When you say something is 'worthy of admiration,' you are making a formal judgment about its quality or significance.",
+      "structure": "Noun/Verb-dict + に値する",
+      "constellation": "nuance_formal",
+      "jlpt": "N3",
+      "difficulty": 4,
+      "register": "formal",
+      "pedagogical_order": 718,
+      "near": [
+        "g_kachi_ga_aru"
+      ],
+      "matchers": {
+        "patterns": [
+          "称賛に値する",
+          "読むに値する",
+          "議論に値する"
+        ],
+        "negative_guards": [
+          "値しない",
+          "値するものではない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼の勇気ある行動は、称賛に値する。",
+          "en": "His courageous action is worthy of praise.",
+          "hl_text": "称賛に値する"
+        },
+        {
+          "jp": "この本は、時間をかけて読むに値する。",
+          "en": "This book is worth taking the time to read.",
+          "hl_text": "読むに値する"
+        }
+      ]
+    },
+    {
+      "id": "g_kotokounonai",
+      "pattern": "〜ことこの上ない",
+      "reading": "ことこのうえない",
+      "meaning_short": "Beyond comparison, supreme",
+      "intuition": "This is an emphatic way to express that something is the absolute peak of a feeling or state. There is nothing above it; it is the ultimate. It’s often used to describe extreme happiness, frustration, or difficulty, emphasizing that the situation couldn't possibly get any more intense.",
+      "structure": "Adj-i/Adj-na + ことこの上ない",
+      "constellation": "contrast",
+      "jlpt": "N3",
+      "difficulty": 4,
+      "register": "literary",
+      "pedagogical_order": 719,
+      "near": [
+        "g_saikou"
+      ],
+      "matchers": {
+        "patterns": [
+          "不愉快なことこの上ない",
+          "幸せなことこの上ない",
+          "危険なことこの上ない"
+        ],
+        "negative_guards": [
+          "ことこの上なく",
+          "ことこの上ないほど"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "こんなに素晴らしい景色は、幸せなことこの上ない。",
+          "en": "Seeing such a wonderful view is supreme happiness.",
+          "hl_text": "幸せなことこの上ない"
+        },
+        {
+          "jp": "彼の態度は、不愉快なことこの上ない。",
+          "en": "His attitude is beyond unpleasant.",
+          "hl_text": "不愉快なことこの上ない"
+        }
+      ]
+    },
+    {
+      "id": "g_toittatokoroda",
+      "pattern": "〜といったところだ",
+      "reading": "といったところだ",
+      "meaning_short": "At most, roughly speaking",
+      "intuition": "This is a humble, slightly vague way to summarize a situation or quantity. It suggests that while you can't be precise, the reality is 'around this level.' It's a perfect way to downplay your own achievements or give a realistic, non-exaggerated estimate of a situation.",
+      "structure": "Verb-dict/Noun + といったところだ",
+      "constellation": "spoken",
+      "jlpt": "N3",
+      "difficulty": 3,
+      "register": "spoken",
+      "pedagogical_order": 720,
+      "near": [
+        "g_kurai"
+      ],
+      "matchers": {
+        "patterns": [
+          "週に一度といったところだ",
+          "まあまあといったところだ",
+          "十人といったところだ"
+        ],
+        "negative_guards": [
+          "といったところ",
+          "といったところでしょう"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "最近の趣味は、週末に映画を見ることといったところだ。",
+          "en": "My hobby lately is just watching movies on the weekends, roughly speaking.",
+          "hl_text": "見ることといったところだ"
+        },
+        {
+          "jp": "参加者は、せいぜい二十人といったところだ。",
+          "en": "The number of participants is, at most, around twenty.",
+          "hl_text": "二十人といったところだ"
+        }
+      ]
+    },
+    {
+      "id": "g_gayueni",
+      "pattern": "〜がゆえに",
+      "reading": "がゆえに",
+      "meaning_short": "Precisely because of",
+      "intuition": "This is a dramatic, literary version of 'because.' It carries a weight of inevitability or philosophical reasoning. It’s not just a simple cause-and-effect; it’s often used to explain why a specific outcome was destined to happen due to a particular trait or circumstance. It sounds thoughtful and slightly poetic.",
+      "structure": "Noun/Verb-plain + がゆえに",
+      "constellation": "causation",
+      "jlpt": "N3",
+      "difficulty": 4,
+      "register": "literary",
+      "pedagogical_order": 721,
+      "near": [
+        "g_tame"
+      ],
+      "matchers": {
+        "patterns": [
+          "愛がゆえに",
+          "失敗がゆえに",
+          "無知がゆえに"
+        ],
+        "negative_guards": [
+          "ゆえに",
+          "それゆえ"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "愛がゆえに、私は彼を許すことができなかった。",
+          "en": "Precisely because of love, I could not forgive him.",
+          "hl_text": "愛がゆえに"
+        },
+        {
+          "jp": "無知がゆえに、彼は大きな間違いを犯した。",
+          "en": "Precisely because of his ignorance, he made a big mistake.",
+          "hl_text": "無知がゆえに"
+        }
+      ]
+    }
+  ]
+}

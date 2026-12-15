@@ -1,0 +1,1937 @@
+{
+  "schema_version": 1,
+  "jlpt": "N4",
+  "entries": [
+    {
+      "id": "g_ni_niteiru",
+      "pattern": "〜に似ている",
+      "reading": "〜ににている",
+      "meaning_short": "To resemble, look like",
+      "intuition": "This pattern captures the feeling of two things sharing a visual or characteristic likeness. It's not just about being identical, but about that moment you notice a striking similarity in someone's face, personality, or style compared to someone else you know.",
+      "structure": "Noun + に + 似ている",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 680,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "母に似ている",
+          "父に似ている",
+          "誰かに似ている",
+          "顔が似ている",
+          "性格が似ている"
+        ],
+        "negative_guards": [
+          "似ていない",
+          "似た"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼女は母親に似ているね。",
+          "en": "She looks like her mother, doesn't she?",
+          "hl_text": "母親に似ている"
+        },
+        {
+          "jp": "この絵は前の作品に似ている。",
+          "en": "This painting resembles the previous work.",
+          "hl_text": "前の作品に似ている"
+        }
+      ]
+    },
+    {
+      "id": "g_ni_okureru",
+      "pattern": "〜に遅れる",
+      "reading": "〜におくれる",
+      "meaning_short": "To be late for",
+      "intuition": "Use this when you miss the start of something or fail to arrive by the designated time. It carries a sense of regret or urgency, acknowledging that you missed the window of opportunity for an event, a meeting, or a train.",
+      "structure": "Noun + に + 遅れる",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 681,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "授業に遅れる",
+          "会議に遅れる",
+          "電車に遅れる",
+          "約束に遅れる",
+          "時間に遅れる"
+        ],
+        "negative_guards": [
+          "遅れるな",
+          "遅れるよ"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "寝坊して授業に遅れた。",
+          "en": "I overslept and was late for class.",
+          "hl_text": "授業に遅れた"
+        },
+        {
+          "jp": "電車に遅れるから急ごう。",
+          "en": "Let's hurry, or we'll be late for the train.",
+          "hl_text": "電車に遅れる"
+        }
+      ]
+    },
+    {
+      "id": "g_ni_maniau",
+      "pattern": "〜に間に合う",
+      "reading": "〜にまにあう",
+      "meaning_short": "To be in time for",
+      "intuition": "This is the satisfying feeling of just barely making it before a deadline or an event starts. It implies a race against the clock where you successfully arrived or finished right before the window closed.",
+      "structure": "Noun + に + 間に合う",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 682,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "時間に間に合う",
+          "電車に間に合う",
+          "授業に間に合う",
+          "会議に間に合う",
+          "約束に間に合う"
+        ],
+        "negative_guards": [
+          "間に合わない",
+          "間に合った"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "走ったので電車に間に合った。",
+          "en": "I ran, so I made it in time for the train.",
+          "hl_text": "電車に間に合った"
+        },
+        {
+          "jp": "会議に間に合うように家を出る。",
+          "en": "I'll leave the house so I can make it in time for the meeting.",
+          "hl_text": "会議に間に合う"
+        }
+      ]
+    },
+    {
+      "id": "g_ni_kayou",
+      "pattern": "〜に通う",
+      "reading": "〜にかよう",
+      "meaning_short": "To commute, attend regularly",
+      "intuition": "This implies a repetitive, habitual journey to a specific place. It's not just going once; it's the rhythm of your life—going back and forth to school, work, or a favorite shop day after day.",
+      "structure": "Noun + に + 通う",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 683,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "学校に通う",
+          "会社に通う",
+          "大学に通う",
+          "塾に通う",
+          "病院に通う"
+        ],
+        "negative_guards": [
+          "通わない",
+          "通った"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "毎日電車で学校に通う。",
+          "en": "I commute to school by train every day.",
+          "hl_text": "学校に通う"
+        },
+        {
+          "jp": "彼は自転車で会社に通っている。",
+          "en": "He commutes to work by bicycle.",
+          "hl_text": "会社に通っている"
+        }
+      ]
+    },
+    {
+      "id": "g_wo_komeru",
+      "pattern": "〜を込める",
+      "reading": "〜をこめる",
+      "meaning_short": "To put feeling/effort into",
+      "intuition": "This is a beautiful, abstract verb. It means to 'load' or 'infuse' something—like a letter, a gift, or a song—with your genuine emotions or focused energy. It turns an ordinary action into something heartfelt.",
+      "structure": "Noun + を + 込める",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 3,
+      "register": "neutral",
+      "pedagogical_order": 684,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "気持ちを込める",
+          "心を込める",
+          "願いを込める",
+          "愛を込める",
+          "感謝を込める"
+        ],
+        "negative_guards": [
+          "込めない",
+          "込めた"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "心を込めて手紙を書いた。",
+          "en": "I wrote the letter with all my heart.",
+          "hl_text": "心を込めて"
+        },
+        {
+          "jp": "感謝を込めてプレゼントを贈る。",
+          "en": "I'm giving a gift filled with my gratitude.",
+          "hl_text": "感謝を込めて"
+        }
+      ]
+    },
+    {
+      "id": "g_wo_iwau",
+      "pattern": "〜を祝う",
+      "reading": "〜をいわう",
+      "meaning_short": "To celebrate",
+      "intuition": "This is the active verb for marking a happy occasion. Whether it's a birthday, a graduation, or a promotion, using this verb shows you are participating in the joy of the event and honoring the person or milestone involved.",
+      "structure": "Noun + を + 祝う",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 685,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "誕生日を祝う",
+          "卒業を祝う",
+          "合格を祝う",
+          "結婚を祝う",
+          "成功を祝う"
+        ],
+        "negative_guards": [
+          "祝わない",
+          "祝った"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "みんなで彼女の誕生日を祝った。",
+          "en": "We all celebrated her birthday together.",
+          "hl_text": "誕生日を祝った"
+        },
+        {
+          "jp": "合格を祝って食事に行こう。",
+          "en": "Let's go out to eat to celebrate passing the exam.",
+          "hl_text": "合格を祝って"
+        }
+      ]
+    },
+    {
+      "id": "g_wo_tsutaeru",
+      "pattern": "〜を伝える",
+      "reading": "〜をつたえる",
+      "meaning_short": "To convey a message",
+      "intuition": "This is the act of passing information from one person to another. It's often used when you are a messenger or when you want to make sure your feelings or instructions reach the intended recipient clearly.",
+      "structure": "Noun + を + 伝える",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 686,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "メッセージを伝える",
+          "気持ちを伝える",
+          "伝言を伝える",
+          "予定を伝える",
+          "感謝を伝える"
+        ],
+        "negative_guards": [
+          "伝えない",
+          "伝えた"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼に私の気持ちを伝えたい。",
+          "en": "I want to convey my feelings to him.",
+          "hl_text": "気持ちを伝えたい"
+        },
+        {
+          "jp": "先生に伝言を伝えてください。",
+          "en": "Please convey the message to the teacher.",
+          "hl_text": "伝言を伝えて"
+        }
+      ]
+    },
+    {
+      "id": "g_wo_annaisuru",
+      "pattern": "〜を案内する",
+      "reading": "〜をあんないする",
+      "meaning_short": "To guide around",
+      "intuition": "Use this when you are showing someone the way or giving them a tour of a place. It implies you are the 'host' or the one with the knowledge, helping someone else navigate a new or unfamiliar environment.",
+      "structure": "Noun + を + 案内する",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 687,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "町を案内する",
+          "大学を案内する",
+          "会社を案内する",
+          "観光地を案内する",
+          "店を案内する"
+        ],
+        "negative_guards": [
+          "案内しない",
+          "案内した"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "友達に京都を案内する予定だ。",
+          "en": "I plan to show my friend around Kyoto.",
+          "hl_text": "京都を案内する"
+        },
+        {
+          "jp": "新しい社員をオフィスに案内した。",
+          "en": "I guided the new employee around the office.",
+          "hl_text": "オフィスに案内した"
+        }
+      ]
+    },
+    {
+      "id": "g_wo_setsumeisuru",
+      "pattern": "〜を説明する",
+      "reading": "〜をせつめいする",
+      "meaning_short": "To explain",
+      "intuition": "This is the standard, professional way to say you are clarifying a topic or making something understandable. It’s about breaking down information so that the listener can grasp the logic or the details behind it.",
+      "structure": "Noun + を + 説明する",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 688,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "理由を説明する",
+          "計画を説明する",
+          "使い方を説明する",
+          "ルールを説明する",
+          "内容を説明する"
+        ],
+        "negative_guards": [
+          "説明しない",
+          "説明した"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "先生が新しいルールを説明した。",
+          "en": "The teacher explained the new rules.",
+          "hl_text": "ルールを説明した"
+        },
+        {
+          "jp": "遅れた理由を説明してください。",
+          "en": "Please explain the reason you were late.",
+          "hl_text": "理由を説明して"
+        }
+      ]
+    },
+    {
+      "id": "g_wo_soudansuru",
+      "pattern": "〜を相談する",
+      "reading": "〜をそうだんする",
+      "meaning_short": "To consult, discuss",
+      "intuition": "This implies seeking advice or talking through a problem with someone you trust. It’s a collaborative action—you aren't just talking; you are asking for input or weighing options together to find a solution.",
+      "structure": "Noun + を + 相談する",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 689,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "先生に相談する",
+          "親に相談する",
+          "友達に相談する",
+          "悩みを相談する",
+          "進路を相談する"
+        ],
+        "negative_guards": [
+          "相談しない",
+          "相談した"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "将来のことを親に相談する。",
+          "en": "I will consult my parents about my future.",
+          "hl_text": "親に相談する"
+        },
+        {
+          "jp": "悩みを友達に相談した。",
+          "en": "I discussed my worries with a friend.",
+          "hl_text": ""
+        }
+      ]
+    },
+    {
+      "id": "g_taradoudesuka",
+      "pattern": "〜たらどうですか",
+      "reading": "たらどうですか",
+      "meaning_short": "Why don't you try doing...?",
+      "intuition": "This pattern drops a suggestion with a slightly pushy or advisory nudge, like saying 'How about you just do this already?' It is useful when giving advice, though it can sound a bit condescending if used with superiors.",
+      "structure": "Verb-tara + どうですか",
+      "constellation": "spoken",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 640,
+      "near": [
+        "g_tabaidou"
+      ],
+      "matchers": {
+        "patterns": [
+          "たらどうですか",
+          "たらどう"
+        ],
+        "negative_guards": [
+          "どうですか"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "少し休んだらどうですか。",
+          "en": "Why don't you take a little rest?",
+          "hl_text": "休んだらどうですか"
+        },
+        {
+          "jp": "先生に相談したらどうですか。",
+          "en": "Why don't you consult the teacher?",
+          "hl_text": "相談したらどうですか"
+        }
+      ]
+    },
+    {
+      "id": "g_teitadakimasenka",
+      "pattern": "〜ていただけませんか",
+      "reading": "ていただけませんか",
+      "meaning_short": "Could you please do...?",
+      "intuition": "A polite and respectful way to ask someone for a favor. You are placing yourself lower by asking if they could possibly do something for you, making it safe for superiors and strangers.",
+      "structure": "Verb-te + いただけませんか",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 641,
+      "near": [
+        "g_temoraemasenka"
+      ],
+      "matchers": {
+        "patterns": [
+          "ていただけませんか",
+          "いただけませんか"
+        ],
+        "negative_guards": [
+          "いただけない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "この漢字の読み方を教えていただけませんか。",
+          "en": "Could you please teach me how to read this kanji?",
+          "hl_text": "教えていただけませんか"
+        },
+        {
+          "jp": "窓を開けていただけませんか。",
+          "en": "Could you please open the window?",
+          "hl_text": "開けていただけませんか"
+        }
+      ]
+    },
+    {
+      "id": "g_temoraemasenka",
+      "pattern": "〜てもらえませんか",
+      "reading": "てもらえませんか",
+      "meaning_short": "Can you do this for me?",
+      "intuition": "This is a standard, friendly way to ask a peer or someone close to you for a favor. It checks if they are able and willing to handle a task for your benefit.",
+      "structure": "Verb-te + もらえませんか",
+      "constellation": "spoken",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 642,
+      "near": [
+        "g_teitadakimasenka",
+        "g_tekuremasenka"
+      ],
+      "matchers": {
+        "patterns": [
+          "てもらえませんか",
+          "もらえませんか"
+        ],
+        "negative_guards": [
+          "もらえない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "ちょっと手伝ってもらえませんか。",
+          "en": "Can you help me out for a bit?",
+          "hl_text": "手伝ってもらえませんか"
+        },
+        {
+          "jp": "写真を撮ってもらえませんか。",
+          "en": "Can you take a picture for me?",
+          "hl_text": "撮ってもらえませんか"
+        }
+      ]
+    },
+    {
+      "id": "g_tekuremasenka",
+      "pattern": "〜てくれませんか",
+      "reading": "てくれませんか",
+      "meaning_short": "Won't you do this for me?",
+      "intuition": "A very common conversational request used among friends and family. You ask if they won't do something for you, expecting a warm, helpful response.",
+      "structure": "Verb-te + くれませんか",
+      "constellation": "spoken",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 643,
+      "near": [
+        "g_temoraemasenka"
+      ],
+      "matchers": {
+        "patterns": [
+          "てくれませんか",
+          "くれませんか"
+        ],
+        "negative_guards": [
+          "くれない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "明日、駅まで迎えに来てくれませんか。",
+          "en": "Won't you come pick me up at the station tomorrow?",
+          "hl_text": "来てくれませんか"
+        },
+        {
+          "jp": "テレビの音を小さくしてくれませんか。",
+          "en": "Won't you turn down the TV volume?",
+          "hl_text": "小さくしてくれませんか"
+        }
+      ]
+    },
+    {
+      "id": "g_temoraitai",
+      "pattern": "〜てもらいたい",
+      "reading": "てもらいたい",
+      "meaning_short": "I want someone to do...",
+      "intuition": "When you want someone else to take action for your benefit, you use this expression. It directly states your personal desire regarding another person's actions.",
+      "structure": "Verb-te + もらいたい",
+      "constellation": "spoken",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 644,
+      "near": [
+        "g_tehoshii"
+      ],
+      "matchers": {
+        "patterns": [
+          "てもらいたい",
+          "てもらいたいです"
+        ],
+        "negative_guards": [
+          "てもらいたくない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "あなたに私の話を聞いてもらいたい。",
+          "en": "I want you to listen to my story.",
+          "hl_text": "聞いてもらいたい"
+        },
+        {
+          "jp": "もっと早く来てもらいたいのですが。",
+          "en": "I would like you to come a bit earlier, though...",
+          "hl_text": "来てもらいたい"
+        }
+      ]
+    },
+    {
+      "id": "g_tekurenai",
+      "pattern": "〜てくれない",
+      "reading": "てくれない",
+      "meaning_short": "Won't you do... (casual)",
+      "intuition": "A casual, everyday way to ask someone to do something or to complain that they won't help. Tone and intonation dictate whether it is a friendly request or mild annoyance.",
+      "structure": "Verb-te + くれない",
+      "constellation": "spoken",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 645,
+      "near": [
+        "g_tekuremasenka"
+      ],
+      "matchers": {
+        "patterns": [
+          "てくれない",
+          "てくれないか"
+        ],
+        "negative_guards": [
+          "くれていない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "ちょっとペンを貸してくれない？",
+          "en": "Won't you lend me your pen for a sec?",
+          "hl_text": "貸してくれない"
+        },
+        {
+          "jp": "早く準備してくれないと遅れるよ。",
+          "en": "If you don't hurry up and get ready, we'll be late.",
+          "hl_text": "してくれないと"
+        }
+      ]
+    },
+    {
+      "id": "g_nasaru",
+      "pattern": "〜なさる",
+      "reading": "なさる",
+      "meaning_short": "To do (respectful honorific)",
+      "intuition": "This is the polite, respectful honorific equivalent of する (to do), used to elevate the actions of superiors, customers, or teachers. It shows high deference.",
+      "structure": "Noun + なさる / Verb stem + なさる",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 646,
+      "near": [
+        "g_itasu"
+      ],
+      "matchers": {
+        "patterns": [
+          "なさる",
+          "なさいます",
+          "なさった",
+          "なさい"
+        ],
+        "negative_guards": [
+          "なさらない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "社長はもうお仕事なさっていますか。",
+          "en": "Is the company president already working?",
+          "hl_text": "なさっていますか"
+        },
+        {
+          "jp": "どちらへいらっしゃいますか。お散歩ですか。",
+          "en": "Where are you going? Are you taking a walk?",
+          "hl_text": ""
+        }
+      ]
+    },
+    {
+      "id": "g_irassharu",
+      "pattern": "いらっしゃる",
+      "reading": "いらっしゃる",
+      "meaning_short": "To go, come, or be (honorific)",
+      "intuition": "A heavy hitter in honorific Japanese, this single polite verb replaces 行く (go), 来る (come), and いる (be). You use it exclusively to elevate respected people.",
+      "structure": "いらっしゃる",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 647,
+      "near": [
+        "g_oideninaru"
+      ],
+      "matchers": {
+        "patterns": [
+          "いらっしゃる",
+          "いらっしゃいます",
+          "いらっしゃった",
+          "いらっしゃい"
+        ],
+        "negative_guards": [
+          "いらっしゃらない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "先生は明日、学校にいらっしゃいますか。",
+          "en": "Will the teacher be coming to school tomorrow?",
+          "hl_text": "いらっしゃいますか"
+        },
+        {
+          "jp": "母は今、東京にいらっしゃいます。...あ、おります。",
+          "en": "My mother is... wait, that's humble.",
+          "hl_text": "いらっしゃいます"
+        }
+      ]
+    },
+    {
+      "id": "g_oideninaru",
+      "pattern": "おいでになる",
+      "reading": "おいでになる",
+      "meaning_short": "To go, come, or be (honorific)",
+      "intuition": "Another elegant honorific alternative for going, coming, or existing. It sounds a bit more traditional or literary than いらっしゃる, often heard in customer service.",
+      "structure": "おいでになる",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 648,
+      "near": [
+        "g_irassharu"
+      ],
+      "matchers": {
+        "patterns": [
+          "おいでになる",
+          "おいでになります",
+          "おいでになった"
+        ],
+        "negative_guards": [
+          "おいでにならない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "お客様が応接室においでになりました。",
+          "en": "The guest has arrived in the reception room.",
+          "hl_text": "おいでになりました"
+        },
+        {
+          "jp": "どちらにおいでになりますか。",
+          "en": "Where are you heading?",
+          "hl_text": "おいでになりますか"
+        }
+      ]
+    },
+    {
+      "id": "g_goranninaru",
+      "pattern": "ご覧になる",
+      "reading": "ごらんになる",
+      "meaning_short": "To see or look (honorific)",
+      "intuition": "The polite honorific version of 見る (to see/look). When a respected person views something, they don't just 'miru'—they gracefully ご覧になる.",
+      "structure": "ご覧になる",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 649,
+      "near": [
+        "g_miru"
+      ],
+      "matchers": {
+        "patterns": [
+          "ご覧になる",
+          "ご覧になります",
+          "ご覧になった",
+          "ご覧になって"
+        ],
+        "negative_guards": [
+          "ご覧にならない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "社長、この資料をご覧になりましたか。",
+          "en": "President, have you looked at this document?",
+          "hl_text": "ご覧になりましたか"
+        },
+        {
+          "jp": "どうぞ、こちらをご覧ください。",
+          "en": "Please take a look over here.",
+          "hl_text": "ご覧ください"
+        }
+      ]
+    },
+    {
+      "id": "g_ossharu",
+      "pattern": "おっしゃる",
+      "reading": "おっしゃる",
+      "meaning_short": "To say (honorific)",
+      "intuition": "The honorific upgrade for 言う (to say). Note the spelling and conjugation quirks (おっしゃいます, not おっしゃります). It elevates whatever a respected person speaks.",
+      "structure": "おっしゃる",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 650,
+      "near": [
+        "g_mosu"
+      ],
+      "matchers": {
+        "patterns": [
+          "おっしゃる",
+          "おっしゃいます",
+          "おっしゃった",
+          "おっしゃって"
+        ],
+        "negative_guards": [
+          "おっしゃらない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "先生は何とおっしゃっていましたか。",
+          "en": "What did the teacher say?",
+          "hl_text": "おっしゃっていましたか"
+        },
+        {
+          "jp": "お客様がおっしゃる通りです。",
+          "en": "Just as you (the customer) say.",
+          "hl_text": "おっしゃる"
+        }
+      ]
+    },
+    {
+      "id": "g_meshiagaru",
+      "pattern": "召し上がる",
+      "reading": "めしあがる",
+      "meaning_short": "To eat or drink (honorific)",
+      "intuition": "The grand honorific verb for eating and drinking. Instead of plain 食べる or 飲む, superiors 召し上がる their meals with proper dignity.",
+      "structure": "召し上がる",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 651,
+      "near": [
+        "g_itadaku"
+      ],
+      "matchers": {
+        "patterns": [
+          "召し上がる",
+          "召し上がります",
+          "召し上がった",
+          "召し上がって"
+        ],
+        "negative_guards": [
+          "召し上がらない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "どうぞ、たくさん召し上がってください。",
+          "en": "Please, eat to your heart's content.",
+          "hl_text": "召し上がってください"
+        },
+        {
+          "jp": "朝ご飯は何を召し上がりましたか。",
+          "en": "What did you have for breakfast?",
+          "hl_text": "召し上がりましたか"
+        }
+      ]
+    },
+    {
+      "id": "g_oru",
+      "pattern": "おる",
+      "reading": "おる",
+      "meaning_short": "To be or exist (humble)",
+      "intuition": "The humble counterpart to いる (to be). By using おる for yourself or your in-group, you lower yourself, which in turn elevates the listener.",
+      "structure": "おる",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 652,
+      "near": [
+        "g_irassharu"
+      ],
+      "matchers": {
+        "patterns": [
+          "おる",
+          "おります",
+          "おった",
+          "おって"
+        ],
+        "negative_guards": [
+          "おらない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "私は今、東京に住んでおります。",
+          "en": "I am currently living in Tokyo.",
+          "hl_text": "おります"
+        },
+        {
+          "jp": "父はただいま席を外しております。",
+          "en": "My father is away from his desk right now.",
+          "hl_text": "外しております"
+        }
+      ]
+    },
+    {
+      "id": "g_mairu",
+      "pattern": "参る",
+      "reading": "まいる",
+      "meaning_short": "To go or come (humble)",
+      "intuition": "The humble equivalent of 行く (go) and 来る (come). You use 参る when you are the one moving toward a destination, lowering your own action out of respect.",
+      "structure": "参る",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 653,
+      "near": [
+        "g_irassharu"
+      ],
+      "matchers": {
+        "patterns": [
+          "参る",
+          "参ります",
+          "参った",
+          "参って"
+        ],
+        "negative_guards": [
+          "参らない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "今からそちらに参ります。",
+          "en": "I am coming over there right now.",
+          "hl_text": "参ります"
+        },
+        {
+          "jp": "来週、京都に参ります。",
+          "en": "I will go to Kyoto next week.",
+          "hl_text": "参ります"
+        }
+      ]
+    },
+    {
+      "id": "g_mosu",
+      "pattern": "申す",
+      "reading": "もうす",
+      "meaning_short": "To say (humble)",
+      "intuition": "The humble verb for 言う (to say). Most famously used in self-introductions (e.g., 田中と申します), it keeps your own voice humble and polite.",
+      "structure": "申す",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 654,
+      "near": [
+        "g_ossharu"
+      ],
+      "matchers": {
+        "patterns": [
+          "申す",
+          "申します",
+          "申した",
+          "申し"
+        ],
+        "negative_guards": [
+          "申さない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "初めまして、ジョンと申します。",
+          "en": "Nice to meet you, my name is John.",
+          "hl_text": "申します"
+        },
+        {
+          "jp": "母がそのように申しておりました。",
+          "en": "My mother was saying so.",
+          "hl_text": "申しておりました"
+        }
+      ]
+    },
+    {
+      "id": "g_itasu",
+      "pattern": "致す",
+      "reading": "いたす",
+      "meaning_short": "To do (humble)",
+      "intuition": "The humble version of する (to do). Whenever you perform an action that relates to a customer or superior, you use 致す to show respectful humility.",
+      "structure": "Noun + 致す / Verb stem + 致す",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 655,
+      "near": [
+        "g_nasaru"
+      ],
+      "matchers": {
+        "patterns": [
+          "致す",
+          "致します",
+          "致した",
+          "致して"
+        ],
+        "negative_guards": [
+          "致さない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "私がご案内いたします。",
+          "en": "I will guide you.",
+          "hl_text": "ご案内いたします"
+        },
+        {
+          "jp": "失礼いたしました。",
+          "en": "I apologize (lit: I made a rudeness).",
+          "hl_text": "いたしました"
+        }
+      ]
+    },
+    {
+      "id": "g_itadaku",
+      "pattern": "いただく",
+      "reading": "いただく",
+      "meaning_short": "To eat, drink, or receive (humble)",
+      "intuition": "A versatile humble verb meaning to eat, drink, or receive. It highlights the gratitude you feel toward the giver or the food itself.",
+      "structure": "いただく",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 656,
+      "near": [
+        "g_meshiagaru"
+      ],
+      "matchers": {
+        "patterns": [
+          "いただく",
+          "いただきます",
+          "いただいた",
+          "いただいて"
+        ],
+        "negative_guards": [
+          "いただかない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "では、ありがたくいただきます。",
+          "en": "Well then, I gratefully accept (this meal).",
+          "hl_text": "いただきます"
+        },
+        {
+          "jp": "先生から本をいただきました。",
+          "en": "I received a book from the teacher.",
+          "hl_text": "いただきました"
+        }
+      ]
+    },
+    {
+      "id": "g_ukagau",
+      "pattern": "伺う",
+      "reading": "うかがう",
+      "meaning_short": "To ask, visit, or hear (humble)",
+      "intuition": "A polite humble verb used when you visit someone's place, ask a question, or hear information from a superior. It gracefully lowers your action.",
+      "structure": "伺う",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 657,
+      "near": [
+        "g_au"
+      ],
+      "matchers": {
+        "patterns": [
+          "伺う",
+          "伺います",
+          "伺った",
+          "伺って"
+        ],
+        "negative_guards": [
+          "伺わない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "明日、そちらに伺ってもよろしいですか。",
+          "en": "May I visit your office tomorrow?",
+          "hl_text": "伺っても"
+        },
+        {
+          "jp": "お名前をもう一度伺えますか。",
+          "en": "Could I ask your name once more?",
+          "hl_text": "伺えますか"
+        }
+      ]
+    },
+    {
+      "id": "g_omenikakaru",
+      "pattern": "お目にかかる",
+      "reading": "おめにかかる",
+      "meaning_short": "To meet (humble)",
+      "intuition": "The humble expression for 会う (to meet). Literally meaning 'to hang before [someone's] eyes', it is standard business etiquette for meeting clients or superiors.",
+      "structure": "お目にかかる",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 658,
+      "near": [
+        "g_au"
+      ],
+      "matchers": {
+        "patterns": [
+          "お目にかかる",
+          "お目にかかります",
+          "お目にかかった",
+          "お目にかかって"
+        ],
+        "negative_guards": [
+          "お目にかからない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "明日、社長にお目にかかります。",
+          "en": "I will meet the company president tomorrow.",
+          "hl_text": "お目にかかります"
+        },
+        {
+          "jp": "またお目にかかれて嬉しいです。",
+          "en": "I am glad to meet you again.",
+          "hl_text": "お目にかかれて"
+        }
+      ]
+    },
+    {
+      "id": "g_sonjiru",
+      "pattern": "存じる",
+      "reading": "ぞんじる",
+      "meaning_short": "To think or know (humble)",
+      "intuition": "A humble verb meaning to think, feel, or know (humble version of 思う/知っている). It adds a layer of polished formality to your thoughts and opinions.",
+      "structure": "存じる",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 659,
+      "near": [
+        "g_omou"
+      ],
+      "matchers": {
+        "patterns": [
+          "存じる",
+          "存じます",
+          "存じた",
+          "存じて"
+        ],
+        "negative_guards": [
+          "存じない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "その件については存じております。",
+          "en": "I am aware of that matter.",
+          "hl_text": "存じております"
+        },
+        {
+          "jp": "お役に立てて光栄に存じます。",
+          "en": "I am honored to be of assistance.",
+          "hl_text": "存じます"
+        }
+      ]
+    },
+    {
+      "id": "g_haikensuru",
+      "pattern": "拝見する",
+      "reading": "はいけんする",
+      "meaning_short": "Humble form of 'to see/look'",
+      "intuition": "This is the humble version of 'miru' (to see). You use it when you are looking at something belonging to a superior or a client, effectively lowering yourself to show deep respect. It's like saying 'I am humbly receiving the sight of this.'",
+      "structure": "拝見する (Verb)",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 660,
+      "near": [
+        "g_kensuru"
+      ],
+      "matchers": {
+        "patterns": [
+          "拝見します",
+          "拝見しました",
+          "拝見いたしました",
+          "拝見して"
+        ],
+        "negative_guards": [
+          "拝見する機会"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "資料を拝見しました。",
+          "en": "I have looked at the documents.",
+          "hl_text": "拝見しました"
+        },
+        {
+          "jp": "ぜひ拝見したいです。",
+          "en": "I would love to see it.",
+          "hl_text": "拝見したい"
+        }
+      ]
+    },
+    {
+      "id": "g_o_ni_naru",
+      "pattern": "お〜になる",
+      "reading": "お〜になる",
+      "meaning_short": "Honorific verb pattern",
+      "intuition": "This is the standard way to elevate someone else's actions. By sandwiching the stem of a verb between 'o' and 'ni naru', you create a polite distance that frames the other person's action as something graceful or elevated. It’s essential for talking about what your boss or a customer is doing.",
+      "structure": "お + Verb-stem + になる",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 661,
+      "near": [
+        "g_o_suru"
+      ],
+      "matchers": {
+        "patterns": [
+          "お読みになる",
+          "お帰りになる",
+          "お話しになる",
+          "お使いになる"
+        ],
+        "negative_guards": [
+          "お腹になる",
+          "お世話になる"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "先生はもうお帰りになりました。",
+          "en": "The teacher has already gone home.",
+          "hl_text": "お帰りになりました"
+        },
+        {
+          "jp": "社長は何をお読みになりますか。",
+          "en": "What will the president read?",
+          "hl_text": "お読みになります"
+        }
+      ]
+    },
+    {
+      "id": "g_o_suru",
+      "pattern": "お〜する",
+      "reading": "お〜する",
+      "meaning_short": "Humble verb pattern",
+      "intuition": "This is the humble counterpart to the honorific pattern. When you want to describe your own action in a way that shows respect to the person you are talking to, you use this structure. It effectively 'lowers' your action, making it sound like a service or a modest contribution.",
+      "structure": "お + Verb-stem + する",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 662,
+      "near": [
+        "g_o_ni_naru"
+      ],
+      "matchers": {
+        "patterns": [
+          "お持ちします",
+          "お送りします",
+          "お伝えします",
+          "お呼びします"
+        ],
+        "negative_guards": [
+          "お食事する",
+          "お仕事する"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "すぐにお持ちします。",
+          "en": "I will bring it right away.",
+          "hl_text": "お持ちします"
+        },
+        {
+          "jp": "後でお伝えします。",
+          "en": "I will tell you later.",
+          "hl_text": "お伝えします"
+        }
+      ]
+    },
+    {
+      "id": "g_go_ni_naru",
+      "pattern": "ご〜になる",
+      "reading": "ご〜になる",
+      "meaning_short": "Honorific noun/suru-verb pattern",
+      "intuition": "Similar to 'o-ni naru', but used with Sino-Japanese (kanji-heavy) nouns or verbs. It adds a layer of refined politeness. It's the go-to way to ask about someone's plans or actions when you want to be perfectly respectful in a business or formal setting.",
+      "structure": "ご + Noun/Suru-stem + になる",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 663,
+      "near": [
+        "g_o_ni_naru"
+      ],
+      "matchers": {
+        "patterns": [
+          "ご説明になる",
+          "ご検討になる",
+          "ご相談になる",
+          "ご出発になる"
+        ],
+        "negative_guards": [
+          "ご飯になる",
+          "ご機嫌になる"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "部長はいつご出発になりますか。",
+          "en": "When will the manager depart?",
+          "hl_text": "ご出発になります"
+        },
+        {
+          "jp": "よくご検討になりましたね。",
+          "en": "You have considered it well.",
+          "hl_text": "ご検討になりました"
+        }
+      ]
+    },
+    {
+      "id": "g_go_suru",
+      "pattern": "ご〜する",
+      "reading": "ご〜する",
+      "meaning_short": "Humble noun/suru-verb pattern",
+      "intuition": "This is the humble version of 'go-ni naru'. You use this when you are performing an action involving a Sino-Japanese noun, and you want to express that your action is being done for the benefit of someone you respect. It’s very common in customer service.",
+      "structure": "ご + Noun/Suru-stem + する",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "formal",
+      "pedagogical_order": 664,
+      "near": [
+        "g_o_suru"
+      ],
+      "matchers": {
+        "patterns": [
+          "ご案内します",
+          "ご説明します",
+          "ご相談します",
+          "ご連絡します"
+        ],
+        "negative_guards": [
+          "ご心配する",
+          "ご期待する"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "すぐにご案内します。",
+          "en": "I will guide you right away.",
+          "hl_text": "ご案内します"
+        },
+        {
+          "jp": "後ほどご連絡します。",
+          "en": "I will contact you later.",
+          "hl_text": "ご連絡します"
+        }
+      ]
+    },
+    {
+      "id": "g_nasaimasu",
+      "pattern": "〜なさいます",
+      "reading": "〜なさいます",
+      "meaning_short": "Polite honorific verb ending",
+      "intuition": "This is a very polite, slightly old-fashioned way to say 'do'. It's the honorific form of 'suru'. When you use this, you are treating the other person's action with high regard, often used by staff to customers or when speaking about someone highly respected.",
+      "structure": "Verb-stem + なさいます",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 3,
+      "register": "formal",
+      "pedagogical_order": 665,
+      "near": [
+        "g_o_ni_naru"
+      ],
+      "matchers": {
+        "patterns": [
+          "なさいますか",
+          "なさいますね",
+          "どうなさいますか"
+        ],
+        "negative_guards": [
+          "なさいますな"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "どちらへなさいますか。",
+          "en": "Where are you going?",
+          "hl_text": "なさいますか"
+        },
+        {
+          "jp": "何をお使いなさいますか。",
+          "en": "What will you use?",
+          "hl_text": "お使いなさいます"
+        }
+      ]
+    },
+    {
+      "id": "g_jidoushi_tadoushi",
+      "pattern": "自動詞と他動詞",
+      "reading": "じどうしとたどうし",
+      "meaning_short": "Transitive vs Intransitive verbs",
+      "intuition": "This isn't a single grammar point but a fundamental concept. Intransitive verbs (jidoushi) focus on the state of something (e.g., 'the door opens'), while transitive verbs (tadoushi) focus on the action someone performs on something (e.g., 'I open the door'). Mastering this pair is key to sounding natural.",
+      "structure": "Intransitive (State) vs Transitive (Action)",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 3,
+      "register": "neutral",
+      "pedagogical_order": 666,
+      "near": [
+        "g_teiru_state"
+      ],
+      "matchers": {
+        "patterns": [
+          "閉まる",
+          "閉める",
+          "開く",
+          "開ける",
+          "壊れる",
+          "壊す"
+        ],
+        "negative_guards": [
+          "自動詞と他動詞の練習"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "ドアが開いています。",
+          "en": "The door is open (state).",
+          "hl_text": "開いています"
+        },
+        {
+          "jp": "ドアを開けました。",
+          "en": "I opened the door (action).",
+          "hl_text": "開けました"
+        }
+      ]
+    },
+    {
+      "id": "g_takotoro",
+      "pattern": "〜たところ",
+      "reading": "〜たところ",
+      "meaning_short": "Upon doing / When I did",
+      "intuition": "Use this when you want to describe a discovery or a result that happened immediately after you did something. It's like saying, 'I tried X, and as a result, I found out Y.' It captures that moment of surprise or realization.",
+      "structure": "Verb-past + ところ",
+      "constellation": "causation",
+      "jlpt": "N4",
+      "difficulty": 3,
+      "register": "neutral",
+      "pedagogical_order": 667,
+      "near": [
+        "g_tara"
+      ],
+      "matchers": {
+        "patterns": [
+          "行ってみたところ",
+          "聞いてみたところ",
+          "電話したところ"
+        ],
+        "negative_guards": [
+          "そのところ",
+          "今のところ"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "行ってみたところ、誰もいませんでした。",
+          "en": "When I went there, there was no one.",
+          "hl_text": "行ってみたところ"
+        },
+        {
+          "jp": "食べてみたところ、とても美味しかったです。",
+          "en": "When I tried eating it, it was delicious.",
+          "hl_text": "食べてみたところ"
+        }
+      ]
+    },
+    {
+      "id": "g_furiosuru",
+      "pattern": "〜ふりをする",
+      "reading": "〜ふりをする",
+      "meaning_short": "To pretend to do",
+      "intuition": "This is used when someone acts as if something is true when it isn't. It's about putting on a performance. Whether you're pretending to be asleep or pretending you didn't hear someone, this structure captures that deceptive 'as if' feeling perfectly.",
+      "structure": "Verb-plain / Noun + の + ふりをする",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 668,
+      "near": [
+        "g_youda"
+      ],
+      "matchers": {
+        "patterns": [
+          "寝たふりをする",
+          "知らないふりをする",
+          "聞いたふりをする"
+        ],
+        "negative_guards": [
+          "ふりをするな"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼は寝たふりをしています。",
+          "en": "He is pretending to be asleep.",
+          "hl_text": "寝たふり"
+        },
+        {
+          "jp": "知らないふりをしないでください。",
+          "en": "Please don't pretend you don't know.",
+          "hl_text": "知らないふり"
+        }
+      ]
+    },
+    {
+      "id": "g_youni_iu",
+      "pattern": "〜ように言う",
+      "reading": "〜ようにいう",
+      "meaning_short": "To tell someone to do",
+      "intuition": "When you need to pass on a request or give an instruction to someone, this is your go-to. It's not a direct command, but rather a way of reporting that a request was made. It's very useful for relaying messages or setting expectations.",
+      "structure": "Verb-dictionary/negative + ように言う",
+      "constellation": "spoken",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 669,
+      "near": [
+        "g_youni_tanomu"
+      ],
+      "matchers": {
+        "patterns": [
+          "来るように言いました",
+          "しないように言いました",
+          "早く帰るように言いました"
+        ],
+        "negative_guards": [
+          "言うように"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "先生に早く来るように言われました。",
+          "en": "I was told by the teacher to come early.",
+          "hl_text": "来るように言われました"
+        },
+        {
+          "jp": "彼に電話しないように言った。",
+          "en": "I told him not to call.",
+          "hl_text": "電話しないように言った"
+        }
+      ]
+    },
+    {
+      "id": "g_youni_tanomu",
+      "pattern": "〜ように頼む",
+      "reading": "〜ようにたのむ",
+      "meaning_short": "To ask someone to do",
+      "intuition": "This is the polite way to request an action. Unlike a direct command, using 'youni tanomu' frames it as a request for help or cooperation. It's softer and more considerate than just saying 'do this'.",
+      "structure": "Verb-dictionary/negative + ように頼む",
+      "constellation": "spoken",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 670,
+      "near": [
+        "g_youni_iu"
+      ],
+      "matchers": {
+        "patterns": [
+          "手伝うように頼んだ",
+          "来ないように頼んだ",
+          "静かにするように頼んだ"
+        ],
+        "negative_guards": [
+          "頼むように"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼に手伝うように頼みました。",
+          "en": "I asked him to help.",
+          "hl_text": "手伝うように頼みました"
+        },
+        {
+          "jp": "静かにするように頼んだ。",
+          "en": "I asked them to be quiet.",
+          "hl_text": "静かにするように頼んだ"
+        }
+      ]
+    },
+    {
+      "id": "g_okini",
+      "pattern": "〜おきに",
+      "reading": "〜おきに",
+      "meaning_short": "At intervals of / Every",
+      "intuition": "Use this to describe a repeating pattern with a gap. It's not 'every day' (mainichi), but 'every other day' (ichinichi oki). It helps you define frequency by skipping specific intervals, which is super handy for schedules or habits.",
+      "structure": "Time/Distance + おきに",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 3,
+      "register": "neutral",
+      "pedagogical_order": 671,
+      "near": [
+        "g_goto"
+      ],
+      "matchers": {
+        "patterns": [
+          "一日おきに",
+          "一メートルおきに",
+          "五分おきに"
+        ],
+        "negative_guards": [
+          "おきにいる"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "一日おきに運動します。",
+          "en": "I exercise every other day.",
+          "hl_text": "一日おきに"
+        },
+        {
+          "jp": "五分おきにバスが来ます。",
+          "en": "The bus comes every five minutes.",
+          "hl_text": "五分おきに"
+        }
+      ]
+    },
+    {
+      "id": "g_kananika",
+      "pattern": "〜か何か",
+      "reading": "〜かなにか",
+      "meaning_short": "...or something",
+      "intuition": "This is a casual way to be vague. When you aren't sure exactly what something is, or you want to suggest a possibility without committing to it, you add 'ka nanika'. It makes your speech sound more natural and less rigid.",
+      "structure": "Noun + か何か",
+      "constellation": "spoken",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "spoken",
+      "pedagogical_order": 672,
+      "near": [
+        "g_toka"
+      ],
+      "matchers": {
+        "patterns": [
+          "風邪か何か",
+          "病気か何か",
+          "プレゼントか何か"
+        ],
+        "negative_guards": [
+          "何かを"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "風邪か何かですか。",
+          "en": "Is it a cold or something?",
+          "hl_text": "風邪か何か"
+        },
+        {
+          "jp": "お菓子か何か食べたいです。",
+          "en": "I want to eat a snack or something.",
+          "hl_text": "お菓子か何か"
+        }
+      ]
+    },
+    {
+      "id": "g_toiu",
+      "pattern": "〜という",
+      "reading": "〜という",
+      "meaning_short": "Called / Named",
+      "intuition": "This is the standard way to introduce a name or a definition. It literally means 'that is called'. It's essential for clarifying what something is or for introducing a specific term to someone who might not know it.",
+      "structure": "Name/Term + という + Noun",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 673,
+      "near": [
+        "g_toiu_koto"
+      ],
+      "matchers": {
+        "patterns": [
+          "田中という人",
+          "日本という国",
+          "これというもの"
+        ],
+        "negative_guards": [
+          "というより"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "田中という人と会いました。",
+          "en": "I met a person called Tanaka.",
+          "hl_text": "田中という人"
+        },
+        {
+          "jp": "これは何という花ですか。",
+          "en": "What is this flower called?",
+          "hl_text": "何という"
+        }
+      ]
+    },
+    {
+      "id": "g_toiu_koto",
+      "pattern": "〜ということ",
+      "reading": "〜ということ",
+      "meaning_short": "That is to say / Meaning",
+      "intuition": "This turns a whole phrase or sentence into a noun. It's used to summarize or clarify what was just said. It's like saying 'the fact that...' or 'what I mean is...'. It's a great tool for explaining complex ideas simply.",
+      "structure": "Sentence + ということ",
+      "constellation": "nuance_formal",
+      "jlpt": "N4",
+      "difficulty": 3,
+      "register": "neutral",
+      "pedagogical_order": 674,
+      "near": [
+        "g_no"
+      ],
+      "matchers": {
+        "patterns": [
+          "休むということ",
+          "行くということ",
+          "それは困るということです"
+        ],
+        "negative_guards": [
+          "ということか"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "それは、行かないということです。",
+          "en": "That means you are not going.",
+          "hl_text": "行かないということです"
+        },
+        {
+          "jp": "勉強するということは大切です。",
+          "en": "The act of studying is important.",
+          "hl_text": "勉強するということは"
+        }
+      ]
+    },
+    {
+      "id": "g_kigatsuku",
+      "pattern": "〜に気が付く",
+      "reading": "〜にきがつく",
+      "meaning_short": "To notice / Realize",
+      "intuition": "Use this when you suddenly become aware of something. It's that 'aha!' moment where something enters your consciousness. Whether it's noticing a mistake or realizing you forgot your keys, this phrase captures that shift in awareness.",
+      "structure": "Noun + に気が付く",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 675,
+      "near": [
+        "g_wakaru"
+      ],
+      "matchers": {
+        "patterns": [
+          "間違いに気が付く",
+          "変化に気が付く",
+          "ミスに気が付く"
+        ],
+        "negative_guards": [
+          "気が付かないふり"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "間違いに気が付きました。",
+          "en": "I noticed the mistake.",
+          "hl_text": "間違いに気が付きました"
+        },
+        {
+          "jp": "変化に気が付いていますか。",
+          "en": "Have you noticed the change?",
+          "hl_text": "変化に気が付いていますか"
+        }
+      ]
+    },
+    {
+      "id": "g_gasuru",
+      "pattern": "〜がする",
+      "reading": "〜がする",
+      "meaning_short": "To sense (smell/sound)",
+      "intuition": "This is used for sensory perceptions that come to you involuntarily. You don't 'do' the smell; the smell 'does' itself to you. It's perfect for describing smells, sounds, or even feelings that you experience without trying.",
+      "structure": "Noun + がする",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 676,
+      "near": [
+        "g_kikoeru"
+      ],
+      "matchers": {
+        "patterns": [
+          "いい匂いがする",
+          "変な音がする",
+          "声がする"
+        ],
+        "negative_guards": [
+          "何がする"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "いい匂いがしますね。",
+          "en": "It smells good, doesn't it?",
+          "hl_text": "いい匂いがします"
+        },
+        {
+          "jp": "変な音がしました。",
+          "en": "I heard a strange sound.",
+          "hl_text": "変な音がしました"
+        }
+      ]
+    },
+    {
+      "id": "g_gamieru",
+      "pattern": "〜がみえる",
+      "reading": "〜がみえる",
+      "meaning_short": "Can be seen (involuntary)",
+      "intuition": "This is about visibility. Unlike 'miru' (to look at), 'mieru' is about what is naturally within your field of vision. It's the difference between 'I am watching the mountain' and 'The mountain is visible to me'.",
+      "structure": "Noun + が見える",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 677,
+      "near": [
+        "g_gasuru"
+      ],
+      "matchers": {
+        "patterns": [
+          "富士山が見える",
+          "海が見える",
+          "遠くが見える"
+        ],
+        "negative_guards": [
+          "見えるように"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "ここから富士山が見えます。",
+          "en": "You can see Mt. Fuji from here.",
+          "hl_text": "富士山が見えます"
+        },
+        {
+          "jp": "海が見える部屋です。",
+          "en": "It's a room with an ocean view.",
+          "hl_text": "海が見える"
+        }
+      ]
+    },
+    {
+      "id": "g_gakikoeru",
+      "pattern": "〜がきこえる",
+      "reading": "〜がきこえる",
+      "meaning_short": "Can be heard (involuntary)",
+      "intuition": "Similar to 'mieru', this is about what naturally reaches your ears. You aren't 'listening' to it; it's just audible. It's the difference between 'I am listening to music' and 'I can hear music playing in the distance'.",
+      "structure": "Noun + が聞こえる",
+      "constellation": "foundations",
+      "jlpt": "N4",
+      "difficulty": 2,
+      "register": "neutral",
+      "pedagogical_order": 678,
+      "near": [
+        "g_gamieru"
+      ],
+      "matchers": {
+        "patterns": [
+          "音楽が聞こえる",
+          "声が聞こえる",
+          "音が聞こえる"
+        ],
+        "negative_guards": [
+          "聞こえるように"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "音楽が聞こえます。",
+          "en": "I can hear music.",
+          "hl_text": "音楽が聞こえます"
+        },
+        {
+          "jp": "遠くから声が聞こえました。",
+          "en": "I heard a voice from far away.",
+          "hl_text": "声が聞こえました"
+        }
+      ]
+    },
+    {
+      "id": "g_ganbaru",
+      "pattern": "〜がんばる",
+      "reading": "〜がんばる",
+      "meaning_short": "To do one's best",
+      "intuition": "This is the quintessential Japanese word. It's more than just 'trying'; it's about perseverance, grit, and giving your all. It's used to encourage others and to express your own determination to push through a challenge.",
+      "structure": "Verb (usually in te-form + ganbaru)",
+      "constellation": "spoken",
+      "jlpt": "N4",
+      "difficulty": 1,
+      "register": "spoken",
+      "pedagogical_order": 679,
+      "near": [
+        "g_doryoku"
+      ],
+      "matchers": {
+        "patterns": [
+          "頑張ります",
+          "頑張ってください",
+          "頑張って"
+        ],
+        "negative_guards": [
+          "頑張る人"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "明日、頑張ります！",
+          "en": "I'll do my best tomorrow!",
+          "hl_text": "頑張ります"
+        },
+        {
+          "jp": "試験、頑張ってください。",
+          "en": "Please do your best on the exam.",
+          "hl_text": "頑張ってください"
+        }
+      ]
+    }
+  ]
+}

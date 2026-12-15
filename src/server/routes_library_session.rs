@@ -237,7 +237,7 @@ pub(super) fn handle(
         else {
             return respond_err(req, 400, "Unsafe subtitle path");
         };
-        let (sub_path, morph_arc, jmdict_arc, jmnedict_arc, freq_arc, mr, vocab_snap, vocab_rev) = {
+        let (sub_path, morph_arc, jmdict_arc, jmnedict_arc, freq_arc, mr, app_root, vocab_snap, vocab_rev) = {
             let st = state_arc.lock().unwrap();
             let sp = st
                 .library
@@ -253,6 +253,7 @@ pub(super) fn handle(
                 Arc::clone(&st.jmnedict),
                 Arc::clone(&st.freq),
                 st.media_root.clone(),
+                st.app_root.clone(),
                 st.user_ref(&caller_acct_id).vocab.clone(),
                 st.vocab_rev(&caller_acct_id),
             )
@@ -284,11 +285,12 @@ pub(super) fn handle(
                 format!(":o{}:{}", m.len(), mt)
             })
             .unwrap_or_default();
+        let gprog_sig = crate::grammar::progress_sig(&app_root, &caller_acct_id);
         static SUB_RESP_CACHE: OnceLock<RwLock<HashMap<(String, String, String, u64), CachedJsonPayload>>> =
             OnceLock::new();
         let cache_key = (
             format!("{}::{}", anime_id, episode_id),
-            format!("{}{}", sub_sig, oracle_sig),
+            format!("{}{}:g{}", sub_sig, oracle_sig, gprog_sig),
             caller_acct_id.clone(),
             vocab_rev,
         );
@@ -301,6 +303,22 @@ pub(super) fn handle(
             Ok(cues) => {
                 let sn = series_name_set(&mr, &anime_id);
                 let ep_oracle = crate::oracle::load_episode_oracle(&mr, &anime_id, &episode_id);
+                let g_corpus = crate::grammar::load_corpus(&app_root);
+                let (g_prog, g_probs) = {
+                    let fg = freq_arc.lock().unwrap();
+                    crate::grammar_spans::load_or_prime_grammar_progress(
+                        &app_root,
+                        &caller_acct_id,
+                        &g_corpus,
+                        &vocab_snap,
+                        fg.as_ref(),
+                    )
+                };
+                let g_ctx = GrammarSpanCtx {
+                    corpus: &g_corpus,
+                    progress: &g_prog,
+                    cached_probs: Some(&g_probs),
+                };
                 let (rich_cues, oracle_applied) = tokenize_cues_with_oracle(
                     &cues,
                     &morph_arc,
@@ -310,6 +328,7 @@ pub(super) fn handle(
                     if sn.is_empty() { None } else { Some(&sn) },
                     &vocab_snap,
                     ep_oracle.as_ref(),
+                    Some(&g_ctx),
                 );
                 let timing_markers = ep_oracle
                     .as_ref()

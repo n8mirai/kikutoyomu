@@ -451,16 +451,31 @@ function writeSangoSessionCache(key, data) {
   }
 }
 
+function resetAllPerAccountClientState() {
+  resetClientVocabSyncState();
+  clearSangoPageCache();
+  if (typeof resetAutopilotClientState === 'function') resetAutopilotClientState();
+  if (typeof resetDictStudioState === 'function') resetDictStudioState();
+  if (typeof resetGrammarBookState === 'function') resetGrammarBookState();
+  if (typeof resetDictPopupAndSpanState === 'function') resetDictPopupAndSpanState();
+  if (typeof sangoUndoStack !== 'undefined' && Array.isArray(sangoUndoStack)) sangoUndoStack.length = 0;
+  if (typeof dmLiveVer !== 'undefined') dmLiveVer = 0;
+  if (typeof ankiLiveState !== 'undefined' && ankiLiveState && typeof ankiLiveState === 'object') {
+    ankiLiveState.connected = false;
+    ankiLiveState.decks = [];
+    ankiLiveState.models = [];
+  }
+}
+
 function setClientAccountId(id) {
   const next = id || '';
-  if (next !== activeClientAccountId) {
-    resetClientVocabSyncState();
-    clearSangoPageCache();
-    if (typeof resetAutopilotClientState === 'function') resetAutopilotClientState();
-  }
+  const changed = next !== activeClientAccountId;
   activeClientAccountId = next;
   if (activeClientAccountId) localStorage.setItem('mingo_account_id', activeClientAccountId);
   else localStorage.removeItem('mingo_account_id');
+  if (changed) {
+    resetAllPerAccountClientState();
+  }
 }
 async function api(url, opts = {}) {
   const method = String(opts.method || 'GET').toUpperCase();
@@ -1283,7 +1298,6 @@ function syncActiveAccountKnownCountLocal() {
   }
   const el = $('#s-vocab-cnt');
   if (el) el.textContent = `${n} known`;
-  if ($('#vp-tab-pri')) $('#vp-tab-pri').textContent = `Priority (${vocab.priority.size})`;
   if ($('#vp-tab-lrn')) $('#vp-tab-lrn').textContent = `Learning (${vocab.learning.size})`;
   if ($('#vp-tab-kn')) $('#vp-tab-kn').textContent = `Known (${n})`;
 }
@@ -1329,6 +1343,10 @@ function setWordStatus(word, status, _unused = '', skipCompareRerender = false, 
   const rawWord = String(word || '').trim();
   if (!rawWord) return Promise.resolve();
   const reqWord = vocabAliasMap.get(rawWord) || rawWord;
+  const prevStatusForUndo = typeof getWordStatus === 'function' ? getWordStatus(reqWord, false) : 'unknown';
+  const prevProbForUndo = (typeof dictContCache !== 'undefined' && dictContCache instanceof Map && typeof dictContCache.get(reqWord)?.data?.prob === 'number')
+    ? dictContCache.get(reqWord).data.prob
+    : (typeof apUiState !== 'undefined' && apUiState?.probs && typeof apUiState.probs[reqWord] === 'number' ? apUiState.probs[reqWord] : null);
   const myPutSeq = ++vocabPutSeq;
   const altWord = (popWord === reqWord || popWord === rawWord) && popData?.[0]?.word && popData[0].word !== reqWord
     ? popData[0].word
@@ -1367,6 +1385,18 @@ function setWordStatus(word, status, _unused = '', skipCompareRerender = false, 
   if (popOpen && (popWord === reqWord || popWord === rawWord || getActivePopWord() === reqWord || getActivePopWord() === rawWord)) renderDictPop();
   if (typeof syncKnownExplorerWordInPlace === 'function') syncKnownExplorerWordInPlace(reqWord, status);
   if (typeof syncDictStudioStatusInPlace === 'function') syncDictStudioStatusInPlace(reqWord, status);
+  if (prevStatusForUndo !== status && typeof sangoPushUndo === 'function') {
+    const restoreWord = reqWord;
+    const restoreSt = prevStatusForUndo || 'unknown';
+    const restoreProb = prevProbForUndo;
+    sangoPushUndo(`${restoreWord} → ${status}`, async () => {
+      if (restoreSt === 'ignore' || restoreProb === null || !Number.isFinite(restoreProb)) {
+        await setWordStatus(restoreWord, restoreSt);
+      } else {
+        await setWordContinuumProb(restoreWord, restoreProb);
+      }
+    });
+  }
 
   // Strict FIFO write serialization: guarantees rapid clicks ALWAYS execute in click order on the server
   // and EVERY canonical_word migration runs (never dropped by rapid clicks!).
@@ -2056,9 +2086,25 @@ async function setWordContinuumProb(word, prob) {
   const numProb = Number(prob);
   if (!rawWord || !Number.isFinite(numProb)) return null;
   const reqWord = vocabAliasMap.get(rawWord) || rawWord;
+  const prevStatusForUndo = typeof getWordStatus === 'function' ? getWordStatus(reqWord, false) : 'unknown';
+  const prevProbForUndo = (typeof dictContCache !== 'undefined' && dictContCache instanceof Map && typeof dictContCache.get(reqWord)?.data?.prob === 'number')
+    ? dictContCache.get(reqWord).data.prob
+    : (typeof apUiState !== 'undefined' && apUiState?.probs && typeof apUiState.probs[reqWord] === 'number' ? apUiState.probs[reqWord] : null);
   const clamped = Math.max(0, Math.min(1, Math.round(numProb * 100) / 100));
   const targetStatus = clamped >= 0.70 ? 'known' : (clamped >= 0.30 ? 'learning' : 'unknown');
   const acctSnap = activeClientAccountId;
+  if (typeof sangoPushUndo === 'function' && (prevProbForUndo === null || Math.abs(prevProbForUndo - clamped) >= 0.01 || prevStatusForUndo !== targetStatus)) {
+    const restoreWord = reqWord;
+    const restoreSt = prevStatusForUndo || 'unknown';
+    const restoreProb = prevProbForUndo;
+    sangoPushUndo(`${restoreWord} (${clamped.toFixed(2)})`, async () => {
+      if (restoreSt === 'ignore' || restoreProb === null || !Number.isFinite(restoreProb)) {
+        await setWordStatus(restoreWord, restoreSt);
+      } else {
+        await setWordContinuumProb(restoreWord, restoreProb);
+      }
+    });
+  }
 
   // Optimistic local state + highlight sync for instant drag feel
   applyWordStatusToSets(reqWord, targetStatus, '', false);
@@ -2110,6 +2156,107 @@ async function setWordContinuumProb(word, prob) {
     status: finalStatus,
     vocab_rev: res && typeof res.vocab_rev === 'number' ? res.vocab_rev : vocabRev,
   };
+}
+
+// ============================================================================
+// UNIVERSAL CTRL+Z / CMD+Z UNDO STACK (Words, Grammar, Continuum, Cards)
+// Never hijacks text editing inside inputs, textareas, or contenteditable nodes.
+// ============================================================================
+const SANGO_UNDO_MAX = 30;
+let sangoUndoStack = [];
+let sangoUndoing = false;
+let sangoSuppressUndoDepth = 0;
+let sangoUndoAcct = '';
+
+function sangoWithoutUndo(fn) {
+  sangoSuppressUndoDepth++;
+  try {
+    return fn();
+  } finally {
+    sangoSuppressUndoDepth = Math.max(0, sangoSuppressUndoDepth - 1);
+  }
+}
+
+function sangoPushUndo(label, undoFn) {
+  if (sangoUndoing || sangoSuppressUndoDepth > 0 || typeof undoFn !== 'function') return;
+  const curAcct = typeof activeClientAccountId !== 'undefined' ? String(activeClientAccountId || '') : '';
+  if (sangoUndoAcct && sangoUndoAcct !== curAcct) {
+    sangoUndoStack = [];
+  }
+  sangoUndoAcct = curAcct;
+  sangoUndoStack.push({
+    label: String(label || 'action'),
+    undo: undoFn,
+    acct: curAcct,
+    ts: Date.now(),
+  });
+  if (sangoUndoStack.length > SANGO_UNDO_MAX) {
+    sangoUndoStack.splice(0, sangoUndoStack.length - SANGO_UNDO_MAX);
+  }
+}
+
+function sangoRegisterCardUndo(cardId, label, extraCleanup = null) {
+  const cid = String(cardId || '').trim();
+  if (!cid) return;
+  sangoPushUndo(label || 'Create card', async () => {
+    try {
+      await api(`/api/cards/${encodeURIComponent(cid)}`, { method: 'DELETE' });
+    } catch {}
+    if (typeof mingoCards !== 'undefined' && Array.isArray(mingoCards)) {
+      mingoCards = mingoCards.filter(c => c && c.id !== cid);
+    }
+    if (typeof rebuildMinedSentenceMap === 'function') rebuildMinedSentenceMap();
+    if (typeof syncCardsNavBadge === 'function') syncCardsNavBadge(false);
+    if (typeof extraCleanup === 'function') {
+      try { extraCleanup(); } catch {}
+    }
+    if (typeof curTab !== 'undefined' && curTab === 'cards' && typeof renderCardsStudio === 'function') {
+      renderCardsStudio(false);
+    }
+  });
+}
+
+async function sangoPerformUndo() {
+  if (sangoUndoing) return false;
+  const curAcct = typeof activeClientAccountId !== 'undefined' ? String(activeClientAccountId || '') : '';
+  while (sangoUndoStack.length && sangoUndoStack[sangoUndoStack.length - 1].acct !== curAcct) {
+    sangoUndoStack.pop();
+  }
+  const entry = sangoUndoStack.pop();
+  if (!entry) {
+    if (typeof toast === 'function') toast('Nothing to undo');
+    return false;
+  }
+  sangoUndoing = true;
+  try {
+    await entry.undo();
+    if (typeof toast === 'function') toast(`Undid: ${entry.label}`);
+    return true;
+  } catch (err) {
+    console.warn('sangoPerformUndo failed', err);
+    if (typeof toast === 'function') toast('Could not undo last action');
+    return false;
+  } finally {
+    sangoUndoing = false;
+  }
+}
+
+if (!window._sangoGlobalUndoBound) {
+  window._sangoGlobalUndoBound = true;
+  document.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+    if ((e.key || '').toLowerCase() !== 'z') return;
+    const ae = document.activeElement;
+    if (ae) {
+      const tag = (ae.tagName || '').toUpperCase();
+      if ((tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') && !ae.readOnly && !ae.disabled) return;
+      if (ae.isContentEditable) return;
+    }
+    if (!sangoUndoStack.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    sangoPerformUndo();
+  });
 }
 
 

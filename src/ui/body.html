@@ -192,7 +192,7 @@
                 </div>
               </div>
               <div class="sg-row"><span>Purple Guess Highlighting</span><button class="sw" data-pref="purple_guess"></button></div>
-              <div class="sg-row"><span>Cue Sounds (T1 &amp; Priority)</span><button class="sw" data-pref="cue_sounds"></button></div>
+              <div class="sg-row"><span>Cue Sounds (T1)</span><button class="sw" data-pref="cue_sounds"></button></div>
               <div class="sg-row"><span>Auto-pause on lookup</span><button class="sw" data-pref="auto_pause_lookup"></button></div>
               <div class="sg-row"><span>Auto-scroll waterfall</span><button class="sw" data-pref="auto_scroll"></button></div>
               <div class="sg-row"><span>Show all lines</span><button class="sw" data-pref="reveal_all_lines"></button></div>
@@ -661,8 +661,7 @@
             </div>
             <div id="prof-deep-words" class="prof-deep-pane" hidden>
               <div class="yt-pills" id="vp-pills" style="margin-bottom:6px;display:flex;align-items:center;gap:7px;flex-wrap:nowrap;overflow-x:auto">
-                <button class="yt-pill on" data-vp-tab="priority" id="vp-tab-pri">Priority</button>
-                <button class="yt-pill" data-vp-tab="learning" id="vp-tab-lrn">Learning</button>
+                <button class="yt-pill on" data-vp-tab="learning" id="vp-tab-lrn">Learning</button>
                 <button class="yt-pill" data-vp-tab="known" id="vp-tab-kn">Known</button>
                 <span class="sp"></span>
                 <input id="vp-list-search" type="search" placeholder="Filter words…" autocomplete="off" style="width:210px;max-width:40vw;flex:none;padding:5px 11px;border-radius:999px;background:var(--bg1);border:1px solid var(--line);color:var(--text);font-size:12px" hidden>
@@ -1003,163 +1002,175 @@
     </div>
   </section>
 
-  <!-- APP: DICTIONARY STUDIO (Modeled 1:1 after Card Creator — JMdict + 国語辞典 + Sudachi + Immersion Sentences) -->
+  <!-- APP: UNIFIED DICTIONARY STUDIO (Words + Grammar — Shared Left Continuum Rail + Box-Free Open Canvas) -->
   <section id="v-books" class="view-pane" hidden>
-    <div class="dg-mode-strip" id="dict-mode-strip">
-      <div class="dg-mode-left">
-        <div class="cs-seg-group dg-view-seg" id="dg-view-seg" role="tablist" aria-label="Grammar view">
-          <button type="button" class="cs-seg-btn dg-view-seg-btn" id="dg-map-toggle" data-dg-view-mode="chapters" role="tab" aria-selected="false" aria-pressed="false" title="Chapters &amp; Glossary (M)" aria-label="Chapters &amp; Glossary">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="12" y2="6"/><circle cx="17.5" cy="6" r="2"/><line x1="4" y1="12" x2="12" y2="12"/><circle cx="17.5" cy="12" r="2"/><line x1="4" y1="18" x2="12" y2="18"/><circle cx="17.5" cy="18" r="2"/></svg>
-          </button>
-          <button type="button" class="cs-seg-btn dg-view-seg-btn on" id="dg-view-cinema" data-dg-view-mode="cinema" role="tab" aria-selected="true" title="Cinema Mode" aria-label="Cinema Mode">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="2.2"/><polygon points="10 9.2 15.5 12 10 14.8 10 9.2" fill="currentColor" stroke="none"/></svg>
-          </button>
-          <button type="button" class="cs-seg-btn dg-view-seg-btn" id="dg-view-textbook" data-dg-view-mode="notes" role="tab" aria-selected="false" title="Textbook Mode" aria-label="Textbook Mode">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11a3 3 0 0 1 3 3v14a2 2 0 0 0-2-2H4.5A2.5 2.5 0 0 1 2 15.5v-10z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H13a3 3 0 0 0-3 3v14a2 2 0 0 1 2-2h7.5A2.5 2.5 0 0 0 22 15.5v-10z"/></svg>
-          </button>
-        </div>
-      </div>
-      <div class="cs-seg-group dg-mode-seg" id="dict-mode-bar" role="tablist" aria-label="Dictionary mode">
-        <button type="button" class="cs-seg-btn dg-mode-btn on" id="dict-mode-words" data-dict-mode="words" role="tab" aria-selected="true">Words</button>
-        <button type="button" class="cs-seg-btn dg-mode-btn" id="dict-mode-grammar" data-dict-mode="grammar" role="tab" aria-selected="false">Grammar</button>
-      </div>
-      <div class="dg-mode-spacer" aria-hidden="true"></div>
-    </div>
-    <div class="ds-port-search">
-      <input id="ds-port-search-inp" type="text" placeholder="Search kanji, kana, romaji, or English…" autocomplete="off" spellcheck="false">
-      <button type="button" class="ds-search-clr" id="ds-port-search-clr" hidden aria-label="Clear search">×</button>
-    </div>
-    <div class="ds-shell">
-      <div class="ds-stage" id="ds-stage">
-        <div class="ds-empty" id="ds-empty">
-          <div class="ds-empty-ic">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><circle cx="12.5" cy="9.5" r="2.7"/><line x1="14.6" y1="11.6" x2="16.4" y2="13.4"/></svg>
-          </div>
-          <h2>Sango Dictionary</h2>
-          <p>Search 219k+ JMdict entries, 国語辞典 definitions, pitch accent, and real sentences from your anime library — in kanji, kana, romaji, or English.</p>
-          <div class="ds-quick-chips" id="ds-quick-chips">
-            <button type="button" class="ds-quick-chip" data-ds-jump="削除">削除</button>
-            <button type="button" class="ds-quick-chip" data-ds-jump="美少女">美少女</button>
-            <button type="button" class="ds-quick-chip" data-ds-jump="取り憑く">取り憑く</button>
-            <button type="button" class="ds-quick-chip" data-ds-jump="お祓い">お祓い</button>
-            <button type="button" class="ds-quick-chip" data-ds-jump="相応しい">相応しい</button>
-            <button type="button" class="ds-quick-chip" data-ds-jump="はず">はず</button>
+    <div class="books-unified-shell ds-shell" id="books-unified-shell">
+      <aside class="books-left-rail" id="books-left-rail" aria-label="Dictionary navigation">
+        <div class="books-mode-row" id="dict-mode-strip">
+          <div class="cs-seg-group dg-mode-seg" id="dict-mode-bar" role="tablist" aria-label="Dictionary mode">
+            <button type="button" class="cs-seg-btn dg-mode-btn on" id="dict-mode-words" data-dict-mode="words" role="tab" aria-selected="true">Words</button>
+            <button type="button" class="cs-seg-btn dg-mode-btn" id="dict-mode-grammar" data-dict-mode="grammar" role="tab" aria-selected="false">Grammar</button>
           </div>
         </div>
 
-        <div class="ds-entry-view" id="ds-entry-view" hidden>
-          <div class="ds-topbar">
-            <div class="ds-crumbs" id="ds-crumbs"></div>
-            <div class="ds-top-acts">
-              <button type="button" class="ds-top-open-cs" id="ds-top-open-cs" hidden title="Open created card in Card Creator">Open Card →</button>
-              <button type="button" class="cs-shot-dm-btn" id="ds-top-dm" title="Send word in DMs" aria-label="Send word in DMs">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-              </button>
-              <button type="button" class="cs-shot-dm-btn" id="ds-top-card" title="Create Anki Card for this word" aria-label="Create Anki Card">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              </button>
-            </div>
-          </div>
-
-          <div class="ds-hero" id="ds-hero">
-            <div class="ds-hero-main">
-              <div class="ds-word-stack">
-                <div class="ds-headword" id="ds-headword"></div>
-                <div class="ds-reading" id="ds-reading"></div>
+        <!-- WORDS LEFT RAIL PANEL -->
+        <div class="books-rail-panel ds-rail" id="ds-rail-panel">
+          <div class="books-rail-top">
+            <div class="dg-spine-ctrl-row">
+              <div class="cs-seg-group ds-rail-tabs-seg" id="ds-rail-tabs" role="tablist" aria-label="Word filter">
+                <button type="button" class="cs-seg-btn" data-ds-rtab="all" role="tab">Search</button>
+                <button type="button" class="cs-seg-btn on" data-ds-rtab="learning" role="tab">Learn</button>
+                <button type="button" class="cs-seg-btn" data-ds-rtab="known" role="tab">Known</button>
               </div>
-              <div class="ds-pitch-box" id="ds-pitch-box" hidden></div>
+              <span class="dg-spine-count" id="ds-rail-count">0 known</span>
             </div>
-            <div class="ds-meta-strip" id="ds-meta-strip"></div>
-            <div class="ds-status-bar is-fused-bar" id="ds-status-bar">
-              <div class="dict-cont-bar is-fused in-studio band-unknown" id="ds-cont-capsule" data-cont-word="" data-cont-prob="0.00">
-                <div class="dict-cont-track" role="slider" tabindex="0" aria-label="Knowledge continuum" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0.00" title="Click a status or drag 0.00–1.00">
-                  <div class="dict-cont-fill" style="width:0%"></div>
-                  <span class="dict-cont-tick t30" aria-hidden="true"></span>
-                  <span class="dict-cont-tick t70" aria-hidden="true"></span>
-                  <span class="dict-cont-thumb" style="left:0%" aria-hidden="true"></span>
-                  <div class="dict-cont-segs">
-                    <button type="button" class="ds-st-btn" data-ds-st="unknown">? Unknown</button>
-                    <button type="button" class="ds-st-btn" data-ds-st="learning"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>Learning</button>
-                    <button type="button" class="ds-st-btn" data-ds-st="known">✓ Known</button>
+            <div class="ds-rail-search-row">
+              <div class="ds-search-box dg-search-wrap">
+                <input id="ds-search-inp" type="text" placeholder="Filter words, kana, English…" autocomplete="off" spellcheck="false" aria-label="Search words">
+                <button type="button" class="ds-search-clr dg-search-clr" id="ds-search-clr" hidden aria-label="Clear search">×</button>
+              </div>
+              <button type="button" class="ds-rail-icon-btn" id="ds-learn-refresh" title="Refresh Learn suggestions" aria-label="Refresh Learn suggestions">↻</button>
+            </div>
+            <div class="ds-romaji-hint" id="ds-romaji-hint" hidden></div>
+          </div>
+          <div class="cs-rail-list dg-spine-list" id="ds-rail-list" role="list"></div>
+        </div>
+
+        <!-- GRAMMAR LEFT RAIL PANEL -->
+        <div class="books-rail-panel dg-spine" id="dg-spine" aria-label="Grammar progress" hidden>
+          <div class="books-rail-top dg-spine-top">
+            <div class="dg-spine-ctrl-row">
+              <div class="cs-seg-group dg-view-seg" id="dg-view-seg" role="tablist" aria-label="Grammar view">
+                <button type="button" class="cs-seg-btn dg-view-seg-btn" id="dg-map-toggle" data-dg-view-mode="chapters" role="tab" aria-selected="false" aria-pressed="false" title="Glossary (M)" aria-label="Glossary">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="12" y2="6"/><circle cx="17.5" cy="6" r="2"/><line x1="4" y1="12" x2="12" y2="12"/><circle cx="17.5" cy="12" r="2"/><line x1="4" y1="18" x2="12" y2="18"/><circle cx="17.5" cy="18" r="2"/></svg>
+                </button>
+                <button type="button" class="cs-seg-btn dg-view-seg-btn on" id="dg-view-cinema" data-dg-view-mode="cinema" role="tab" aria-selected="true" title="Cinema" aria-label="Cinema">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 9.5a2.4 2.4 0 0 1 2.2-3.3 2.7 2.7 0 0 1 4.9-.5 2.5 2.5 0 0 1 4.4 1.2 2.2 2.2 0 0 1 .2 2.6"/><path d="M5.5 9.5h13l-1.7 10.6a1.4 1.4 0 0 1-1.4 1.2H8.6a1.4 1.4 0 0 1-1.4-1.2L5.5 9.5z"/><line x1="9.6" y1="9.5" x2="10.4" y2="21.3"/><line x1="14.4" y1="9.5" x2="13.6" y2="21.3"/></svg>
+                </button>
+                <button type="button" class="cs-seg-btn dg-view-seg-btn" id="dg-view-textbook" data-dg-view-mode="notes" role="tab" aria-selected="false" title="Book" aria-label="Book">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11a3 3 0 0 1 3 3v14a2 2 0 0 0-2-2H4.5A2.5 2.5 0 0 1 2 15.5v-10z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H13a3 3 0 0 0-3 3v14a2 2 0 0 1 2-2h7.5A2.5 2.5 0 0 0 22 15.5v-10z"/></svg>
+                </button>
+              </div>
+              <span class="dg-spine-count" id="dg-settled-count">0 settled</span>
+            </div>
+            <div class="dg-search-wrap">
+              <input id="dg-search-inp" type="text" placeholder="Filter grammar…" autocomplete="off" spellcheck="false" aria-label="Filter grammar">
+              <button type="button" class="dg-search-clr" id="dg-search-clr" hidden aria-label="Clear filter">×</button>
+            </div>
+          </div>
+          <div class="dg-spine-list" id="dg-spine-list" role="list"></div>
+        </div>
+      </aside>
+      <div class="pane-splitter pane-splitter-v app-v-splitter" id="books-v-splitter" role="separator" aria-orientation="vertical" title="Drag to resize sidebar · Drag left to hide · Double-click to reset"><span class="pane-grip"></span><span class="pane-snap-tip"></span></div>
+
+      <div class="books-main-canvas" id="books-main-canvas">
+        <div class="ds-port-search">
+          <input id="ds-port-search-inp" type="text" placeholder="Search kanji, kana, romaji, or English…" autocomplete="off" spellcheck="false">
+          <button type="button" class="ds-search-clr" id="ds-port-search-clr" hidden aria-label="Clear search">×</button>
+        </div>
+
+        <!-- WORDS OPEN CANVAS (Box-free editorial surface synonymous with Grammar!) -->
+        <div class="ds-stage" id="ds-stage">
+          <div class="ds-empty" id="ds-empty">
+            <div class="ds-empty-ic">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><circle cx="12.5" cy="9.5" r="2.7"/><line x1="14.6" y1="11.6" x2="16.4" y2="13.4"/></svg>
+            </div>
+            <h2>Sango Dictionary</h2>
+            <p>Search 219k+ JMdict entries, 国語辞典 definitions, pitch accent, and real sentences from your anime library — in kanji, kana, romaji, or English.</p>
+            <div class="ds-quick-chips" id="ds-quick-chips">
+              <button type="button" class="ds-quick-chip" data-ds-jump="削除">削除</button>
+              <button type="button" class="ds-quick-chip" data-ds-jump="美少女">美少女</button>
+              <button type="button" class="ds-quick-chip" data-ds-jump="取り憑く">取り憑く</button>
+              <button type="button" class="ds-quick-chip" data-ds-jump="お祓い">お祓い</button>
+              <button type="button" class="ds-quick-chip" data-ds-jump="相応しい">相応しい</button>
+              <button type="button" class="ds-quick-chip" data-ds-jump="はず">はず</button>
+            </div>
+          </div>
+
+          <div class="ds-entry-view" id="ds-entry-view" hidden>
+            <div class="ds-scroll" id="ds-scroll">
+              <div class="ds-editorial-col">
+                <div class="ds-topbar">
+                  <div class="ds-crumbs" id="ds-crumbs"></div>
+                  <div class="ds-top-acts">
+                    <button type="button" class="ds-top-open-cs" id="ds-top-open-cs" hidden title="Open created card in Card Creator">Open Card →</button>
+                    <button type="button" class="cs-shot-dm-btn" id="ds-top-dm" title="Send word in DMs" aria-label="Send word in DMs">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                    </button>
+                    <button type="button" class="cs-shot-dm-btn" id="ds-top-card" title="Create Anki Card for this word" aria-label="Create Anki Card">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    </button>
                   </div>
-                  <span class="dict-cont-val">0.00</span>
+                </div>
+
+                <div class="ds-hero" id="ds-hero">
+                  <div class="ds-hero-main">
+                    <div class="ds-word-stack">
+                      <div class="ds-headword" id="ds-headword"></div>
+                      <div class="ds-reading" id="ds-reading"></div>
+                    </div>
+                    <div class="ds-pitch-box" id="ds-pitch-box" hidden></div>
+                  </div>
+                  <div class="ds-meta-strip" id="ds-meta-strip"></div>
+                  <div class="ds-status-bar is-fused-bar" id="ds-status-bar">
+                    <div class="dict-cont-bar is-fused in-studio band-unknown" id="ds-cont-capsule" data-cont-word="" data-cont-prob="0.00">
+                      <div class="dict-cont-track" role="slider" tabindex="0" aria-label="Knowledge continuum" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0.00" title="Click a status or drag 0.00–1.00">
+                        <div class="dict-cont-fill" style="width:0%"></div>
+                        <span class="dict-cont-tick t30" aria-hidden="true"></span>
+                        <span class="dict-cont-tick t70" aria-hidden="true"></span>
+                        <span class="dict-cont-thumb" style="left:0%" aria-hidden="true"></span>
+                        <div class="dict-cont-segs">
+                          <button type="button" class="ds-st-btn" data-ds-st="unknown">?</button>
+                          <button type="button" class="ds-st-btn" data-ds-st="learning">め</button>
+                          <button type="button" class="ds-st-btn" data-ds-st="known">✓</button>
+                        </div>
+                        <span class="dict-cont-val">0.00</span>
+                      </div>
+                    </div>
+                    <button type="button" class="ds-st-btn ds-st-side" data-ds-st="ignore" title="Ignore" aria-label="Ignore">—</button>
+                  </div>
+                </div>
+
+                <div class="ds-sections-stack">
+                  <div class="ds-tile" id="ds-senses-tile">
+                    <div class="ds-tile-hd"><span>Meanings</span><span id="ds-sense-cnt"></span></div>
+                    <div class="ds-sense-list" id="ds-sense-list"></div>
+                  </div>
+
+                  <div class="ds-tile" id="ds-mono-tile" hidden>
+                    <div class="ds-tile-hd">
+                      <span>国語辞典 · Monolingual</span>
+                      <span id="ds-mono-pct"></span>
+                    </div>
+                    <div class="ds-sense-list" id="ds-mono-list"></div>
+                  </div>
+
+                  <div class="ds-tile" id="ds-ex-tile">
+                    <div class="ds-tile-hd">
+                      <span>Immersion Sentences · Your Library</span>
+                      <span id="ds-ex-cnt"></span>
+                    </div>
+                    <div class="ds-ex-list" id="ds-ex-list"></div>
+                  </div>
                 </div>
               </div>
-              <button type="button" class="ds-st-btn ds-st-side" data-ds-st="priority" title="Priority" aria-label="Priority">★</button>
-              <button type="button" class="ds-st-btn ds-st-side" data-ds-st="ignore" title="Ignore" aria-label="Ignore">—</button>
-            </div>
-          </div>
-
-          <div class="ds-scroll" id="ds-scroll">
-            <div class="ds-tile" id="ds-senses-tile">
-              <div class="ds-tile-hd"><span>Meanings</span><span id="ds-sense-cnt"></span></div>
-              <div class="ds-sense-list" id="ds-sense-list"></div>
-            </div>
-
-            <div class="ds-tile" id="ds-mono-tile" hidden>
-              <div class="ds-tile-hd">
-                <span>国語辞典 · Monolingual</span>
-                <span id="ds-mono-pct"></span>
-              </div>
-              <div class="ds-sense-list" id="ds-mono-list"></div>
-            </div>
-
-            <div class="ds-tile" id="ds-ex-tile">
-              <div class="ds-tile-hd">
-                <span>Immersion Sentences · Your Library</span>
-                <span id="ds-ex-cnt"></span>
-              </div>
-              <div class="ds-ex-list" id="ds-ex-list"></div>
             </div>
           </div>
         </div>
-      </div>
 
-      <aside class="cs-rail ds-rail">
-        <div class="cs-rail-head">
-          <h3>Dictionary</h3>
-          <span style="flex:1"></span>
-          <button type="button" class="cs-ic-btn cs-lg-ic" id="ds-learn-refresh" title="Refresh Learn suggestions" style="font-size:13px">↻</button>
-          <span id="ds-rail-count" style="font-size:11.5px;color:rgba(255,255,255,.72);font-variant-numeric:tabular-nums">219k</span>
-        </div>
-        <div class="ds-search-box">
-          <input class="cs-inp" id="ds-search-inp" type="text" placeholder="Kanji, kana, romaji, or English…" autocomplete="off" spellcheck="false">
-          <button type="button" class="ds-search-clr" id="ds-search-clr" hidden aria-label="Clear search">×</button>
-        </div>
-        <div class="ds-romaji-hint" id="ds-romaji-hint" hidden></div>
-        <div class="cs-seg-group" id="ds-rail-tabs" style="width:100%;justify-content:stretch">
-          <button type="button" class="cs-seg-btn" data-ds-rtab="all" style="flex:1;text-align:center;padding:5px 4px;font-size:11px">Search</button>
-          <button type="button" class="cs-seg-btn on" data-ds-rtab="learning" style="flex:1;text-align:center;padding:5px 4px;font-size:11px">Learn</button>
-          <button type="button" class="cs-seg-btn" data-ds-rtab="priority" style="flex:1;text-align:center;padding:5px 4px;font-size:11px">Priority</button>
-          <button type="button" class="cs-seg-btn" data-ds-rtab="known" style="flex:1;text-align:center;padding:5px 4px;font-size:11px">Known</button>
-          <button type="button" class="cs-seg-btn" data-ds-rtab="recent" style="flex:1;text-align:center;padding:5px 4px;font-size:11px">Recent</button>
-        </div>
-        <div class="cs-rail-list" id="ds-rail-list"></div>
-      </aside>
-    </div>
-
-    <div class="dg-stage" id="dict-grammar-stage" hidden>
-      <aside class="dg-spine" id="dg-spine" aria-label="Grammar progress">
-        <div class="dg-spine-top">
-          <div class="dg-spine-head" id="dg-spine-head">
-            <span class="dg-spine-count" id="dg-settled-count">0 settled</span>
+        <!-- GRAMMAR OPEN CANVAS -->
+        <div class="dg-stage" id="dict-grammar-stage" hidden>
+          <div class="dg-main-col" id="dg-main-col">
+            <div class="dg-stream" id="dg-stream" tabindex="0" aria-label="Grammar reading stream">
+              <div class="dg-stream-track" id="dg-stream-track"></div>
+            </div>
+            <div class="dg-jlpt-rail" id="dg-jlpt-rail" aria-label="JLPT N5 to N1 progress"></div>
           </div>
-          <div class="dg-search-wrap">
-            <input id="dg-search-inp" type="text" placeholder="Filter grammar…" autocomplete="off" spellcheck="false" aria-label="Filter grammar">
-            <button type="button" class="dg-search-clr" id="dg-search-clr" hidden aria-label="Clear filter">×</button>
+
+          <div class="dg-map" id="dg-map" hidden aria-label="Grammar Chapters and Progress">
+            <div class="dg-map-index" id="dg-map-index" aria-label="Grammar chapters"></div>
           </div>
         </div>
-        <div class="dg-spine-list" id="dg-spine-list" role="list"></div>
-      </aside>
-
-      <div class="dg-stream" id="dg-stream" tabindex="0" aria-label="Grammar reading stream">
-        <div class="dg-stream-track" id="dg-stream-track"></div>
-      </div>
-
-      <aside class="dg-jlpt-rail" id="dg-jlpt-rail" aria-label="JLPT N5 to N1 progress"></aside>
-
-      <div class="dg-map" id="dg-map" hidden aria-label="Grammar Chapters and Progress">
-        <div class="dg-map-index" id="dg-map-index" aria-label="Grammar chapters"></div>
       </div>
     </div>
   </section>
@@ -1335,6 +1346,7 @@
               </div>
             </div>
           </div>
+          <div class="pane-splitter pane-splitter-v app-v-splitter" id="forge-v-splitter" role="separator" aria-orientation="vertical" title="Drag to resize Human Triage · Drag right to hide · Double-click to reset"><span class="pane-grip"></span><span class="pane-snap-tip"></span></div>
 
           <!-- RIGHT RAIL: HIGH-EMPHASIS HUMAN FEEDBACK & BUG-FLAG TRIAGE -->
           <aside class="ef-triage-col" id="forge-triage" aria-label="Human feedback and bug-flag triage">
@@ -1593,6 +1605,7 @@
           </div>
         </div>
       </div>
+      <div class="pane-splitter pane-splitter-v app-v-splitter" id="cards-v-splitter" role="separator" aria-orientation="vertical" title="Drag to resize Your Cards · Drag right to hide · Double-click to reset"><span class="pane-grip"></span><span class="pane-snap-tip"></span></div>
 
       <aside class="cs-rail">
         <div class="cs-rail-head">

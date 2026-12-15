@@ -1717,7 +1717,32 @@ pub(super) fn handle(
                             &cues,
                         );
                     }
-                    tokenize_cues(&cues, &morph_arc, &jmdict_arc, &jmnedict_arc, &freq_arc, None, &vocab_snap)
+                    let g_corpus = crate::grammar::load_corpus(&app_root);
+                    let (g_prog, g_probs) = {
+                        let fg = freq_arc.lock().unwrap();
+                        crate::grammar_spans::load_or_prime_grammar_progress(
+                            &app_root,
+                            &caller_acct_id,
+                            &g_corpus,
+                            &vocab_snap,
+                            fg.as_ref(),
+                        )
+                    };
+                    let g_ctx = GrammarSpanCtx {
+                        corpus: &g_corpus,
+                        progress: &g_prog,
+                        cached_probs: Some(&g_probs),
+                    };
+                    tokenize_cues_with_grammar(
+                        &cues,
+                        &morph_arc,
+                        &jmdict_arc,
+                        &jmnedict_arc,
+                        &freq_arc,
+                        None,
+                        &vocab_snap,
+                        Some(&g_ctx),
+                    )
                 }
                 Err(_) => Vec::new(),
             }
@@ -1891,7 +1916,34 @@ pub(super) fn handle(
                 (Arc::clone(&st.jmnedict), Arc::clone(&st.freq), st.get_profile_live(&caller_acct_id).vocab)
             };
             match subs::load_subtitles(&p) {
-                Ok(cues) => tokenize_cues(&cues, &morph_arc, &jmdict_arc, &jmnedict_arc, &freq_arc, None, &vocab_snap),
+                Ok(cues) => {
+                    let g_corpus = crate::grammar::load_corpus(&app_root);
+                    let (g_prog, g_probs) = {
+                        let fg = freq_arc.lock().unwrap();
+                        crate::grammar_spans::load_or_prime_grammar_progress(
+                            &app_root,
+                            &caller_acct_id,
+                            &g_corpus,
+                            &vocab_snap,
+                            fg.as_ref(),
+                        )
+                    };
+                    let g_ctx = GrammarSpanCtx {
+                        corpus: &g_corpus,
+                        progress: &g_prog,
+                        cached_probs: Some(&g_probs),
+                    };
+                    tokenize_cues_with_grammar(
+                        &cues,
+                        &morph_arc,
+                        &jmdict_arc,
+                        &jmnedict_arc,
+                        &freq_arc,
+                        None,
+                        &vocab_snap,
+                        Some(&g_ctx),
+                    )
+                }
                 Err(_) => Vec::new(),
             }
         } else {

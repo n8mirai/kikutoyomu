@@ -810,7 +810,11 @@ document.addEventListener('webkitfullscreenchange', onFullscreenChange);
     if (gp && !gp.hidden && !gp.contains(e.target) && !e.target.closest('#yt-sub-gear,#sub-gear,#lc-gear,#yc-gear,[data-fs-gear]')) closeSubGearPop();
     const ep = $('#sub-ep-pop');
     if (ep && !ep.hidden && !ep.contains(e.target) && !e.target.closest('#lc-eps,#sub-eps-btn,[data-fs-eps]')) closeSubEpPop();
-    if (popOpen && !e.target.closest('#dict-pop') && !e.target.closest('#dict-sub-pop') && !e.target.closest('.tok')) closeDictPop(true);
+    if (popOpen && !e.target.closest('#dict-pop') && !e.target.closest('#dict-sub-pop') && !e.target.closest('.tok')) {
+      if (!(typeof hasActiveTextSelection === 'function' && hasActiveTextSelection() && typeof popSelectionLocked !== 'undefined' && popSelectionLocked)) {
+        closeDictPop(true);
+      }
+    }
   });
   const stageDock = stage.querySelector('.stage-sub-dock');
   if (stageDock) {
@@ -829,6 +833,7 @@ document.addEventListener('webkitfullscreenchange', onFullscreenChange);
     });
     stageDock.addEventListener('click', e => {
       e.stopPropagation();
+      if (typeof hasActiveTextSelection === 'function' && hasActiveTextSelection()) return;
       const stageChk = e.target.closest('[data-stage-sub-chk]');
       if (stageChk) {
         toggleSubChainCue(isYtStage ? 'youtube' : 'anime', +stageChk.dataset.stageSubChk, !!e.shiftKey);
@@ -868,6 +873,7 @@ document.addEventListener('webkitfullscreenchange', onFullscreenChange);
     if (tok && hoveredTokEl === tok) { hoveredTokEl = null; if (popOpen) scheduleCloseDictPop(); }
   });
   dock.addEventListener('click', e => {
+    if (typeof hasActiveTextSelection === 'function' && hasActiveTextSelection()) return;
     const fsChk = e.target.closest('[data-fs-sub-chk]');
     if (fsChk) {
       e.stopPropagation();

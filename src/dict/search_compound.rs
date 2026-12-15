@@ -466,6 +466,11 @@ impl LocalJmDict {
             if left.chars().count() == 1 && !has_kanji(&right) {
                 continue;
             }
+            // Never mistake pure-kana emphatic geminate prefixes (`くっ` in `くっ付く`, `ぶっ` in `ぶっ壊す`, `ひっ` in `ひっかかる`)
+            // for an unrelated godan sokuonbin verb stem (e.g., `くっ -> 食う`)!
+            if !has_kanji(&left) && left.ends_with('っ') {
+                continue;
+            }
             // Right side must be an exact JMdict verb (or common >=2-char kanji noun/word)
             let right_entry = self.lookup_exact_best(&right, "", freq).filter(|e| {
                 is_verb_entry(e) || (has_kanji(&right) && right.chars().count() >= 2 && has_kanji(&left))

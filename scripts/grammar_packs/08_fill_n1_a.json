@@ -1,0 +1,898 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "id": "g_shigatai",
+      "pattern": "〜しがたい",
+      "reading": "しがたい",
+      "meaning_short": "hard to, difficult to do",
+      "intuition": "When you physically or emotionally find it nearly impossible to perform an action, this expresses that deep-seated resistance. It often applies to abstract actions like believing, forgiving, or understanding rather than simple physical tasks.",
+      "structure": "Verb-stem + しがたい",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 900,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "しがたい",
+          "しがたかった",
+          "しがたく"
+        ],
+        "negative_guards": [
+          "難い",
+          "がたい"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼の信じがたい行動に一同は驚いた。",
+          "en": "Everyone was surprised by his unbelievable behavior.",
+          "hl_text": "信じがたい"
+        },
+        {
+          "jp": "その要求は到底受け入れがたいものです。",
+          "en": "That demand is utterly unacceptable.",
+          "hl_text": "受け入れがたい"
+        }
+      ]
+    },
+    {
+      "id": "g_subeku",
+      "pattern": "〜すべく",
+      "reading": "すべく",
+      "meaning_short": "in order to do",
+      "intuition": "This literary and purposeful expression lays out the clear objective you are striving toward. It carries a strong sense of determination and official intent, acting as a heavier, more formal version of 'tame ni'.",
+      "structure": "Verb-dictionary (suru -> すべき/すべく) + すべく",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 901,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "すべく",
+          "するべく"
+        ],
+        "negative_guards": [
+          "すべきではない",
+          "すべきだ"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "選手たちは優勝すべく、毎日厳しい練習に励んでいる。",
+          "en": "The athletes work hard at harsh daily practices in order to win the championship.",
+          "hl_text": "優勝すべく"
+        },
+        {
+          "jp": "問題を解決すべく、会議を開いて議論した。",
+          "en": "In order to resolve the issue, we held a meeting and discussed it.",
+          "hl_text": "解決すべく"
+        }
+      ]
+    },
+    {
+      "id": "g_tsukamatsuru",
+      "pattern": "〜つかまつる",
+      "reading": "つかまつる",
+      "meaning_short": "to do (humble)",
+      "intuition": "This is an extremely polite, traditional humble verb used to elevate the listener or person receiving the action. You will often encounter it in business settings, formal announcements, or historical contexts.",
+      "structure": "Noun (suru-verb noun) + をつかまつる",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 902,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "つかまつる",
+          "つかまつります",
+          "つかまつった"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "私がご案内をつかまつります。",
+          "en": "I will guide you.",
+          "hl_text": "ご案内をつかまつります"
+        },
+        {
+          "jp": "社長の補佐をつかまつる所存でございます。",
+          "en": "It is my intention to assist the company president.",
+          "hl_text": "補佐をつかまつる"
+        }
+      ]
+    },
+    {
+      "id": "g_tedesae",
+      "pattern": "〜てでさえ",
+      "reading": "てでさえ",
+      "meaning_short": "even if (doing), even by doing",
+      "intuition": "By combining the te-form with particles of emphasis, this highlights an extreme scenario where even taking that specific step is still not enough. It underscores a feeling of helplessness or an exceptionally high hurdle.",
+      "structure": "Verb-te + でさえ",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 903,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "てでさえ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "医者として診察してでさえ、原因が分からなかった。",
+          "en": "Even after examining the patient as a doctor, the cause remained unknown.",
+          "hl_text": "診察してでさえ"
+        },
+        {
+          "jp": "謝罪してでさえ、彼の怒りを鎮めることはできなかった。",
+          "en": "Even by apologizing, it was impossible to calm his anger.",
+          "hl_text": "謝罪してでさえ"
+        }
+      ]
+    },
+    {
+      "id": "g_tehakanawanai",
+      "pattern": "〜てはかなわない",
+      "reading": "てはかなわない",
+      "meaning_short": "cannot stand, unbearable, annoying",
+      "intuition": "When a situation is genuinely bothersome, distressing, or practically unlivable, this phrase captures your frustration. It translates to the feeling that things are simply too much to endure.",
+      "structure": "Verb-te / Adjective-kute + はかなわない",
+      "constellation": "aspect_regret",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 904,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "てはかなわない",
+          "でてはかなわない"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "これだけ毎日うるさいと、たまったものではかなわない。",
+          "en": "With this much noise every day, it's completely unbearable.",
+          "hl_text": ""
+        },
+        {
+          "jp": "これ以上文句を言われてはかなわない。",
+          "en": "I can't stand being complained to any longer.",
+          "hl_text": "言われてはかなわない"
+        }
+      ]
+    },
+    {
+      "id": "g_tehabakanaranai",
+      "pattern": "〜てはばからない",
+      "reading": "てはばからない",
+      "meaning_short": "boldly, without hesitation, unblushingly",
+      "intuition": "This describes someone acting, claiming, or asserting something bold without any self-doubt, modesty, or hesitation. It often carries a slightly critical tone regarding someone's audacity.",
+      "structure": "Verb-te + はばからない",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 905,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "てはばからない"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼は自分が天才だと言ってはばからない。",
+          "en": "He doesn't hesitate to declare that he is a genius.",
+          "hl_text": "言ってはばからない"
+        },
+        {
+          "jp": "彼女は会社の金を自分のものだと言ってはばからない。",
+          "en": "She unblushingly claims that the company's money belongs to her.",
+          "hl_text": "言ってはばからない"
+        }
+      ]
+    },
+    {
+      "id": "g_toaimatte",
+      "pattern": "〜と相まって",
+      "reading": "とあいまって",
+      "meaning_short": "combined with, together with",
+      "intuition": "When two positive or negative elements come together to create an even stronger combined effect, this expresses that synergy. Think of it as two forces multiplying each other's impact.",
+      "structure": "Noun + と相まって",
+      "constellation": "causation",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 906,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "と相まって",
+          "とあいまって"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "豊かな自然と相まって、この町は独特の美しさを持っている。",
+          "en": "Combined with its rich nature, this town possesses a unique beauty.",
+          "hl_text": "自然と相まって"
+        },
+        {
+          "jp": "彼の才能とたゆまぬ努力が相まって、素晴らしい成果を生んだ。",
+          "en": "Combined with his talent and tireless effort, it produced wonderful results.",
+          "hl_text": "努力が相まって"
+        }
+      ]
+    },
+    {
+      "id": "g_amatsusae",
+      "pattern": "〜あまつさえ",
+      "reading": "あまつさえ",
+      "meaning_short": "not only that, but also (worse)",
+      "intuition": "This pattern carries a heavy sense of 'adding insult to injury.' It’s used when something bad happens, and then, as if that weren't enough, something even worse follows. It paints a picture of a compounding negative situation that feels almost excessive or unbelievable in its misfortune.",
+      "structure": "Verb/Noun/Adj + あまつさえ",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 880,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "あまつさえ"
+        ],
+        "negative_guards": [
+          "あまつさえの"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼は借金をした上に、あまつさえ友人を騙した。",
+          "en": "He not only got into debt, but on top of that, he cheated his friends.",
+          "hl_text": "あまつさえ"
+        },
+        {
+          "jp": "台風で屋根が壊れ、あまつさえ雨漏りまでしてきた。",
+          "en": "The roof was damaged by the typhoon, and to make matters worse, it started leaking.",
+          "hl_text": "あまつさえ"
+        }
+      ]
+    },
+    {
+      "id": "g_atteno",
+      "pattern": "〜あっての",
+      "reading": "あっての",
+      "meaning_short": "exists only because of",
+      "intuition": "This pattern highlights a fundamental dependency. It expresses that something (usually a success or a state of being) is only possible because of the existence of a specific person or thing. It’s a way of showing deep gratitude or acknowledging a crucial foundation without which everything else would collapse.",
+      "structure": "Noun + あっての + Noun",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 881,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "あっての"
+        ],
+        "negative_guards": [
+          "あっての事"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "今日の成功は、ファンあってのものです。",
+          "en": "Today's success exists only because of our fans.",
+          "hl_text": "あっての"
+        },
+        {
+          "jp": "健康あっての人生だ。",
+          "en": "Life is only possible if you have your health.",
+          "hl_text": "あっての"
+        }
+      ]
+    },
+    {
+      "id": "g_ikandeni",
+      "pattern": "〜いかんで / 〜いかんによって",
+      "reading": "いかんで / いかんによって",
+      "meaning_short": "depending on the circumstances",
+      "intuition": "This structure is all about uncertainty and contingency. It suggests that the outcome or the action taken is not fixed, but rather hinges entirely on how a situation unfolds. It’s a formal way of saying 'it depends on X,' often used in business or official contexts to explain why a decision hasn't been finalized yet.",
+      "structure": "Noun + （の）いかんで / いかんによって",
+      "constellation": "conditionals",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 882,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "いかんで",
+          "いかんによって"
+        ],
+        "negative_guards": [
+          "いかんともしがたい"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "結果はいかんによって、計画を変更する。",
+          "en": "Depending on the results, we will change the plan.",
+          "hl_text": "いかんによって"
+        },
+        {
+          "jp": "今後の対応はいかんで、事態は悪化するだろう。",
+          "en": "Depending on how we handle this, the situation will likely worsen.",
+          "hl_text": "いかんで"
+        }
+      ]
+    },
+    {
+      "id": "g_ikanwowtowazu",
+      "pattern": "〜いかんを問わず",
+      "reading": "いかんをとわず",
+      "meaning_short": "regardless of the circumstances",
+      "intuition": "This is a strong, definitive way to say that a rule or outcome applies universally, no matter the specific situation or reason. It cuts through excuses or variables, asserting that 'X happens, period.' It’s very common in formal announcements, regulations, or legal contexts where consistency is required.",
+      "structure": "Noun + （の）いかんを問わず",
+      "constellation": "conditionals",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 883,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "いかんを問わず"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "理由のいかんを問わず、遅刻は認められません。",
+          "en": "Regardless of the reason, lateness is not permitted.",
+          "hl_text": "いかんを問わず"
+        },
+        {
+          "jp": "経験のいかんを問わず、意欲のある人を募集します。",
+          "en": "We are looking for motivated people, regardless of their experience.",
+          "hl_text": "いかんを問わず"
+        }
+      ]
+    },
+    {
+      "id": "g_ikanniyorazu",
+      "pattern": "〜いかんによらず",
+      "reading": "いかんによらず",
+      "meaning_short": "regardless of the outcome",
+      "intuition": "Similar to 'いかんを問わず,' this phrase emphasizes that a decision or action will be carried out without being swayed by the outcome or the state of affairs. It feels slightly more focused on the 'state of things' rather than the 'reason,' often used when you are committed to a path regardless of how things turn out.",
+      "structure": "Noun + （の）いかんによらず",
+      "constellation": "conditionals",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 884,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "いかんによらず"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "成否のいかんによらず、挑戦することに意味がある。",
+          "en": "Regardless of success or failure, there is meaning in the challenge.",
+          "hl_text": "いかんによらず"
+        },
+        {
+          "jp": "天候のいかんによらず、試合は行われます。",
+          "en": "The match will be held regardless of the weather.",
+          "hl_text": "いかんによらず"
+        }
+      ]
+    },
+    {
+      "id": "g_ikanda",
+      "pattern": "〜いかんだ",
+      "reading": "いかんだ",
+      "meaning_short": "depends on the situation",
+      "intuition": "This is the predicate form of the 'ikan' family. It’s used to state clearly that the final result or decision is currently hanging in the balance, waiting on a specific factor. It sounds decisive and professional, often used in reports or serious discussions to explain why something is still undecided.",
+      "structure": "Noun + （の）いかんだ",
+      "constellation": "conditionals",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 885,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "いかんだ"
+        ],
+        "negative_guards": [
+          "いかんともしがたい"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "成功するかどうかは、君の努力いかんだ。",
+          "en": "Whether you succeed or not depends on your effort.",
+          "hl_text": "いかんだ"
+        },
+        {
+          "jp": "今後の対応は、先方の返事いかんだ。",
+          "en": "Future actions depend on the other party's response.",
+          "hl_text": "いかんだ"
+        }
+      ]
+    },
+    {
+      "id": "g_ishi",
+      "pattern": "〜いし",
+      "reading": "いし",
+      "meaning_short": "and (listing reasons)",
+      "intuition": "This is a very common, slightly casual way to list reasons. It feels like you're building a case: 'Well, this is true, and that is true, so therefore...' It’s softer and more conversational than 'し' alone, often used when you want to provide a justification for a decision or feeling in a natural, flowing way.",
+      "structure": "Sentence + いし",
+      "constellation": "spoken",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "spoken",
+      "pedagogical_order": 886,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "いし"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "疲れているし、今日はもう帰ろう。",
+          "en": "I'm tired, and besides, let's just go home today.",
+          "hl_text": "疲れているし"
+        },
+        {
+          "jp": "雨も降っているし、出かけるのはやめよう。",
+          "en": "It's raining, and let's just not go out.",
+          "hl_text": "降っているし"
+        }
+      ]
+    },
+    {
+      "id": "g_ippoudede",
+      "pattern": "〜いっぽうで",
+      "reading": "いっぽうで",
+      "meaning_short": "on the other hand",
+      "intuition": "This pattern is perfect for balancing two sides of a coin. It’s used when you want to present two contrasting facts or situations that exist simultaneously. It doesn't necessarily mean they are contradictory, just that they are two different aspects of the same subject, helping you paint a more nuanced, complete picture.",
+      "structure": "Verb/Adj/Noun + いっぽうで",
+      "constellation": "contrast",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 887,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "いっぽうで",
+          "一方では"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼は厳しい教師である一方で、優しい父親でもある。",
+          "en": "He is a strict teacher, but on the other hand, he is also a kind father.",
+          "hl_text": "一方で"
+        },
+        {
+          "jp": "便利な世の中になる一方で、孤独を感じる人も増えている。",
+          "en": "While the world is becoming more convenient, on the other hand, more people are feeling lonely.",
+          "hl_text": "一方で"
+        }
+      ]
+    },
+    {
+      "id": "g_imijikumo",
+      "pattern": "〜いみじくも",
+      "reading": "いみじくも",
+      "meaning_short": "aptly, fittingly, truly",
+      "intuition": "This is a sophisticated, slightly literary word used to describe something said or done that is incredibly fitting, insightful, or 'spot on.' It carries a sense of admiration, as if the person captured the essence of a situation perfectly. It’s often used when quoting someone who said something profound.",
+      "structure": "Adverbial usage",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 888,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "いみじくも"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼は「人生は旅だ」といみじくも言った。",
+          "en": "He aptly said, 'Life is a journey.'",
+          "hl_text": "いみじくも"
+        },
+        {
+          "jp": "その言葉はいみじくも的を射ている。",
+          "en": "That remark hits the nail on the head perfectly.",
+          "hl_text": "いみじくも"
+        }
+      ]
+    },
+    {
+      "id": "g_ukawamaika",
+      "pattern": "〜うか〜まいか",
+      "reading": "うか〜まいか",
+      "meaning_short": "whether or not to do",
+      "intuition": "This pattern captures the internal struggle of indecision. It’s the mental back-and-forth of 'should I do this, or should I not?' It’s often used with verbs of thinking or worrying, highlighting that moment of hesitation where you are truly torn between two paths.",
+      "structure": "Volitional Verb + か + Verb (negative) + まいか",
+      "constellation": "conditionals",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 889,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "うか〜まいか"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "行くべきか行かまいか迷っている。",
+          "en": "I'm debating whether or not to go.",
+          "hl_text": "行くべきか行かまいか"
+        },
+        {
+          "jp": "買うか買うまいか、ずっと悩んでいる。",
+          "en": "I've been agonizing over whether to buy it or not.",
+          "hl_text": "買うか買うまいか"
+        }
+      ]
+    },
+    {
+      "id": "g_unimunai",
+      "pattern": "〜うにも〜ない",
+      "reading": "うにも〜ない",
+      "meaning_short": "want to but cannot",
+      "intuition": "This pattern expresses a frustrating sense of helplessness. You have the desire or intention to do something, but there is an external or internal obstacle preventing you. It’s not just 'I can't,' but 'I really want to, but the circumstances make it impossible,' which adds a layer of emotional weight.",
+      "structure": "Volitional Verb + にも + Verb (negative potential)",
+      "constellation": "aspect_regret",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 890,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "うにも〜ない"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "お金がなくて、買おうにも買えない。",
+          "en": "I don't have the money, so even if I wanted to buy it, I can't.",
+          "hl_text": "買おうにも買えない"
+        },
+        {
+          "jp": "忙しくて、休もうにも休めない。",
+          "en": "I'm so busy that even if I wanted to rest, I can't.",
+          "hl_text": "休もうにも休めない"
+        }
+      ]
+    },
+    {
+      "id": "g_ubekumonai",
+      "pattern": "〜うべくもない",
+      "reading": "うべくもない",
+      "meaning_short": "cannot possibly do that",
+      "intuition": "This is a very formal, literary way of saying something is completely impossible or out of the question. It’s not just about physical inability; it often implies that the situation is so far removed from reality or logic that the action is inconceivable. It carries a tone of objective, almost cold, finality.",
+      "structure": "Verb (dictionary form) + べくもない",
+      "constellation": "aspect_regret",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 891,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "うべくもない"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼が犯人であるとは疑うべくもない。",
+          "en": "There is no room to doubt that he is the culprit.",
+          "hl_text": "疑うべくもない"
+        },
+        {
+          "jp": "今の彼には、勝つべくもない。",
+          "en": "There is no way he can win against him now.",
+          "hl_text": "勝つべくもない"
+        }
+      ]
+    },
+    {
+      "id": "g_enu",
+      "pattern": "〜えぬ",
+      "reading": "えぬ",
+      "meaning_short": "cannot (formal/literary)",
+      "intuition": "This is the classical, literary negative potential form. It sounds much more dramatic and weighty than the standard '〜ない.' It’s often used in writing to describe intense emotions or situations that are beyond one's control or understanding, adding a touch of elegance or gravity to the sentence.",
+      "structure": "Verb (stem) + えぬ",
+      "constellation": "aspect_regret",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 892,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "えぬ",
+          "得ぬ"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "信じがたい、許しがたい、理解しえぬ事態だ。",
+          "en": "It is an unbelievable, unforgivable, and incomprehensible situation.",
+          "hl_text": "理解しえぬ"
+        },
+        {
+          "jp": "涙を禁じえなかった。",
+          "en": "I could not hold back my tears.",
+          "hl_text": "禁じえなかった"
+        }
+      ]
+    },
+    {
+      "id": "g_onozuto",
+      "pattern": "〜おのずと / 〜おのずから",
+      "reading": "おのずと / おのずから",
+      "meaning_short": "naturally, by itself",
+      "intuition": "This word describes things that happen without human intervention or force. It’s the feeling of something unfolding according to its own internal logic or the natural order of the universe. It’s often used to reassure someone that if they do the right thing, the results will come 'on their own' in time.",
+      "structure": "Adverbial usage",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 893,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "おのずと",
+          "おのずから"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "努力すれば、道はおのずと開ける。",
+          "en": "If you make an effort, the path will naturally open up.",
+          "hl_text": "おのずと"
+        },
+        {
+          "jp": "時が経てば、おのずから解決するだろう。",
+          "en": "As time passes, it will likely resolve itself naturally.",
+          "hl_text": "おのずから"
+        }
+      ]
+    },
+    {
+      "id": "g_katomoyikiya",
+      "pattern": "〜かと思いきや",
+      "reading": "かとおもいきや",
+      "meaning_short": "contrary to expectations",
+      "intuition": "This is the perfect expression for a plot twist. You expected one thing to happen, but then—surprise!—the exact opposite or something completely different occurred. It captures that moment of realization where your assumptions are proven wrong, often used in storytelling or when recounting a surprising turn of events.",
+      "structure": "Sentence + かと思いきや",
+      "constellation": "contrast",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 894,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "かと思いきや"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "勝てるかと思いきや、負けてしまった。",
+          "en": "I thought I could win, but contrary to my expectations, I lost.",
+          "hl_text": "かと思いきや"
+        },
+        {
+          "jp": "簡単かと思いきや、意外と難しかった。",
+          "en": "I thought it would be easy, but surprisingly, it was difficult.",
+          "hl_text": "かと思いきや"
+        }
+      ]
+    },
+    {
+      "id": "g_kiwamaru",
+      "pattern": "〜きわまる / 〜きわまりない",
+      "reading": "きわまる / きわまりない",
+      "meaning_short": "extremely, very",
+      "intuition": "This is used to emphasize that something is the absolute peak or extreme of a certain quality, usually a negative one. It’s like saying 'the height of rudeness' or 'the ultimate danger.' It adds a strong, judgmental tone, emphasizing that the situation has reached an unacceptable or intense level.",
+      "structure": "Na-adj (stem) + きわまる / きわまりない",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 895,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "きわまる",
+          "きわまりない"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "それは失礼きわまりない態度だ。",
+          "en": "That is an extremely rude attitude.",
+          "hl_text": "失礼きわまりない"
+        },
+        {
+          "jp": "危険きわまる場所へ行くべきではない。",
+          "en": "You should not go to such an extremely dangerous place.",
+          "hl_text": "危険きわまる"
+        }
+      ]
+    },
+    {
+      "id": "g_kuruto",
+      "pattern": "〜くると",
+      "reading": "くると",
+      "meaning_short": "when it comes to",
+      "intuition": "This pattern is used to introduce a specific topic or stage in a process. It’s like saying, 'Once we reach this point, things change.' It’s often used when discussing a progression of events or a shift in focus, signaling that the conversation is moving to a new, perhaps more critical, phase.",
+      "structure": "Verb (te-form) + くる + と",
+      "constellation": "conditionals",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 896,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "くると"
+        ],
+        "negative_guards": [
+          "くるところ"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "ここまでくると、もう引き返せない。",
+          "en": "When it comes to this point, there's no turning back.",
+          "hl_text": "ここまでくると"
+        },
+        {
+          "jp": "試験が近づいてくると、緊張してくる。",
+          "en": "When it gets closer to the exam, I start to get nervous.",
+          "hl_text": "近づいてくると"
+        }
+      ]
+    },
+    {
+      "id": "g_gotoki",
+      "pattern": "〜ごとき / 〜ごとし",
+      "reading": "ごとき / ごとし",
+      "meaning_short": "like, such as (formal)",
+      "intuition": "This is a formal, slightly archaic way of saying 'like' or 'such as.' It adds a layer of distance and sophistication to your speech. It’s often used to make comparisons that feel grand, literary, or slightly detached, and can sometimes carry a nuance of belittling something (e.g., 'someone like you').",
+      "structure": "Noun + の + ごとき / ごとし",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 897,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "ごとき",
+          "ごとし"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "夢のごとき楽しい時間だった。",
+          "en": "It was a fun time, like a dream.",
+          "hl_text": "夢のごとき"
+        },
+        {
+          "jp": "彼ごときに何ができる。",
+          "en": "What can someone like him possibly do?",
+          "hl_text": "彼ごときに"
+        }
+      ]
+    },
+    {
+      "id": "g_sarukotonagara",
+      "pattern": "〜さることながら",
+      "reading": "さることながら",
+      "meaning_short": "not only that, but also",
+      "intuition": "This is a sophisticated way of saying 'X is obviously important, but Y is also important.' It acknowledges the first point as a given, then pivots to emphasize the second point. It’s great for balanced arguments where you want to show you understand the obvious before adding a deeper layer of insight.",
+      "structure": "Noun + さることながら",
+      "constellation": "contrast",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 898,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "さることながら"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "才能もさることながら、努力が大切だ。",
+          "en": "Talent is important, of course, but effort is also essential.",
+          "hl_text": "才能もさることながら"
+        },
+        {
+          "jp": "価格もさることながら、品質が重要だ。",
+          "en": "Price is important, but quality is also crucial.",
+          "hl_text": "価格もさることながら"
+        }
+      ]
+    },
+    {
+      "id": "g_zaruoenai",
+      "pattern": "〜ざるをえない",
+      "reading": "ざるをえない",
+      "meaning_short": "compelled to do",
+      "intuition": "This pattern captures the feeling of being forced into an action against your will or preference. It’s not that you *want* to do it, but the situation leaves you with no other choice. It carries a heavy sense of resignation or inevitability, often used when admitting a difficult decision.",
+      "structure": "Verb (nai-stem) + ざるをえない",
+      "constellation": "aspect_regret",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 899,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "ざるをえない"
+        ],
+        "negative_guards": []
+      },
+      "fallback_examples": [
+        {
+          "jp": "中止せざるをえない状況だ。",
+          "en": "It is a situation where we have no choice but to cancel.",
+          "hl_text": "中止せざるをえない"
+        },
+        {
+          "jp": "事実を認めざるをえない。",
+          "en": "I have no choice but to admit the facts.",
+          "hl_text": "認めざるをえない"
+        }
+      ]
+    }
+  ]
+}

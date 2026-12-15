@@ -34,7 +34,7 @@ const CORPUS_PATH = path.join(DATA_DIR, 'grammar_corpus.json');
 const SYNOPSES_PATH = path.join(DATA_DIR, 'synopses.json');
 const ORACLE_OUT_PATH = path.join(DATA_DIR, 'grammar_oracle.json');
 
-const DEFAULT_MODELS = ['gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+const DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite'];
 const MAX_SCENE_GAP_SECS = 8.0;
 
 // ---------------- Secret Loader (NEVER prints or logs keys) ----------------
@@ -989,7 +989,7 @@ Write THREE short, crystal-clear, warm, natural-English fields tailored specific
    Unpack the exact inflection, contraction, or word pairing directly around the matched grammar span in THIS line (e.g. quoting the exact Japanese chunk like 「勝てるのに」 or 「俺でさえ」 and showing how it fuses together with [[target]]).
 
 CANONICAL SANGO ORACLE FORMAT (SANGO_ORACLE_FORMAT_V1 — Sango automatically separates sub-beats and formats these):
-- «...»   : Spoken Voice sub-beat! Wrap any vivid spoken feeling or natural English voice translation in «...» (optionally followed by `(日本語)`) so Sango gives it its own dedicated italic Spoken Feel sub-beat separated cleanly from Forward Explanation (e.g. «Oh, he grew up in Sapporo — *no wonder* he's unfazed!»).
+- «...»   : Spoken Voice sub-beat! Wrap any vivid spoken feeling or natural English voice translation in «...» (optionally followed by "(日本語)") so Sango gives it its own dedicated italic Spoken Feel sub-beat separated cleanly from Forward Explanation (e.g. «Oh, he grew up in Sapporo — *no wonder* he's unfazed!»).
 - [[...]] : spotlight the target grammar piece (e.g. [[でさえ]], [[〜ばいいのに]])
 - 「...」 : quote exact Japanese words/chunks from the scene (e.g. 「俺でさえ」, 「けど」)
 - **...** : highlight the core emotional or conceptual punch (use sparingly — 1–2 per lesson)
@@ -1002,6 +1002,7 @@ STRICT RULES:
 - Return ONLY valid JSON matching: { "items": [ { "id": "...", "scene_setup": "...", "why_here": "...", "spotlight_note": "..." } ] }
 - Include EVERY input "id" exactly once.
 - NEVER use markdown block syntax (no # headers, no bullet lists, no numbered lists, no code fences).
+- NEVER repeat the generic meaning_short definition verbatim; every sentence must anchor directly to what the speaker is doing/feeling in THIS exact scene.
 - Never use raw telemetry, JLPT jargon ("N3 grammar"), or robotic filler.`;
 
 function validateLessonItem(item) {
@@ -1033,18 +1034,19 @@ async function callGeminiGrammarBatch(batch, apiKey, models) {
     target_en: s.en || '',
   }));
 
-  const reqBody = JSON.stringify({
-    systemInstruction: { parts: [{ text: GRAMMAR_ORACLE_SYSTEM_PROMPT }] },
-    contents: [{ parts: [{ text: JSON.stringify(payload) }] }],
-    generationConfig: {
+  let lastErr = '';
+  for (const model of models) {
+    const genCfg = {
       responseMimeType: 'application/json',
       temperature: 0.35,
       maxOutputTokens: 16384,
-    },
-  });
-
-  let lastErr = '';
-  for (const model of models) {
+      thinkingConfig: { thinkingLevel: 'LOW' },
+    };
+    const reqBody = JSON.stringify({
+      systemInstruction: { parts: [{ text: GRAMMAR_ORACLE_SYSTEM_PROMPT }] },
+      contents: [{ parts: [{ text: JSON.stringify(payload) }] }],
+      generationConfig: genCfg,
+    });
     for (let attempt = 0; attempt < 3; attempt++) {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const ctrl = new AbortController();
@@ -1098,6 +1100,7 @@ function parseArgs(argv) {
     model: null,
     batchSize: 6,
     limitPoints: 45,
+    limitPointsExplicit: false,
     maxScenes: 86,
     perPoint: 2,
     maxPerEp: 6,
@@ -1105,14 +1108,14 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--targeted') opts.mode = 'targeted';
-    else if (a === '--all') opts.mode = 'all';
+    else if (a === '--all') { opts.mode = 'all'; if (!opts.limitPointsExplicit) opts.limitPoints = 0; }
     else if (a === '--anime') { opts.mode = 'anime'; opts.anime = argv[++i]; }
     else if (a === '--ep') opts.ep = argv[++i];
     else if (a === '--force') opts.force = true;
     else if (a === '--dry-run') opts.dryRun = true;
     else if (a === '--model') opts.model = argv[++i];
     else if (a === '--batch-size') opts.batchSize = Math.max(1, Math.min(12, parseInt(argv[++i], 10) || 6));
-    else if (a === '--limit-points') opts.limitPoints = Math.max(1, parseInt(argv[++i], 10) || 45);
+    else if (a === '--limit-points') { opts.limitPoints = Math.max(1, parseInt(argv[++i], 10) || 45); opts.limitPointsExplicit = true; }
     else if (a === '--max-scenes') opts.maxScenes = Math.max(1, parseInt(argv[++i], 10) || 72);
     else if (a === '--per-point') opts.perPoint = Math.max(1, Math.min(3, parseInt(argv[++i], 10) || 2));
     else if (a === '--max-per-ep') opts.maxPerEp = Math.max(1, Math.min(16, parseInt(argv[++i], 10) || 6));
@@ -1196,7 +1199,7 @@ async function main() {
     batches.push({ num: Math.floor(i / opts.batchSize) + 1, items: scenes.slice(i, i + opts.batchSize) });
   }
   const totalBatches = batches.length;
-  const CONCURRENCY = Math.min(3, totalBatches);
+  const CONCURRENCY = Math.min(6, totalBatches);
   let cursor = 0;
 
   async function worker() {

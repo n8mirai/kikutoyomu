@@ -414,6 +414,28 @@ function refreshVocabHighlights(changedWord = '') {
     if (fsDock) fsDock.dataset.curKey = '';
     syncFullscreenOverlay();
   }
+  // App-wide live token underline refresh across Grammar Book, Word Dict, Dict Popups, DMs & Anki!
+  let tokSel = '.tok[data-word], .dict-mono-tok[data-word]';
+  if (cw) {
+    let escW = cw;
+    try { escW = CSS.escape(cw); } catch {}
+    tokSel = `.tok[data-word="${escW}"], .dict-mono-tok[data-word="${escW}"]`;
+  }
+  document.querySelectorAll(tokSel).forEach(tok => {
+    if (tok.closest('#sub-feed, #yt-feed, #pip-sub-line')) return;
+    const w = (tok.dataset.word || '').trim();
+    if (!w) return;
+    const autoIgn = tok.dataset.autoign === '1';
+    const st = getWordStatus(w, autoIgn);
+    const isPurple = typeof vocabPurple !== 'undefined' && vocabPurple.has(w);
+    tok.classList.remove('st-known', 'st-learning', 'st-unknown', 'st-ignored', 'st-ignore', 'st-purple', 'ign');
+    if (st === 'ignore') {
+      tok.classList.add('ign');
+    } else {
+      tok.classList.add(`st-${st}`);
+      if (isPurple && st !== 'known') tok.classList.add('st-purple');
+    }
+  });
   scheduleEpCompRefreshAfterVocab();
 }
 
@@ -484,12 +506,223 @@ function renderKanjiRubyHtml(surface, reading, extraCls = '') {
   return `<ruby${clsAttr}>${esc(surf)}<rt>${esc(read)}</rt></ruby>`;
 }
 
+/* ================= Phase B: Layer 2 Non-Destructive Wholesale Grammar Spans ================= */
+window._sangoGrammarSpanState = window._sangoGrammarSpanState || Object.create(null);
+window._sangoGrammarSpanAcct = window._sangoGrammarSpanAcct || '';
+
+function resetDictPopupAndSpanState() {
+  if (typeof closeDictPop === 'function') closeDictPop(false);
+  if (typeof closeSubDictPop === 'function') closeSubDictPop();
+  if (typeof dictClientCache !== 'undefined' && dictClientCache instanceof Map) dictClientCache.clear();
+  if (typeof subDictCache !== 'undefined' && subDictCache instanceof Map) subDictCache.clear();
+  if (typeof dictCtxClientCache !== 'undefined' && dictCtxClientCache instanceof Map) dictCtxClientCache.clear();
+  window._sangoGrammarSpanState = Object.create(null);
+  window._sangoGrammarSpanAcct = '';
+}
+
+function ensureGrammarSpanCacheAcct() {
+  const acct = (typeof activeClientAccountId !== 'undefined' && activeClientAccountId) ? String(activeClientAccountId) : '';
+  if (window._sangoGrammarSpanAcct !== acct) {
+    window._sangoGrammarSpanState = Object.create(null);
+    window._sangoGrammarSpanAcct = acct;
+  }
+  return window._sangoGrammarSpanState;
+}
+
+function readLiveGrammarSpanFromTok(tokEl) {
+  if (!tokEl || !tokEl.dataset || !tokEl.dataset.gspanId) return null;
+  const cache = ensureGrammarSpanCacheAcct();
+  const id = String(tokEl.dataset.gspanId || '');
+  if (!id) return null;
+  const cached = cache[id] || null;
+  const rawProb = parseFloat(tokEl.dataset.gspanProb || '0');
+  const prob = (cached && typeof cached.prob === 'number') ? cached.prob : (Number.isFinite(rawProb) ? rawProb : 0);
+  const st = (cached && cached.state) ? cached.state : String(tokEl.dataset.gspanState || 'unseen');
+  const ignored = !!(cached && cached.ignored);
+  const onCurve = cached
+    ? (!ignored && st !== 'settled' && prob < 0.82)
+    : (tokEl.dataset.gspanCurve === '1');
+  return {
+    id,
+    pattern: String(tokEl.dataset.gspanPat || cached?.pattern || ''),
+    reading: String(tokEl.dataset.gspanRead || ''),
+    meaning_short: String(tokEl.dataset.gspanMean || ''),
+    jlpt: String(tokEl.dataset.gspanJlpt || ''),
+    prob: Math.max(0, Math.min(1, Math.round(prob * 100) / 100)),
+    state: st,
+    ignored,
+    on_curve: onCurve,
+  };
+}
+
+function clearGrammarSpanPeerHighlight() {
+  document.querySelectorAll('.dg-span-wrap.is-peer-hover').forEach(el => {
+    el.classList.remove('is-peer-hover');
+  });
+  document.querySelectorAll('.tok.dg-span-peer-hover').forEach(el => {
+    el.classList.remove('dg-span-peer-hover');
+  });
+}
+
+function setGrammarSpanPeerHighlight(tokEl) {
+  clearGrammarSpanPeerHighlight();
+  if (!tokEl || !tokEl.dataset || !tokEl.dataset.gspanId) return;
+  const wrap = tokEl.closest('.dg-span-wrap');
+  if (wrap) {
+    wrap.classList.add('is-peer-hover');
+    return;
+  }
+  const gid = tokEl.dataset.gspanId;
+  const gidx = tokEl.dataset.gspanIdx || '';
+  const scope = tokEl.closest('.sub-text, .yt-sub-text, .fs-sub-line, .stage-sub-line, .pip-sub-line, .sub-line, .yt-sub-line') || tokEl.parentElement;
+  if (!scope) return;
+  scope.querySelectorAll(`.tok[data-gspan-id="${CSS.escape(gid)}"]`).forEach(el => {
+    if (!gidx || !el.dataset.gspanIdx || el.dataset.gspanIdx === gidx) {
+      el.classList.add('dg-span-peer-hover');
+    }
+  });
+}
+
+function refreshGrammarSpanHighlights(gid, prob, state, ignored = false) {
+  const id = String(gid || '').trim();
+  if (!id) return;
+  const cache = ensureGrammarSpanCacheAcct();
+  const prev = cache[id] || {};
+  const clamped = (typeof prob === 'number' && Number.isFinite(prob))
+    ? Math.max(0, Math.min(1, Math.round(prob * 100) / 100))
+    : (typeof prev.prob === 'number' ? prev.prob : 0);
+  const effState = String(state || (clamped >= 0.82 ? 'settled' : (clamped >= 0.35 ? 'reading' : 'unseen')));
+  const isIgn = !!ignored;
+  const onCurve = !isIgn && effState !== 'settled' && clamped < 0.82;
+  cache[id] = {
+    pattern: prev.pattern || '',
+    prob: clamped,
+    state: effState,
+    ignored: isIgn,
+    on_curve: onCurve,
+  };
+  document.querySelectorAll(`.dg-span-wrap[data-gspan-wrap-id="${CSS.escape(id)}"]`).forEach(wrap => {
+    wrap.classList.toggle('dg-span-curve', onCurve);
+  });
+  document.querySelectorAll(`.tok[data-gspan-id="${CSS.escape(id)}"]`).forEach(el => {
+    el.dataset.gspanProb = clamped.toFixed(2);
+    el.dataset.gspanState = effState;
+    el.dataset.gspanCurve = onCurve ? '1' : '0';
+    if (!el.closest('.dg-span-wrap')) {
+      el.classList.toggle('dg-span-curve', onCurve);
+    }
+  });
+  if (popOpen && popMeta && popMeta.grammarSpan && popMeta.grammarSpan.id === id) {
+    const prevOnCurve = !!popMeta.grammarSpan.on_curve;
+    const willSwapSlot = prevOnCurve !== onCurve;
+    const popRoot = (popAnchorEl && popAnchorEl.closest?.('#pip-sub-tab')) ? $('#pip-dict-body') : $('#dict-pop');
+    const stackBefore = willSwapSlot && popRoot ? popRoot.querySelector('.dict-body-stack') : null;
+    const gramBefore = stackBefore ? stackBefore.querySelector('.dict-grammar-card') : null;
+    const defBefore = stackBefore ? stackBefore.querySelector('.dict-flip, .dict-mono-box, .dict-tile') : null;
+    const gramRect0 = gramBefore ? gramBefore.getBoundingClientRect() : null;
+    const defRect0 = defBefore ? defBefore.getBoundingClientRect() : null;
+
+    popMeta.grammarSpan = {
+      ...popMeta.grammarSpan,
+      prob: clamped,
+      state: effState,
+      ignored: isIgn,
+      on_curve: onCurve,
+    };
+    renderDictPop();
+
+    // Shizumu (recede) -> Slide-Under -> Ukabu (rise back up) when Grammar Card swaps between top & bottom!
+    if (willSwapSlot && gramRect0 && defRect0 && popRoot) {
+      const stackAfter = popRoot.querySelector('.dict-body-stack');
+      const gramAfter = stackAfter ? stackAfter.querySelector('.dict-grammar-card') : null;
+      const defAfter = stackAfter ? stackAfter.querySelector('.dict-flip, .dict-mono-box, .dict-tile') : null;
+      if (gramAfter && defAfter && typeof gramAfter.animate === 'function') {
+        const gramRect1 = gramAfter.getBoundingClientRect();
+        const defRect1 = defAfter.getBoundingClientRect();
+        const dyGram = gramRect0.top - gramRect1.top;
+        const dyDef = defRect0.top - defRect1.top;
+        if (Math.abs(dyGram) >= 8) {
+          gramAfter.style.position = 'relative';
+          gramAfter.style.zIndex = '1';
+          defAfter.style.position = 'relative';
+          defAfter.style.zIndex = '3';
+          const gAnim = gramAfter.animate([
+            { transform: `translateY(${dyGram}px) scale(1)`, opacity: 1, offset: 0 },
+            { transform: `translateY(${dyGram}px) scale(0.935)`, opacity: 0.56, offset: 0.24 },
+            { transform: `translateY(${dyGram * 0.42}px) scale(0.91)`, opacity: 0.36, offset: 0.54 },
+            { transform: `translateY(0px) scale(0.95)`, opacity: 0.72, offset: 0.78 },
+            { transform: 'translateY(0px) scale(1)', opacity: 1, offset: 1 },
+          ], { duration: 480, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+          const dAnim = defAfter.animate([
+            { transform: `translateY(${dyDef}px) scale(1)`, offset: 0 },
+            { transform: `translateY(${dyDef}px) scale(1.015)`, offset: 0.20 },
+            { transform: 'translateY(0px) scale(1.01)', offset: 0.72 },
+            { transform: 'translateY(0px) scale(1)', offset: 1 },
+          ], { duration: 460, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+          const cleanup = () => {
+            gramAfter.style.zIndex = '';
+            defAfter.style.zIndex = '';
+          };
+          gAnim.onfinish = cleanup;
+          gAnim.oncancel = cleanup;
+          void dAnim;
+        }
+      }
+    }
+  }
+}
+
 function renderCueTokensHtml(cue, forAmbient = false) {
   const fullText = cue.text || '';
   const puncRe = /^[\s\p{P}\p{S}「」『』（）()【】\[\]〈〉《》〔〕｛｝{}。、・！？…―ー〜～.,!?:;"'`]+$/u;
 
   // Prefer backend MeCab / IPADIC morphological tokens (accurate hiragana verbs, lemmas, readings & POS!)
   if (Array.isArray(cue.tokens) && cue.tokens.length) {
+    // Phase B: Map non-destructive Layer 2 grammar spans onto unified flush wrappers (.dg-span-wrap)
+    const gCache = ensureGrammarSpanCacheAcct();
+    const gSpanByTok = new Map();
+    const gWrapOpen = new Map();
+    const gWrapClose = new Set();
+    if (Array.isArray(cue.grammar_spans) && cue.grammar_spans.length) {
+      cue.grammar_spans.forEach((sp, si) => {
+        if (!sp || !sp.grammar_id) return;
+        const lo = (typeof sp.bleed_start_tok === 'number' && sp.bleed_start_tok >= 0) ? sp.bleed_start_tok : sp.start_tok;
+        const hi = Math.min(cue.tokens.length, Number(sp.end_tok) || 0);
+        if (lo < 0 || hi <= lo) return;
+        let crossesNewline = false;
+        let totalSpanChars = 0;
+        for (let idx = lo; idx < hi; idx++) {
+          const s = cue.tokens[idx]?.surface || '';
+          if (s === '\n') { crossesNewline = true; break; }
+          totalSpanChars += [...s].length;
+        }
+        if (crossesNewline) return;
+        // Skip overlapping wrapper if any token is already claimed
+        for (let idx = lo; idx < hi; idx++) {
+          if (gSpanByTok.has(idx)) return;
+        }
+        const ov = gCache[sp.grammar_id] || null;
+        const effProb = (ov && typeof ov.prob === 'number') ? ov.prob : Number(sp.continuum_prob || 0);
+        const effState = (ov && ov.state) ? ov.state : String(sp.state || 'unseen');
+        const effOnCurve = ov ? (!ov.ignored && effState !== 'settled' && effProb < 0.82) : !!sp.on_curve;
+        const hasBleed = typeof sp.bleed_start_tok === 'number' && sp.bleed_start_tok < sp.start_tok;
+        const wrapBleedPct = hasBleed
+          ? Math.round(Math.max(4, Math.min(72, (Number(sp.bleed_char_offset || 0) / Math.max(1, totalSpanChars)) * 100)))
+          : 0;
+        gWrapOpen.set(lo, { sp, spanIdx: si, effOnCurve, hasBleed, wrapBleedPct });
+        gWrapClose.add(hi - 1);
+        for (let idx = lo; idx < hi; idx++) {
+          gSpanByTok.set(idx, {
+            sp,
+            spanIdx: si,
+            effProb,
+            effState,
+            effOnCurve,
+          });
+        }
+      });
+    }
+
     let charPos = 0;
     const unknownSet = new Set();
     let hasVisible = false;
@@ -497,6 +730,12 @@ function renderCueTokensHtml(cue, forAmbient = false) {
     let lineHadAnnot = false;
     let prevWasAnnot = false;
     const html = cue.tokens.map((tk, ti) => {
+      const wrapStart = gWrapOpen.get(ti);
+      const wrapOpenHtml = wrapStart
+        ? `<span class="dg-span-wrap${wrapStart.effOnCurve ? ' dg-span-curve' : ''}${wrapStart.hasBleed ? ' dg-span-bleed' : ''}" data-gspan-wrap-id="${esc(wrapStart.sp.grammar_id)}" data-gspan-wrap-idx="${wrapStart.spanIdx}"${wrapStart.hasBleed ? ` style="--dg-bleed-pct:${wrapStart.wrapBleedPct}%"` : ''}>`
+        : '';
+      const wrapCloseHtml = gWrapClose.has(ti) ? '</span>' : '';
+
       const surf = tk.surface || '';
       const lemma = tk.lemma || surf;
       const reading = tk.reading || '';
@@ -527,7 +766,7 @@ function renderCueTokensHtml(cue, forAmbient = false) {
         prevWasAnnot = false;
       }
       if (tk.pos === '記号' || puncRe.test(surf)) {
-        return `<span class="tok-punc${isAnnot ? ' tok-annot' : ''}">${esc(surf)}</span>`;
+        return `${wrapOpenHtml}<span class="tok-punc${isAnnot ? ' tok-annot' : ''}">${esc(surf)}</span>${wrapCloseHtml}`;
       }
       const autoIgn = !!tk.ignore || isAnnot;
       const st = isAnnot ? 'ignore' : getWordStatus(lemma, autoIgn);
@@ -535,12 +774,20 @@ function renderCueTokensHtml(cue, forAmbient = false) {
       const annotCls = isAnnot ? ' tok-annot' : '';
       const innerHtml = (!isAnnot && reading && hasKanjiChar(surf)) ? renderKanjiRubyHtml(surf, reading) : esc(surf);
       if (!isAnnot && (st === 'unknown' || st === 'learning')) unknownSet.add(lemma);
+
+      const gInfo = !isAnnot ? gSpanByTok.get(ti) : null;
+      const gCls = gInfo ? ' dg-gspan' : '';
+      let gAttrs = '';
+      if (gInfo && !forAmbient) {
+        gAttrs = ` data-gspan-id="${esc(gInfo.sp.grammar_id)}" data-gspan-idx="${gInfo.spanIdx}" data-gspan-pat="${esc(gInfo.sp.pattern || '')}" data-gspan-read="${esc(gInfo.sp.reading || '')}" data-gspan-mean="${esc(gInfo.sp.meaning_short || '')}" data-gspan-jlpt="${esc(gInfo.sp.jlpt || '')}" data-gspan-prob="${gInfo.effProb.toFixed(2)}" data-gspan-state="${esc(gInfo.effState)}" data-gspan-curve="${gInfo.effOnCurve ? '1' : '0'}"`;
+      }
+
       if (forAmbient) {
-        return `<span class="tok st-${st}${likelyCls}${annotCls}">${innerHtml}</span>`;
+        return `${wrapOpenHtml}<span class="tok st-${st}${likelyCls}${annotCls}${gCls}">${innerHtml}</span>${wrapCloseHtml}`;
       }
       const ctx = fullText.slice(pos, pos + 14).replace(/\s+/g, '');
       const dStarsAttr = (!isAnnot && tk.dict_stars) ? ` data-dstars="${tk.dict_stars}"` : '';
-      return `<span class="tok${likelyCls}${annotCls}" data-word="${esc(lemma)}" data-surf="${esc(surf)}" data-pos="${esc(tk.pos || '')}" data-subpos="${esc(tk.sub_pos || '')}" data-read="${esc(reading)}" data-off="${pos}" data-ctx="${esc(ctx)}" data-autoign="${autoIgn ? '1' : '0'}" data-annot="${isAnnot ? '1' : '0'}" data-likely="${(!isAnnot && tk.likely) ? '1' : '0'}"${dStarsAttr}>${innerHtml}</span>`;
+      return `${wrapOpenHtml}<span class="tok${likelyCls}${annotCls}${gCls}" data-word="${esc(lemma)}" data-surf="${esc(surf)}" data-pos="${esc(tk.pos || '')}" data-subpos="${esc(tk.sub_pos || '')}" data-read="${esc(reading)}" data-off="${pos}" data-ctx="${esc(ctx)}" data-autoign="${autoIgn ? '1' : '0'}" data-annot="${isAnnot ? '1' : '0'}" data-likely="${(!isAnnot && tk.likely) ? '1' : '0'}"${dStarsAttr}${gAttrs}>${innerHtml}</span>${wrapCloseHtml}`;
     }).join('');
     return { html, unknownCount: unknownSet.size, annotOnly: !hasVisible };
   }
@@ -1730,71 +1977,192 @@ function positionSubDictPop(tokEl) {
   sp.style.top = `${Math.round(top)}px`;
 }
 
-function renderSubDictPop() {
-  const sp = $('#dict-sub-pop');
-  if (!sp) return;
-  if (!subPopOpen || !subPopWord) {
-    sp.classList.remove('open');
-    return;
-  }
-  const top = (Array.isArray(subPopData) && subPopData.length) ? subPopData[0] : null;
-  const activeW = (top && top.word) ? top.word : subPopWord;
-  const curSt = getWordStatus(activeW, false);
-  const freqHtml = renderAggregateFreqStars(top, null, null);
+// Single-Source-of-Truth Dictionary Popup HTML Builder (used by BOTH #dict-pop AND nested #dict-sub-pop — ZERO duplicate legacy markup!)
+function buildDictPopHtml(cfg) {
+  const {
+    word,
+    data,
+    meta = null,
+    anchorEl = null,
+    expanded = false,
+    monoIdx = -1,
+    monoDictsOpen = false,
+    enRevealed = false,
+    historyStack = [],
+    isSub = false,
+  } = cfg;
+  const topEntry = (Array.isArray(data) && data.length) ? data[0] : null;
+  const topWord = topEntry ? topEntry.word : null;
+  const activeHeadword = topWord || word;
+  const autoIgn = !isSub && anchorEl?.dataset.autoign === '1' && activeHeadword === anchorEl?.dataset.word;
+  const curSt = getWordStatus(activeHeadword, autoIgn);
+  const ctxWrap = isSub ? null : getActiveContextFreqInfo(activeHeadword, topWord);
+  const anchorDStars = (!isSub && anchorEl?.dataset.dstars) ? parseFloat(anchorEl.dataset.dstars) : null;
+  const freqHtml = renderAggregateFreqStars(topEntry, ctxWrap, anchorDStars);
+  const ctxOpen = !isSub && !!meta?.ctxOpen;
+  const ctxRes = ctxOpen ? (meta?.contextual || null) : null;
+  const ctxLoading = !isSub && !!meta?.ctxLoading;
+  const lowConf = !isSub && !!meta?.lowConfidence && !ctxRes;
+  const localPhrase = (!isSub && meta?.matchedPhrase) || '';
+  const canAskAi = !isSub && !!(meta?.aiAvailable && meta?.ctxInfo?.sentence && meta.ctxInfo.sentence.length >= 3);
 
   const IC_DICT_BOOK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><circle cx="12.5" cy="9.5" r="2.7"/><line x1="14.6" y1="11.6" x2="16.4" y2="13.4"/></svg>';
+  const IC_DICT_FLAG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>';
+  const flagSent = !isSub && !!meta?.flagSent;
+  const flagOpen = !isSub && !!meta?.flagOpen;
   const topActsHtml = `
     <div class="dict-top-acts">
-      <button type="button" class="dict-orb dict-orb-dict" data-sub-dict="1" title="Open in Dictionary" aria-label="Open in Dictionary">${IC_DICT_BOOK}</button>
-      <button type="button" class="dict-orb dict-orb-dm" data-sub-dm="1" title="Send word in DMs" aria-label="Send word in DMs">${IC_DICT_SEND}</button>
-      <button type="button" class="dict-orb dict-orb-mine" data-sub-mine="1" title="Create Anki Card" aria-label="Create Anki Card">${IC_DICT_ADD}</button>
-      <button type="button" class="dict-orb dict-orb-close" data-sub-close="1" title="Close" aria-label="Close">×</button>
+      ${canAskAi ? `<button type="button" class="dict-orb dict-orb-ai${ctxOpen && ctxRes ? ' on' : ''}${ctxLoading ? ' loading' : ''}" data-pop-ctx="1" title="${ctxOpen && ctxRes ? 'Hide AI context' : 'Ask AI about this sentence'}" aria-label="Context explanation">${IC_DICT_CTX}</button>` : ''}
+      ${!isSub ? `<button type="button" class="dict-orb dict-orb-flag${flagOpen ? ' on' : ''}${flagSent ? ' sent' : ''}" data-pop-flag="1" title="${flagSent ? 'Flagged for eval' : 'Flag parser/dict issue'}" aria-label="Flag issue">${flagSent ? '✓' : IC_DICT_FLAG}</button>` : ''}
+      <button type="button" class="dict-orb dict-orb-dict" data-pop-dict="1" title="Open in Dictionary" aria-label="Open in Dictionary">${IC_DICT_BOOK}</button>
+      <button type="button" class="dict-orb dict-orb-dm" data-pop-dm="1" title="Send word in DMs" aria-label="Send word in DMs">${IC_DICT_SEND}</button>
+      <button type="button" class="dict-orb dict-orb-mine" data-pop-mine="1" title="Create Anki Card (C)" aria-label="Create Anki Card">${IC_DICT_ADD}</button>
+      <button type="button" class="dict-orb dict-orb-close" data-pop-close="1" title="Close" aria-label="Close">×</button>
     </div>`;
+  const flagBarHtml = flagOpen ? `
+    <div class="dict-flag-bar">
+      <button type="button" class="dict-flag-chip" data-pop-flag-cat="wrong_word">wrong word</button>
+      <button type="button" class="dict-flag-chip" data-pop-flag-cat="bad_split">bad split</button>
+      <button type="button" class="dict-flag-chip" data-pop-flag-cat="stylized">slang / …</button>
+      <button type="button" class="dict-flag-chip" data-pop-flag-cat="timing">timing</button>
+    </div>` : '';
+
+  const gspan = !isSub ? (meta?.grammarSpan || null) : null;
+  let grammarCardHtml = '';
+  if (gspan && gspan.id) {
+    const gp = Math.max(0, Math.min(1, Number(gspan.prob || 0)));
+    const gst = gspan.state || (gp >= 0.82 ? 'settled' : (gp >= 0.35 ? 'reading' : 'unseen'));
+    const gBand = gst === 'settled' || gp >= 0.82 ? 'settled' : (gst === 'reading' || gp >= 0.35 ? 'learning' : 'unseen');
+    const gJlpt = gspan.jlpt ? `<span class="dgc-jlpt">${esc(gspan.jlpt)}</span>` : '';
+    const gRead = (gspan.reading && gspan.reading !== gspan.pattern) ? `<span class="dgc-read">${esc(gspan.reading)}</span>` : '';
+    grammarCardHtml = `
+      <div class="dict-grammar-card band-${gBand}${gspan.on_curve ? ' is-curve' : ' is-settled'}" data-dgc-id="${esc(gspan.id)}">
+        <div class="dgc-top">
+          <div class="dgc-ident">
+            <span class="dgc-kicker">Grammar</span>
+            ${gJlpt}
+            <span class="dgc-pat">${esc(gspan.pattern || gspan.id)}</span>
+            ${gRead}
+          </div>
+          <button type="button" class="dgc-jump" data-pop-grammar-open="${esc(gspan.id)}" title="Open in Grammar Book">Book ↗</button>
+        </div>
+        ${gspan.meaning_short ? `<div class="dgc-mean">${esc(gspan.meaning_short)}</div>` : ''}
+        <div class="dgc-ctrl">
+          <div class="dgc-seg" role="group" aria-label="Grammar familiarity">
+            <button type="button" class="${gBand === 'unseen' ? 'on' : ''}" data-pop-grammar-id="${esc(gspan.id)}" data-pop-grammar-pat="${esc(gspan.pattern || '')}" data-pop-grammar-st="unseen" title="Mark grammar unseen">?</button>
+            <span class="dgc-div" aria-hidden="true"></span>
+            <button type="button" class="${gBand === 'learning' ? 'on' : ''}" data-pop-grammar-id="${esc(gspan.id)}" data-pop-grammar-pat="${esc(gspan.pattern || '')}" data-pop-grammar-st="reading" title="Mark grammar on learning curve">め</button>
+            <span class="dgc-div" aria-hidden="true"></span>
+            <button type="button" class="${gBand === 'settled' ? 'on' : ''}" data-pop-grammar-id="${esc(gspan.id)}" data-pop-grammar-pat="${esc(gspan.pattern || '')}" data-pop-grammar-st="settled" title="Settle grammar (hide underglow)">✓</button>
+          </div>
+          <span class="dgc-prob">${gp.toFixed(2)}</span>
+        </div>
+      </div>`;
+  }
 
   let bodyHtml = '';
-  if (subPopData === null) {
+  if (data === null) {
     bodyHtml = `
       <div class="dict-top-bar">
         <div class="dict-hero-col">
-          <div class="dict-head"><span class="dict-word" data-sub-dict="1">${esc(subPopWord)}</span></div>
+          <div class="dict-head"><span class="dict-word" data-pop-dict="1">${esc(word)}</span></div>
           ${freqHtml ? `<div class="dict-meta-row">${freqHtml}</div>` : ''}
         </div>
         ${topActsHtml}
       </div>
       <div class="dict-body-stack">
+        ${grammarCardHtml}
         <div class="dict-tile"><div class="dict-def-main" style="color:var(--faint)">Looking up…</div></div>
       </div>`;
-  } else if (!top) {
+  } else if (!data.length && !ctxRes) {
     bodyHtml = `
       <div class="dict-top-bar">
         <div class="dict-hero-col">
-          <div class="dict-head"><span class="dict-word" data-sub-dict="1">${esc(subPopWord)}</span></div>
+          <div class="dict-head"><span class="dict-word" data-pop-dict="1">${esc(word)}</span></div>
+          ${freqHtml ? `<div class="dict-meta-row">${freqHtml}</div>` : ''}
         </div>
         ${topActsHtml}
       </div>
       <div class="dict-body-stack">
-        <div class="dict-tile"><div class="dict-def-main" style="color:var(--faint)">No definition found</div></div>
+        ${grammarCardHtml}
+        <div class="dict-tile"><div class="dict-def-main" style="color:var(--faint)">${ctxLoading ? 'Analyzing sentence…' : 'No definition found'}</div></div>
       </div>`;
   } else {
+    const top = topEntry || {
+      word: ctxRes?.headword || word,
+      reading: ctxRes?.reading || '',
+      jlpt: [],
+      senses: [],
+      pitch: [],
+      mono_defs: [],
+    };
     const s0 = top.senses && top.senses[0] ? top.senses[0] : null;
-    const hasMore = (top.senses && top.senses.length > 1) || (subPopData && subPopData.length > 1);
-    let moreHtml = '';
-    if (subPopExpanded && hasMore) {
-      const extraSenses = (top.senses || []).slice(1, 5).map((s, i) => `
-        <div class="dict-more-item"><b>${i + 2}.</b> ${s.pos.length ? `<span class="dict-pos">${esc(s.pos.slice(0, 2).join(', '))}</span>` : ''}${esc(s.defs.join('; '))}</div>`).join('');
-      const extraEntries = (subPopData || []).slice(1, 3).map(e => `
-        <div class="dict-more-item"><b>${esc(e.word)}</b>${e.reading && e.reading !== e.word ? ` (${esc(e.reading)})` : ''}: ${esc(e.senses[0] ? e.senses[0].defs.slice(0, 3).join('; ') : '')}</div>`).join('');
-      moreHtml = `<div class="dict-more">${extraSenses}${extraEntries}</div>`;
+    const hasMore = (top.senses && top.senses.length > 1) || (data && data.length > 1);
+    const jlpt = top.jlpt && top.jlpt.length ? `<span class="dict-jlpt">${esc(top.jlpt[0])}</span>` : '';
+    const inflChip = top.inflection && top.inflection.length
+      ? `<span class="dict-infl-chip">${esc(top.inflection.slice(0, 2).join(' · '))}</span>`
+      : '';
+    const phraseChip = localPhrase && localPhrase !== top.word
+      ? `<span class="dict-phrase-chip">${esc(localPhrase)}</span>`
+      : '';
+    const selChip = !isSub && meta?.isSelection
+      ? `<span class="dict-sel-chip" title="Direct highlighted selection lookup">${esc(meta.selectedText && meta.selectedText !== top.word ? `Selection · ${meta.selectedText}` : 'Selection')}</span>`
+      : '';
+    const hasSeparateReading = !!(top.reading && top.reading !== top.word);
+    const wordHtml = !hasSeparateReading && top.pitch && top.pitch.length
+      ? renderPitchKanaHtml(top.word, top.pitch)
+      : esc(top.word);
+    const readHtml = hasSeparateReading
+      ? `<span class="dict-read">${top.pitch && top.pitch.length ? renderPitchKanaHtml(top.reading, top.pitch) : esc(top.reading)}</span>`
+      : '';
+    const metaRowHtml = (jlpt || inflChip || phraseChip || selChip || freqHtml)
+      ? `<div class="dict-meta-row">${jlpt}${inflChip}${phraseChip}${selChip}${freqHtml}</div>`
+      : '';
+
+    let candBarHtml = '';
+    if (Array.isArray(data) && data.length > 1) {
+      const uniqueCands = [];
+      const seenKeys = new Set();
+      data.forEach((e, idx) => {
+        const k = `${e.word}|${e.reading || ''}`;
+        if (!seenKeys.has(k) && uniqueCands.length < 4) {
+          seenKeys.add(k);
+          uniqueCands.push({ e, idx });
+        }
+      });
+      if (uniqueCands.length > 1) {
+        candBarHtml = `<div class="dict-cand-bar">${uniqueCands.map(({ e, idx }) => {
+          const tag = e.is_expression ? '<em>expr</em>' : (e.reading && e.reading !== e.word && uniqueCands.some(u => u.e.word === e.word && u.e.reading !== e.reading) ? `<em>${esc(e.reading)}</em>` : '');
+          return `<button type="button" class="dict-cand-pill${idx === 0 ? ' on' : ''}" data-pop-pick-idx="${idx}" title="${esc((e.senses?.[0]?.defs || []).slice(0, 2).join('; '))}">${esc(e.word)}${tag}</button>`;
+        }).join('')}</div>`;
+      }
     }
 
-    const jlptChip = top.jlpt && top.jlpt.length ? `<span class="dict-jlpt">${esc(top.jlpt[0])}</span>` : '';
-    const metaRowHtml = (jlptChip || freqHtml) ? `<div class="dict-meta-row">${jlptChip}${freqHtml}</div>` : '';
-    const hasSepR = !!(top.reading && top.reading !== top.word);
-    const wordHtml = !hasSepR && top.pitch && top.pitch.length ? renderPitchKanaHtml(top.word, top.pitch) : esc(top.word);
-    const readHtml = hasSepR ? `<span class="dict-read">${top.pitch && top.pitch.length ? renderPitchKanaHtml(top.reading, top.pitch) : esc(top.reading)}</span>` : '';
+    let aiTileHtml = '';
+    if (ctxOpen && ctxRes && ctxRes.contextual_meaning) {
+      const phraseNote = ctxRes.phrase && ctxRes.phrase !== top.word ? ` · ${esc(ctxRes.phrase)}` : '';
+      const posNote = ctxRes.pos ? `<span>${esc(ctxRes.pos)}</span>` : '';
+      aiTileHtml = `
+        <div class="dict-tile dict-ai-tile">
+          <div class="dict-tile-hd"><span>Context${phraseNote}</span>${posNote}</div>
+          <div class="dict-def-main">${esc(ctxRes.contextual_meaning)}</div>
+          ${ctxRes.nuance ? `<div class="dict-ai-nuance">${esc(ctxRes.nuance)}</div>` : ''}
+        </div>`;
+    }
+
+    let moreHtml = '';
+    if (expanded && hasMore) {
+      const extraSenses = (top.senses || []).slice(1).map((s, i) =>
+        `<div class="dict-sense"><span class="dict-pos">${i + 2}. ${esc(s.pos.slice(0, 2).join(', '))}</span>${esc(s.defs.join('; '))}${s.info && s.info.length ? ` <span style="color:var(--faint);font-size:11px">(${esc(s.info[0])})</span>` : ''}</div>`
+      ).join('');
+      const otherEntries = (data || []).slice(1, 4).map(e =>
+        `<div class="dict-sense"><b>${esc(e.word)}</b> ${e.reading && e.reading !== e.word ? `<span style="color:var(--cool2)">${esc(e.reading)}</span> ` : ''}— ${esc(e.senses[0]?.defs.join('; ') || '')}</div>`
+      ).join('');
+      moreHtml = `<div class="dict-more">${extraSenses}${otherEntries}</div>`;
+    }
 
     const monoGroups = Array.isArray(top.mono_groups) ? top.mono_groups.filter(g => g && Array.isArray(g.defs) && g.defs.length) : [];
-    const excludeHw = [top.word, top.reading, subPopWord].filter(Boolean);
+    const excludeHw = [top.word, top.reading, word].filter(Boolean);
     const groupLiveStats = monoGroups.map(g => {
       const live = Array.isArray(g.def_tokens) && g.def_tokens[0]?.length
         ? computeLiveMonoStats(g.def_tokens[0], excludeHw)
@@ -1803,6 +2171,7 @@ function renderSubDictPop() {
       const ready = live ? live.ready : !!g.ready;
       return { pct, ready };
     });
+
     let bestReadyIdx = -1;
     let bestReadyPct = -1;
     groupLiveStats.forEach((st, idx) => {
@@ -1811,13 +2180,18 @@ function renderSubDictPop() {
         bestReadyPct = typeof st.pct === 'number' ? st.pct : 0;
       }
     });
-    const activeMonoIdx = (subPopMonoIdx >= 0 && subPopMonoIdx < monoGroups.length)
-      ? subPopMonoIdx
+    const activeMonoIdx = (monoIdx >= 0 && monoIdx < monoGroups.length)
+      ? monoIdx
       : (bestReadyIdx >= 0 ? bestReadyIdx : 0);
     const activeMonoGroup = monoGroups.length ? monoGroups[activeMonoIdx] : null;
     const activeLive = groupLiveStats[activeMonoIdx] || null;
-    const monoText = activeMonoGroup ? activeMonoGroup.defs[0] : ((top.mono_defs && top.mono_defs.length) ? top.mono_defs[0] : '');
-    const monoDefTokens0 = (activeMonoGroup && Array.isArray(activeMonoGroup.def_tokens)) ? (activeMonoGroup.def_tokens[0] || null) : null;
+    const hasAiMono = !!(ctxRes && ctxRes.mono_gloss);
+    const monoText = hasAiMono
+      ? ctxRes.mono_gloss
+      : (activeMonoGroup ? activeMonoGroup.defs[0] : ((top.mono_defs && top.mono_defs.length) ? top.mono_defs[0] : ''));
+    const monoDefTokens0 = (!hasAiMono && activeMonoGroup && Array.isArray(activeMonoGroup.def_tokens))
+      ? (activeMonoGroup.def_tokens[0] || null)
+      : null;
     const monoPctVal = activeLive && typeof activeLive.pct === 'number'
       ? activeLive.pct
       : (typeof top.mono_comp_pct === 'number' ? top.mono_comp_pct : null);
@@ -1826,12 +2200,17 @@ function renderSubDictPop() {
     const forceMonoMode = (state.config?.anki_monolingual_mode === 'always' || state.config?.monolingual_mode === 'always');
     const monoQualified = !!monoText && (monoReadyVal || anyMonoReady || forceMonoMode);
 
-    const extraSensesList = (activeMonoGroup && activeMonoGroup.defs.length > 1) ? activeMonoGroup.defs.slice(1, 3) : [];
-    const hasMonoMore = monoGroups.length > 1 || extraSensesList.length > 0;
-    const moreLabel = subPopMonoDictsOpen
+    const extraSensesList = (!hasAiMono && activeMonoGroup && activeMonoGroup.defs.length > 1)
+      ? activeMonoGroup.defs.slice(1, 3)
+      : [];
+    const hasMonoMore = !hasAiMono && (monoGroups.length > 1 || extraSensesList.length > 0);
+    const moreLabel = monoDictsOpen
       ? 'Show less ▴'
-      : (monoGroups.length > 1 ? `Show more · ${monoGroups.length} dicts ▾` : `Show more (${extraSensesList.length + 1} senses) ▾`);
-    const monoDrawerHtml = (hasMonoMore && subPopMonoDictsOpen)
+      : (monoGroups.length > 1
+        ? `Show more · ${monoGroups.length} dicts ▾`
+        : `Show more (${extraSensesList.length + 1} senses) ▾`);
+
+    const monoDrawerHtml = (hasMonoMore && monoDictsOpen)
       ? `<div class="dict-mono-drawer">
           ${extraSensesList.length ? `<div class="dict-mono-extra">${extraSensesList.map((d, i) => {
             const toks = activeMonoGroup?.def_tokens?.[i + 1] || null;
@@ -1839,23 +2218,26 @@ function renderSubDictPop() {
           }).join('')}</div>` : ''}
           ${monoGroups.length > 1 ? `<div class="dict-mono-tabs">${monoGroups.map((g, i) => {
             const gs = groupLiveStats[i] || {};
-            return `<button type="button" class="dict-mono-tab${i === activeMonoIdx ? ' on' : ''}${gs.ready ? ' is-ready' : ''}" data-sub-mono-idx="${i}" title="${esc(g.full_name || g.name)}${typeof gs.pct === 'number' ? ` (${gs.pct}% understood)` : ''}">${esc(g.name || g.full_name)}${typeof gs.pct === 'number' ? ` ${gs.pct}%` : ''}</button>`;
+            return `<button type="button" class="dict-mono-tab${i === activeMonoIdx ? ' on' : ''}${gs.ready ? ' is-ready' : ''}" data-pop-mono-idx="${i}" title="${esc(g.full_name || g.name)}${typeof gs.pct === 'number' ? ` (${gs.pct}% understood)` : ''}">${esc(g.name || g.full_name)}${typeof gs.pct === 'number' ? ` ${gs.pct}%` : ''}</button>`;
           }).join('')}</div>` : ''}
         </div>`
       : '';
-    const monoMoreBtnHtml = hasMonoMore
-      ? `<div class="dict-mono-more-row"><button type="button" class="dict-mono-more-btn" data-sub-mono-more="1">${moreLabel}</button></div>`
-      : '';
-    const monoLabel = activeMonoGroup ? `国語辞典 · ${esc(activeMonoGroup.name || activeMonoGroup.full_name)}` : '国語辞典';
-    const monoMainHtml = `<div class="dict-mono-def-line">${renderMonoDefTokensHtml(monoText, monoDefTokens0, excludeHw)}</div>`;
-    const s0Text = s0 ? s0.defs.join('; ') : '';
 
+    const monoMoreBtnHtml = hasMonoMore
+      ? `<div class="dict-mono-more-row"><button type="button" class="dict-mono-more-btn" data-pop-mono-more="1">${moreLabel}</button></div>`
+      : '';
+
+    const monoLabel = hasAiMono
+      ? '国語辞典 · AI'
+      : (activeMonoGroup ? `国語辞典 · ${esc(activeMonoGroup.name || activeMonoGroup.full_name)}` : '国語辞典');
+    const monoMainHtml = `<div class="dict-mono-def-line">${hasAiMono ? esc(monoText) : renderMonoDefTokensHtml(monoText, monoDefTokens0, excludeHw)}</div>`;
+    const s0Text = s0 ? s0.defs.join('; ') : '';
     let defsBlockHtml = '';
     if (monoQualified && s0) {
       defsBlockHtml = `
         <div class="dict-flip-stage">
-          <div class="dict-flip-inner${subPopEnRevealed ? ' flipped' : ''}" data-sub-flip-inner="1">
-            <div class="dict-flip-face front dict-mono-box mono-qualified" data-sub-reveal-en="1">
+          <div class="dict-flip-inner${enRevealed ? ' flipped' : ''}" data-dict-flip-inner="1">
+            <div class="dict-flip-face front dict-mono-box mono-qualified" data-pop-reveal-en="1">
               <div class="dict-mono-hd">
                 <span><span class="dict-mono-badge">${monoLabel}</span></span>
                 <span>${typeof monoPctVal === 'number' ? `${monoPctVal}% understood${monoReadyVal ? ' · ✓' : ''}` : ''}</span>
@@ -1865,11 +2247,11 @@ function renderSubDictPop() {
               ${monoDrawerHtml}
               <div class="dict-flip-foot">Click to reveal English</div>
             </div>
-            <div class="dict-flip-face back dict-tile" data-sub-reveal-en="1">
+            <div class="dict-flip-face back dict-tile" data-pop-reveal-en="1">
               <div class="dict-tile-hd"><span>English</span></div>
-              <div class="dict-def-main"><span class="dict-pos">${esc(s0.pos.slice(0, 2).join(', '))}</span>${esc(s0Text)}</div>
+              <div class="dict-def-main${lowConf ? ' low-conf' : ''}"><span class="dict-pos">${esc(s0.pos.slice(0, 2).join(', '))}</span>${esc(s0Text)}</div>
               ${moreHtml}
-              ${hasMore ? `<button type="button" class="dict-expand-btn" data-sub-more="1">${subPopExpanded ? 'Less ▴' : 'More ▾'}</button>` : ''}
+              ${hasMore ? `<button type="button" class="dict-expand-btn" data-pop-more="1">${expanded ? 'Less ▴' : 'More ▾'}</button>` : ''}
               <div class="dict-flip-foot back-foot">Click to flip back</div>
             </div>
           </div>
@@ -1877,9 +2259,9 @@ function renderSubDictPop() {
     } else {
       const defTileHtml = s0
         ? `<div class="dict-tile">
-            <div class="dict-def-main"><span class="dict-pos">${esc(s0.pos.slice(0, 2).join(', '))}</span>${esc(s0Text)}</div>
+            <div class="dict-def-main${lowConf ? ' low-conf' : ''}"><span class="dict-pos">${esc(s0.pos.slice(0, 2).join(', '))}</span>${esc(s0Text)}</div>
             ${moreHtml}
-            ${hasMore ? `<button type="button" class="dict-expand-btn" data-sub-more="1">${subPopExpanded ? 'Less ▴' : 'More ▾'}</button>` : ''}
+            ${hasMore ? `<button type="button" class="dict-expand-btn" data-pop-more="1">${expanded ? 'Less ▴' : 'More ▾'}</button>` : ''}
           </div>`
         : '';
       const monoBoxHtml = monoText
@@ -1896,30 +2278,66 @@ function renderSubDictPop() {
       defsBlockHtml = monoQualified ? (monoBoxHtml + defTileHtml) : (defTileHtml + monoBoxHtml);
     }
 
+    const backBtnHtml = !isSub && historyStack.length
+      ? `<button type="button" class="dict-back-btn" data-pop-back="1">← Back to ${esc(historyStack[historyStack.length - 1].word)}</button>`
+      : '';
+    const comps = !isSub && Array.isArray(meta?.components) ? meta.components : [];
+    const compBarHtml = comps.length >= 2
+      ? `<div class="dict-comp-bar">${comps.map((c, ci) => `${ci > 0 ? '<span class="dict-comp-plus">+</span>' : ''}<button type="button" class="dict-comp-chip" data-pop-comp-word="${esc(c.lemma || c.surface)}" data-pop-comp-read="${esc(c.reading || '')}" title="${esc(c.gloss || '')}">${esc(c.surface)}${c.lemma && c.lemma !== c.surface ? `<span class="dict-comp-lem">→${esc(c.lemma)}</span>` : ''}</button>`).join('')}</div>`
+      : '';
+
     bodyHtml = `
+      ${backBtnHtml}
       <div class="dict-top-bar">
         <div class="dict-hero-col">
-          <div class="dict-head">${wordHtml ? `<span class="dict-word" data-sub-dict="1">${wordHtml}</span>` : ''}${readHtml}</div>
+          <div class="dict-head">${wordHtml ? `<span class="dict-word"${isSub ? ' data-pop-dict="1"' : ''}>${wordHtml}</span>` : ''}${readHtml}</div>
           ${metaRowHtml}
         </div>
         ${topActsHtml}
       </div>
+      ${flagBarHtml}
+      ${compBarHtml}
       <div class="dict-body-stack">
+        ${candBarHtml}
+        ${(gspan && gspan.on_curve) ? grammarCardHtml : ''}
+        ${aiTileHtml}
         ${defsBlockHtml}
+        ${(gspan && !gspan.on_curve) ? grammarCardHtml : ''}
       </div>`;
   }
 
   const tagsHtml = `
     <div class="dict-status-bar">
-      <button type="button" class="vtag-ic known${curSt === 'known' ? ' on' : ''}" data-sub-st="known" title="Known (1)" aria-label="Known">${IC_ST_KNOWN}<span class="vtag-lbl">Known</span></button>
-      <button type="button" class="vtag-ic learning${curSt === 'learning' ? ' on' : ''}" data-sub-st="learning" title="Learning (2)" aria-label="Learning">${IC_ST_LEARNING}<span class="vtag-lbl">Learn</span></button>
-      <button type="button" class="vtag-ic unknown${curSt === 'unknown' ? ' on' : ''}" data-sub-st="unknown" title="Unknown (3)" aria-label="Unknown">${IC_ST_UNKNOWN}<span class="vtag-lbl">Unknown</span></button>
-      <button type="button" class="vtag-ic ignore${curSt === 'ignore' ? ' on' : ''}" data-sub-st="ignore" title="Ignore (4)" aria-label="Ignore">${IC_ST_IGNORE}<span class="vtag-lbl">Ignore</span></button>
+      <button type="button" class="vtag-ic known${curSt === 'known' ? ' on' : ''}" data-set-st="known" title="Known (1)" aria-label="Known">${IC_ST_KNOWN}<span class="vtag-lbl">Known</span></button>
+      <button type="button" class="vtag-ic learning${curSt === 'learning' ? ' on' : ''}" data-set-st="learning" title="Learning (2)" aria-label="Learning">${IC_ST_LEARNING}<span class="vtag-lbl">Learn</span></button>
+      <button type="button" class="vtag-ic unknown${curSt === 'unknown' ? ' on' : ''}" data-set-st="unknown" title="Unknown (3)" aria-label="Unknown">${IC_ST_UNKNOWN}<span class="vtag-lbl">Unknown</span></button>
+      <button type="button" class="vtag-ic ignore${curSt === 'ignore' ? ' on' : ''}" data-set-st="ignore" title="Ignore (4)" aria-label="Ignore">${IC_ST_IGNORE}<span class="vtag-lbl">Ignore</span></button>
     </div>`;
 
+  return { activeHeadword, bodyHtml, tagsHtml };
+}
+
+function renderSubDictPop() {
+  const sp = $('#dict-sub-pop');
+  if (!sp) return;
+  if (!subPopOpen || !subPopWord) {
+    sp.classList.remove('open');
+    return;
+  }
+  const { activeHeadword, bodyHtml, tagsHtml } = buildDictPopHtml({
+    word: subPopWord,
+    data: subPopData,
+    expanded: subPopExpanded,
+    monoIdx: subPopMonoIdx,
+    monoDictsOpen: subPopMonoDictsOpen,
+    enRevealed: subPopEnRevealed,
+    isSub: true,
+  });
+  sp.dataset.popActiveWord = activeHeadword;
   sp.innerHTML = bodyHtml + tagsHtml;
   sp.classList.add('open');
-  syncFlipCardHeight(sp.querySelector('[data-sub-flip-inner]'), true);
+  if (typeof attachContinuumBarToPop === 'function') attachContinuumBarToPop(sp);
+  syncFlipCardHeight(sp.querySelector('[data-dict-flip-inner]'), true);
   positionSubDictPop(subPopAnchorEl);
 }
 
@@ -2088,298 +2506,26 @@ function popBackDictPop() {
 function renderDictPop() {
   const pop = $('#dict-pop');
   if (!popOpen || !popWord) { pop.classList.remove('open'); return; }
-  const topEntry = (popData && popData.length) ? popData[0] : null;
-  const topWord = topEntry ? topEntry.word : null;
-  const activeHeadword = topWord || popWord;
-  const autoIgn = popAnchorEl?.dataset.autoign === '1' && activeHeadword === popAnchorEl?.dataset.word;
-  const curSt = getWordStatus(activeHeadword, autoIgn);
-  const ctxWrap = getActiveContextFreqInfo(activeHeadword, topWord);
-  const anchorDStars = popAnchorEl?.dataset.dstars ? parseFloat(popAnchorEl.dataset.dstars) : null;
-  const freqHtml = renderAggregateFreqStars(topEntry, ctxWrap, anchorDStars);
-  const ctxOpen = !!popMeta?.ctxOpen;
-  const ctxRes = ctxOpen ? (popMeta?.contextual || null) : null;
-  const ctxLoading = !!popMeta?.ctxLoading;
-  const lowConf = !!popMeta?.lowConfidence && !ctxRes;
-  const localPhrase = popMeta?.matchedPhrase || '';
-  const canAskAi = !!(popMeta?.aiAvailable && popMeta?.ctxInfo?.sentence && popMeta.ctxInfo.sentence.length >= 3);
-
-  const IC_DICT_BOOK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><circle cx="12.5" cy="9.5" r="2.7"/><line x1="14.6" y1="11.6" x2="16.4" y2="13.4"/></svg>';
-  const IC_DICT_FLAG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>';
-  const flagSent = !!popMeta?.flagSent;
-  const flagOpen = !!popMeta?.flagOpen;
-  const topActsHtml = `
-    <div class="dict-top-acts">
-      ${canAskAi ? `<button type="button" class="dict-orb dict-orb-ai${ctxOpen && ctxRes ? ' on' : ''}${ctxLoading ? ' loading' : ''}" data-pop-ctx="1" title="${ctxOpen && ctxRes ? 'Hide AI context' : 'Ask AI about this sentence'}" aria-label="Context explanation">${IC_DICT_CTX}</button>` : ''}
-      <button type="button" class="dict-orb dict-orb-flag${flagOpen ? ' on' : ''}${flagSent ? ' sent' : ''}" data-pop-flag="1" title="${flagSent ? 'Flagged for eval' : 'Flag parser/dict issue'}" aria-label="Flag issue">${flagSent ? '✓' : IC_DICT_FLAG}</button>
-      <button type="button" class="dict-orb dict-orb-dict" data-pop-dict="1" title="Open in Dictionary" aria-label="Open in Dictionary">${IC_DICT_BOOK}</button>
-      <button type="button" class="dict-orb dict-orb-dm" data-pop-dm="1" title="Send word in DMs" aria-label="Send word in DMs">${IC_DICT_SEND}</button>
-      <button type="button" class="dict-orb dict-orb-mine" data-pop-mine="1" title="Create Anki Card (C)" aria-label="Create Anki Card">${IC_DICT_ADD}</button>
-      <button type="button" class="dict-orb dict-orb-close" data-pop-close="1" title="Close" aria-label="Close">×</button>
-    </div>`;
-  const flagBarHtml = flagOpen ? `
-    <div class="dict-flag-bar">
-      <button type="button" class="dict-flag-chip" data-pop-flag-cat="wrong_word">wrong word</button>
-      <button type="button" class="dict-flag-chip" data-pop-flag-cat="bad_split">bad split</button>
-      <button type="button" class="dict-flag-chip" data-pop-flag-cat="stylized">slang / …</button>
-      <button type="button" class="dict-flag-chip" data-pop-flag-cat="timing">timing</button>
-    </div>` : '';
-
-  let bodyHtml = '';
-  if (popData === null) {
-    bodyHtml = `
-      <div class="dict-top-bar">
-        <div class="dict-hero-col">
-          <div class="dict-head"><span class="dict-word">${esc(popWord)}</span></div>
-          ${freqHtml ? `<div class="dict-meta-row">${freqHtml}</div>` : ''}
-        </div>
-        ${topActsHtml}
-      </div>
-      <div class="dict-body-stack">
-        <div class="dict-tile"><div class="dict-def-main" style="color:var(--faint)">Looking up…</div></div>
-      </div>`;
-  } else if (!popData.length && !ctxRes) {
-    bodyHtml = `
-      <div class="dict-top-bar">
-        <div class="dict-hero-col">
-          <div class="dict-head"><span class="dict-word">${esc(popWord)}</span></div>
-          ${freqHtml ? `<div class="dict-meta-row">${freqHtml}</div>` : ''}
-        </div>
-        ${topActsHtml}
-      </div>
-      <div class="dict-body-stack">
-        <div class="dict-tile"><div class="dict-def-main" style="color:var(--faint)">${ctxLoading ? 'Analyzing sentence…' : 'No definition found'}</div></div>
-      </div>`;
-  } else {
-    const top = topEntry || {
-      word: ctxRes?.headword || popWord,
-      reading: ctxRes?.reading || '',
-      jlpt: [],
-      senses: [],
-      pitch: [],
-      mono_defs: [],
-    };
-    const s0 = top.senses && top.senses[0] ? top.senses[0] : null;
-    const hasMore = (top.senses && top.senses.length > 1) || (popData && popData.length > 1);
-    const jlpt = top.jlpt && top.jlpt.length ? `<span class="dict-jlpt">${esc(top.jlpt[0])}</span>` : '';
-    const inflChip = top.inflection && top.inflection.length
-      ? `<span class="dict-infl-chip">${esc(top.inflection.slice(0, 2).join(' · '))}</span>`
-      : '';
-    const phraseChip = localPhrase && localPhrase !== top.word
-      ? `<span class="dict-phrase-chip">${esc(localPhrase)}</span>`
-      : '';
-    const hasSeparateReading = !!(top.reading && top.reading !== top.word);
-    const wordHtml = !hasSeparateReading && top.pitch && top.pitch.length
-      ? renderPitchKanaHtml(top.word, top.pitch)
-      : esc(top.word);
-    const readHtml = hasSeparateReading
-      ? `<span class="dict-read">${top.pitch && top.pitch.length ? renderPitchKanaHtml(top.reading, top.pitch) : esc(top.reading)}</span>`
-      : '';
-    const metaRowHtml = (jlpt || inflChip || phraseChip || freqHtml)
-      ? `<div class="dict-meta-row">${jlpt}${inflChip}${phraseChip}${freqHtml}</div>`
-      : '';
-
-    // Yomitan-style clickable multi-candidate / expression switcher (shows whenever >=2 distinct entries exist!)
-    let candBarHtml = '';
-    if (Array.isArray(popData) && popData.length > 1) {
-      const uniqueCands = [];
-      const seenKeys = new Set();
-      popData.forEach((e, idx) => {
-        const k = `${e.word}|${e.reading || ''}`;
-        if (!seenKeys.has(k) && uniqueCands.length < 4) {
-          seenKeys.add(k);
-          uniqueCands.push({ e, idx });
-        }
-      });
-      if (uniqueCands.length > 1) {
-        candBarHtml = `<div class="dict-cand-bar">${uniqueCands.map(({ e, idx }) => {
-          const tag = e.is_expression ? '<em>expr</em>' : (e.reading && e.reading !== e.word && uniqueCands.some(u => u.e.word === e.word && u.e.reading !== e.reading) ? `<em>${esc(e.reading)}</em>` : '');
-          return `<button type="button" class="dict-cand-pill${idx === 0 ? ' on' : ''}" data-pop-pick-idx="${idx}" title="${esc((e.senses?.[0]?.defs || []).slice(0, 2).join('; '))}">${esc(e.word)}${tag}</button>`;
-        }).join('')}</div>`;
-      }
-    }
-
-    // On-demand AI context tile (ONLY rendered when user explicitly clicks the Liquid Glass ? orb!)
-    let aiTileHtml = '';
-    if (ctxOpen && ctxRes && ctxRes.contextual_meaning) {
-      const phraseNote = ctxRes.phrase && ctxRes.phrase !== top.word ? ` · ${esc(ctxRes.phrase)}` : '';
-      const posNote = ctxRes.pos ? `<span>${esc(ctxRes.pos)}</span>` : '';
-      aiTileHtml = `
-        <div class="dict-tile dict-ai-tile">
-          <div class="dict-tile-hd"><span>Context${phraseNote}</span>${posNote}</div>
-          <div class="dict-def-main">${esc(ctxRes.contextual_meaning)}</div>
-          ${ctxRes.nuance ? `<div class="dict-ai-nuance">${esc(ctxRes.nuance)}</div>` : ''}
-        </div>`;
-    }
-
-    // Primary statistically-ranked local definition tile
-    let moreHtml = '';
-    if (popExpanded && hasMore) {
-      const extraSenses = (top.senses || []).slice(1).map((s, i) =>
-        `<div class="dict-sense"><span class="dict-pos">${i + 2}. ${esc(s.pos.slice(0, 2).join(', '))}</span>${esc(s.defs.join('; '))}${s.info && s.info.length ? ` <span style="color:var(--faint);font-size:11px">(${esc(s.info[0])})</span>` : ''}</div>`
-      ).join('');
-      const otherEntries = (popData || []).slice(1, 4).map(e =>
-        `<div class="dict-sense"><b>${esc(e.word)}</b> ${e.reading && e.reading !== e.word ? `<span style="color:var(--cool2)">${esc(e.reading)}</span> ` : ''}— ${esc(e.senses[0]?.defs.join('; ') || '')}</div>`
-      ).join('');
-      moreHtml = `<div class="dict-more">${extraSenses}${otherEntries}</div>`;
-    }
-
-    // Monolingual 国語辞典 tile — clean single-header view + live KnownWordEngine stats + hoverable nested tokens + "Show more" dicts drawer
-    const monoGroups = Array.isArray(top.mono_groups) ? top.mono_groups.filter(g => g && Array.isArray(g.defs) && g.defs.length) : [];
-    const excludeHw = [top.word, top.reading, popWord].filter(Boolean);
-    const groupLiveStats = monoGroups.map(g => {
-      const live = Array.isArray(g.def_tokens) && g.def_tokens[0]?.length
-        ? computeLiveMonoStats(g.def_tokens[0], excludeHw)
-        : null;
-      const pct = live ? live.pct : (typeof g.comp_pct === 'number' ? g.comp_pct : null);
-      const ready = live ? live.ready : !!g.ready;
-      return { pct, ready };
-    });
-
-    let bestReadyIdx = -1;
-    let bestReadyPct = -1;
-    groupLiveStats.forEach((st, idx) => {
-      if (st.ready && (typeof st.pct === 'number' ? st.pct : 0) > bestReadyPct) {
-        bestReadyIdx = idx;
-        bestReadyPct = typeof st.pct === 'number' ? st.pct : 0;
-      }
-    });
-    const activeMonoIdx = (popMonoIdx >= 0 && popMonoIdx < monoGroups.length)
-      ? popMonoIdx
-      : (bestReadyIdx >= 0 ? bestReadyIdx : 0);
-    const activeMonoGroup = monoGroups.length ? monoGroups[activeMonoIdx] : null;
-    const activeLive = groupLiveStats[activeMonoIdx] || null;
-    const hasAiMono = !!(ctxRes && ctxRes.mono_gloss);
-    const monoText = hasAiMono
-      ? ctxRes.mono_gloss
-      : (activeMonoGroup ? activeMonoGroup.defs[0] : ((top.mono_defs && top.mono_defs.length) ? top.mono_defs[0] : ''));
-    const monoDefTokens0 = (!hasAiMono && activeMonoGroup && Array.isArray(activeMonoGroup.def_tokens))
-      ? (activeMonoGroup.def_tokens[0] || null)
-      : null;
-    const monoPctVal = activeLive && typeof activeLive.pct === 'number'
-      ? activeLive.pct
-      : (typeof top.mono_comp_pct === 'number' ? top.mono_comp_pct : null);
-    const monoReadyVal = activeLive ? activeLive.ready : !!top.mono_ready;
-    const anyMonoReady = bestReadyIdx >= 0 || (monoGroups.length === 0 && !!top.mono_ready);
-    const forceMonoMode = (state.config?.anki_monolingual_mode === 'always' || state.config?.monolingual_mode === 'always');
-    const monoQualified = !!monoText && (monoReadyVal || anyMonoReady || forceMonoMode);
-
-    const extraSensesList = (!hasAiMono && activeMonoGroup && activeMonoGroup.defs.length > 1)
-      ? activeMonoGroup.defs.slice(1, 3)
-      : [];
-    const hasMonoMore = !hasAiMono && (monoGroups.length > 1 || extraSensesList.length > 0);
-    const moreLabel = popMonoDictsOpen
-      ? 'Show less ▴'
-      : (monoGroups.length > 1
-        ? `Show more · ${monoGroups.length} dicts ▾`
-        : `Show more (${extraSensesList.length + 1} senses) ▾`);
-
-    const monoDrawerHtml = (hasMonoMore && popMonoDictsOpen)
-      ? `<div class="dict-mono-drawer">
-          ${extraSensesList.length ? `<div class="dict-mono-extra">${extraSensesList.map((d, i) => {
-            const toks = activeMonoGroup?.def_tokens?.[i + 1] || null;
-            return `<div class="dict-mono-def-line" style="font-size:14px">${i + 2}. ${renderMonoDefTokensHtml(d, toks, excludeHw)}</div>`;
-          }).join('')}</div>` : ''}
-          ${monoGroups.length > 1 ? `<div class="dict-mono-tabs">${monoGroups.map((g, i) => {
-            const gs = groupLiveStats[i] || {};
-            return `<button type="button" class="dict-mono-tab${i === activeMonoIdx ? ' on' : ''}${gs.ready ? ' is-ready' : ''}" data-pop-mono-idx="${i}" title="${esc(g.full_name || g.name)}${typeof gs.pct === 'number' ? ` (${gs.pct}% understood)` : ''}">${esc(g.name || g.full_name)}${typeof gs.pct === 'number' ? ` ${gs.pct}%` : ''}</button>`;
-          }).join('')}</div>` : ''}
-        </div>`
-      : '';
-
-    const monoMoreBtnHtml = hasMonoMore
-      ? `<div class="dict-mono-more-row"><button type="button" class="dict-mono-more-btn" data-pop-mono-more="1">${moreLabel}</button></div>`
-      : '';
-
-    const monoLabel = hasAiMono
-      ? '国語辞典 · AI'
-      : (activeMonoGroup ? `国語辞典 · ${esc(activeMonoGroup.name || activeMonoGroup.full_name)}` : '国語辞典');
-    const monoMainHtml = `<div class="dict-mono-def-line">${hasAiMono ? esc(monoText) : renderMonoDefTokensHtml(monoText, monoDefTokens0, excludeHw)}</div>`;
-    const s0Text = s0 ? s0.defs.join('; ') : '';
-    let defsBlockHtml = '';
-    if (monoQualified && s0) {
-      defsBlockHtml = `
-        <div class="dict-flip-stage">
-          <div class="dict-flip-inner${popEnRevealed ? ' flipped' : ''}" data-dict-flip-inner="1">
-            <div class="dict-flip-face front dict-mono-box mono-qualified" data-pop-reveal-en="1">
-              <div class="dict-mono-hd">
-                <span><span class="dict-mono-badge">${monoLabel}</span></span>
-                <span>${typeof monoPctVal === 'number' ? `${monoPctVal}% understood${monoReadyVal ? ' · ✓' : ''}` : ''}</span>
-              </div>
-              ${monoMainHtml}
-              ${monoMoreBtnHtml}
-              ${monoDrawerHtml}
-              <div class="dict-flip-foot">Click to reveal English</div>
-            </div>
-            <div class="dict-flip-face back dict-tile" data-pop-reveal-en="1">
-              <div class="dict-tile-hd"><span>English</span></div>
-              <div class="dict-def-main${lowConf ? ' low-conf' : ''}"><span class="dict-pos">${esc(s0.pos.slice(0, 2).join(', '))}</span>${esc(s0Text)}</div>
-              ${moreHtml}
-              ${hasMore ? `<button type="button" class="dict-expand-btn" data-pop-more="1">${popExpanded ? 'Less ▴' : 'More ▾'}</button>` : ''}
-              <div class="dict-flip-foot back-foot">Click to flip back</div>
-            </div>
-          </div>
-        </div>`;
-    } else {
-      const defTileHtml = s0
-        ? `<div class="dict-tile">
-            <div class="dict-def-main${lowConf ? ' low-conf' : ''}"><span class="dict-pos">${esc(s0.pos.slice(0, 2).join(', '))}</span>${esc(s0Text)}</div>
-            ${moreHtml}
-            ${hasMore ? `<button type="button" class="dict-expand-btn" data-pop-more="1">${popExpanded ? 'Less ▴' : 'More ▾'}</button>` : ''}
-          </div>`
-        : '';
-      const monoBoxHtml = monoText
-        ? `<div class="dict-mono-box${monoQualified ? ' mono-qualified' : ''}">
-            <div class="dict-mono-hd">
-              <span>${monoQualified ? `<span class="dict-mono-badge">${monoLabel}</span>` : monoLabel}</span>
-              <span>${typeof monoPctVal === 'number' ? `${monoPctVal}% understood${monoReadyVal ? ' · ✓' : ''}` : ''}</span>
-            </div>
-            ${monoMainHtml}
-            ${monoMoreBtnHtml}
-            ${monoDrawerHtml}
-          </div>`
-        : '';
-      defsBlockHtml = monoQualified ? (monoBoxHtml + defTileHtml) : (defTileHtml + monoBoxHtml);
-    }
-
-    const backBtnHtml = popHistoryStack.length
-      ? `<button type="button" class="dict-back-btn" data-pop-back="1">← Back to ${esc(popHistoryStack[popHistoryStack.length - 1].word)}</button>`
-      : '';
-    const comps = Array.isArray(popMeta?.components) ? popMeta.components : [];
-    const compBarHtml = comps.length >= 2
-      ? `<div class="dict-comp-bar">${comps.map((c, ci) => `${ci > 0 ? '<span class="dict-comp-plus">+</span>' : ''}<button type="button" class="dict-comp-chip" data-pop-comp-word="${esc(c.lemma || c.surface)}" data-pop-comp-read="${esc(c.reading || '')}" title="${esc(c.gloss || '')}">${esc(c.surface)}${c.lemma && c.lemma !== c.surface ? `<span class="dict-comp-lem">→${esc(c.lemma)}</span>` : ''}</button>`).join('')}</div>`
-      : '';
-
-    bodyHtml = `
-      ${backBtnHtml}
-      <div class="dict-top-bar">
-        <div class="dict-hero-col">
-          <div class="dict-head">${wordHtml ? `<span class="dict-word">${wordHtml}</span>` : ''}${readHtml}</div>
-          ${metaRowHtml}
-        </div>
-        ${topActsHtml}
-      </div>
-      ${flagBarHtml}
-      ${compBarHtml}
-      <div class="dict-body-stack">
-        ${candBarHtml}
-        ${aiTileHtml}
-        ${defsBlockHtml}
-      </div>`;
-  }
+  const { activeHeadword, bodyHtml, tagsHtml } = buildDictPopHtml({
+    word: popWord,
+    data: popData,
+    meta: popMeta,
+    anchorEl: popAnchorEl,
+    expanded: popExpanded,
+    monoIdx: popMonoIdx,
+    monoDictsOpen: popMonoDictsOpen,
+    enRevealed: popEnRevealed,
+    historyStack: popHistoryStack,
+    isSub: false,
+  });
 
   const isPipTok = !!(popAnchorEl && popAnchorEl.closest('#pip-sub-tab'));
   const pipDict = $('#pip-dict-body');
-  const tagsHtml = `
-    <div class="dict-status-bar">
-      <button type="button" class="vtag-ic known${curSt === 'known' ? ' on' : ''}" data-set-st="known" title="Known (1)" aria-label="Known">${IC_ST_KNOWN}<span class="vtag-lbl">Known</span></button>
-      <button type="button" class="vtag-ic learning${curSt === 'learning' ? ' on' : ''}" data-set-st="learning" title="Learning (2)" aria-label="Learning">${IC_ST_LEARNING}<span class="vtag-lbl">Learn</span></button>
-      <button type="button" class="vtag-ic unknown${curSt === 'unknown' ? ' on' : ''}" data-set-st="unknown" title="Unknown (3)" aria-label="Unknown">${IC_ST_UNKNOWN}<span class="vtag-lbl">Unknown</span></button>
-      <button type="button" class="vtag-ic ignore${curSt === 'ignore' ? ' on' : ''}" data-set-st="ignore" title="Ignore (4)" aria-label="Ignore">${IC_ST_IGNORE}<span class="vtag-lbl">Ignore</span></button>
-    </div>`;
 
   if (isPipTok && pipDict) {
     pop.classList.remove('open');
     pipDict.style.position = 'relative';
+    pipDict.dataset.popActiveWord = activeHeadword;
     pipDict.innerHTML = `<button type="button" class="pip-dict-close" data-pop-close="1" title="Close">×</button>` + bodyHtml + tagsHtml;
     pipDict.hidden = false;
     if (typeof attachContinuumBarToPop === 'function') attachContinuumBarToPop(pipDict);
@@ -2390,6 +2536,7 @@ function renderDictPop() {
   }
 
   if (pipDict) { pipDict.hidden = true; pipDict.innerHTML = ''; }
+  pop.dataset.popActiveWord = activeHeadword;
   pop.innerHTML = `<div class="dict-sheet-handle" aria-hidden="true"></div>` + bodyHtml + tagsHtml;
   pop.classList.add('open');
   if (typeof attachContinuumBarToPop === 'function') attachContinuumBarToPop(pop);
@@ -2399,6 +2546,12 @@ function renderDictPop() {
 
 function syncFlipCardHeight(inner, instant = false) {
   if (!inner) return;
+  // Dictionary Studio (.ds-flip-inner) uses pure CSS normal-flow height on the active face
+  // so it can NEVER collapse or overlap Immersion Sentences below it!
+  if (inner.classList.contains('ds-flip-inner')) {
+    inner.style.height = '';
+    return;
+  }
   const face = inner.classList.contains('flipped')
     ? inner.querySelector('.back')
     : inner.querySelector('.front');
@@ -2484,7 +2637,294 @@ function getClickedCharOffset(tokEl, evt) {
 }
 
 let popInFlightKey = '';
+let popSelectionLocked = false;
+
+function hasActiveTextSelection() {
+  try {
+    const sel = window.getSelection ? window.getSelection() : null;
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return false;
+    return sel.toString().trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function getCleanTextWithoutRuby(node) {
+  if (!node) return '';
+  try {
+    const clone = node.cloneNode(true);
+    if (clone.querySelectorAll) {
+      clone.querySelectorAll('rt, rp').forEach(el => el.remove());
+    }
+    return (clone.textContent || '').replace(/\s+/g, ' ').trim();
+  } catch {
+    return (node.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+}
+
+function getActiveJapaneseSelection() {
+  try {
+    const sel = window.getSelection ? window.getSelection() : null;
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
+      return null;
+    }
+    const range = sel.getRangeAt(0);
+    const anc = range.commonAncestorContainer;
+    const ancEl = anc.nodeType === Node.ELEMENT_NODE ? anc : anc.parentElement;
+    if (!ancEl) return null;
+    if (ancEl.closest('input, textarea, [contenteditable="true"]')) return null;
+
+    // Clone selection fragment and strip <rt>/<rp> so furigana never pollutes highlighted Kanji!
+    const frag = range.cloneContents();
+    frag.querySelectorAll('rt, rp').forEach(el => el.remove());
+    let text = (frag.textContent || '').replace(/[\r\n\t\s\u3000]+/g, '');
+    text = text.replace(/^[「」『』（）()【】\[\]〈〉《》〔〕｛｝{}。、・！？…―ー〜～.,!?:;"'`]+|[「」『』（）()【】\[\]〈〉《》〔〕｛｝{}。、・！？…―ー〜～.,!?:;"'`]+$/g, '');
+    const chars = [...text];
+    if (chars.length < 1 || chars.length > 36) return null;
+    if (!/[\u3040-\u30FF\u4E00-\u9FFF々ー]/.test(text)) return null;
+
+    let rect = range.getBoundingClientRect();
+    if ((!rect || (rect.width === 0 && rect.height === 0)) && range.getClientRects().length) {
+      rect = range.getClientRects()[0];
+    }
+    if (!rect || (rect.width === 0 && rect.height === 0)) return null;
+
+    // Extract clean surrounding sentence + media context for mining / context / AI
+    const sentContainer = ancEl.closest('.sub-text, .yt-sub-text, .fs-sub-line, .stage-sub-line, .pip-sub-line, .dg-scene-sub, .dg-beat-sub, .dg-ex-jp, .dict-ex-jp, .dm-msg-text, .dict-mono-def, .dpop-mono-def, p, li, .sub-row');
+    let sentence = sentContainer ? getCleanTextWithoutRuby(sentContainer) : '';
+    if (sentence.length > 220) sentence = sentence.slice(0, 220);
+
+    let animeId = '';
+    let videoId = '';
+    let title = '';
+    let ts = null;
+    const subRow = ancEl.closest('.sub-row');
+    if (subRow) {
+      const idx = Number(subRow.dataset.subIdx ?? subRow.dataset.idx);
+      if (subRow.closest('#yt-feed, #yt-scroll, #v-yt-play')) {
+        videoId = (typeof ytCurrentVideo !== 'undefined' && ytCurrentVideo?.id) ? ytCurrentVideo.id : '';
+        title = (typeof ytCurrentVideo !== 'undefined' && ytCurrentVideo?.title) ? ytCurrentVideo.title : '';
+        if (Number.isFinite(idx) && typeof ytCues !== 'undefined' && ytCues[idx]) ts = ytCues[idx].start;
+      } else {
+        animeId = (typeof currentTrack !== 'undefined' && currentTrack?.anime?.id) ? currentTrack.anime.id : '';
+        title = (typeof currentTrack !== 'undefined' && currentTrack?.anime?.title) ? currentTrack.anime.title : '';
+        if (Number.isFinite(idx) && typeof subCues !== 'undefined' && subCues[idx]) ts = subCues[idx].start;
+      }
+    } else if (ancEl.closest('.stage-sub-dock, .fs-sub-dock, .pip-sub-line')) {
+      if (ancEl.closest('#yt-stage-fs') || (typeof activeMediaSource !== 'undefined' && activeMediaSource === 'yt')) {
+        videoId = (typeof ytCurrentVideo !== 'undefined' && ytCurrentVideo?.id) ? ytCurrentVideo.id : '';
+        title = (typeof ytCurrentVideo !== 'undefined' && ytCurrentVideo?.title) ? ytCurrentVideo.title : '';
+      } else {
+        animeId = (typeof currentTrack !== 'undefined' && currentTrack?.anime?.id) ? currentTrack.anime.id : '';
+        title = (typeof currentTrack !== 'undefined' && currentTrack?.anime?.title) ? currentTrack.anime.title : '';
+      }
+    }
+
+    const snappedRect = {
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+    };
+    const virtualAnchor = {
+      getBoundingClientRect: () => snappedRect,
+      closest: selStr => (ancEl && ancEl.closest ? ancEl.closest(selStr) : null),
+      dataset: {},
+      classList: { add() {}, remove() {} },
+    };
+    return {
+      text,
+      sentence: sentence || text,
+      animeId,
+      videoId,
+      title,
+      ts,
+      ancEl,
+      virtualAnchor,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function mapServerGrammarMatch(gm) {
+  if (!gm || !gm.grammar_id) return null;
+  const cache = ensureGrammarSpanCacheAcct();
+  const ov = cache[gm.grammar_id] || null;
+  const prob = (ov && typeof ov.prob === 'number') ? ov.prob : Number(gm.continuum_prob || 0);
+  const st = (ov && ov.state) ? ov.state : String(gm.state || 'unseen');
+  const ignored = !!(ov && ov.ignored);
+  const onCurve = ov ? (!ignored && st !== 'settled' && prob < 0.82) : !!gm.on_curve;
+  return {
+    id: String(gm.grammar_id),
+    pattern: String(gm.pattern || gm.grammar_id),
+    reading: String(gm.reading || ''),
+    meaning_short: String(gm.meaning_short || ''),
+    jlpt: String(gm.jlpt || ''),
+    prob: Math.max(0, Math.min(1, Math.round(prob * 100) / 100)),
+    state: st,
+    ignored,
+    on_curve: onCurve,
+  };
+}
+
+async function openDictPopForSelection(selInfo) {
+  const info = selInfo || getActiveJapaneseSelection();
+  if (!info || !info.text) return false;
+  clearTimeout(popCloseTimer);
+  clearTimeout(popCtxTimer);
+  if (popCtxAbort) { try { popCtxAbort.abort(); } catch {} popCtxAbort = null; }
+
+  const text = info.text;
+  const sentence = info.sentence || text;
+  const animeId = info.animeId || '';
+  const videoId = info.videoId || '';
+  const title = info.title || '';
+
+  if (popAnchorEl && popAnchorEl.classList) popAnchorEl.classList.remove('active-lookup');
+  clearGrammarSpanPeerHighlight();
+  popAnchorEl = info.virtualAnchor;
+  popSelectionLocked = true;
+
+  const isPipTok = !!info.ancEl?.closest?.('#pip-sub-tab');
+  const inWatchParty = typeof watchParty !== 'undefined' && watchParty.active;
+  if (subAutoPause && !inWatchParty && !audio.paused && (curTab === 'subs' || isPipTok)) { audio.pause(); pausedByDict = true; renderDock(); }
+  if (subAutoPause && !inWatchParty && (curTab === 'yt-play' || isPipTok) && ytAdapter.isPlaying()) { ytAdapter.pause(); pausedByDict = true; }
+
+  const cacheKey = `SEL|${animeId || videoId}|${text}|${sentence.slice(0, 64)}`;
+  const ctxCacheKey = sentence ? `${animeId || videoId}|${text}|${text}|${sentence.slice(0, 120)}` : '';
+  const mySeq = ++popLookupSeq;
+
+  closeSubDictPop();
+  popHistoryStack.length = 0;
+  popExpanded = false;
+  popMonoIdx = -1;
+  popMonoDictsOpen = false;
+  popEnRevealed = false;
+  popOpen = true;
+  popWord = text;
+  popCtx = sentence;
+  popCharOff = 0;
+
+  const ctxInfo = {
+    word: text,
+    surf: text,
+    pos: '',
+    subPos: '',
+    read: '',
+    legacyCtx: text,
+    sentence,
+    before: '',
+    after: '',
+    animeId,
+    videoId,
+    title,
+    ts: info.ts,
+  };
+
+  const cachedPkg = dictClientCache.get(cacheKey) || null;
+  popData = cachedPkg ? cachedPkg.entries : null;
+  if (popData && popData.length && popData[0].word && !popData[0].is_expression) {
+    popWord = popData[0].word;
+  }
+  popMeta = {
+    ctxInfo,
+    rawEntries: cachedPkg ? cachedPkg.entries : [],
+    components: cachedPkg ? (cachedPkg.components || []) : [],
+    matchedPhrase: cachedPkg ? cachedPkg.matchedPhrase : '',
+    localHint: cachedPkg ? cachedPkg.localHint : '',
+    lowConfidence: cachedPkg ? cachedPkg.lowConfidence : false,
+    aiAvailable: cachedPkg ? cachedPkg.aiAvailable : false,
+    cachedContextual: (ctxCacheKey && dictCtxClientCache.has(ctxCacheKey)) ? dictCtxClientCache.get(ctxCacheKey) : null,
+    contextual: null,
+    ctxOpen: false,
+    ctxLoading: false,
+    grammarSpan: cachedPkg ? mapServerGrammarMatch(cachedPkg.grammarMatch) : null,
+    isSelection: true,
+    selectedText: text,
+  };
+
+  if (!isPipTok) positionDictPop(info.virtualAnchor);
+  renderDictPop();
+  if (cachedPkg) {
+    popInFlightKey = '';
+    return true;
+  }
+
+  popInFlightKey = cacheKey;
+  if (window._dictAbortCtrl) {
+    try { window._dictAbortCtrl.abort(); } catch {}
+  }
+  const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  window._dictAbortCtrl = abortCtrl;
+  try {
+    const params = new URLSearchParams();
+    params.set('q', text);
+    params.set('lemma', text);
+    params.set('exact_sel', '1');
+    if (sentence) params.set('sent', sentence.slice(0, 160));
+    if (title) params.set('title', title.slice(0, 80));
+    if (animeId) params.set('anime_id', animeId);
+
+    const res = await api(`/api/dict?${params.toString()}`, abortCtrl ? { signal: abortCtrl.signal } : {});
+    if (popInFlightKey === cacheKey) popInFlightKey = '';
+    if (!popOpen || popLookupSeq !== mySeq) return true;
+    const entries = res.entries || [];
+    const pkg = {
+      entries,
+      components: Array.isArray(res.components) ? res.components : [],
+      matchedPhrase: res.matched_phrase || '',
+      localHint: res.local_context_hint || '',
+      lowConfidence: !!res.low_confidence,
+      aiAvailable: !!res.ai_available,
+      grammarMatch: res.grammar_match || null,
+    };
+    if (entries.length || res.grammar_match) {
+      if (dictClientCache.size >= 400) {
+        const oldest = dictClientCache.keys().next().value;
+        if (oldest !== undefined) dictClientCache.delete(oldest);
+      }
+      dictClientCache.set(cacheKey, pkg);
+    }
+    popData = entries;
+    if (entries.length && entries[0].word && !entries[0].is_expression) {
+      popWord = entries[0].word;
+    }
+    popMeta = {
+      ctxInfo,
+      rawEntries: entries,
+      components: pkg.components,
+      matchedPhrase: pkg.matchedPhrase,
+      localHint: pkg.localHint,
+      lowConfidence: pkg.lowConfidence,
+      aiAvailable: pkg.aiAvailable,
+      cachedContextual: (res.contextual && res.contextual.contextual_meaning) ? res.contextual : (ctxCacheKey && dictCtxClientCache.has(ctxCacheKey) ? dictCtxClientCache.get(ctxCacheKey) : null),
+      contextual: null,
+      ctxOpen: false,
+      ctxLoading: false,
+      grammarSpan: mapServerGrammarMatch(res.grammar_match),
+      isSelection: true,
+      selectedText: text,
+    };
+    renderDictPop();
+    if (!isPipTok) positionDictPop(info.virtualAnchor);
+  } catch (e) {
+    if (popInFlightKey === cacheKey) popInFlightKey = '';
+    if (popOpen && popLookupSeq === mySeq) { popData = []; renderDictPop(); }
+  }
+  return true;
+}
+
 async function openDictPop(tokEl, evt = null) {
+  // Never let hover pointerover events hijack or spazz an active Highlight+Shift Selection popup!
+  if (popOpen && popSelectionLocked && evt && (evt.type === 'pointerover' || evt.type === 'mouseover')) {
+    return;
+  }
+  popSelectionLocked = false;
   if (!tokEl) return;
   clearTimeout(popCloseTimer);
   clearTimeout(popCtxTimer);
@@ -2507,6 +2947,8 @@ async function openDictPop(tokEl, evt = null) {
   if (popAnchorEl && popAnchorEl !== tokEl) popAnchorEl.classList.remove('active-lookup');
   popAnchorEl = tokEl;
   popAnchorEl.classList.add('active-lookup');
+  setGrammarSpanPeerHighlight(tokEl);
+  const gspanInfo = readLiveGrammarSpanFromTok(tokEl);
   const isPipTok = !!tokEl.closest('#pip-sub-tab');
   const inWatchParty = typeof watchParty !== 'undefined' && watchParty.active;
 
@@ -2554,6 +2996,7 @@ async function openDictPop(tokEl, evt = null) {
       contextual: null,
       ctxOpen: false,
       ctxLoading: false,
+      grammarSpan: gspanInfo,
     };
     try {
       const pushFn = window['__sangoPushAttention'];
@@ -2645,9 +3088,13 @@ async function openDictPop(tokEl, evt = null) {
     }
     popData = entries;
     // If Yomitan deterministic deinflection promoted a grammatically valid lemma over a Viterbi error,
-    // keep popWord aligned with popData[0] so vocab buttons & Anki mining target the right word!
+    // keep popWord aligned with popData[0] — but NEVER let a 1-char kana entry (e.g. `ね`) hijack a multi-char parser token!
     if (entries.length && entries[0].word && !entries[0].is_expression) {
-      popWord = entries[0].word;
+      const topW = entries[0].word;
+      const topIsSingleKana = [...topW].length === 1 && /^[\u3040-\u30FF]$/.test(topW);
+      if (!(topIsSingleKana && [...word].length >= 2)) {
+        popWord = topW;
+      }
     }
     popMeta = {
       ctxInfo,
@@ -2661,6 +3108,7 @@ async function openDictPop(tokEl, evt = null) {
       contextual: null,
       ctxOpen: false,
       ctxLoading: false,
+      grammarSpan: readLiveGrammarSpanFromTok(tokEl) || gspanInfo,
     };
     renderDictPop();
     if (!isPipTok) positionDictPop(tokEl);
@@ -2671,7 +3119,7 @@ async function openDictPop(tokEl, evt = null) {
 }
 
 function scheduleCloseDictPop() {
-  if (isMobileMode()) return;
+  if (isMobileMode() || popSelectionLocked) return;
   clearTimeout(popCloseTimer);
   const subOpenNow = !!(typeof subPopOpen !== 'undefined' && subPopOpen);
   popCloseTimer = setTimeout(() => {
@@ -2685,6 +3133,8 @@ function scheduleCloseDictPop() {
 }
 
 function closeDictPop(resumeIfPaused) {
+  popSelectionLocked = false;
+  clearGrammarSpanPeerHighlight();
   closeSubDictPop();
   popHistoryStack.length = 0;
   clearTimeout(popCloseTimer);

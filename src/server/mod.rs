@@ -23,7 +23,7 @@ use crate::library::{
 };
 use crate::models::{
     AccountRecord, AccountsStore, ActiveSession, AnimeSeries, AnimeStat, AnkiConfig, AppConfig,
-    CardWordDef, CustomAnimeMeta, DmContentShare, DmMessage, DmWordGame, DmWordGameItem, DmWordShare, EpisodeProgress, GoogleOAuthSecrets, HistoryEntry, ImmersionStats,
+    CardWordDef, CustomAnimeMeta, DmContentShare, DmGrammarShare, DmMessage, DmWordGame, DmWordGameItem, DmWordShare, EpisodeProgress, GoogleOAuthSecrets, HistoryEntry, ImmersionStats,
     LocalSecrets, MingoCard, PersistedData, Playlist, PlaylistItem, PublicAccount, PublicConfig,
     UserPrefs, UserPresence, UserProfile, YtBlockedChannel, YtCustomTab, YtSubscription, YtWatchLaterItem,
 };
@@ -2273,7 +2273,8 @@ fn apply_autopilot_auto_transitions(
         let Some(u) = st.user(acct_id) else {
             return 0;
         };
-        if !u.data.config.autopilot.auto_transitions {
+        // Respect BOTH master Autopilot toggle AND auto_transitions — NEVER silently mutate words when Autopilot is OFF!
+        if !u.data.config.autopilot.enabled || !u.data.config.autopilot.auto_transitions {
             return 0;
         }
         u.vocab.clone()
@@ -2282,7 +2283,11 @@ fn apply_autopilot_auto_transitions(
     let mut shifts: Vec<(String, WordStatus)> = Vec::new();
     for (w, ev) in evidence_map {
         let (st, canon) = snap_vocab.resolve_status(dict, w, "", false);
-        if canon.is_empty() || st == WordStatus::Ignored || st == WordStatus::Priority {
+        if canon.is_empty()
+            || st == WordStatus::Ignored
+            || st == WordStatus::Priority
+            || crate::vocab::is_universal_ignored_word(&canon, dict)
+        {
             continue;
         }
         let prob = km.predict_continuum_prob(&canon, "", dict, freq, ev);

@@ -9,6 +9,7 @@ mod deinflect;
 mod dict;
 mod ext_dict;
 mod grammar;
+mod grammar_spans;
 mod integrations;
 mod kitsunekko;
 mod knowledge;

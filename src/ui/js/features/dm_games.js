@@ -37,6 +37,28 @@ function renderDmWordHtml(w) {
     </div>`;
 }
 
+function renderDmGrammarHtml(g) {
+  const pat = String((g && g.pattern) || '');
+  const reading = String((g && g.reading) || '');
+  const hasSep = !!(reading && reading !== pat && reading !== pat.replace(/^[〜～]+/, ''));
+  const jlpt = String((g && g.jlpt) || '').trim();
+  const structure = String((g && g.structure) || '').trim();
+  return `
+    <div class="dm-word-bubble dm-grammar-bubble">
+      <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
+        <span style="font-family:var(--font-jp);font-size:17.5px;font-weight:700;color:var(--text)">${esc(pat)}</span>
+        ${hasSep ? `<span style="font-family:var(--font-jp);font-size:12px;color:var(--muted)">${esc(reading)}</span>` : ''}
+        ${jlpt ? `<span style="font-size:10px;font-weight:700;letter-spacing:.05em;color:var(--faint);text-transform:uppercase">${esc(jlpt)}</span>` : ''}
+      </div>
+      ${g && g.meaning ? `<div style="font-size:12.5px;color:var(--muted);line-height:1.48">${esc(g.meaning)}</div>` : ''}
+      ${structure ? `<div style="font-family:var(--font-jp);font-size:11px;color:var(--faint)">${esc(structure)}</div>` : ''}
+      <div class="dm-word-foot">
+        <span style="font-size:10px;color:var(--faint)">Grammar point</span>
+        <button type="button" class="dm-word-dict-btn" data-dm-open-grammar="${esc((g && g.id) || '')}">Grammar ↗</button>
+      </div>
+    </div>`;
+}
+
 let dmLiveVer = 0;
 let dmGameFilterByMsg = {}; // msgId -> 'all' | 'peer' | 'both' | 'left'
 let dmGameTickerByMsg = {}; // msgId -> { text, ts }

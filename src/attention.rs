@@ -491,6 +491,43 @@ pub fn record_poker_sus(
     let _ = save_store_unlocked(app_root, acct_id, &mut store);
 }
 
+/// Applies a soft downward attention friction nudge to specificity-gated lexical anchor words
+/// when the user explicitly marks a grammar point Unknown (`unseen` / `< 0.30`).
+/// Respects verified Anki RWKV traces (never erases card state) and fails closed on corrupt disk files.
+pub fn record_grammar_friction(
+    app_root: &Path,
+    acct_id: &str,
+    words: &[String],
+    now_ms: u64,
+) -> Result<usize, String> {
+    if acct_id.trim().is_empty() || words.is_empty() {
+        return Ok(0);
+    }
+    let _guard = io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = load_store_checked_unlocked(app_root, acct_id)?;
+    let eff_now = if now_ms > 0 { now_ms } else { now_ms_u64() };
+    let mut touched = 0usize;
+
+    for raw in words {
+        let w = raw.trim();
+        if w.is_empty() {
+            continue;
+        }
+        let rec = store.words.entry(w.to_string()).or_default();
+        rec.lookup_count = rec.lookup_count.saturating_add(1);
+        rec.last_lookup_ms = rec.last_lookup_ms.max(eff_now);
+        rec.last_seen_ms = rec.last_seen_ms.max(eff_now);
+        // Gentle scrutiny lift (capped at 0.80 — never a full Poker bust)
+        rec.sus_score = (rec.sus_score + 0.22).clamp(0.0, 0.80);
+        touched += 1;
+    }
+
+    if touched > 0 {
+        save_store_unlocked(app_root, acct_id, &mut store)?;
+    }
+    Ok(touched)
+}
+
 fn compute_record_delta(rec: &WordAttentionRecord, now_ms: u64) -> AttentionLogitDelta {
     let attentive_days = rec.passive_days.len();
     let distinct_shows = rec.passive_shows.len();

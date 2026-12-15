@@ -349,20 +349,19 @@ if ($('#vp-rank-card')) {
   });
 }
 
-let vpTab = 'priority';
+let vpTab = 'learning';
 let vpPageLimit = 220;
 let _vpSearchTimer = 0;
 function renderVocabPlayground(resetPage = true) {
   if (!monoReadinessData || !monoReadinessData.loaded) loadMonolingualReadiness(true);
-  if (vpTab === 'cal') vpTab = 'priority';
+  if (vpTab === 'cal' || vpTab === 'priority') vpTab = 'learning';
   if (resetPage) vpPageLimit = 220;
   $$('[data-vp-tab]').forEach(b => b.classList.toggle('on', b.dataset.vpTab === vpTab));
-  if ($('#vp-tab-pri')) $('#vp-tab-pri').textContent = `Priority (${vocab.priority.size})`;
   if ($('#vp-tab-lrn')) $('#vp-tab-lrn').textContent = `Learning (${vocab.learning.size})`;
   if ($('#vp-tab-kn')) $('#vp-tab-kn').textContent = `Known (${vocab.known.size})`;
   if ($('#vp-list-pane')) $('#vp-list-pane').hidden = false;
   if ($('#vp-list-search')) $('#vp-list-search').hidden = false;
-  const set = vpTab === 'priority' ? vocab.priority : (vpTab === 'learning' ? vocab.learning : vocab.known);
+  const set = vpTab === 'learning' ? vocab.learning : vocab.known;
   const q = ($('#vp-list-search')?.value || '').trim().toLowerCase();
   const words = q ? [...set].filter(w => w.toLowerCase().includes(q)) : [...set];
   const wl = $('#vp-word-list');
@@ -522,9 +521,8 @@ function dismissCalChipsForWord(w, status, explicitChip = null, showToast = fals
         }
       }
       if (isVocabPlaygroundVisible()) {
-        $('#vp-tab-pri').textContent = `Priority (${vocab.priority.size})`;
-        $('#vp-tab-lrn').textContent = `Learning (${vocab.learning.size})`;
-        $('#vp-tab-kn').textContent = `Known (${vocab.known.size})`;
+        if ($('#vp-tab-lrn')) $('#vp-tab-lrn').textContent = `Learning (${vocab.learning.size})`;
+        if ($('#vp-tab-kn')) $('#vp-tab-kn').textContent = `Known (${vocab.known.size})`;
       }
     }, 830);
   });
@@ -537,7 +535,7 @@ function handleCalChipClick(e) {
   const w = yes ? yes.dataset.calYes : no.dataset.calNo;
   const chip = e.target.closest('[data-cal-chip]');
   if (chip && chip.classList.contains('sinking')) return;
-  const st = yes ? 'known' : 'priority';
+  const st = yes ? 'known' : 'unknown';
   dismissCalChipsForWord(w, st, chip, true);
   setWordStatus(w, st);
 }
@@ -3743,6 +3741,7 @@ ytFeedEl.addEventListener('click', e => {
   }
   const tok = e.target.closest('.tok');
   if (tok) {
+    if (typeof hasActiveTextSelection === 'function' && hasActiveTextSelection()) return;
     if (tok.dataset.annot === '1') return;
     e.stopPropagation();
     const w = tok.dataset.word;
@@ -3751,6 +3750,7 @@ ytFeedEl.addEventListener('click', e => {
     setWordStatus(w, 'known');
     return;
   }
+  if (typeof hasActiveTextSelection === 'function' && hasActiveTextSelection()) return;
   // Clicking anywhere on the subtitle row (including left/right margins outside the text box) moves playback straight to it!
   const row = e.target.closest('.sub-row[data-sub-idx]');
   if (row) {

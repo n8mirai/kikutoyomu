@@ -120,6 +120,24 @@ export async function runApiContractsSuite(ctx) {
     `JP=${(sJp.json?.results || sJp.json?.entries || []).length} EN=${(sEn.json?.results || sEn.json?.entries || []).length} exHit=${(exHit.json?.examples || []).length}`,
   );
 
+  // Known Words Pagination Contract (infinite scroll must reach beyond first 50 words)
+  const [knP1, knP2] = await Promise.all([
+    httpRaw(`${baseUrl}/api/dict/search?filter=known&limit=40&offset=0`),
+    httpRaw(`${baseUrl}/api/dict/search?filter=known&limit=40&offset=40`),
+  ]);
+  const kn1Words = new Set((knP1.json?.results || []).map(r => r.word));
+  const kn2Words = (knP2.json?.results || []).map(r => r.word);
+  const kn2Unique = kn2Words.filter(w => !kn1Words.has(w)).length;
+  const knTotal = Number(knP1.json?.total || 0);
+  const knPaginationOk = knP1.status === 200 && knP2.status === 200
+    && typeof knP1.json?.has_more === 'boolean'
+    && (knTotal <= 40 ? true : (knP1.json?.has_more === true && kn2Unique > 0));
+  reporter.check(
+    'Dictionary Known tab pagination (offset + total + has_more beyond 50 words)',
+    knPaginationOk,
+    `total=${knTotal}, p1=${kn1Words.size}, p2_new=${kn2Unique}, has_more=${knP1.json?.has_more}`,
+  );
+
   // 5. Single-Source-of-Truth Known-Word Space & Flex Hygiene (ZERO universal ignored particles!)
   const accounts = st?.accounts || [];
   const peer = accounts.find(a => a.id !== 'default' && (a.username === 'schoenin' || a.id.includes('schoenin'))) || accounts.find(a => a.id !== 'default');
@@ -217,6 +235,41 @@ export async function runApiContractsSuite(ctx) {
       Array.isArray(subRes.json?.cues) && subRes.json.cues.length > 0 &&
       Array.isArray(corpRes.json?.words) && corpRes.json.words.length > 0,
       `cues=${subRes.json?.cues?.length ?? 0} (${subRes.enc}), corpus_words=${corpRes.json?.words?.length ?? 0} (${corpRes.enc})`,
+    );
+
+    // Phase B Layer 2 Non-Destructive Wholesale Grammar Spans Contract
+    const allCues = subRes.json?.cues || [];
+    let spanCueCount = 0;
+    let totalSpans = 0;
+    let curveSpans = 0;
+    let bleedSpans = 0;
+    let badSpanErr = '';
+    for (const cue of allCues) {
+      if (!Array.isArray(cue.grammar_spans) || !cue.grammar_spans.length) continue;
+      spanCueCount++;
+      const tLen = Array.isArray(cue.tokens) ? cue.tokens.length : 0;
+      for (const sp of cue.grammar_spans) {
+        totalSpans++;
+        if (sp.on_curve) curveSpans++;
+        if (typeof sp.bleed_start_tok === 'number') bleedSpans++;
+        if (
+          !sp.grammar_id || !sp.pattern ||
+          typeof sp.start_tok !== 'number' || typeof sp.end_tok !== 'number' ||
+          sp.start_tok < 0 || sp.end_tok <= sp.start_tok || sp.end_tok > tLen ||
+          typeof sp.continuum_prob !== 'number' || sp.continuum_prob < 0 || sp.continuum_prob > 1 ||
+          typeof sp.on_curve !== 'boolean' ||
+          (sp.state === 'settled' && sp.on_curve === true)
+        ) {
+          badSpanErr = `invalid span ${JSON.stringify(sp).slice(0, 120)} (toks=${tLen})`;
+          break;
+        }
+      }
+      if (badSpanErr) break;
+    }
+    reporter.check(
+      `Phase B Grammar Spans (${sampleShow.id}/${ep.id}): non-destructive schema & curve stamping`,
+      !badSpanErr && totalSpans > 0,
+      badSpanErr || `spans=${totalSpans} across ${spanCueCount}/${allCues.length} cues (on_curve=${curveSpans}, verb_bleed=${bleedSpans})`,
     );
   }
 
@@ -516,18 +569,29 @@ export async function runApiContractsSuite(ctx) {
     typeof p.id === 'string' && p.id.length > 0 &&
     typeof p.pattern === 'string' && p.pattern.length > 0 &&
     typeof p.intuition === 'string' && p.intuition.length >= 20 &&
+    typeof p.continuum_prob === 'number' && p.continuum_prob >= 0 && p.continuum_prob <= 1 &&
+    typeof p.priority === 'boolean' && typeof p.ignored === 'boolean' &&
     Array.isArray(p.examples) && p.examples.length >= 1 &&
     p.examples.every(ex => typeof ex.jp === 'string' && Array.isArray(ex.tokens) && ex.tokens.length >= 1),
   );
+  const spineHasCont = Array.isArray(gsj.spine) && gsj.spine.length >= 300 && gsj.spine.every(s =>
+    typeof s.continuum_prob === 'number' && s.continuum_prob >= 0 && s.continuum_prob <= 1 &&
+    typeof s.priority === 'boolean' && typeof s.ignored === 'boolean',
+  );
+  const mapHasCont = Array.isArray(gmj.nodes) && gmj.nodes.length >= 300 && gmj.nodes.every(n =>
+    typeof n.continuum_prob === 'number' && n.continuum_prob >= 0 && n.continuum_prob <= 1 &&
+    typeof n.priority === 'boolean' && typeof n.ignored === 'boolean',
+  );
   reporter.check(
-    'Grammar Brain APIs (/stream, /map, /point, /search) serve exhaustive tokenized natural-language corpus',
+    'Grammar Brain APIs (/stream, /map, /point, /search) serve exhaustive tokenized corpus + unified 0.00–1.00 continuum_prob',
     grStream.status === 200 && gsj.ok === true && gsj.total >= 300 && gptsTokenized &&
-    Array.isArray(gsj.spine) && gsj.spine.length >= 300 &&
+    spineHasCont &&
     grMap.status === 200 && gmj.ok === true && Array.isArray(gmj.constellations) && gmj.constellations.length >= 5 &&
-    Array.isArray(gmj.nodes) && gmj.nodes.length >= 300 &&
+    mapHasCont &&
     grPoint?.status === 200 && grPoint.json?.ok === true && grPoint.json?.point?.id === firstGp?.id &&
+    typeof grPoint.json?.point?.continuum_prob === 'number' &&
     grSearch.status === 200 && grSearch.json?.ok === true && Array.isArray(grSearch.json?.results) && grSearch.json.results.length >= 1,
-    `total=${gsj.total ?? 0}, streamPts=${gpts.length}, constellations=${gmj.constellations?.length ?? 0}, search(のに)=${grSearch.json?.results?.length ?? 0}`,
+    `total=${gsj.total ?? 0}, streamPts=${gpts.length}, p0=${firstGp?.continuum_prob ?? '?'}, constellations=${gmj.constellations?.length ?? 0}, search(のに)=${grSearch.json?.results?.length ?? 0}`,
   );
 
   // 20. Sango Forge Unified IDE Padlock Gate & Live Swarm/Triage State Contract

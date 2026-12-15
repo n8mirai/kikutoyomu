@@ -201,6 +201,7 @@ wmGridEl.addEventListener('pointerout', e => {
   if (tok && hoveredTokEl === tok) { hoveredTokEl = null; if (popOpen) scheduleCloseDictPop(); }
 });
 wmGridEl.addEventListener('click', e => {
+  if (typeof hasActiveTextSelection === 'function' && hasActiveTextSelection()) return;
   const tok = e.target.closest('.tok'); if (!tok) return;
   e.stopPropagation();
   const w = tok.dataset.word;
@@ -238,6 +239,7 @@ subFeedEl.addEventListener('pointerout', e => {
 
 // Single click on a word toggles known/unknown; clicking anywhere else on the subtitle card seeks playback to it!
 subFeedEl.addEventListener('click', e => {
+  if (typeof hasActiveTextSelection === 'function' && hasActiveTextSelection()) return;
   const chainChk = e.target.closest('[data-chain-cue]');
   if (chainChk) {
     e.stopPropagation();
@@ -378,6 +380,39 @@ dictPopEl.addEventListener('click', e => {
     if (popAnchorEl && !popAnchorEl.closest('#pip-sub-tab')) positionDictPop(popAnchorEl);
     return;
   }
+  const gramOpenBtn = e.target.closest('[data-pop-grammar-open]');
+  if (gramOpenBtn) {
+    const gid = gramOpenBtn.dataset.popGrammarOpen || '';
+    if (gid && typeof openGrammarPointInStudio === 'function') {
+      closeDictPop(false);
+      if (typeof closeClipPop === 'function' && clipPopOpen) closeClipPop();
+      if (typeof stopActiveCardArtifact === 'function') stopActiveCardArtifact();
+      openGrammarPointInStudio(gid);
+    }
+    return;
+  }
+  const gramStBtn = e.target.closest('[data-pop-grammar-st]');
+  if (gramStBtn) {
+    const gid = gramStBtn.dataset.popGrammarId || '';
+    const st = gramStBtn.dataset.popGrammarSt || '';
+    const pat = gramStBtn.dataset.popGrammarPat || '';
+    if (gid && st && typeof dgPersistGrammarState === 'function') {
+      if (typeof ensureGrammarSpanCacheAcct === 'function') {
+        const gc = ensureGrammarSpanCacheAcct();
+        if (!gc[gid] && popMeta?.grammarSpan?.id === gid) {
+          gc[gid] = {
+            pattern: pat || popMeta.grammarSpan.pattern || '',
+            prob: popMeta.grammarSpan.prob,
+            state: popMeta.grammarSpan.state,
+            ignored: !!popMeta.grammarSpan.ignored,
+            on_curve: !!popMeta.grammarSpan.on_curve,
+          };
+        }
+      }
+      dgPersistGrammarState(gid, st, false);
+    }
+    return;
+  }
   if ((e.target.closest('[data-pop-dict]') || e.target.closest('.dict-word')) && popWord && typeof openInDictStudio === 'function') {
     const rd = (popData && popData[0] && popData[0].reading) || '';
     const w = (popData && popData[0] && popData[0].word) || popWord;
@@ -505,6 +540,39 @@ if (pipSubTabEl) {
       }).catch(() => {});
       return;
     }
+    const gramOpenBtn = e.target.closest('[data-pop-grammar-open]');
+    if (gramOpenBtn) {
+      e.stopPropagation();
+      const gid = gramOpenBtn.dataset.popGrammarOpen || '';
+      if (gid && typeof openGrammarPointInStudio === 'function') {
+        closeDictPop(false);
+        openGrammarPointInStudio(gid);
+      }
+      return;
+    }
+    const gramStBtn = e.target.closest('[data-pop-grammar-st]');
+    if (gramStBtn) {
+      e.stopPropagation();
+      const gid = gramStBtn.dataset.popGrammarId || '';
+      const st = gramStBtn.dataset.popGrammarSt || '';
+      const pat = gramStBtn.dataset.popGrammarPat || '';
+      if (gid && st && typeof dgPersistGrammarState === 'function') {
+        if (typeof ensureGrammarSpanCacheAcct === 'function') {
+          const gc = ensureGrammarSpanCacheAcct();
+          if (!gc[gid] && popMeta?.grammarSpan?.id === gid) {
+            gc[gid] = {
+              pattern: pat || popMeta.grammarSpan.pattern || '',
+              prob: popMeta.grammarSpan.prob,
+              state: popMeta.grammarSpan.state,
+              ignored: !!popMeta.grammarSpan.ignored,
+              on_curve: !!popMeta.grammarSpan.on_curve,
+            };
+          }
+        }
+        dgPersistGrammarState(gid, st, false);
+      }
+      return;
+    }
     if (e.target.closest('[data-pop-dict]') && popWord && typeof openInDictStudio === 'function') {
       e.stopPropagation();
       const rd = (popData && popData[0] && popData[0].reading) || '';
@@ -596,19 +664,34 @@ if (dictSubPopEl) {
     const top = (Array.isArray(subPopData) && subPopData[0]) || null;
     const targetW = (top && top.word) ? top.word : subPopWord;
     const targetRd = (top && top.reading) || '';
-    if (e.target.closest('[data-sub-close]')) { closeSubDictPop(); return; }
-    if (e.target.closest('[data-sub-dict]') && targetW && typeof openInDictStudio === 'function') {
+    if (e.target.closest('[data-pop-close],[data-sub-close]')) { closeSubDictPop(); return; }
+    if (e.target.closest('[data-pop-dict],[data-sub-dict]') && targetW && typeof openInDictStudio === 'function') {
       closeDictPop(false);
       if (typeof closeClipPop === 'function' && clipPopOpen) closeClipPop();
       if (typeof stopActiveCardArtifact === 'function') stopActiveCardArtifact();
       openInDictStudio(targetW, targetRd);
       return;
     }
-    const dmBtn = e.target.closest('[data-sub-dm]');
+    const dmBtn = e.target.closest('[data-pop-dm],[data-sub-dm]');
     if (dmBtn && targetW) { openDmSharePop(dmBtn, { word: targetW }, `Word 「${targetW}」`); return; }
-    const mineBtn = e.target.closest('[data-sub-mine]');
+    const mineBtn = e.target.closest('[data-pop-mine],[data-sub-mine]');
     if (mineBtn && targetW && typeof createCardFromDict === 'function') {
       createCardFromDict(targetW, targetRd, null, false, mineBtn);
+      return;
+    }
+    const pickCand = e.target.closest('[data-pop-pick-idx]');
+    if (pickCand && Array.isArray(subPopData)) {
+      const idx = Number(pickCand.dataset.popPickIdx);
+      if (idx > 0 && idx < subPopData.length) {
+        const picked = subPopData[idx];
+        subPopData = [picked, ...subPopData.filter((_, i) => i !== idx)];
+        subPopWord = picked.word || subPopWord;
+        subPopMonoIdx = -1;
+        subPopMonoDictsOpen = false;
+        subPopEnRevealed = false;
+        subPopExpanded = false;
+        renderSubDictPop();
+      }
       return;
     }
     const subMonoTok = e.target.closest('.dict-mono-tok[data-word]:not(.ign)');
@@ -616,26 +699,26 @@ if (dictSubPopEl) {
       openSubDictPop(subMonoTok, true);
       return;
     }
-    if (e.target.closest('[data-sub-mono-more]')) {
+    if (e.target.closest('[data-pop-mono-more],[data-sub-mono-more]')) {
       subPopMonoDictsOpen = !subPopMonoDictsOpen;
       renderSubDictPop();
       return;
     }
-    const pickMono = e.target.closest('[data-sub-mono-idx]');
+    const pickMono = e.target.closest('[data-pop-mono-idx],[data-sub-mono-idx]');
     if (pickMono) {
-      subPopMonoIdx = Number(pickMono.dataset.subMonoIdx) || 0;
+      subPopMonoIdx = Number(pickMono.dataset.popMonoIdx ?? pickMono.dataset.subMonoIdx) || 0;
       renderSubDictPop();
       return;
     }
-    if (e.target.closest('[data-sub-more]')) {
+    if (e.target.closest('[data-pop-more],[data-sub-more]')) {
       subPopExpanded = !subPopExpanded;
       renderSubDictPop();
       return;
     }
-    if (e.target.closest('[data-sub-reveal-en]')) {
+    if (e.target.closest('[data-pop-reveal-en],[data-sub-reveal-en]')) {
       subPopEnRevealed = !subPopEnRevealed;
       if (!subPopEnRevealed) subPopExpanded = false;
-      const inner = $('#dict-sub-pop [data-sub-flip-inner]');
+      const inner = $('#dict-sub-pop [data-dict-flip-inner]') || $('#dict-sub-pop [data-sub-flip-inner]');
       if (inner) {
         inner.classList.toggle('flipped', subPopEnRevealed);
         syncFlipCardHeight(inner);
@@ -644,9 +727,10 @@ if (dictSubPopEl) {
       }
       return;
     }
-    const stBtn = e.target.closest('[data-sub-st]');
+    const stBtn = e.target.closest('[data-set-st],[data-sub-st]');
     if (stBtn && targetW) {
-      setWordStatus(targetW, stBtn.dataset.subSt);
+      const nextSt = stBtn.dataset.setSt || stBtn.dataset.subSt;
+      setWordStatus(targetW, nextSt);
       renderSubDictPop();
       if (popOpen) renderDictPop();
       return;
@@ -656,7 +740,9 @@ if (dictSubPopEl) {
 
 document.addEventListener('click', e => {
   if (popOpen && !e.target.closest('#dict-pop') && !e.target.closest('#dict-sub-pop') && !e.target.closest('#pip-dict-body') && !e.target.closest('.tok') && !e.target.closest('#dm-share-pop')) {
-    closeDictPop(true);
+    if (!(typeof hasActiveTextSelection === 'function' && hasActiveTextSelection() && typeof popSelectionLocked !== 'undefined' && popSelectionLocked)) {
+      closeDictPop(true);
+    }
   }
   const epPop = $('#ep-syn-pop');
   if (epPop && !epPop.hidden && !e.target.closest('#ep-syn-pop') && !e.target.closest('[data-ep-syn]') && !e.target.closest('[data-rail-syn]')) {

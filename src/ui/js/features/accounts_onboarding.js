@@ -1180,8 +1180,9 @@ $('#cr-ed-del').onclick = async () => {
 };
 
 async function finishAccountSwitch(msg, newAcctId = null) {
-  resetClientVocabSyncState();
   if (newAcctId !== null) setClientAccountId(newAcctId);
+  if (typeof resetAllPerAccountClientState === 'function') resetAllPerAccountClientState();
+  else resetClientVocabSyncState();
   acctWelcomeMode = false;
   ytCat = 'foryou';
   ytCatFeeds.clear(); ytHomeData = null;
@@ -1206,6 +1207,13 @@ async function finishAccountSwitch(msg, newAcctId = null) {
   epCompCache.clear();
   closeAccountsGateAnimated(async () => {
     await loadState();
+    // Refresh active subtitle tracks (so new account's grammar_spans & purple guesses replace previous user's!)
+    if (typeof currentTrack !== 'undefined' && currentTrack && currentTrack.anime && currentTrack.ep && typeof loadSubtitlesForTrack === 'function') {
+      loadSubtitlesForTrack(currentTrack.anime.id, currentTrack.ep.id);
+    }
+    if (curTab === 'books' && typeof renderBooksView === 'function') {
+      renderBooksView();
+    }
     renderAiMessages();
     toast(msg);
   });
@@ -1463,15 +1471,36 @@ document.addEventListener('pointerout', e => {
   }
 });
 document.addEventListener('click', e => {
+  if (typeof hasActiveTextSelection === 'function' && hasActiveTextSelection()) return;
   if (e.target.closest('[data-cal-yes],[data-cal-no],[data-seek-cue],[data-mine-cue],[data-chain-cue],[data-pop-mine],[data-fs-mine],#pip-mine,#dict-pop,#dict-sub-pop,.cmp-word-box')) return;
   // Click-to-lookup is for token chips in Vocab and History (subtitles & Word Overlap use click=toggle Known, Shift=dictionary!)
   const tok = e.target.closest('#v-ai .tok, #home-profile-sec .tok, .h-word-chip.tok');
   if (tok) { openDictPop(tok); }
 });
 
+// Phase C: Holding Shift while finishing a drag-selection anywhere in Sango triggers Direct-to-Define immediately!
+document.addEventListener('mouseup', e => {
+  if (!(e.shiftKey || shiftHeld)) return;
+  if (e.target && e.target.closest && e.target.closest('#dict-pop, #dict-sub-pop')) return;
+  requestAnimationFrame(() => {
+    if (typeof getActiveJapaneseSelection === 'function' && typeof openDictPopForSelection === 'function') {
+      const selInfo = getActiveJapaneseSelection();
+      if (selInfo) openDictPopForSelection(selInfo);
+    }
+  });
+});
+
 document.addEventListener('keydown', e => {
   if (e.key === 'Shift') {
     shiftHeld = true;
+    // Phase C: Arbitrary Character Selection + Shift overrides Layer 1 token boundaries on demand!
+    if (typeof getActiveJapaneseSelection === 'function' && typeof openDictPopForSelection === 'function') {
+      const selInfo = getActiveJapaneseSelection();
+      if (selInfo) {
+        openDictPopForSelection(selInfo);
+        return;
+      }
+    }
     if (typeof hoveredMonoTokEl !== 'undefined' && hoveredMonoTokEl && hoveredMonoTokEl.isConnected) {
       openSubDictPop(hoveredMonoTokEl, false);
       return;

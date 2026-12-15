@@ -1,0 +1,1496 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "id": "g_ikani_ka",
+      "pattern": "いかに〜か",
+      "reading": "いかに〜か",
+      "meaning_short": "how much; to what extent",
+      "intuition": "This pattern adds a dramatic, almost literary weight to questions about degree or intensity. It’s not just asking 'how much,' but emphasizing the sheer scale or difficulty of something, often used in rhetorical questions or when pondering the profound nature of a situation.",
+      "structure": "いかに + [verb/adjective/noun] + か",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 1010,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "いかに難しいか",
+          "いかに重要か",
+          "いかにしてか",
+          "いかに思おうか",
+          "いかに生きるか"
+        ],
+        "negative_guards": [
+          "いかにして",
+          "いかにか"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼がいかに苦労したかは、誰にも分からない。",
+          "en": "No one knows just how much he struggled.",
+          "hl_text": "いかに苦労したか"
+        },
+        {
+          "jp": "人生をいかに生きるかが、最も重要な問いだ。",
+          "en": "How to live one's life is the most important question.",
+          "hl_text": "いかに生きるか"
+        }
+      ]
+    },
+    {
+      "id": "g_sazo_darou",
+      "pattern": "さぞ〜だろう",
+      "reading": "さぞ〜だろう",
+      "meaning_short": "surely; must be very",
+      "intuition": "Use this when you are empathizing with someone's situation, imagining how they must feel. It carries a sense of 'I can only imagine how...' and is perfect for expressing sympathy or deep understanding of another's joy, pain, or difficulty.",
+      "structure": "さぞ + [adjective/verb] + だろう/でしょう",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 1011,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "さぞかし大変だろう",
+          "さぞ驚いたことだろう",
+          "さぞ嬉しいだろう",
+          "さぞや辛いだろう"
+        ],
+        "negative_guards": [
+          "さぞかし",
+          "さぞや"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "一人で育てた子供が結婚するなんて、さぞ嬉しいだろう。",
+          "en": "You must be so happy that the child you raised alone is getting married.",
+          "hl_text": "さぞ嬉しいだろう"
+        },
+        {
+          "jp": "突然の事故で、ご家族はさぞ驚かれたことでしょう。",
+          "en": "The family must have been so shocked by the sudden accident.",
+          "hl_text": "さぞ驚かれたことでしょう"
+        }
+      ]
+    },
+    {
+      "id": "g_shikaraba",
+      "pattern": "しからば",
+      "reading": "しからば",
+      "meaning_short": "if so; in that case",
+      "intuition": "This is a stiff, slightly old-fashioned way of saying 'if that is the case.' It sounds decisive and logical, often used in formal debates, written correspondence, or when someone is drawing a firm conclusion based on previous information.",
+      "structure": "しからば + [sentence]",
+      "constellation": "conditionals",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 1012,
+      "near": [
+        "それでは",
+        "そうであれば"
+      ],
+      "matchers": {
+        "patterns": [
+          "しからば承知いたしました",
+          "しからばどうする",
+          "しからば参りましょう"
+        ],
+        "negative_guards": [
+          "しからばず"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "しからば、次の会議でその件について話し合いましょう。",
+          "en": "In that case, let's discuss that matter at the next meeting.",
+          "hl_text": "しからば"
+        },
+        {
+          "jp": "しからば、私の方で責任を持って対処いたします。",
+          "en": "If so, I will take responsibility and handle it.",
+          "hl_text": "しからば"
+        }
+      ]
+    },
+    {
+      "id": "g_takaga",
+      "pattern": "たかが",
+      "reading": "たかが",
+      "meaning_short": "only; merely; just a",
+      "intuition": "This word is used to dismiss something as insignificant or not worth worrying about. It carries a tone of belittlement or perspective—reminding yourself or others that 'it's just X, don't make a big deal out of it.'",
+      "structure": "たかが + [noun/amount] + (〜ない)",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 1013,
+      "near": [
+        "せいぜい"
+      ],
+      "matchers": {
+        "patterns": [
+          "たかが知れている",
+          "たかが子供",
+          "たかが金",
+          "たかが一度の失敗"
+        ],
+        "negative_guards": [
+          "たかがい"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "たかが一度の失敗で、諦めることはない。",
+          "en": "Don't give up just because of one failure.",
+          "hl_text": "たかが一度の失敗"
+        },
+        {
+          "jp": "彼の才能なんて、たかが知れている。",
+          "en": "His talent is nothing to write home about (is limited).",
+          "hl_text": "たかが知れている"
+        }
+      ]
+    },
+    {
+      "id": "g_tsutoni",
+      "pattern": "つとに",
+      "reading": "つとに",
+      "meaning_short": "long ago; already",
+      "intuition": "This is a literary adverb used to describe something that has been known, recognized, or established for a long time. It feels academic and sophisticated, often used when discussing historical facts or long-standing reputations.",
+      "structure": "つとに + [verb/adjective]",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 1014,
+      "near": [
+        "以前から",
+        "早くから"
+      ],
+      "matchers": {
+        "patterns": [
+          "つとに有名である",
+          "つとに知られている",
+          "つとに認識されていた"
+        ],
+        "negative_guards": [
+          "つとにない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "その事実は、学者の間ではつとに知られていた。",
+          "en": "That fact had long been known among scholars.",
+          "hl_text": "つとに知られていた"
+        },
+        {
+          "jp": "彼はつとにこの分野の第一人者として認められている。",
+          "en": "He has long been recognized as a leading expert in this field.",
+          "hl_text": "つとに"
+        }
+      ]
+    },
+    {
+      "id": "g_nakanzuku",
+      "pattern": "なかんずく",
+      "reading": "なかんずく",
+      "meaning_short": "especially; above all",
+      "intuition": "When you want to single out one item from a group as being the most important or prominent, 'nakanzuku' is the elegant choice. It carries a weight of authority and is typically found in formal writing or speeches.",
+      "structure": "なかんずく + [noun]",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 1015,
+      "near": [
+        "とりわけ",
+        "特に"
+      ],
+      "matchers": {
+        "patterns": [
+          "なかんずく重要だ",
+          "なかんずく彼が",
+          "なかんずくこの点は"
+        ],
+        "negative_guards": [
+          "なかんずくは"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "多くの問題があるが、なかんずく教育の改善が急務だ。",
+          "en": "There are many problems, but above all, improving education is urgent.",
+          "hl_text": "なかんずく"
+        },
+        {
+          "jp": "彼は多くの才能に恵まれているが、なかんずく語学のセンスは抜群だ。",
+          "en": "He is blessed with many talents, but especially his sense for languages is outstanding.",
+          "hl_text": "なかんずく"
+        }
+      ]
+    },
+    {
+      "id": "g_mohaya",
+      "pattern": "もはや",
+      "reading": "もはや",
+      "meaning_short": "already; no longer",
+      "intuition": "This word marks a turning point. It's used when a situation has progressed to a point where the previous state is gone forever, or when something is now inevitable. It often carries a slightly dramatic or resigned tone.",
+      "structure": "もはや + [verb (negative)]",
+      "constellation": "aspect_regret",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 1016,
+      "near": [
+        "すでに",
+        "もう"
+      ],
+      "matchers": {
+        "patterns": [
+          "もはや手遅れだ",
+          "もはやこれまで",
+          "もはや不可能だ",
+          "もはや存在しない"
+        ],
+        "negative_guards": [
+          "もはやい"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "事態は深刻で、もはや我々の手には負えない。",
+          "en": "The situation is serious, and it is already beyond our control.",
+          "hl_text": "もはや"
+        },
+        {
+          "jp": "彼との信頼関係は、もはや修復不可能だ。",
+          "en": "The relationship of trust with him is no longer repairable.",
+          "hl_text": "もはや"
+        }
+      ]
+    },
+    {
+      "id": "g_yoriginakusareru",
+      "pattern": "余儀なくされる",
+      "reading": "よぎなくされる",
+      "meaning_short": "to be forced to do",
+      "intuition": "This is the go-to phrase for describing situations where external circumstances leave you no choice but to take a specific action. It implies a lack of agency—you are being pushed by events beyond your control.",
+      "structure": "[noun] + を余儀なくされる",
+      "constellation": "causation",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 1017,
+      "near": [
+        "強いられる"
+      ],
+      "matchers": {
+        "patterns": [
+          "中止を余儀なくされる",
+          "撤退を余儀なくされる",
+          "変更を余儀なくされる"
+        ],
+        "negative_guards": [
+          "余儀なくする"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "台風の影響で、試合は中止を余儀なくされた。",
+          "en": "Due to the typhoon, the match was forced to be cancelled.",
+          "hl_text": "中止を余儀なくされた"
+        },
+        {
+          "jp": "経営不振により、店舗の閉鎖を余儀なくされた。",
+          "en": "Due to poor business performance, we were forced to close the store.",
+          "hl_text": "閉鎖を余儀なくされた"
+        }
+      ]
+    },
+    {
+      "id": "g_aimatte",
+      "pattern": "相まって",
+      "reading": "あいまって",
+      "meaning_short": "combined with; interacting",
+      "intuition": "Use this when two or more factors work together to create a specific result. It’s not just 'and'; it implies a synergistic effect where the combination produces something greater or more intense than the parts alone.",
+      "structure": "[A] と [B] が相まって",
+      "constellation": "causation",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 1018,
+      "near": [
+        "重なって"
+      ],
+      "matchers": {
+        "patterns": [
+          "努力と才能が相まって",
+          "不況と円安が相まって",
+          "美しさと強さが相まって"
+        ],
+        "negative_guards": [
+          "相まっては"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "才能と努力が相まって、彼は成功を収めた。",
+          "en": "Combined with talent and effort, he achieved success.",
+          "hl_text": "相まって"
+        },
+        {
+          "jp": "美しい景色と美味しい食事が相まって、最高の旅行になった。",
+          "en": "The beautiful scenery combined with the delicious food made for the best trip.",
+          "hl_text": "相まって"
+        }
+      ]
+    },
+    {
+      "id": "g_aete",
+      "pattern": "敢えて",
+      "reading": "あえて",
+      "meaning_short": "daringly; intentionally",
+      "intuition": "This implies doing something that goes against the grain, requires courage, or is counter-intuitive. It’s the feeling of 'I know this is difficult/unpopular, but I am choosing to do it anyway.'",
+      "structure": "敢えて + [verb]",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 1019,
+      "near": [
+        "無理に",
+        "思い切って"
+      ],
+      "matchers": {
+        "patterns": [
+          "敢えて言うなら",
+          "敢えて挑戦する",
+          "敢えて反対する"
+        ],
+        "negative_guards": [
+          "敢えてない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "嫌われることを承知で、敢えて苦言を呈する。",
+          "en": "Knowing I might be disliked, I dare to offer some harsh advice.",
+          "hl_text": "敢えて"
+        },
+        {
+          "jp": "敢えてこの道を選んだのは、自分を試したかったからだ。",
+          "en": "I dared to choose this path because I wanted to test myself.",
+          "hl_text": "敢えて"
+        }
+      ]
+    },
+    {
+      "id": "g_iao_nashini",
+      "pattern": "否応なしに",
+      "reading": "いやおうなしに",
+      "meaning_short": "whether one likes it or not",
+      "intuition": "This phrase captures the feeling of being swept up by circumstances. It implies that your personal preference is irrelevant; the situation is happening, and you must deal with it regardless of your feelings.",
+      "structure": "否応なしに + [verb]",
+      "constellation": "causation",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 1020,
+      "near": [
+        "強制的に",
+        "有無を言わさず"
+      ],
+      "matchers": {
+        "patterns": [
+          "否応なしに巻き込まれる",
+          "否応なしに認めざるを得ない",
+          "否応なしに意識する"
+        ],
+        "negative_guards": [
+          "否応なしの"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "社会に出れば、否応なしに厳しい現実に直面する。",
+          "en": "Once you enter society, you will inevitably face harsh realities whether you like it or not.",
+          "hl_text": "否応なしに"
+        },
+        {
+          "jp": "否応なしに期待が高まる。",
+          "en": "Expectations are rising whether I like it or not.",
+          "hl_text": "否応なしに"
+        }
+      ]
+    },
+    {
+      "id": "g_yonen_ga_nai",
+      "pattern": "余念がない",
+      "reading": "よねんがない",
+      "meaning_short": "absorbed in; diligent",
+      "intuition": "This describes someone who is so focused on a task that they have no room in their mind for anything else. It’s a positive, almost admiring way to describe deep concentration or dedication to a craft or goal.",
+      "structure": "[noun] に余念がない",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 1021,
+      "near": [
+        "夢中だ",
+        "集中している"
+      ],
+      "matchers": {
+        "patterns": [
+          "研究に余念がない",
+          "準備に余念がない",
+          "練習に余念がない"
+        ],
+        "negative_guards": [
+          "余念がある"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼は新しいプロジェクトの準備に余念がない。",
+          "en": "He is completely absorbed in preparing for the new project.",
+          "hl_text": "準備に余念がない"
+        },
+        {
+          "jp": "職人は、作品作りに余念がない。",
+          "en": "The craftsman is diligent and focused on creating his work.",
+          "hl_text": "作品作りに余念がない"
+        }
+      ]
+    },
+    {
+      "id": "g_kai_atte",
+      "pattern": "甲斐あって",
+      "reading": "かいあって",
+      "meaning_short": "making it worthwhile",
+      "intuition": "This is used when your hard work or effort finally pays off, resulting in a positive outcome. It carries a sense of relief and satisfaction—the struggle was justified by the result.",
+      "structure": "[verb-past] + 甲斐あって",
+      "constellation": "causation",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 1022,
+      "near": [
+        "おかげで"
+      ],
+      "matchers": {
+        "patterns": [
+          "努力の甲斐あって",
+          "練習の甲斐あって",
+          "苦労の甲斐あって"
+        ],
+        "negative_guards": [
+          "甲斐がない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "猛練習の甲斐あって、大会で優勝することができた。",
+          "en": "Thanks to the intense training, I was able to win the tournament.",
+          "hl_text": "猛練習の甲斐あって"
+        },
+        {
+          "jp": "懸命な治療の甲斐あって、病気が回復した。",
+          "en": "Thanks to the dedicated treatment, the illness recovered.",
+          "hl_text": "懸命な治療の甲斐あって"
+        }
+      ]
+    },
+    {
+      "id": "g_yuen",
+      "pattern": "所縁",
+      "reading": "ゆかり",
+      "meaning_short": "connection; relation",
+      "intuition": "This word is used to describe a connection, often historical, geographical, or personal. It feels elegant and slightly poetic, often used when talking about places, people, or traditions that have a deep, meaningful link to something else.",
+      "structure": "[noun] + に所縁のある",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 1023,
+      "near": [
+        "縁（えにし）",
+        "関係"
+      ],
+      "matchers": {
+        "patterns": [
+          "この地に所縁のある",
+          "歴史に所縁の深い",
+          "所縁の品"
+        ],
+        "negative_guards": [
+          "所縁ない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "ここは、有名な作家がかつて住んでいた所縁の地だ。",
+          "en": "This is a place with a connection to a famous author who once lived here.",
+          "hl_text": "所縁の地"
+        },
+        {
+          "jp": "彼にはこの寺に所縁がある。",
+          "en": "He has a connection to this temple.",
+          "hl_text": "所縁がある"
+        }
+      ]
+    },
+    {
+      "id": "g_shikari",
+      "pattern": "然り",
+      "reading": "しかり",
+      "meaning_short": "so; that's right; yes",
+      "intuition": "This is a very formal, literary way of saying 'yes, that is correct' or 'it is so.' It's often used to affirm a previous statement in a high-register context, like a lecture or a formal essay.",
+      "structure": "[sentence] + 然り",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 1024,
+      "near": [
+        "その通り"
+      ],
+      "matchers": {
+        "patterns": [
+          "も然り",
+          "然りである",
+          "然りと言える"
+        ],
+        "negative_guards": [
+          "然りげない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "若者も然り、高齢者も同じ問題を抱えている。",
+          "en": "The young are the same, and the elderly are facing the same problem.",
+          "hl_text": "若者も然り"
+        },
+        {
+          "jp": "彼の主張は正しい。私も然りだ。",
+          "en": "His argument is correct. I am the same (I agree).",
+          "hl_text": "私も然りだ"
+        }
+      ]
+    },
+    {
+      "id": "g_tatoi",
+      "pattern": "縦い",
+      "reading": "たとい",
+      "meaning_short": "even if; supposing that",
+      "intuition": "This is the formal, literary version of 'tatoe.' It sets up a hypothetical condition, emphasizing that even if the worst-case scenario happens, the result remains the same. It adds a layer of stoicism or determination.",
+      "structure": "縦い + [conditional form]",
+      "constellation": "conditionals",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 1025,
+      "near": [
+        "たとえ"
+      ],
+      "matchers": {
+        "patterns": [
+          "縦い〜ても",
+          "縦い〜としても",
+          "縦い何があろうと"
+        ],
+        "negative_guards": [
+          "縦いもの"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "縦いどんな困難があろうとも、私は諦めない。",
+          "en": "Even if there are any difficulties, I will not give up.",
+          "hl_text": "縦いどんな困難があろうとも"
+        },
+        {
+          "jp": "縦い失敗したとしても、後悔はしない。",
+          "en": "Even if I fail, I will not regret it.",
+          "hl_text": "縦い失敗したとしても"
+        }
+      ]
+    },
+    {
+      "id": "g_houfutsu_to_saseru",
+      "pattern": "髣髴とさせる",
+      "reading": "ほうふつとさせる",
+      "meaning_short": "reminiscent of; evoking",
+      "intuition": "Use this when something vividly reminds you of something else—usually a person, a past era, or a classic style. It implies a strong, almost ghostly or nostalgic resemblance that brings the original image to mind.",
+      "structure": "[noun] を髣髴とさせる",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 1026,
+      "near": [
+        "思わせる"
+      ],
+      "matchers": {
+        "patterns": [
+          "往時を髣髴とさせる",
+          "父を髣髴とさせる",
+          "名画を髣髴とさせる"
+        ],
+        "negative_guards": [
+          "髣髴とする"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼の演技は、往年の名優を髣髴とさせる。",
+          "en": "His acting is reminiscent of the great actors of the past.",
+          "hl_text": "往年の名優を髣髴とさせる"
+        },
+        {
+          "jp": "その街並みは、古き良き時代を髣髴とさせる。",
+          "en": "The cityscape is reminiscent of the good old days.",
+          "hl_text": "古き良き時代を髣髴とさせる"
+        }
+      ]
+    },
+    {
+      "id": "g_rojisuru",
+      "pattern": "弄する",
+      "reading": "ろうする",
+      "meaning_short": "to manipulate; play with",
+      "intuition": "This verb is used when someone is playing with something—often abstract concepts like words, power, or people—in a way that feels manipulative, cunning, or perhaps overly clever. It often carries a negative connotation of trickery.",
+      "structure": "[noun] を弄する",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 1027,
+      "near": [
+        "操る",
+        "悪用する"
+      ],
+      "matchers": {
+        "patterns": [
+          "言葉を弄する",
+          "権力を弄する",
+          "策を弄する"
+        ],
+        "negative_guards": [
+          "弄するな"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼は言葉を弄して、人々を騙した。",
+          "en": "He manipulated words to deceive people.",
+          "hl_text": "言葉を弄して"
+        },
+        {
+          "jp": "権力を弄する政治家は、国民から信頼されない。",
+          "en": "Politicians who manipulate power are not trusted by the people.",
+          "hl_text": "権力を弄する"
+        }
+      ]
+    },
+    {
+      "id": "g_kaimiru",
+      "pattern": "顧みる",
+      "reading": "かえりみる",
+      "meaning_short": "to look back; reflect on",
+      "intuition": "This is about looking back at the past, either to reflect on your own actions (with a sense of self-examination) or to consider the history of something. It’s a thoughtful, introspective word, distinct from just 'looking back' physically.",
+      "structure": "[noun] を顧みる",
+      "constellation": "aspect_regret",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 1028,
+      "near": [
+        "振り返る",
+        "反省する"
+      ],
+      "matchers": {
+        "patterns": [
+          "過去を顧みる",
+          "自分を顧みる",
+          "歴史を顧みる"
+        ],
+        "negative_guards": [
+          "顧みない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "たまには過去を顧みて、自分の行動を反省することも必要だ。",
+          "en": "Sometimes it is necessary to look back on the past and reflect on your own actions.",
+          "hl_text": "過去を顧みて"
+        },
+        {
+          "jp": "彼は周囲を顧みず、自分のやりたいことだけをやった。",
+          "en": "He didn't care about those around him and only did what he wanted to do.",
+          "hl_text": "周囲を顧みず"
+        }
+      ]
+    },
+    {
+      "id": "g_kangaimiru",
+      "pattern": "鑑みる",
+      "reading": "かんがみる",
+      "meaning_short": "in view of; considering",
+      "intuition": "This is used when you are making a decision or judgment based on past examples, precedents, or the current situation. It’s a very formal way of saying 'taking X into account' to ensure your current action is appropriate.",
+      "structure": "[noun] に鑑みて",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 1029,
+      "near": [
+        "考慮して",
+        "踏まえて"
+      ],
+      "matchers": {
+        "patterns": [
+          "現状に鑑みて",
+          "前例に鑑みて",
+          "社会情勢に鑑みて"
+        ],
+        "negative_guards": [
+          "鑑みない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "現状に鑑みて、計画を修正する必要がある。",
+          "en": "In view of the current situation, it is necessary to revise the plan.",
+          "hl_text": "現状に鑑みて"
+        },
+        {
+          "jp": "過去の失敗に鑑みて、同じ過ちを繰り返さないようにする。",
+          "en": "Considering past failures, we will try not to repeat the same mistakes.",
+          "hl_text": "過去の失敗に鑑みて"
+        }
+      ]
+    },
+    {
+      "id": "g_kotoshirazu",
+      "pattern": "〜ことしらず",
+      "reading": "ことしらず",
+      "meaning_short": "completely free from, unaware of",
+      "intuition": "This pattern describes a state of being utterly untouched by or ignorant of a specific condition or emotion. It feels like someone is blissfully living in a bubble, completely unaffected by the harsh realities or specific traits that others might be burdened by.",
+      "structure": "Noun + ことしらず",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 990,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "世間知らず",
+          "苦労知らず",
+          "恥知らず",
+          "無知知らず"
+        ],
+        "negative_guards": [
+          "知らない",
+          "知らずに"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼は苦労知らずの人生を送ってきた。",
+          "en": "He has lived a life completely free from hardship.",
+          "hl_text": "苦労知らず"
+        },
+        {
+          "jp": "彼女は世間知らずなところがある。",
+          "en": "She has a naive side to her, unaware of how the world works.",
+          "hl_text": "世間知らず"
+        }
+      ]
+    },
+    {
+      "id": "g_shikirenai",
+      "pattern": "〜しきれない",
+      "reading": "しきれない",
+      "meaning_short": "cannot finish doing, too much to",
+      "intuition": "Use this when you are overwhelmed by the sheer volume or intensity of something. It captures that feeling of 'I'm trying, but there is just too much to handle,' whether it's an endless pile of work or emotions that are simply too big to express fully.",
+      "structure": "Verb-stem + きれない",
+      "constellation": "aspect_regret",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 991,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "言いしきれない",
+          "食べしきれない",
+          "書きしきれない",
+          "覚えしきれない"
+        ],
+        "negative_guards": [
+          "切れない",
+          "きれない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "感謝の気持ちは、言葉では言いしきれない。",
+          "en": "I cannot fully express my gratitude in words.",
+          "hl_text": "言いしきれない"
+        },
+        {
+          "jp": "あまりの量に、食べしきれない。",
+          "en": "There is so much that I cannot finish eating it all.",
+          "hl_text": "食べしきれない"
+        }
+      ]
+    },
+    {
+      "id": "g_zunihasumanai",
+      "pattern": "〜ずにはすまない",
+      "reading": "ずにはすまない",
+      "meaning_short": "cannot avoid doing, must do",
+      "intuition": "This expresses a strong sense of social or moral obligation. It's not just that you want to do something, but that the situation or your conscience demands it; you simply cannot let the matter pass without taking that specific action.",
+      "structure": "Verb-nai + ずにはすまない",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 992,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "許さずにはすまない",
+          "言わずにはすまない",
+          "謝らずにはすまない"
+        ],
+        "negative_guards": [
+          "すまない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼がやったことなら、謝らずにはすまないだろう。",
+          "en": "If he did it, he will inevitably have to apologize.",
+          "hl_text": "謝らずにはすまない"
+        },
+        {
+          "jp": "真実を言わずにはすまない状況だ。",
+          "en": "It is a situation where I cannot avoid telling the truth.",
+          "hl_text": "言わずにはすまない"
+        }
+      ]
+    },
+    {
+      "id": "g_tagasaigo",
+      "pattern": "〜たが最後",
+      "reading": "たがさいご",
+      "meaning_short": "once you do, then (bad result)",
+      "intuition": "This is used to describe a point of no return. It carries a sense of fatalism, implying that once a certain action is taken, an unstoppable, usually negative, chain reaction will inevitably follow. It's the 'Pandora's box' of grammar patterns.",
+      "structure": "Verb-ta + が最後",
+      "constellation": "conditionals",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 993,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "言ったが最後",
+          "始めたが最後",
+          "見つかったが最後"
+        ],
+        "negative_guards": [
+          "最後"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "一度秘密を漏らした最後、もう信用は戻らない。",
+          "en": "Once you leak the secret, trust will never return.",
+          "hl_text": "漏らした最後"
+        },
+        {
+          "jp": "彼に捕まったが最後、逃げ出すことはできない。",
+          "en": "Once you are caught by him, there is no escaping.",
+          "hl_text": "捕まったが最後"
+        }
+      ]
+    },
+    {
+      "id": "g_tsukari",
+      "pattern": "〜つかり",
+      "reading": "つかり",
+      "meaning_short": "just like, exactly as",
+      "intuition": "This is a rare, literary way to emphasize that something is happening exactly in the manner described. It feels like a precise, almost frozen snapshot of an action or state, highlighting that the outcome is perfectly aligned with the intent or the nature of the subject.",
+      "structure": "Verb-stem + つかり",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 994,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "言いつかり",
+          "申しつかり"
+        ],
+        "negative_guards": [
+          "つかり"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "言いつかりの通りに行動した。",
+          "en": "I acted exactly as I was told.",
+          "hl_text": "言いつかり"
+        },
+        {
+          "jp": "申しつかりの通り、準備を整えました。",
+          "en": "I have made the preparations exactly as requested.",
+          "hl_text": "申しつかり"
+        }
+      ]
+    },
+    {
+      "id": "g_tsuppanashi",
+      "pattern": "〜つっ放し",
+      "reading": "つっぱなし",
+      "meaning_short": "leaving something continuous",
+      "intuition": "This captures the feeling of negligence or lack of follow-through. It's when you start something—like leaving a door open or a machine running—and just walk away, leaving it in that state indefinitely. It implies a sense of 'I'm done, I don't care what happens next.'",
+      "structure": "Verb-stem + つっ放し",
+      "constellation": "aspect_regret",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "spoken",
+      "pedagogical_order": 995,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "開けっ放し",
+          "出しっ放し",
+          "やりっ放し"
+        ],
+        "negative_guards": [
+          "放し"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "テレビをつけっ放しで寝てしまった。",
+          "en": "I fell asleep leaving the TV on.",
+          "hl_text": "つけっ放し"
+        },
+        {
+          "jp": "部屋を散らかしっ放しにするな。",
+          "en": "Don't leave the room in a mess.",
+          "hl_text": "散らかしっ放し"
+        }
+      ]
+    },
+    {
+      "id": "g_tsunagi",
+      "pattern": "〜つなぎ",
+      "reading": "つなぎ",
+      "meaning_short": "serving as a bridge, temporary measure",
+      "intuition": "Think of this as a 'stopgap' or a 'filler.' It’s something you do or use to keep things going until the real solution arrives. It’s not the main event, but it’s essential for maintaining continuity or connection in the meantime.",
+      "structure": "Noun/Verb-stem + つなぎ",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 996,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "話つなぎ",
+          "場つなぎ",
+          "時間つなぎ"
+        ],
+        "negative_guards": [
+          "つなぎ"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "これはあくまで場つなぎの対策だ。",
+          "en": "This is merely a stopgap measure.",
+          "hl_text": "場つなぎ"
+        },
+        {
+          "jp": "時間つなぎに本を読んだ。",
+          "en": "I read a book to kill time.",
+          "hl_text": "時間つなぎ"
+        }
+      ]
+    },
+    {
+      "id": "g_temitakorodode",
+      "pattern": "〜てみたところで",
+      "reading": "てみたところで",
+      "meaning_short": "even if one tries",
+      "intuition": "This phrase is heavy with resignation. It acknowledges that you might put in the effort to do something, but it immediately dismisses that effort as futile. It's the feeling of 'I could try, but I know it won't change the outcome.'",
+      "structure": "Verb-te + みたところで",
+      "constellation": "conditionals",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 997,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "行ってみたところで",
+          "言ってみたところで",
+          "考えてみたところで"
+        ],
+        "negative_guards": [
+          "ところで"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "今さら謝ってみたところで、もう遅い。",
+          "en": "Even if you try apologizing now, it's too late.",
+          "hl_text": "謝ってみたところで"
+        },
+        {
+          "jp": "急いでみたところで、間に合わないだろう。",
+          "en": "Even if you try hurrying, you probably won't make it in time.",
+          "hl_text": "急いでみたところで"
+        }
+      ]
+    },
+    {
+      "id": "g_totoatteha",
+      "pattern": "〜とあっては",
+      "reading": "とあっては",
+      "meaning_short": "given the situation that",
+      "intuition": "Use this when a specific, often difficult or special, situation arises that forces you to act a certain way. It feels like you are saying, 'Well, since this is the case, I have no choice but to do X.' It frames the situation as the primary driver of your decision.",
+      "structure": "Noun/Verb/Adj + とあっては",
+      "constellation": "causation",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 998,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "中止とあっては",
+          "欠席とあっては",
+          "緊急とあっては"
+        ],
+        "negative_guards": [
+          "あっては"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "社長の命令とあっては、従うしかない。",
+          "en": "Given that it's the president's order, I have no choice but to follow it.",
+          "hl_text": "命令とあっては"
+        },
+        {
+          "jp": "これほどの大事とあっては、黙っていられない。",
+          "en": "Given that this is such a serious matter, I cannot remain silent.",
+          "hl_text": "大事とあっては"
+        }
+      ]
+    },
+    {
+      "id": "g_toittaarishinai",
+      "pattern": "〜といったらありはしない",
+      "reading": "といったらありはしない",
+      "meaning_short": "beyond description, extremely",
+      "intuition": "This is a dramatic, emphatic way to say something is 'unbelievably' intense. It’s used for strong negative feelings—like extreme annoyance, shame, or messiness—where you feel the situation is so bad that words can't even capture the extent of it.",
+      "structure": "Noun/Adjective + といったらありはしない",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "spoken",
+      "pedagogical_order": 999,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "だらしないといったらありはしない",
+          "ひどいといったらありはしない"
+        ],
+        "negative_guards": [
+          "ありはしない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "あの時の恥ずかしさといったらありはしない。",
+          "en": "The embarrassment I felt then was beyond description.",
+          "hl_text": "恥ずかしさといったらありはしない"
+        },
+        {
+          "jp": "彼の態度の悪さといったらありはしない。",
+          "en": "His attitude is unbelievably bad.",
+          "hl_text": "態度の悪さといったらありはしない"
+        }
+      ]
+    },
+    {
+      "id": "g_namashi",
+      "pattern": "〜なまし",
+      "reading": "なまし",
+      "meaning_short": "would have done (regret)",
+      "intuition": "This is a classical, literary way to express a hypothetical regret. It’s like saying 'I wish I had done X' or 'I would have done X' in a way that feels distant and poetic. It carries a heavy weight of 'what could have been.'",
+      "structure": "Verb-stem + なまし",
+      "constellation": "aspect_regret",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 1000,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "行かなまし",
+          "言わなまし"
+        ],
+        "negative_guards": [
+          "なまし"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "あんなことを言わなまし。",
+          "en": "I wish I hadn't said such a thing.",
+          "hl_text": "言わなまし"
+        },
+        {
+          "jp": "もっと早く気づかばなまし。",
+          "en": "I wish I had realized it sooner.",
+          "hl_text": "気づかばなまし"
+        }
+      ]
+    },
+    {
+      "id": "g_nihikikae",
+      "pattern": "〜に引き換え",
+      "reading": "にひきかえ",
+      "meaning_short": "in contrast to",
+      "intuition": "This is used to highlight a sharp, often unfavorable, comparison between two things. It feels like you are holding two things up side-by-side and pointing out, 'Look at how different these are,' usually to emphasize that one is much better or worse than the other.",
+      "structure": "Noun + に引き換え",
+      "constellation": "contrast",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 1001,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "昨年に引き換え",
+          "兄に引き換え",
+          "昨日と引き換え"
+        ],
+        "negative_guards": [
+          "引き換え"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "兄に引き換え、弟はとても真面目だ。",
+          "en": "In contrast to his older brother, the younger brother is very serious.",
+          "hl_text": "兄に引き換え"
+        },
+        {
+          "jp": "昨年に引き換え、今年は業績が良い。",
+          "en": "In contrast to last year, this year's performance is good.",
+          "hl_text": "昨年に引き換え"
+        }
+      ]
+    },
+    {
+      "id": "g_ninoshinibinai",
+      "pattern": "〜に忍びない",
+      "reading": "にしのびない",
+      "meaning_short": "cannot bear to do",
+      "intuition": "This expresses a deep emotional reluctance. It’s not just 'I don't want to,' but 'I physically or emotionally cannot bring myself to do this because it hurts me or feels wrong.' It’s a very heavy, empathetic refusal.",
+      "structure": "Verb-dictionary/Noun + に忍びない",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 1002,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "見るに忍びない",
+          "聞くに忍びない",
+          "捨てるに忍びない"
+        ],
+        "negative_guards": [
+          "忍びない"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "その光景は見るに忍びない。",
+          "en": "I cannot bear to watch that scene.",
+          "hl_text": "見るに忍びない"
+        },
+        {
+          "jp": "古い思い出の品は、捨てるに忍びない。",
+          "en": "I cannot bear to throw away items with old memories.",
+          "hl_text": "捨てるに忍びない"
+        }
+      ]
+    },
+    {
+      "id": "g_nokiwami",
+      "pattern": "〜の極み",
+      "reading": "のきわみ",
+      "meaning_short": "the height of, utmost",
+      "intuition": "This is used to describe the absolute peak of a state, usually something extreme like luxury, joy, or shame. It feels like you are standing at the very top of a mountain, looking down at the absolute maximum expression of that feeling or quality.",
+      "structure": "Noun + の極み",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 1003,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "贅沢の極み",
+          "感激の極み",
+          "悲劇の極み"
+        ],
+        "negative_guards": [
+          "極み"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "それは贅沢の極みと言えるだろう。",
+          "en": "That could be called the height of luxury.",
+          "hl_text": "贅沢の極み"
+        },
+        {
+          "jp": "感激の極みで、言葉も出ない。",
+          "en": "I am at the height of emotion and cannot even speak.",
+          "hl_text": "感激の極み"
+        }
+      ]
+    },
+    {
+      "id": "g_hiiteha",
+      "pattern": "〜ひいては",
+      "reading": "ひいては",
+      "meaning_short": "not only, but ultimately",
+      "intuition": "This connects a small, immediate thing to a much larger, long-term consequence. It feels like a ripple effect: 'This action helps us now, and by extension, it helps the entire organization in the future.' It’s about looking at the big picture.",
+      "structure": "Noun/Verb + ひいては",
+      "constellation": "causation",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 1004,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "自分自身ひいては家族",
+          "地域ひいては社会"
+        ],
+        "negative_guards": [
+          "ひいては"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "個人の努力が、ひいては社会の発展につながる。",
+          "en": "Individual effort leads to, and ultimately, the development of society.",
+          "hl_text": "ひいては"
+        },
+        {
+          "jp": "この問題は、ひいては国全体の課題である。",
+          "en": "This problem is, by extension, an issue for the entire nation.",
+          "hl_text": "ひいては"
+        }
+      ]
+    },
+    {
+      "id": "g_majiki",
+      "pattern": "〜まじき",
+      "reading": "まじき",
+      "meaning_short": "unbecoming of, must not",
+      "intuition": "This is a strong moral judgment. It’s used to describe behavior that is completely inappropriate for someone's role or status. It carries a sense of 'You are a professional/parent/human, and this action is beneath you.'",
+      "structure": "Noun + まじき + Noun",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 1005,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "あるまじき行為",
+          "許すまじき態度"
+        ],
+        "negative_guards": [
+          "まじき"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "それは教師としてあるまじき行為だ。",
+          "en": "That is behavior unbecoming of a teacher.",
+          "hl_text": "あるまじき"
+        },
+        {
+          "jp": "プロとして許すまじきミスだ。",
+          "en": "That is a mistake that cannot be forgiven as a professional.",
+          "hl_text": "許すまじき"
+        }
+      ]
+    },
+    {
+      "id": "g_mosarukonagara",
+      "pattern": "〜もさることながら",
+      "reading": "もさることながら",
+      "meaning_short": "not to mention, let alone",
+      "intuition": "This structure acknowledges one thing is great, but then pivots to emphasize that something else is *even more* important or impressive. It's like saying, 'Sure, X is good, but let's not forget about Y, which is the real star here.'",
+      "structure": "Noun + もさることながら",
+      "constellation": "contrast",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "formal",
+      "pedagogical_order": 1006,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "実力もさることながら",
+          "見た目もさることながら"
+        ],
+        "negative_guards": [
+          "さることながら"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "実力もさることながら、運も必要だ。",
+          "en": "Not to mention ability, luck is also necessary.",
+          "hl_text": "実力もさることながら"
+        },
+        {
+          "jp": "見た目もさることながら、味も素晴らしい。",
+          "en": "Not to mention how it looks, the taste is also wonderful.",
+          "hl_text": "見た目もさることながら"
+        }
+      ]
+    },
+    {
+      "id": "g_woiikotoni",
+      "pattern": "〜をいいことに",
+      "reading": "をいいことに",
+      "meaning_short": "taking advantage of",
+      "intuition": "This carries a negative, critical tone. It describes someone exploiting a situation or a person's kindness for their own selfish gain. It feels like someone is sneakily using a circumstance as a shield or a tool to get away with something they shouldn't.",
+      "structure": "Noun/Verb-casual + をいいことに",
+      "constellation": "causation",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 1007,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "留守をいいことに",
+          "親切をいいことに"
+        ],
+        "negative_guards": [
+          "いいことに"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "先生がいないのをいいことに、遊んでいる。",
+          "en": "They are playing around, taking advantage of the teacher's absence.",
+          "hl_text": "いないのをいいことに"
+        },
+        {
+          "jp": "私の優しさをいいことに、甘えるな。",
+          "en": "Don't take advantage of my kindness and slack off.",
+          "hl_text": "優しさをいいことに"
+        }
+      ]
+    },
+    {
+      "id": "g_nbakarida",
+      "pattern": "〜んばかりだ",
+      "reading": "んばかりだ",
+      "meaning_short": "as if about to do",
+      "intuition": "This is a vivid, descriptive pattern. It paints a picture of an action that is *so close* to happening that it feels like it's already occurring. It’s often used for intense emotions or dramatic physical states, like someone looking as if they are about to cry or explode.",
+      "structure": "Verb-nai (ん) + ばかりだ",
+      "constellation": "nuance_formal",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "literary",
+      "pedagogical_order": 1008,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "泣かんばかり",
+          "言わんばかり",
+          "怒らんばかり"
+        ],
+        "negative_guards": [
+          "ばかりだ"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "彼は泣かんばかりの表情で訴えた。",
+          "en": "He pleaded with an expression as if he were about to cry.",
+          "hl_text": "泣かんばかり"
+        },
+        {
+          "jp": "今にも爆発せんばかりの勢いだ。",
+          "en": "It's with such force that it looks like it's about to explode at any moment.",
+          "hl_text": "爆発せんばかり"
+        }
+      ]
+    },
+    {
+      "id": "g_aete_2",
+      "pattern": "あえて〜",
+      "reading": "あえて",
+      "meaning_short": "dare to, purposely",
+      "intuition": "This adds a layer of deliberate intention to an action, especially when that action is difficult, risky, or goes against the grain. It’s like saying, 'I know this is hard, but I am choosing to do it anyway.' It shows courage or calculated defiance.",
+      "structure": "あえて + Verb",
+      "constellation": "foundations",
+      "jlpt": "N1",
+      "difficulty": 5,
+      "register": "neutral",
+      "pedagogical_order": 1009,
+      "near": [],
+      "matchers": {
+        "patterns": [
+          "あえて言う",
+          "あえて挑戦する",
+          "あえて聞く"
+        ],
+        "negative_guards": [
+          "あえて"
+        ]
+      },
+      "fallback_examples": [
+        {
+          "jp": "あえて厳しい道を選ぶ。",
+          "en": "I dare to choose the difficult path.",
+          "hl_text": "あえて"
+        },
+        {
+          "jp": "あえて言わせてもらえば、それは間違いだ。",
+          "en": "If I may dare to say, that is a mistake.",
+          "hl_text": "あえて"
+        }
+      ]
+    }
+  ]
+}

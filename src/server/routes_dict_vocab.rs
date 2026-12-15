@@ -622,6 +622,7 @@ pub(super) fn handle(
         let mut anime_id_raw = String::new();
         let mut char_off: usize = 0;
         let mut strict_off = false;
+        let mut exact_sel = false;
         for kv in query.split('&') {
             if let Some((k, v)) = kv.split_once('=') {
                 let v_plus = v.replace('+', " ");
@@ -640,6 +641,7 @@ pub(super) fn handle(
                         "anime_id" => anime_id_raw = dec.into_owned(),
                         "char_off" => char_off = dec.trim().parse().unwrap_or(0),
                         "strict_off" => strict_off = matches!(dec.trim(), "1" | "true"),
+                        "exact_sel" => exact_sel = matches!(dec.trim(), "1" | "true"),
                         _ => {}
                     }
                 }
@@ -679,6 +681,7 @@ pub(super) fn handle(
             mono_arc,
             vocab_snap,
             mr,
+            app_root,
             series_title,
             ai_available,
             cached_ctx,
@@ -719,6 +722,7 @@ pub(super) fn handle(
                 Arc::clone(&st.monolingual),
                 st.user_ref(&caller_acct_id).vocab.clone(),
                 st.media_root.clone(),
+                st.app_root.clone(),
                 stitle,
                 ai_ok,
                 cached,
@@ -800,14 +804,17 @@ pub(super) fn handle(
                         .replace("程", "ほど")
                 };
                 let lookup_full_with_kana_fallback = || -> (Vec<dict::DictEntry>, usize) {
+                    // Phase C (`exact_sel=1`): honor the exact highlighted substring boundary — NEVER spill into `after`!
+                    let eff_before = if exact_sel { "" } else { before.as_str() };
+                    let eff_after = if exact_sel { "" } else { after.as_str() };
                     let (mut base, mut base_len) = crate::deinflect::yomitan_lookup_with_len(
-                        &before, &q, &after, &read, &pos, local, fr_ref,
+                        eff_before, &q, eff_after, &read, &pos, local, fr_ref,
                     );
                     if base_len < q_chars.len() {
                         let q_kana = normalize_usually_kana(&q);
                         if q_kana != q {
                             let (k_hits, k_len) = crate::deinflect::yomitan_lookup_with_len(
-                                &before, &q_kana, &after, &read, &pos, local, fr_ref,
+                                eff_before, &q_kana, eff_after, &read, &pos, local, fr_ref,
                             );
                             if !k_hits.is_empty() && k_len >= q_kana.chars().count() {
                                 let mut combined = k_hits;
@@ -819,6 +826,20 @@ pub(super) fn handle(
                                 combined.truncate(6);
                                 base = combined;
                                 base_len = q_chars.len();
+                            }
+                        }
+                    }
+                    // Phase C fallback: if an arbitrary highlighted phrase starts with a particle (e.g., `に関して`, `になって`),
+                    // also offer a clean lookup of the tail if the full phrase had 0 direct JMdict hits!
+                    if exact_sel && base.is_empty() && q_chars.len() >= 2 {
+                        if matches!(q_chars[0], 'に' | 'で' | 'を' | 'が' | 'は' | 'と' | 'の' | 'て' | 'も' | 'へ') {
+                            let tail: String = q_chars[1..].iter().collect();
+                            let (t_hits, t_len) = crate::deinflect::yomitan_lookup_with_len(
+                                "", &tail, "", "", "", local, fr_ref,
+                            );
+                            if !t_hits.is_empty() {
+                                base = t_hits;
+                                base_len = t_len;
                             }
                         }
                     }
@@ -924,6 +945,22 @@ pub(super) fn handle(
                 for h in merged_entries {
                     if !list.iter().any(|x| x.word == h.word && x.reading == h.reading && x.senses.first().map(|s| &s.defs) == h.senses.first().map(|s| &s.defs)) {
                         list.push(h);
+                    }
+                }
+                // General Parser <-> Dictionary Alignment Lock: when Yomitan's #1 hit is strictly shorter
+                // than the parser's lemma (and not a multi-token expression), promote the exact lemma entry
+                // if already present in `list` so Parser, Dictionary, and Continuum stay 1:1 aligned!
+                if !exact_sel
+                    && char_off == 0
+                    && !lemma.is_empty()
+                    && list.len() > 1
+                    && list[0].word != lemma
+                    && list[0].matched_phrase.is_none()
+                    && list[0].word.chars().count() < lemma.chars().count()
+                {
+                    if let Some(match_idx) = list.iter().position(|e| e.word == lemma) {
+                        let promoted = list.remove(match_idx);
+                        list.insert(0, promoted);
                     }
                 }
                 local.word_count()
@@ -1035,6 +1072,33 @@ pub(super) fn handle(
                 Vec::new()
             }
         };
+        let grammar_match: Option<crate::grammar_spans::GrammarSpan> = if exact_sel {
+            let g_corpus = crate::grammar::load_corpus(&app_root);
+            let fg = freq_arc.lock().unwrap();
+            let (g_prog, g_probs) = crate::grammar_spans::load_or_prime_grammar_progress(
+                &app_root,
+                &caller_acct_id,
+                &g_corpus,
+                &vocab_snap,
+                fg.as_ref(),
+            );
+            drop(fg);
+            let mp_g = morph_arc.lock().unwrap();
+            let jm_g = jmdict_arc.lock().unwrap();
+            let nm_g = jmnedict_arc.lock().unwrap();
+            crate::grammar_spans::match_selection_grammar(
+                &q,
+                &sent,
+                &g_corpus,
+                &g_prog,
+                Some(&g_probs),
+                mp_g.as_ref(),
+                jm_g.as_ref(),
+                nm_g.as_ref(),
+            )
+        } else {
+            None
+        };
         respond_json(
             req,
             200,
@@ -1042,6 +1106,7 @@ pub(super) fn handle(
                 "query": q,
                 "entries": entries,
                 "components": components,
+                "grammar_match": grammar_match,
                 "local": true,
                 "dict_words": dict_words,
                 "name_words": name_words,
@@ -1399,6 +1464,7 @@ pub(super) fn handle(
         let mut q = String::new();
         let mut filter = String::from("all");
         let mut limit: usize = 36;
+        let mut offset: usize = 0;
         for kv in query.split('&') {
             if let Some((k, v)) = kv.split_once('=') {
                 let v_plus = v.replace('+', " ");
@@ -1408,7 +1474,12 @@ pub(super) fn handle(
                         "filter" => filter = dec.trim().to_ascii_lowercase(),
                         "limit" => {
                             if let Ok(n) = dec.trim().parse::<usize>() {
-                                limit = n.clamp(1, 80);
+                                limit = n.clamp(1, 120);
+                            }
+                        }
+                        "offset" => {
+                            if let Ok(n) = dec.trim().parse::<usize>() {
+                                offset = n.min(200_000);
                             }
                         }
                         _ => {}
@@ -1449,6 +1520,8 @@ pub(super) fn handle(
         };
 
         let mut entries: Vec<dict::DictEntry> = Vec::new();
+        let mut total_pool: usize = 0;
+        let mut has_more = false;
         let dict_words = jm_ref.map(|d| d.word_count()).unwrap_or(0);
 
         if let Some(jm) = jm_ref {
@@ -1465,7 +1538,7 @@ pub(super) fn handle(
                         }
                     }
                 }
-                let fetch_cap = if filter == "all" { limit } else { (limit * 3).min(80) };
+                let fetch_cap = if filter == "all" { limit } else { (limit * 3).min(120) };
                 entries = jm.search_dictionary(&q, &extra_lemmas, fr_ref, fetch_cap);
                 if entries.len() < 4 {
                     if let Some(ref nm) = *nm_guard {
@@ -1476,6 +1549,7 @@ pub(super) fn handle(
                         }
                     }
                 }
+                total_pool = entries.len();
             } else if matches!(filter.as_str(), "learning" | "priority" | "known") {
                 let pool: Vec<&String> = match filter.as_str() {
                     "learning" => vocab_snap.learning.iter().collect(),
@@ -1493,9 +1567,34 @@ pub(super) fn handle(
                     })
                     .collect();
                 ranked_pool.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-                for (_r, w) in ranked_pool.into_iter().take(limit) {
-                    if let Some(e) = jm.lookup_exact_best(w, "", fr_ref) {
+                total_pool = ranked_pool.len();
+                has_more = offset.saturating_add(limit) < total_pool;
+                for (_r, w) in ranked_pool.into_iter().skip(offset).take(limit) {
+                    if let Some(e) = jm.lookup_exact_best(w, "", fr_ref)
+                        .or_else(|| jm.lookup(w, w, "", "", nm_guard.as_ref()).into_iter().next())
+                    {
                         entries.push(e);
+                    } else {
+                        entries.push(dict::DictEntry {
+                            word: w.to_string(),
+                            reading: String::new(),
+                            is_common: false,
+                            jlpt: Vec::new(),
+                            senses: Vec::new(),
+                            other_forms: Vec::new(),
+                            pitch: Vec::new(),
+                            freq: None,
+                            mono_defs: Vec::new(),
+                            mono_source: None,
+                            mono_groups: Vec::new(),
+                            mono_comp_pct: None,
+                            mono_unknowns: Vec::new(),
+                            mono_ready: false,
+                            matched_phrase: None,
+                            context_note: None,
+                            inflection: Vec::new(),
+                            is_expression: false,
+                        });
                     }
                 }
             }
@@ -1565,6 +1664,9 @@ pub(super) fn handle(
                 "filter": filter,
                 "romaji_kana": romaji_kana,
                 "dict_words": dict_words,
+                "offset": offset,
+                "total": total_pool,
+                "has_more": has_more,
                 "counts": {
                     "known": vocab_snap.known.len(),
                     "learning": vocab_snap.learning.len(),

@@ -225,6 +225,12 @@ struct ProgressUpdateReq {
     id: String,
     #[serde(default)]
     state: String,
+    #[serde(default)]
+    prob: Option<f64>,
+    #[serde(default)]
+    priority: Option<bool>,
+    #[serde(default)]
+    ignored: Option<bool>,
 }
 
 pub(super) fn handle(
@@ -327,6 +333,9 @@ pub(super) fn handle(
                     id: e.id.clone(),
                     pattern: e.pattern.clone(),
                     state: progress.state_of(&e.id).to_string(),
+                    continuum_prob: progress.prob_of(&e.id),
+                    priority: progress.is_priority(&e.id),
+                    ignored: progress.is_ignored(&e.id),
                     constellation: e.constellation.clone(),
                     jlpt: grammar::entry_chapter_id(e).to_string(),
                 }
@@ -367,6 +376,7 @@ pub(super) fn handle(
         let snap = snapshot_for_grammar(&state_arc, &caller_acct_id);
         let corpus = grammar::load_corpus(&snap.app_root);
         let progress = grammar::load_progress(&snap.app_root, &snap.acct_id);
+        let _ = ranked_reading_id_fast(&corpus, &snap, &progress);
         let (ranked, reading_id) = ranked_reading_id_fast(&corpus, &snap, &progress);
         let constellations = grammar::build_constellation_summaries(&corpus, &progress);
         let chapters = grammar::build_chapter_summaries(&corpus, &progress);
@@ -464,7 +474,7 @@ pub(super) fn handle(
         return;
     }
 
-    // 4. POST /api/grammar/progress -> { id, state: "unseen" | "reading" | "settled" }
+    // 4. POST /api/grammar/progress -> { id, state?: "unseen" | "reading" | "settled", prob?: 0.00..1.00 }
     if method == Method::Post && path_only == "/api/grammar/progress" {
         let body = match read_body_string(&mut req) {
             Ok(b) => b,
@@ -475,25 +485,114 @@ pub(super) fn handle(
             Err(_) => return respond_err(req, 400, "Invalid JSON payload"),
         };
         let gid = parsed.id.trim();
-        let Some(norm_state) = grammar::normalize_state(&parsed.state) else {
-            return respond_err(
-                req,
-                400,
-                "Invalid state (expected 'unseen', 'reading', or 'settled')",
-            );
+        let state_opt = if parsed.state.trim().is_empty() {
+            None
+        } else {
+            let Some(ns) = grammar::normalize_state(&parsed.state) else {
+                return respond_err(
+                    req,
+                    400,
+                    "Invalid state (expected 'unseen', 'reading', or 'settled')",
+                );
+            };
+            Some(ns)
         };
+        if state_opt.is_none()
+            && parsed.prob.is_none()
+            && parsed.priority.is_none()
+            && parsed.ignored.is_none()
+        {
+            return respond_err(req, 400, "Missing state, continuum prob, priority, or ignored");
+        }
+        if let Some(p) = parsed.prob {
+            if !p.is_finite() {
+                return respond_err(req, 400, "Invalid continuum probability");
+            }
+        }
 
         let snap = snapshot_for_grammar(&state_arc, &caller_acct_id);
         let corpus = grammar::load_corpus(&snap.app_root);
-        if !corpus.is_empty() && corpus.get(gid).is_none() {
+        let entry_opt = corpus.get(gid);
+        if !corpus.is_empty() && entry_opt.is_none() {
             return respond_err(req, 404, "Grammar point not found");
         }
 
         let now_ms = timeutil::now_unix_millis().max(0) as u64;
-        let updated = match grammar::update_progress(&snap.app_root, &snap.acct_id, gid, norm_state, now_ms) {
-            Ok(p) => p,
-            Err(e) => return respond_err(req, 500, &e),
-        };
+        let (updated, norm_state, continuum_prob, dropped_to_unseen, is_priority, is_ignored) =
+            match grammar::update_progress_full(
+                &snap.app_root,
+                &snap.acct_id,
+                gid,
+                state_opt,
+                parsed.prob,
+                parsed.priority,
+                parsed.ignored,
+                now_ms,
+            ) {
+                Ok(r) => r,
+                Err(e) => return respond_err(req, 500, &e),
+            };
+
+        // Specificity-gated downward word punishment when explicitly setting a grammar point Unknown (`unseen`):
+        // softly nudges ONLY tightly-bound lexical anchors (e.g. `関する`, `訳`, `筈`) via `attention.rs`,
+        // NEVER punishing generic polysemous verbs (`取る`, `決まる`, `する`, `最後`) or erasing RWKV traces!
+        let mut punished_words: Vec<serde_json::Value> = Vec::new();
+        if dropped_to_unseen {
+            if let Some(entry) = entry_opt {
+                let anchors = {
+                    let mp_g = snap.morph_arc.lock().unwrap();
+                    let jm_g = snap.jmdict_arc.lock().unwrap();
+                    let nm_g = snap.jmnedict_arc.lock().unwrap();
+                    let fr_g = snap.freq_arc.lock().unwrap();
+                    grammar::specific_word_anchors(
+                        entry,
+                        mp_g.as_ref(),
+                        jm_g.as_ref(),
+                        nm_g.as_ref(),
+                        fr_g.as_ref(),
+                        &snap.vocab,
+                    )
+                };
+                if !anchors.is_empty() {
+                    if let Err(e) = crate::attention::record_grammar_friction(
+                        &snap.app_root,
+                        &snap.acct_id,
+                        &anchors,
+                        now_ms,
+                    ) {
+                        eprintln!("[grammar] downward word friction skipped: {}", e);
+                    } else {
+                        let (_, ev_map) = build_continuum_evidence_map(&snap.app_root, &snap.acct_id);
+                        let jm_g = snap.jmdict_arc.lock().unwrap();
+                        let fr_g = snap.freq_arc.lock().unwrap();
+                        let km = KnowledgeModel::build_with_freq(&snap.vocab, fr_g.as_ref());
+                        for w in &anchors {
+                            let ev = ev_map.get(w).copied().unwrap_or_default();
+                            let wp = km.predict_continuum_prob_for_vocab(
+                                &snap.vocab,
+                                w,
+                                "",
+                                jm_g.as_ref(),
+                                fr_g.as_ref(),
+                                &ev,
+                            );
+                            let band = if wp >= 0.70 {
+                                "known"
+                            } else if wp >= 0.30 {
+                                "learning"
+                            } else {
+                                "unknown"
+                            };
+                            punished_words.push(serde_json::json!({
+                                "word": w,
+                                "prob": wp,
+                                "band": band,
+                            }));
+                        }
+                    }
+                }
+            }
+        }
 
         let (_, reading_id) = ranked_reading_id_fast(&corpus, &snap, &updated);
         let chapters = grammar::build_chapter_summaries(&corpus, &updated);
@@ -506,6 +605,10 @@ pub(super) fn handle(
                 "ok": true,
                 "id": gid,
                 "state": norm_state,
+                "continuum_prob": continuum_prob,
+                "priority": is_priority,
+                "ignored": is_ignored,
+                "punished_words": punished_words,
                 "total": corpus.len(),
                 "settled_count": settled_count,
                 "reading_id": reading_id,
@@ -535,6 +638,7 @@ pub(super) fn handle(
         let snap = snapshot_for_grammar(&state_arc, &caller_acct_id);
         let corpus = grammar::load_corpus(&snap.app_root);
         let progress = grammar::load_progress(&snap.app_root, &snap.acct_id);
+        let _ = ranked_reading_id_fast(&corpus, &snap, &progress);
 
         let mut scored: Vec<(usize, i32, u32)> = corpus
             .entries
@@ -573,6 +677,121 @@ pub(super) fn handle(
                 "query": q,
                 "total": total_matches,
                 "results": results,
+            }),
+        );
+        return;
+    }
+
+    // 6. POST /api/grammar/translate-examples — guarantees natural English translations on watched-episode
+    //    lines that lacked an embedded `.subs_en/` track, backed permanently by `data/grammar_en_cache.json`.
+    if method == Method::Post && path_only == "/api/grammar/translate-examples" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        #[derive(serde::Deserialize)]
+        struct TranslateReq {
+            #[serde(default)]
+            sentences: Vec<String>,
+        }
+        let parsed: TranslateReq = match serde_json::from_str(&body) {
+            Ok(p) => p,
+            Err(_) => return respond_err(req, 400, "Invalid JSON payload"),
+        };
+
+        let (app_root, api_key) = {
+            let st = state_arc.lock().unwrap();
+            (st.app_root.clone(), st.gemini_api_key_for(&caller_acct_id))
+        };
+
+        let cached_map = grammar::load_cached_en_map(&app_root);
+        let mut out_map: HashMap<String, String> = HashMap::new();
+        let mut missing: Vec<String> = Vec::new();
+        let mut seen_req: HashSet<String> = HashSet::new();
+
+        for raw in parsed.sentences.into_iter().take(16) {
+            let s = raw.trim().to_string();
+            if s.is_empty() || s.chars().count() > 220 || !seen_req.insert(s.clone()) {
+                continue;
+            }
+            if let Some(hit) = cached_map.get(&s) {
+                if !hit.trim().is_empty() {
+                    out_map.insert(s, hit.clone());
+                    continue;
+                }
+            }
+            missing.push(s);
+        }
+
+        if !missing.is_empty() && !api_key.trim().is_empty() {
+            let numbered: String = missing
+                .iter()
+                .enumerate()
+                .map(|(i, s)| format!("{}. {}", i, s))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let prompt = format!(
+                "Translate each Japanese anime dialogue line below into crisp, natural, faithful English (1 line each, matching the speaker's tone). Return ONLY valid JSON: {{\"items\":[{{\"i\":0,\"en\":\"...\"}}]}}.\n\n{}",
+                numbered
+            );
+            let payload = serde_json::json!({
+                "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
+                "generationConfig": {
+                    "temperature": 0.2,
+                    "responseMimeType": "application/json"
+                }
+            });
+            let auth = crate::oauth::AiAuth::ApiKey(api_key);
+            if let Ok(resp) = crate::integrations::agent::gemini_generate_fast_dict(&auth, &payload) {
+                let raw_txt = resp
+                    .get("candidates")
+                    .and_then(|c| c.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|c| c.get("content"))
+                    .and_then(|c| c.get("parts"))
+                    .and_then(|p| p.as_array())
+                    .map(|parts| {
+                        parts
+                            .iter()
+                            .filter_map(|pt| pt.get("text").and_then(|t| t.as_str()))
+                            .collect::<String>()
+                    })
+                    .unwrap_or_default();
+                let cleaned = raw_txt
+                    .trim()
+                    .trim_start_matches("```json")
+                    .trim_start_matches("```")
+                    .trim_end_matches("```")
+                    .trim();
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(cleaned) {
+                    let mut newly_added: HashMap<String, String> = HashMap::new();
+                    if let Some(items) = val.get("items").and_then(|x| x.as_array()) {
+                        for it in items {
+                            let idx = it.get("i").and_then(|v| v.as_u64()).map(|u| u as usize);
+                            let en = it
+                                .get("en")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.trim().to_string())
+                                .unwrap_or_default();
+                            if let Some(i) = idx {
+                                if i < missing.len() && !en.is_empty() {
+                                    newly_added.insert(missing[i].clone(), en.clone());
+                                    out_map.insert(missing[i].clone(), en);
+                                }
+                            }
+                        }
+                    }
+                    let _ = grammar::save_cached_en_translations(&app_root, &newly_added);
+                }
+            }
+        }
+
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "translations": out_map,
             }),
         );
         return;

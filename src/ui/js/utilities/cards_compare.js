@@ -3650,11 +3650,10 @@ function renderKnownExplorerModal() {
     $('#ke-grid').innerHTML = slice.map(it => {
       const w = it.word || '';
       const liveSt = getWordStatus(w, false);
-      const isPri = vocab.priority.has(w);
       const isKnownMe = liveSt === 'known';
       const isLearnMe = liveSt === 'learning';
-      const btnCls = isKnownMe ? 'is-known' : (isLearnMe ? 'is-learning' : (isPri ? 'is-priority' : ''));
-      const btnLbl = isKnownMe ? (isSelf ? 'Known ✓' : 'Shared ✓') : (isLearnMe ? 'Learning' : (isPri ? 'Priority ★' : '+ Mark Known'));
+      const btnCls = isKnownMe ? 'is-known' : (isLearnMe ? 'is-learning' : '');
+      const btnLbl = isKnownMe ? (isSelf ? 'Known ✓' : 'Shared ✓') : (isLearnMe ? 'Learning' : '+ Mark Known');
       const rkHtml = it.freq_rank ? `<span class="ke-rank">JPDB #${Number(it.freq_rank).toLocaleString()}</span>` : `<span class="ke-rank"></span>`;
       const showRead = it.reading && it.reading !== w;
       return `<div class="ke-card" data-ke-word="${esc(w)}">

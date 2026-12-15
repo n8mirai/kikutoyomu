@@ -11195,8 +11195,127 @@ function computeRarityTier(hits, shows, totalCues, totalShows, jlpt) {
   return "rare";
 }
 
+function loadModularGrammarPacks() {
+  const packsDir = path.join(__dirname, "grammar_packs");
+  if (!fs.existsSync(packsDir)) return;
+  const files = fs.readdirSync(packsDir).filter((f) => f.endsWith(".json")).sort();
+  const byId = new Map(RAW_ENTRIES.map((e, idx) => [e.id, idx]));
+  let added = 0;
+  let updated = 0;
+  for (const f of files) {
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(path.join(packsDir, f), "utf8"));
+    } catch (err) {
+      console.warn(`[grammar_packs] Skipping invalid JSON ${f}: ${err.message}`);
+      continue;
+    }
+    const isGuardPatch = f.startsWith("99_");
+    const items = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.entries) ? parsed.entries : []);
+    for (const item of items) {
+      if (!item || !item.id) continue;
+      if (byId.has(item.id)) {
+        const idx = byId.get(item.id);
+        // Merge matcher overrides or full entry updates cleanly without losing base fields
+        const base = RAW_ENTRIES[idx];
+        if (isGuardPatch) {
+          const addGuards = [
+            ...(Array.isArray(item.add_negative_guards) ? item.add_negative_guards : []),
+            ...(Array.isArray(item.matchers?.negative_guards) ? item.matchers.negative_guards : []),
+          ];
+          const dropSet = new Set(Array.isArray(item.drop_patterns) ? item.drop_patterns : []);
+          const nextPats = dropSet.size
+            ? base.matchers.patterns.filter((p) => !dropSet.has(p))
+            : base.matchers.patterns;
+          RAW_ENTRIES[idx] = {
+            ...base,
+            matchers: {
+              patterns: nextPats.length ? nextPats : base.matchers.patterns,
+              negative_guards: [...new Set([...base.matchers.negative_guards, ...addGuards])],
+            },
+          };
+          updated++;
+          continue;
+        }
+        RAW_ENTRIES[idx] = {
+          ...base,
+          ...item,
+          matchers: item.matchers
+            ? {
+                patterns: Array.isArray(item.matchers.patterns) ? item.matchers.patterns : base.matchers.patterns,
+                negative_guards: Array.isArray(item.matchers.negative_guards)
+                  ? item.matchers.negative_guards
+                  : base.matchers.negative_guards,
+              }
+            : base.matchers,
+          fallback_examples:
+            Array.isArray(item.fallback_examples) && item.fallback_examples.length >= 2
+              ? item.fallback_examples
+              : base.fallback_examples,
+        };
+        updated++;
+      } else {
+        byId.set(item.id, RAW_ENTRIES.length);
+        RAW_ENTRIES.push(item);
+        added++;
+      }
+    }
+  }
+  // Global matcher hygiene:
+  // 1) Strip any self-sabotaging negative_guard that is a substring of one of the entry's own positive patterns!
+  // 2) Strip exact duplicate patterns from less-specific parent entries
+  //    so specific constructions (e.g. `〜としても`, `〜だけは`, `〜さえも`, `〜つつも`) are never shadowed!
+  const patOwners = new Map();
+  let selfSabotageStripped = 0;
+  for (const e of RAW_ENTRIES) {
+    const pats = Array.isArray(e.matchers?.patterns) ? [...new Set(e.matchers.patterns.map((p) => String(p || "").trim()).filter(Boolean))] : [];
+    const rawGuards = Array.isArray(e.matchers?.negative_guards)
+      ? [...new Set(e.matchers.negative_guards.map((g) => String(g || "").trim()).filter(Boolean))]
+      : [];
+    const safeGuards = rawGuards.filter((g) => {
+      if (pats.some((p) => p.includes(g))) {
+        selfSabotageStripped++;
+        return false;
+      }
+      return true;
+    });
+    e.matchers = {
+      patterns: pats,
+      negative_guards: safeGuards,
+    };
+    for (const p of pats) {
+      if (!patOwners.has(p)) patOwners.set(p, []);
+      patOwners.get(p).push(e);
+    }
+  }
+  const cleanP = (s) => String(s || "").replace(/[〜～~・\s()（）]/g, "");
+  let dedupRemoved = 0;
+  for (const [pat, owners] of patOwners.entries()) {
+    if (owners.length <= 1) continue;
+    // Keep pattern ONLY on the owner whose canonical pattern clauses most specifically match `pat`!
+    const scored = owners.map((e) => {
+      const clauses = String(e.pattern || "").split(/[\/／・]/).map(cleanP).filter(Boolean);
+      const exactClause = clauses.some((c) => c === pat) ? 2 : (clauses.some((c) => c.includes(pat) || pat.includes(c)) ? 1 : 0);
+      const lenFit = clauses.length ? -Math.min(...clauses.map((c) => Math.abs(c.length - pat.length))) : -99;
+      return { e, score: exactClause * 100 + lenFit };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    for (let k = 1; k < scored.length; k++) {
+      const loser = scored[k].e;
+      if (loser.matchers.patterns.length > 1) {
+        loser.matchers.patterns = loser.matchers.patterns.filter((x) => x !== pat);
+        dedupRemoved++;
+      }
+    }
+  }
+  if (added || updated || dedupRemoved || selfSabotageStripped) {
+    console.log(`[grammar_packs] Loaded +${added} new, ${updated} updated entries (${RAW_ENTRIES.length} total; deduped ${dedupRemoved} shadowed patterns, stripped ${selfSabotageStripped} self-sabotaging guards)`);
+  }
+}
+
 function main() {
   const t0 = Date.now();
+  loadModularGrammarPacks();
   const idSet = new Set();
   for (const e of RAW_ENTRIES) {
     if (idSet.has(e.id)) {

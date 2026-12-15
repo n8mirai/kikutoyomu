@@ -323,10 +323,40 @@ pub fn load_corpus(app_root: &Path) -> Arc<GrammarCorpus> {
 
 // ================= PER-ACCOUNT PROGRESS PERSISTENCE =================
 
+pub const GRAMMAR_LEARNING_MIN: f64 = 0.30;
+
+pub fn grammar_state_for_prob(prob: f64) -> &'static str {
+    let p = prob.clamp(0.0, 1.0);
+    if p >= GRAMMAR_INFERRED_SETTLED_MIN {
+        "settled"
+    } else if p >= GRAMMAR_LEARNING_MIN {
+        "reading"
+    } else {
+        "unseen"
+    }
+}
+
+pub fn default_prob_for_state(state: &str) -> f64 {
+    match state {
+        "settled" => 1.00,
+        "reading" => 0.52,
+        _ => 0.12,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GrammarProgress {
     #[serde(default)]
     pub states: HashMap<String, String>,
+    /// Persistent per-grammar explicit `0.00..=1.00` Acquisition Continuum overrides (mirrors VocabStore continuum).
+    #[serde(default)]
+    pub continuum_overrides: HashMap<String, f64>,
+    /// Persistent starred / priority grammar point IDs (floats to top of Up Next study queue).
+    #[serde(default)]
+    pub priority_ids: HashSet<String>,
+    /// Persistent ignored / muted grammar point IDs (excluded from default active study queue).
+    #[serde(default)]
+    pub ignored_ids: HashSet<String>,
     #[serde(default)]
     pub seen_counts: HashMap<String, u32>,
     #[serde(default)]
@@ -341,9 +371,12 @@ pub struct GrammarProgress {
     #[serde(skip)]
     acct_key: String,
     /// Ephemeral frontier-derived auto-settled entry IDs computed from the user's known-word frontier.
-    /// Never serialized to disk; automatically respects explicit `"reading"` / `"unseen"` overrides in `states`.
+    /// Never serialized to disk; automatically respects explicit overrides in `states` / `continuum_overrides`.
     #[serde(skip)]
     auto_settled: Arc<RwLock<HashSet<String>>>,
+    /// Ephemeral predicted `0.00..=1.00` continuum probabilities computed during `rank_entry_indices`.
+    #[serde(skip)]
+    predicted_probs: Arc<RwLock<HashMap<String, f64>>>,
 }
 
 impl GrammarProgress {
@@ -353,8 +386,14 @@ impl GrammarProgress {
         }
     }
 
+    pub fn set_predicted_probs(&self, probs: HashMap<String, f64>) {
+        if let Ok(mut g) = self.predicted_probs.write() {
+            *g = probs;
+        }
+    }
+
     pub fn is_auto_settled(&self, id: &str) -> bool {
-        if self.states.contains_key(id) {
+        if self.states.contains_key(id) || self.continuum_overrides.contains_key(id) {
             return false;
         }
         self.auto_settled
@@ -364,6 +403,11 @@ impl GrammarProgress {
     }
 
     pub fn state_of(&self, id: &str) -> &'static str {
+        if let Some(&ov) = self.continuum_overrides.get(id) {
+            if ov.is_finite() {
+                return grammar_state_for_prob(ov);
+            }
+        }
         match self.states.get(id).map(|s| s.as_str()) {
             Some("settled") => "settled",
             Some("reading") => "reading",
@@ -378,9 +422,35 @@ impl GrammarProgress {
         }
     }
 
+    pub fn prob_of(&self, id: &str) -> f64 {
+        if let Some(&ov) = self.continuum_overrides.get(id) {
+            if ov.is_finite() {
+                return ((ov.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0);
+            }
+        }
+        if let Ok(g) = self.predicted_probs.read() {
+            if let Some(&p) = g.get(id) {
+                if p.is_finite() {
+                    return ((p.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0);
+                }
+            }
+        }
+        default_prob_for_state(self.state_of(id))
+    }
+
+    pub fn is_priority(&self, id: &str) -> bool {
+        self.priority_ids.contains(id) && !self.ignored_ids.contains(id)
+    }
+
+    pub fn is_ignored(&self, id: &str) -> bool {
+        self.ignored_ids.contains(id)
+    }
+
     pub fn settled_count_in(&self, corpus: &GrammarCorpus) -> usize {
         if corpus.is_empty() {
-            return self.states.values().filter(|s| s.as_str() == "settled").count();
+            let mut ids: HashSet<&str> = self.states.keys().map(|s| s.as_str()).collect();
+            ids.extend(self.continuum_overrides.keys().map(|s| s.as_str()));
+            return ids.into_iter().filter(|id| self.state_of(id) == "settled").count();
         }
         corpus
             .entries
@@ -454,6 +524,25 @@ fn lookup_cached_prob(acct_key: &str, grammar_id: &str) -> Option<f64> {
         .and_then(|r| r.get(acct_key).and_then(|m| m.get(grammar_id).copied()))
 }
 
+pub fn lookup_all_cached_probs(acct_id: &str) -> Option<HashMap<String, f64>> {
+    let key = sanitize_account_id(acct_id);
+    if key.is_empty() {
+        return None;
+    }
+    last_predicted_probs_cache()
+        .read()
+        .ok()
+        .and_then(|r| r.get(&key).cloned())
+}
+
+pub fn progress_sig(app_root: &Path, acct_id: &str) -> String {
+    let p = progress_path(app_root, acct_id);
+    match file_sig(&p) {
+        Some((mt, len)) => format!("{}:{}", len, mt),
+        None => "0".to_string(),
+    }
+}
+
 /// Applies adaptive Bayesian self-calibration bias in log-odds space when the user explicitly
 /// marks a grammar point `settled` (below inferred threshold) or resets a high-`P` point to `unseen`.
 pub fn apply_calibration_feedback(prog: &mut GrammarProgress, new_state: &str, p_before: f64) {
@@ -500,6 +589,7 @@ pub fn save_progress_atomic(
         .map_err(|e| format!("Failed saving grammar progress {}: {}", path.display(), e))
 }
 
+#[allow(dead_code)]
 pub fn update_progress(
     app_root: &Path,
     acct_id: &str,
@@ -507,51 +597,195 @@ pub fn update_progress(
     raw_state: &str,
     now_ms: u64,
 ) -> Result<GrammarProgress, String> {
-    let state = normalize_state(raw_state)
-        .ok_or_else(|| "Invalid state (expected 'unseen', 'reading', or 'settled')".to_string())?;
+    update_progress_with_prob(app_root, acct_id, grammar_id, Some(raw_state), None, now_ms)
+        .map(|(prog, _, _, _)| prog)
+}
+
+/// Updates a grammar point's progress and/or exact `0.00..=1.00` continuum override atomically.
+/// Returns `(progress, resolved_state, resolved_prob, dropped_to_unseen)`.
+#[allow(dead_code)]
+pub fn update_progress_with_prob(
+    app_root: &Path,
+    acct_id: &str,
+    grammar_id: &str,
+    raw_state: Option<&str>,
+    raw_prob: Option<f64>,
+    now_ms: u64,
+) -> Result<(GrammarProgress, &'static str, f64, bool), String> {
+    update_progress_full(app_root, acct_id, grammar_id, raw_state, raw_prob, None, None, now_ms)
+        .map(|(prog, st, p, dropped, _, _)| (prog, st, p, dropped))
+}
+
+pub fn update_progress_full(
+    app_root: &Path,
+    acct_id: &str,
+    grammar_id: &str,
+    raw_state: Option<&str>,
+    raw_prob: Option<f64>,
+    priority: Option<bool>,
+    ignored: Option<bool>,
+    now_ms: u64,
+) -> Result<(GrammarProgress, &'static str, f64, bool, bool, bool), String> {
     let gid = grammar_id.trim();
     if gid.is_empty() {
         return Err("Missing grammar id".to_string());
     }
+
+    let explicit_prob = match raw_prob {
+        Some(p) if p.is_finite() => Some(((p.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0)),
+        Some(_) => return Err("Invalid continuum probability".to_string()),
+        None => None,
+    };
+
+    let explicit_state = if let Some(p) = explicit_prob {
+        Some(grammar_state_for_prob(p))
+    } else if let Some(rs) = raw_state {
+        Some(
+            normalize_state(rs)
+                .ok_or_else(|| "Invalid state (expected 'unseen', 'reading', or 'settled')".to_string())?,
+        )
+    } else {
+        None
+    };
+
+    if explicit_state.is_none() && priority.is_none() && ignored.is_none() {
+        return Err("Missing state, continuum probability, priority, or ignored flag".to_string());
+    }
+
     let _guard = grammar_io_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut prog = load_progress_checked(app_root, acct_id)?;
     let acct_key = sanitize_account_id(acct_id);
     prog.acct_key = acct_key.clone();
 
-    let prev_explicit = prog.states.get(gid).map(|s| s.as_str());
-    if prev_explicit != Some(state) {
-        if let Some(p_before) = lookup_cached_prob(&acct_key, gid) {
-            apply_calibration_feedback(&mut prog, state, p_before);
-        } else if state == "settled" {
-            apply_calibration_feedback(&mut prog, state, 0.40);
-        } else if state == "unseen" && prev_explicit == Some("settled") {
-            apply_calibration_feedback(&mut prog, state, 0.85);
+    let prev_explicit: Option<String> = prog.states.get(gid).cloned();
+    let prev_override = prog.continuum_overrides.get(gid).copied();
+    let cached_before = lookup_cached_prob(&acct_key, gid);
+    let prev_prob = prev_override
+        .or(cached_before)
+        .unwrap_or_else(|| default_prob_for_state(prev_explicit.as_deref().unwrap_or("unseen")));
+
+    // Apply orthogonal priority / ignored flags (mutually exclusive)
+    if let Some(p_flag) = priority {
+        if p_flag {
+            prog.priority_ids.insert(gid.to_string());
+            prog.ignored_ids.remove(gid);
+        } else {
+            prog.priority_ids.remove(gid);
         }
     }
-
-    match state {
-        "unseen" => {
-            prog.states.insert(gid.to_string(), "unseen".to_string());
+    if let Some(ig_flag) = ignored {
+        if ig_flag {
+            prog.ignored_ids.insert(gid.to_string());
+            prog.priority_ids.remove(gid);
             if prog.last_opened_id == gid {
                 prog.last_opened_id.clear();
             }
+        } else {
+            prog.ignored_ids.remove(gid);
         }
-        "reading" => {
-            prog.states.insert(gid.to_string(), "reading".to_string());
-            prog.last_opened_id = gid.to_string();
-            let c = prog.seen_counts.entry(gid.to_string()).or_insert(0);
-            *c = c.saturating_add(1);
-        }
-        "settled" => {
-            prog.states.insert(gid.to_string(), "settled".to_string());
-            let c = prog.seen_counts.entry(gid.to_string()).or_insert(0);
-            *c = c.saturating_add(1);
-        }
-        _ => {}
     }
+
+    let mut dropped_to_unseen = false;
+    let state: &'static str;
+    let resolved_prob: f64;
+
+    if let Some(next_st) = explicit_state {
+        state = next_st;
+        if prev_explicit.as_deref() != Some(state) {
+            if let Some(p_before) = cached_before.or(prev_override) {
+                apply_calibration_feedback(&mut prog, state, p_before);
+            } else if state == "settled" {
+                apply_calibration_feedback(&mut prog, state, 0.40);
+            } else if state == "unseen" && prev_explicit.as_deref() == Some("settled") {
+                apply_calibration_feedback(&mut prog, state, 0.85);
+            }
+        }
+
+        // Trigger specificity-gated downward word punishment ONLY when transitioning downward into Unknown (`unseen`),
+        // never repeatedly when tweaking within the Unknown band (`0.15 -> 0.10`).
+        dropped_to_unseen = state == "unseen"
+            && (prev_explicit.as_deref() != Some("unseen")
+                || prev_override.is_some_and(|p| p >= GRAMMAR_LEARNING_MIN)
+                || prev_prob >= GRAMMAR_LEARNING_MIN);
+
+        resolved_prob = if let Some(p) = explicit_prob {
+            prog.continuum_overrides.insert(gid.to_string(), p);
+            p
+        } else {
+            match state {
+                "settled" => {
+                    let p = prev_override
+                        .filter(|&v| v >= GRAMMAR_INFERRED_SETTLED_MIN)
+                        .unwrap_or(1.00);
+                    prog.continuum_overrides.insert(gid.to_string(), p);
+                    p
+                }
+                "unseen" => {
+                    let p = prev_override
+                        .filter(|&v| v < GRAMMAR_LEARNING_MIN)
+                        .unwrap_or(0.12);
+                    prog.continuum_overrides.insert(gid.to_string(), p);
+                    p
+                }
+                "reading" => {
+                    if let Some(ov) = prev_override {
+                        if (GRAMMAR_LEARNING_MIN..GRAMMAR_INFERRED_SETTLED_MIN).contains(&ov) {
+                            ov
+                        } else {
+                            prog.continuum_overrides.remove(gid);
+                            cached_before.unwrap_or(0.52).clamp(GRAMMAR_LEARNING_MIN, 0.80)
+                        }
+                    } else {
+                        // Never allow passive "reading" open/focus to push a point into the green Known band (>= 0.82)!
+                        cached_before.unwrap_or(0.52).min(0.80)
+                    }
+                }
+                _ => 0.12,
+            }
+        };
+
+        // Explicit continuum/status changes on an ignored grammar point un-ignore it unless explicitly ignored in the same request
+        if ignored.is_none() && (explicit_prob.is_some() || state == "settled" || state == "unseen") {
+            prog.ignored_ids.remove(gid);
+        }
+
+        match state {
+            "unseen" => {
+                prog.states.insert(gid.to_string(), "unseen".to_string());
+                if prog.last_opened_id == gid {
+                    prog.last_opened_id.clear();
+                }
+            }
+            "reading" => {
+                prog.states.insert(gid.to_string(), "reading".to_string());
+                prog.last_opened_id = gid.to_string();
+                let c = prog.seen_counts.entry(gid.to_string()).or_insert(0);
+                *c = c.saturating_add(1);
+            }
+            "settled" => {
+                prog.states.insert(gid.to_string(), "settled".to_string());
+                let c = prog.seen_counts.entry(gid.to_string()).or_insert(0);
+                *c = c.saturating_add(1);
+            }
+            _ => {}
+        }
+    } else {
+        state = prog.state_of(gid);
+        resolved_prob = prev_prob;
+    }
+
+    let is_priority = prog.is_priority(gid);
+    let is_ignored = prog.is_ignored(gid);
     prog.updated_at_ms = now_ms;
     save_progress_atomic(app_root, acct_id, &prog)?;
-    Ok(prog)
+    Ok((
+        prog,
+        state,
+        ((resolved_prob.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0),
+        dropped_to_unseen,
+        is_priority,
+        is_ignored,
+    ))
 }
 
 // ================= API RESPONSE PAYLOADS =================
@@ -854,6 +1088,12 @@ pub struct GrammarLessonPayload {
     pub register: String,
     pub near: Vec<GrammarNearRef>,
     pub state: String,
+    #[serde(default)]
+    pub continuum_prob: f64,
+    #[serde(default)]
+    pub priority: bool,
+    #[serde(default)]
+    pub ignored: bool,
     pub examples: Vec<GrammarExamplePayload>,
 }
 
@@ -862,6 +1102,12 @@ pub struct GrammarSpineItem {
     pub id: String,
     pub pattern: String,
     pub state: String,
+    #[serde(default)]
+    pub continuum_prob: f64,
+    #[serde(default)]
+    pub priority: bool,
+    #[serde(default)]
+    pub ignored: bool,
     pub constellation: String,
     #[serde(default)]
     pub jlpt: String,
@@ -886,6 +1132,12 @@ pub struct GrammarMapNode {
     pub constellation: String,
     pub jlpt: String,
     pub state: String,
+    #[serde(default)]
+    pub continuum_prob: f64,
+    #[serde(default)]
+    pub priority: bool,
+    #[serde(default)]
+    pub ignored: bool,
     pub near: Vec<GrammarNearRef>,
 }
 
@@ -1546,6 +1798,90 @@ fn load_episode_en_cues_cached(
     loaded
 }
 
+static GRAMMAR_EN_CACHE: OnceLock<RwLock<(PathBuf, u64, HashMap<String, String>)>> = OnceLock::new();
+
+fn grammar_en_cache_path(app_root: &Path) -> PathBuf {
+    app_root.join("data").join("grammar_en_cache.json")
+}
+
+pub fn load_cached_en_map(app_root: &Path) -> HashMap<String, String> {
+    let p = grammar_en_cache_path(app_root);
+    let mtime = file_sig(&p).map(|(m, _)| m).unwrap_or(0);
+    let cell = GRAMMAR_EN_CACHE.get_or_init(|| RwLock::new((PathBuf::new(), 0, HashMap::new())));
+    if let Ok(r) = cell.read() {
+        if r.0 == p && r.1 == mtime && (!r.2.is_empty() || mtime == 0) {
+            return r.2.clone();
+        }
+    }
+    let parsed: HashMap<String, String> = fs::read_to_string(&p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    if let Ok(mut w) = cell.write() {
+        *w = (p, mtime, parsed.clone());
+    }
+    parsed
+}
+
+pub fn lookup_cached_en_translation(app_root: &Path, jp: &str) -> String {
+    let key = jp.trim();
+    if key.is_empty() {
+        return String::new();
+    }
+    let p = grammar_en_cache_path(app_root);
+    let mtime = file_sig(&p).map(|(m, _)| m).unwrap_or(0);
+    let cell = GRAMMAR_EN_CACHE.get_or_init(|| RwLock::new((PathBuf::new(), 0, HashMap::new())));
+    if let Ok(r) = cell.read() {
+        if r.0 == p && r.1 == mtime {
+            return r.2.get(key).cloned().unwrap_or_default();
+        }
+    }
+    let map = load_cached_en_map(app_root);
+    map.get(key).cloned().unwrap_or_default()
+}
+
+pub fn save_cached_en_translations(
+    app_root: &Path,
+    additions: &HashMap<String, String>,
+) -> Result<(), String> {
+    if additions.is_empty() {
+        return Ok(());
+    }
+    let _guard = grammar_io_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let p = grammar_en_cache_path(app_root);
+    let mut map: HashMap<String, String> = fs::read_to_string(&p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let mut changed = false;
+    for (k, v) in additions {
+        let kk = k.trim();
+        let vv = v.trim();
+        if !kk.is_empty() && !vv.is_empty() {
+            if map.get(kk).map(|s| s.as_str()) != Some(vv) {
+                map.insert(kk.to_string(), vv.to_string());
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        if let Some(parent) = p.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let body = serde_json::to_string_pretty(&map)
+            .map_err(|e| format!("serialize grammar_en_cache: {}", e))?;
+        let tmp = p.with_extension("json.tmp");
+        fs::write(&tmp, body).map_err(|e| format!("write grammar_en_cache tmp: {}", e))?;
+        fs::rename(&tmp, &p).map_err(|e| format!("rename grammar_en_cache: {}", e))?;
+        let mtime = file_sig(&p).map(|(m, _)| m).unwrap_or(0);
+        let cell = GRAMMAR_EN_CACHE.get_or_init(|| RwLock::new((PathBuf::new(), 0, HashMap::new())));
+        if let Ok(mut w) = cell.write() {
+            *w = (p, mtime, map);
+        }
+    }
+    Ok(())
+}
+
 fn build_grammar_frame_url(anime_id: &str, ep_id: &str, start_sec: f64, end_sec: f64) -> String {
     if anime_id.is_empty() || ep_id.is_empty() {
         return String::new();
@@ -1855,9 +2191,17 @@ pub fn select_top_examples(
                         eval_vocab_clarity_from_tokens(&tokens, Some(hs), Some(he), ctx)
                     };
 
-                    let en = en_slice
+                    let mut en = en_slice
                         .map(|cues| subs::match_en_translation_at(cues, sent.start, sent.end))
                         .unwrap_or_default();
+                    if en.trim().is_empty() {
+                        if let Some(app_root) = media_root.parent() {
+                            let cached_en = lookup_cached_en_translation(app_root, &sent.clean_jp);
+                            if !cached_en.is_empty() {
+                                en = cached_en;
+                            }
+                        }
+                    }
                     let (prev_jp, prev_en, next_jp, next_en) =
                         extract_scene_neighbors(&sentences, idx, max_pos, en_slice);
 
@@ -1873,7 +2217,7 @@ pub fn select_top_examples(
                         score -= 4.0;
                     }
                     if !en.trim().is_empty() {
-                        score += 4.0;
+                        score += 16.0;
                     }
                     if !prev_jp.is_empty() || !next_jp.is_empty() {
                         score += 5.0;
@@ -1920,9 +2264,14 @@ pub fn select_top_examples(
         }
     }
 
-    // 1. Real anime sample_cues (ONLY consulted if fewer than `limit` seen-episode hits were harvested!)
+    // 1. Real anime sample_cues (ONLY consulted if fewer than `limit` seen-episode hits were harvested
+    // AND strictly gated to episodes/timestamps the user has ACTUALLY watched — ZERO spoilers ever!)
     if seen_episode_hits < limit {
         for cue in &entry.sample_cues {
+            let seen_by_user = is_cue_seen_by_user(ctx, &cue.anime_id, &cue.ep_id, cue.start_sec);
+            if !seen_by_user {
+                continue;
+            }
             let clean_jp = clean_grammar_sentence(&cue.jp);
             if clean_jp.is_empty() || clean_jp.contains('♪') || !has_jp_char(&clean_jp) {
                 continue;
@@ -1946,16 +2295,7 @@ pub fn select_top_examples(
                 eval_vocab_clarity_from_tokens(&tokens, hl_start, hl_end, ctx)
             };
 
-            let seen_by_user = is_cue_seen_by_user(ctx, &cue.anime_id, &cue.ep_id, cue.start_sec);
-            let is_watched_show =
-                !cue.anime_id.is_empty() && ctx.watched_shows.contains(&cue.anime_id);
-
-            let mut score = 40.0f64; // Base preference for real immersion clips over synthetic fallback
-            if seen_by_user {
-                score += 90.0;
-            } else if is_watched_show {
-                score += 24.0;
-            }
+            let mut score = 130.0f64; // Real watched-episode clip strictly preferred over textbook fallback
             // g+1 surrounding vocabulary clarity
             score += match unknown_cnt {
                 0 => 30.0,
@@ -2198,7 +2538,7 @@ pub fn estimate_user_watched_cues(ctx: &UserGrammarContext<'_>) -> f64 {
     let show_floor_cues = (ctx.watched_shows.len() as f64) * 180.0;
     let logged_cues = ep_cues.max(show_floor_cues) + known_n * 14.0;
     let lifetime_cues = if known_n > 0.0 {
-        known_n.powf(1.45) * 4.5
+        known_n.powf(1.36) * 4.0
     } else {
         0.0
     };
@@ -2215,6 +2555,77 @@ struct ExtractedGrammarMorphemes {
     expr_forms: Vec<String>,
     /// All distinct lexical tokens checked for lookup & Poker-sus attention friction.
     friction_keys: Vec<String>,
+    /// True ONLY for genuinely compositional lexical grammar (single noun/adverb/particle + optional plain copula,
+    /// `difficulty <= 3`, NOT particle-headed verbal MWEs like `〜に関して`/`〜に決まっている`/`〜にとって` and NOT
+    /// compound-verb suffixes like `〜抜く`/`〜込む`).
+    is_compositional: bool,
+}
+
+fn is_particle_headed_mwe_pattern(primary_clause: &str, clean_primary: &str) -> bool {
+    let has_tilde_prefix = primary_clause.starts_with('〜') || primary_clause.starts_with('～');
+    if !has_tilde_prefix || clean_primary.is_empty() {
+        return false;
+    }
+    const PREFIXES: &[&str] = &[
+        "ながら", "から", "つつ", "まま", "に", "と", "を", "が", "て", "で", "た", "ば", "ず",
+    ];
+    for pfx in PREFIXES {
+        if let Some(rest) = clean_primary.strip_prefix(pfx) {
+            if rest.is_empty() {
+                return false;
+            }
+            // Pure short particle / tense combinations (`〜でさえ`, `〜でも`, `〜ても`, `〜たら`, `〜には`, `〜とは`)
+            if matches!(
+                rest,
+                "は" | "も"
+                    | "さえ"
+                    | "すら"
+                    | "しか"
+                    | "こそ"
+                    | "だけ"
+                    | "まで"
+                    | "までに"
+                    | "ら"
+                    | "ば"
+                    | "の"
+                    | "に"
+                    | "で"
+                    | "か"
+                    | "ね"
+                    | "よ"
+                    | "な"
+                    | "ぞ"
+                    | "わ"
+                    | "っけ"
+                    | "って"
+            ) {
+                return false;
+            }
+            return true;
+        }
+    }
+    false
+}
+
+fn is_compound_verb_suffix_pattern(entry: &GrammarEntry, primary_clause: &str, first_tok_pos: Option<&str>) -> bool {
+    let has_tilde_prefix = primary_clause.starts_with('〜') || primary_clause.starts_with('～');
+    if !has_tilde_prefix {
+        return false;
+    }
+    if entry.pattern.contains("(Compound Verb)") {
+        return true;
+    }
+    let st_low = entry.structure.to_ascii_lowercase();
+    if st_low.starts_with("v-stem")
+        || st_low.starts_with("verb-stem")
+        || st_low.starts_with("verb stem")
+        || st_low.starts_with("v-ます")
+        || st_low.contains("ます-stem")
+        || st_low.contains("ます stem")
+    {
+        return true;
+    }
+    matches!(first_tok_pos, Some("動詞") | Some("接尾辞"))
 }
 
 /// Extracts structured Japanese anchors & expression forms from a grammar entry's pattern,
@@ -2280,6 +2691,8 @@ fn extract_grammar_morphemes(
     // Extract canonical core lexical anchors from the first primary clause of `pat_jp`
     // (e.g., "〜わけだ" -> [("訳", "わけ")], "〜はずだ" -> [("筈", "はず")], "〜でさえ" -> [("さえ", "さえ")])
     let primary_clause = pat_jp.split('/').next().unwrap_or(pat_jp).trim();
+    let clean_primary = clean_jp(primary_clause);
+    let mut first_tok_pos: Option<String> = None;
     if let Some(morph) = ctx.morph {
         for tk in morph.tokenize_line_full(primary_clause, ctx.jmdict, ctx.jmnedict, None) {
             if tk.annotation || tk.pos == "記号" || tk.pos == "補助記号" {
@@ -2289,6 +2702,9 @@ fn extract_grammar_morphemes(
             let surf = clean_jp(&tk.surface);
             if lem.is_empty() && surf.is_empty() {
                 continue;
+            }
+            if first_tok_pos.is_none() {
+                first_tok_pos = Some(tk.pos.clone());
             }
             push_fric(&lem);
             push_fric(&surf);
@@ -2335,28 +2751,206 @@ fn extract_grammar_morphemes(
         }
     }
 
+    let is_mwe = is_particle_headed_mwe_pattern(primary_clause, &clean_primary);
+    let is_comp_verb = is_compound_verb_suffix_pattern(entry, primary_clause, first_tok_pos.as_deref());
+    let is_compositional =
+        !is_mwe && !is_comp_verb && entry.difficulty <= 3 && core_anchors.len() <= 1;
+
     ExtractedGrammarMorphemes {
         core_anchors,
         expr_forms,
         friction_keys,
+        is_compositional,
     }
+}
+
+fn is_generic_polysemous_word(word: &str, freq: Option<&FreqStore>) -> bool {
+    let w = word.trim();
+    if w.is_empty() {
+        return true;
+    }
+    let has_kanji = w.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c) || c == '々');
+    if !has_kanji && w.chars().count() <= 1 {
+        return true;
+    }
+    // Dedicated lexical-grammar anchors that ARE tightly bound to their grammar pattern even if common
+    if matches!(
+        w,
+        "訳" | "わけ"
+            | "筈"
+            | "はず"
+            | "つもり"
+            | "積もり"
+            | "おかげ"
+            | "お陰"
+            | "せい"
+            | "所為"
+            | "次第"
+            | "くせ"
+            | "癖"
+            | "ばかり"
+            | "関する"
+            | "限り"
+            | "限る"
+            | "相違"
+    ) {
+        return false;
+    }
+    // High-frequency polysemous verbs/nouns/auxiliaries that must NEVER be collaterally punished
+    // when the user marks an idiomatic construction (e.g. `〜にとって`, `〜に決まっている`, `〜として`, `〜が最後`) unknown!
+    if matches!(
+        w,
+        "する" | "為る" | "取る" | "とる" | "決まる" | "決める" | "言う" | "いう" | "ある" | "有る"
+            | "いる" | "居る" | "見る" | "みる" | "来る" | "くる" | "行く" | "いく" | "なる" | "成る"
+            | "思う" | "おもう" | "出る" | "持つ" | "もつ" | "使う" | "聞く" | "知る" | "分かる" | "わかる"
+            | "作る" | "入る" | "出す" | "入れる" | "立つ" | "変わる" | "変える" | "代わる" | "替わる"
+            | "比べる" | "対する" | "付く" | "着く" | "つく" | "置く" | "おく" | "渡る" | "連れる" | "従う"
+            | "当たる" | "通じる" | "通す" | "加える" | "問う" | "込める" | "過ぎる" | "すぎる" | "抜く"
+            | "直す" | "込む" | "上げる" | "切る" | "切れる" | "得る" | "見せる" | "終わる" | "始める"
+            | "続ける" | "食べる" | "飲む" | "しまう" | "仕舞う" | "あげる" | "くれる" | "もらう" | "ほしい"
+            | "欲しい" | "最後" | "最初" | "前" | "後" | "上" | "下" | "中" | "外" | "時" | "とき" | "今"
+            | "人" | "方" | "ほう" | "事" | "こと" | "物" | "もの" | "所" | "ところ" | "気" | "手" | "目"
+            | "口" | "心" | "よう" | "様" | "ため" | "為" | "まま" | "いい" | "良い" | "よい" | "ない" | "無い"
+            | "だ" | "です" | "ます" | "れる" | "られる" | "せる" | "させる" | "たい" | "そう" | "らしい"
+            | "みたい" | "ながら" | "から" | "まで" | "より" | "ほど" | "だけ" | "しか" | "こそ" | "さえ"
+            | "すら" | "でも" | "のに" | "ので" | "けど" | "けれど" | "けれども" | "たら" | "なら" | "ば"
+            | "て" | "で" | "に" | "を" | "が" | "は" | "も" | "の" | "と" | "へ" | "か" | "ね" | "よ"
+    ) {
+        return true;
+    }
+    if let Some(f) = freq {
+        if let Some(rank) = f.jpdb_rank(w) {
+            if rank <= 400 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Returns high-specificity lexical word anchors tightly bound to `entry` that should receive a soft
+/// downward attention nudge when the user explicitly marks this grammar point Unknown (`unseen`).
+/// Strictly excludes generic polysemous verbs/particles (`取る`, `決まる`, `する`, `最後`, etc.) so
+/// marking `〜にとって` or `〜に決まっている` unknown NEVER corrupts unrelated core vocabulary!
+pub fn specific_word_anchors(
+    entry: &GrammarEntry,
+    morph: Option<&MorphAnalyzer>,
+    jmdict: Option<&LocalJmDict>,
+    jmnedict: Option<&LocalNameDict>,
+    freq: Option<&FreqStore>,
+    vocab: &VocabStore,
+) -> Vec<String> {
+    let clean_jp = |raw: &str| -> String {
+        raw.trim()
+            .chars()
+            .filter(|&c| {
+                !matches!(
+                    c,
+                    '〜' | '～' | ' ' | '　' | '/' | '・' | '(' | ')' | '（' | '）' | '「' | '」' | '+'
+                )
+            })
+            .collect()
+    };
+
+    let pat_jp = entry
+        .pattern
+        .split('(')
+        .next()
+        .unwrap_or(&entry.pattern)
+        .split('（')
+        .next()
+        .unwrap_or(&entry.pattern);
+    let primary_clause = pat_jp.split('/').next().unwrap_or(pat_jp).trim();
+    let clean_primary = clean_jp(primary_clause);
+
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut push_anchor = |cand: &str| {
+        let c = cand.trim();
+        if c.is_empty() || !has_jp_char(c) || is_symbol_only(c) {
+            return;
+        }
+        if is_generic_polysemous_word(c, freq) {
+            return;
+        }
+        if seen.insert(c.to_string()) {
+            out.push(c.to_string());
+        }
+    };
+
+    // 1. If the user's known vocab explicitly stores the exact multi-char whole expression (e.g. `に関して`),
+    //    that whole phrase is 100% specific to this grammar point!
+    if clean_primary.chars().count() >= 2 && vocab.known.contains(clean_primary.as_str()) {
+        push_anchor(&clean_primary);
+    }
+
+    // 2. Extract tightly-bound substantive content lemmas from the primary clause
+    if let Some(m) = morph {
+        for tk in m.tokenize_line_full(primary_clause, jmdict, jmnedict, None) {
+            if tk.annotation
+                || matches!(
+                    tk.pos.as_str(),
+                    "記号" | "補助記号" | "助詞" | "助動詞" | "接続詞" | "代名詞"
+                )
+                || tk.sub_pos == "非自立"
+            {
+                continue;
+            }
+            let lem = clean_jp(&tk.lemma);
+            let surf = clean_jp(&tk.surface);
+            if !lem.is_empty() {
+                push_anchor(&lem);
+            } else if !surf.is_empty() {
+                push_anchor(&surf);
+            }
+        }
+    } else {
+        // Offline / unit-test fallback without Sudachi: check stripped stems & explicit kanji/verb stems
+        for raw in std::iter::once(primary_clause).chain(entry.matchers.patterns.iter().map(|s| s.as_str())) {
+            let cleaned = clean_jp(raw);
+            for suf in ["です", "だ", "だね", "だな", "で", "に"] {
+                if let Some(stem) = cleaned.strip_suffix(suf) {
+                    if !stem.is_empty() {
+                        push_anchor(stem);
+                    }
+                }
+            }
+            if let Some(rest) = cleaned.strip_prefix('に') {
+                if let Some(stem) = rest.strip_suffix("して") {
+                    if !stem.is_empty() {
+                        push_anchor(&format!("{}する", stem));
+                    }
+                }
+            }
+        }
+    }
+
+    out.truncate(2);
+    out
 }
 
 /// Computes a continuous Bayesian acquisition probability `P(g) ∈ [0.00, 1.00]` for grammar point `g`
 /// in additive log-odds space from 4 real empirical signals (ZERO hardcoded JLPT/known_n cutoffs!):
-/// - Signal A: Direct lexical extrapolation from `VocabStore` + `KnowledgeModel` + `rwkv_pool` `R(t)`
-/// - Signal B: Empirical exposure saturation `user_watched_cues * (hits_per_100k / 100_000)`
+/// - Signal A: Compositional lexical extrapolation from `VocabStore` + `KnowledgeModel` + `rwkv_pool` `R(t)`
+///   (non-compositional `に/と + V` idioms & compound verb suffixes NEVER auto-settle from base verbs!)
+/// - Signal B: Difficulty-scaled empirical exposure saturation `user_watched_cues * (hits_per_100k / 100_000)`
 /// - Signal C: Behavioral attention & lookup/Poker-sus friction (`ctx.evidence`)
-/// - Signal D: Explicit user state (`settled` -> `0.98`, explicit `unseen` capped below settled)
+/// - Signal D: Explicit user continuum override (`continuum_overrides`) or explicit state
 pub fn predict_grammar_prob(
     entry: &GrammarEntry,
     progress: &GrammarProgress,
     ctx: &UserGrammarContext<'_>,
 ) -> f64 {
-    // Signal D: explicit user state
+    // Signal D1: exact persisted continuum override takes absolute precedence
+    if let Some(&ov) = progress.continuum_overrides.get(&entry.id) {
+        if ov.is_finite() {
+            return ((ov.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0);
+        }
+    }
+    // Signal D2: explicit user settled state
     let explicit_state = progress.states.get(&entry.id).map(|s| s.as_str());
     if explicit_state == Some("settled") {
-        return 0.98;
+        return 0.95;
     }
 
     // Smooth structural complexity prior (continuous in difficulty 1..5, zero JLPT cliffs)
@@ -2387,10 +2981,14 @@ pub fn predict_grammar_prob(
     // Direct whole-expression mastery (MAX over matcher/pattern variants — NEVER diluted by unfound inflected forms!)
     let mut max_expr_p = 0.0f64;
     let mut has_direct_expr_known = false;
+    let mut has_direct_multi_expr_known = false;
     for form in &extracted.expr_forms {
         let ev = ctx.evidence.get(form).copied().unwrap_or_default();
         if ctx.vocab.known.contains(form.as_str()) {
             has_direct_expr_known = true;
+            if form.chars().count() >= 2 {
+                has_direct_multi_expr_known = true;
+            }
         }
         let p_f = ctx.knowledge.predict_continuum_prob_for_vocab(
             ctx.vocab,
@@ -2447,12 +3045,8 @@ pub fn predict_grammar_prob(
         0.0
     };
     let effective_lex_p = mean_core_p.max(max_expr_p);
-    // Simple lexical grammar (1–2 core anchors like 〜わけだ, 〜はずだ, 〜つもりだ, 〜でさえ) where the user
-    // ALREADY explicitly knows every core word (e.g. `訳` at 0.97!) gets strong positive Bayesian mastery!
-    let direct_simple_core_known = (core_cnt > 0 && core_cnt <= 2 && core_known_cnt == core_cnt)
-        || has_direct_expr_known;
 
-    // Signal B: Empirical exposure saturation from actual watched cue volume × hits_per_100k
+    // Signal B: Difficulty-scaled empirical exposure saturation from actual watched cue volume × hits_per_100k
     let watched_cues = estimate_user_watched_cues(ctx);
     let rate_per_100k = if entry.hits_per_100k > 0.0 {
         entry.hits_per_100k
@@ -2462,7 +3056,9 @@ pub fn predict_grammar_prob(
         0.0
     };
     let expected_seen = watched_cues * (rate_per_100k / 100_000.0);
-    let exp_logit = 0.86 * (1.0 + expected_seen).ln();
+    let diff_scale = 1.0 + 1.35 * diff.powf(1.65);
+    let exp_cap = if extracted.is_compositional { 4.65 } else { 3.85 };
+    let exp_logit = (0.88 * (1.0 + expected_seen / diff_scale).ln()).min(exp_cap);
 
     // Signal C: Behavioral lookup & Poker sus friction (pulls even ubiquitous patterns back into learning!)
     let sus_mult = if max_sus > 0.5 {
@@ -2473,19 +3069,37 @@ pub fn predict_grammar_prob(
     let friction_logit =
         max_lookup_delta.min(5.0) * sus_mult + (total_lookups.min(4) as f64) * 0.55;
 
-    let lex_logit = if core_cnt > 0 || !extracted.expr_forms.is_empty() {
-        let mut base_lex = (effective_lex_p * 2.4 - 0.55).clamp(-0.55, 1.85);
-        if has_rwkv_strong {
-            base_lex = (base_lex + 0.45).min(2.25);
+    let lex_logit = if extracted.is_compositional {
+        // Truly compositional single-noun/adverb/particle grammar (e.g. `〜わけだ` from `訳`, `〜はずだ` from `筈`,
+        // `〜つもりだ` from `つもり`, `〜でさえ`) inherits strong positive Bayesian mastery cleanly,
+        // without penalizing pure kana particles that aren't tracked in `VocabStore`.
+        let direct_simple_core_known =
+            (core_cnt == 1 && core_known_cnt == 1) || has_direct_expr_known;
+        if core_cnt > 0 || !extracted.expr_forms.is_empty() {
+            let mut base_lex = ((effective_lex_p - 0.35).max(0.0) * 2.85).clamp(0.0, 1.85);
+            if has_rwkv_strong {
+                base_lex = (base_lex + 0.45).min(2.25);
+            }
+            if direct_simple_core_known && friction_logit < 0.25 {
+                base_lex += if has_direct_expr_known { 2.2 } else { 1.95 };
+            }
+            base_lex
+        } else {
+            0.0
         }
-        if direct_simple_core_known && friction_logit < 0.25 {
-            // User already knows the core lexical anchor(s) cleanly (e.g. `訳` at 0.97 for `〜わけだ`)
-            // — boost strongly so Sango doesn't re-teach grammar whose underlying word is already mastered!
-            base_lex += if has_direct_expr_known { 2.6 } else { 2.2 };
+    } else {
+        // Non-compositional MWEs (`〜に関して`, `〜に決まっている`, `〜にとって`, `〜に対して`, `〜として`,
+        // `〜が最後`, `〜をもって`) and compound verb suffixes (`〜抜く`, `〜込む`) ONLY receive a gentle
+        // lexical readiness prior from their base words — NEVER false auto-settling!
+        let mut base_lex = if core_cnt > 0 {
+            ((mean_core_p - 0.5).max(0.0) * 0.70).clamp(0.0, 0.35)
+        } else {
+            0.0
+        };
+        if has_direct_multi_expr_known && friction_logit < 0.25 {
+            base_lex += if entry.difficulty <= 3 { 1.15 } else { 0.65 };
         }
         base_lex
-    } else {
-        0.0
     };
 
     let cal_bias = progress.calibration_bias.clamp(-2.0, 2.0);
@@ -2494,8 +3108,8 @@ pub fn predict_grammar_prob(
     let mut prob = ((raw_p.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0);
 
     // Honor explicit user "unseen" reset so a deliberately reset lesson stays active
-    if explicit_state == Some("unseen") && prob >= 0.45 {
-        prob = 0.45;
+    if explicit_state == Some("unseen") && prob >= GRAMMAR_LEARNING_MIN {
+        prob = 0.25;
     }
     prob
 }
@@ -2586,44 +3200,56 @@ pub fn rank_entry_indices(
     progress: &GrammarProgress,
     ctx: &UserGrammarContext<'_>,
 ) -> Vec<usize> {
-    // 1. Compute continuous Bayesian P(g) for every entry and populate ephemeral `auto_settled`
+    // 1. Compute continuous Bayesian P(g) for every entry and populate ephemeral `auto_settled` + `predicted_probs`
     let mut probs: Vec<f64> = Vec::with_capacity(corpus.entries.len());
     let mut inferred_settled: HashSet<String> = HashSet::new();
-    let mut cached_map: HashMap<String, f64> = if !progress.acct_key.is_empty() {
-        HashMap::with_capacity(corpus.entries.len())
-    } else {
-        HashMap::new()
-    };
+    let mut predicted_map: HashMap<String, f64> = HashMap::with_capacity(corpus.entries.len());
     for e in &corpus.entries {
         let p = predict_grammar_prob(e, progress, ctx);
-        if !progress.states.contains_key(&e.id) && p >= GRAMMAR_INFERRED_SETTLED_MIN {
+        if !progress.states.contains_key(&e.id)
+            && !progress.continuum_overrides.contains_key(&e.id)
+            && p >= GRAMMAR_INFERRED_SETTLED_MIN
+        {
             inferred_settled.insert(e.id.clone());
         }
-        if !progress.acct_key.is_empty() {
-            cached_map.insert(e.id.clone(), p);
-        }
+        predicted_map.insert(e.id.clone(), p);
         probs.push(p);
     }
     progress.set_auto_settled(inferred_settled);
     if !progress.acct_key.is_empty() {
-        store_cached_probs(&progress.acct_key, cached_map);
+        store_cached_probs(&progress.acct_key, predicted_map.clone());
     }
+    progress.set_predicted_probs(predicted_map);
 
-    // 2. Rank live frontier points descending by Marginal Immersion Gain; sink settled behind them
+    // 2. Rank live frontier points:
+    //    Bucket 0 = Priority active items (user-starred ★)
+    //    Bucket 1 = Normal active frontier (descending Marginal Immersion Gain)
+    //    Bucket 2 = Settled (known)
+    //    Bucket 3 = Ignored (user-muted —)
     let mut scored: Vec<(usize, u8, f64, u32)> = corpus
         .entries
         .iter()
         .enumerate()
         .map(|(i, e)| {
             let eff_state = progress.state_of(&e.id);
-            let settled_bucket: u8 = if eff_state == "settled" { 1 } else { 0 };
-            let sort_val = if settled_bucket == 0 {
+            let is_ign = progress.is_ignored(&e.id);
+            let is_pri = progress.is_priority(&e.id);
+            let bucket: u8 = if is_ign {
+                3
+            } else if eff_state == "settled" {
+                2
+            } else if is_pri {
+                0
+            } else {
+                1
+            };
+            let sort_val = if bucket <= 1 {
                 // Negate gain so ascending sort places highest Marginal Immersion Gain first
                 -compute_marginal_immersion_gain(corpus, e, probs[i], progress, ctx)
             } else {
                 e.pedagogical_order as f64
             };
-            (i, settled_bucket, sort_val, e.pedagogical_order)
+            (i, bucket, sort_val, e.pedagogical_order)
         })
         .collect();
 
@@ -2637,10 +3263,11 @@ pub fn rank_entry_indices(
 }
 
 /// Picks the natural active lesson ID (`reading_id`):
-/// 1. `progress.last_opened_id` if present in the stream and not yet settled
-/// 2. First `"reading"` lesson in ranked order
-/// 3. First `"unseen"` (highest-gain next) lesson in ranked order
-/// 4. First lesson in ranked order if all are settled
+/// 1. `progress.last_opened_id` if present in the stream, not settled, and not ignored
+/// 2. First active `"priority"` lesson in ranked order
+/// 3. First non-ignored `"reading"` lesson in ranked order
+/// 4. First non-ignored `"unseen"` (highest-gain next) lesson in ranked order
+/// 5. First lesson in ranked order if all are settled/ignored
 pub fn resolve_reading_id(
     corpus: &GrammarCorpus,
     ranked_indices: &[usize],
@@ -2651,22 +3278,29 @@ pub fn resolve_reading_id(
     }
     if !progress.last_opened_id.is_empty()
         && progress.state_of(&progress.last_opened_id) != "settled"
+        && !progress.is_ignored(&progress.last_opened_id)
         && ranked_indices
             .iter()
             .any(|&i| corpus.entries[i].id == progress.last_opened_id)
     {
         return progress.last_opened_id.clone();
     }
-    if let Some(&idx) = ranked_indices
-        .iter()
-        .find(|&&i| progress.state_of(&corpus.entries[i].id) == "reading")
-    {
+    if let Some(&idx) = ranked_indices.iter().find(|&&i| {
+        let id = &corpus.entries[i].id;
+        progress.is_priority(id) && !progress.is_ignored(id) && progress.state_of(id) != "settled"
+    }) {
         return corpus.entries[idx].id.clone();
     }
-    if let Some(&idx) = ranked_indices
-        .iter()
-        .find(|&&i| progress.state_of(&corpus.entries[i].id) == "unseen")
-    {
+    if let Some(&idx) = ranked_indices.iter().find(|&&i| {
+        let id = &corpus.entries[i].id;
+        !progress.is_ignored(id) && progress.state_of(id) == "reading"
+    }) {
+        return corpus.entries[idx].id.clone();
+    }
+    if let Some(&idx) = ranked_indices.iter().find(|&&i| {
+        let id = &corpus.entries[i].id;
+        !progress.is_ignored(id) && progress.state_of(id) == "unseen"
+    }) {
         return corpus.entries[idx].id.clone();
     }
     corpus.entries[ranked_indices[0]].id.clone()
@@ -2758,6 +3392,9 @@ pub fn build_lesson_payload(
         register: entry.register.clone(),
         near: build_near_refs(corpus, entry),
         state: progress.state_of(&entry.id).to_string(),
+        continuum_prob: progress.prob_of(&entry.id),
+        priority: progress.is_priority(&entry.id),
+        ignored: progress.is_ignored(&entry.id),
         examples,
     }
 }
@@ -2777,6 +3414,9 @@ pub fn build_map_node(
         constellation: entry.constellation.clone(),
         jlpt: entry.jlpt.clone(),
         state: progress.state_of(&entry.id).to_string(),
+        continuum_prob: progress.prob_of(&entry.id),
+        priority: progress.is_priority(&entry.id),
+        ignored: progress.is_ignored(&entry.id),
         near: build_near_refs(corpus, entry),
     }
 }
@@ -3156,7 +3796,19 @@ mod tests {
         };
 
         let examples = select_top_examples(entry, &ctx, 3);
-        assert_eq!(examples.len(), 3);
+        // Strict Zero-Spoiler Rule: unwatched-show sample_cue MUST be filtered out,
+        // leaving only the watched Steins;Gate clip + non-spoiler textbook fallback!
+        assert_eq!(examples.len(), 2);
+        assert!(
+            examples
+                .iter()
+                .all(|ex| ex.anime_id.is_empty() || ex.seen_by_user),
+            "Zero-spoiler rule: unwatched anime clips must NEVER be served"
+        );
+        assert!(
+            !examples.iter().any(|ex| ex.anime_id == "unwatched-show"),
+            "Unwatched show must NEVER leak into examples"
+        );
 
         // #1 must be the watched Steins;Gate g+1 clip, stripped of `(岡部) ` speaker tag & `(わたし)` inline ruby!
         let top = &examples[0];
@@ -3377,8 +4029,8 @@ mod tests {
         if corpus.len() >= 400 {
             let exp_settled = prog_exp.settled_count_in(&corpus);
             assert!(
-                exp_settled >= 150,
-                "2,438-word immerser must naturally infer >= 150 settled points, got {}",
+                (85..=145).contains(&exp_settled),
+                "2,438-word immerser must honestly infer 85..=145 settled foundations (without over-settling N2/N1 idioms), got {}",
                 exp_settled
             );
             for must_settle in [
@@ -3753,6 +4405,360 @@ mod tests {
         assert!(ol.scene_setup.contains("Midoriya"));
         assert!(ol.why_here.contains("〜のに"));
         assert!(ol.spotlight_note.contains("な"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_non_compositional_idioms_never_falsely_auto_settle_from_base_verbs() {
+        let corpus_path = Path::new("data/grammar_corpus.json");
+        if !corpus_path.is_file() {
+            return;
+        }
+        let raw = fs::read_to_string(corpus_path).expect("read grammar_corpus.json");
+        let corpus = GrammarCorpus::from_json_str(&raw).expect("parse grammar_corpus.json");
+
+        let mut vocab = VocabStore::default();
+        for i in 0..5_000 {
+            vocab.known.insert(format!("既知語{}", i));
+        }
+        for w in [
+            "だ", "です", "は", "が", "の", "訳", "筈", "つもり", "関する", "決まる",
+            "取る", "対する", "因る", "する", "最後", "持つ", "抜く", "過ぎる", "置く",
+        ] {
+            vocab.known.insert(w.to_string());
+        }
+        let km = KnowledgeModel::build_with_freq(&vocab, None);
+        let ev = HashMap::new();
+        let mut watched_shows = HashSet::new();
+        watched_shows.insert("steins-gate".to_string());
+        let mut watched_eps = HashSet::new();
+        for ep in 1..=60 {
+            watched_eps.insert(("steins-gate".to_string(), format!("ep-{:02}", ep)));
+        }
+        let ctx = UserGrammarContext {
+            vocab: &vocab,
+            knowledge: &km,
+            evidence: &ev,
+            jmdict: None,
+            jmnedict: None,
+            freq: None,
+            morph: None,
+            watched_shows,
+            watched_episodes: watched_eps,
+            watched_positions: HashMap::new(),
+            watched_ep_order: Vec::new(),
+            media_root: None,
+            ep_media_stems: HashMap::new(),
+            oracle: None,
+            show_titles: HashMap::new(),
+            ep_labels: HashMap::new(),
+        };
+
+        let prog = GrammarProgress::default();
+        let _ = rank_entry_indices(&corpus, &prog, &ctx);
+
+        // Non-compositional N3/N2/N1 idioms MUST NEVER falsely auto-settle from base verbs!
+        for must_stay_active in [
+            "g_ni_kanshite",
+            "g_ni_kimatte_iru",
+            "g_ni_totte",
+            "g_ni_taishite",
+            "g_to_shite",
+            "g_to_shitara",
+            "g_ni_suginai",
+            "g_ni_oite",
+            "g_ga_saigo",
+            "g_wo_motte",
+        ] {
+            if let Some(e) = corpus.get(must_stay_active) {
+                let p = predict_grammar_prob(e, &prog, &ctx);
+                assert!(
+                    p < GRAMMAR_INFERRED_SETTLED_MIN && prog.state_of(must_stay_active) != "settled",
+                    "non-compositional {} ({}) must stay active, got p={} state={}",
+                    must_stay_active,
+                    e.pattern,
+                    p,
+                    prog.state_of(must_stay_active)
+                );
+            }
+        }
+
+        // Zero N1 and zero N2 points should falsely auto-settle without user action!
+        let n1_auto = corpus
+            .entries
+            .iter()
+            .filter(|e| e.jlpt == "N1" && prog.state_of(&e.id) == "settled")
+            .count();
+        let n2_auto = corpus
+            .entries
+            .iter()
+            .filter(|e| e.jlpt == "N2" && prog.state_of(&e.id) == "settled")
+            .count();
+        assert_eq!(n1_auto, 0, "0 N1 entries should falsely auto-settle");
+        assert_eq!(n2_auto, 0, "0 N2 entries should falsely auto-settle");
+
+        // Truly compositional lexical grammar (`〜わけだ`, `〜はずだ`, `〜つもりだ`) STILL settles cleanly!
+        for must_settle in ["g_wake_da", "g_hazu_da", "g_tsumori"] {
+            if let Some(e) = corpus.get(must_settle) {
+                let p = predict_grammar_prob(e, &prog, &ctx);
+                assert!(
+                    p >= GRAMMAR_INFERRED_SETTLED_MIN && prog.state_of(must_settle) == "settled",
+                    "compositional {} ({}) must settle cleanly when its core noun is known, got p={}",
+                    must_settle,
+                    e.pattern,
+                    p
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_grammar_continuum_override_persists_and_syncs_bands() {
+        let root = make_temp_root("continuum_override");
+        let corpus = GrammarCorpus::from_json_str(sample_corpus_json()).unwrap();
+        let noni = corpus.get("g_noni").unwrap();
+
+        // 1. Explicit drag to 0.62 -> reading band, persists across reload
+        let (p1, st1, pr1, dropped1) =
+            update_progress_with_prob(&root, "u_cont", "g_noni", None, Some(0.62), 1_700_000_010)
+                .unwrap();
+        assert_eq!(st1, "reading");
+        assert!((pr1 - 0.62).abs() < 1e-6);
+        assert!(!dropped1);
+        assert_eq!(p1.state_of("g_noni"), "reading");
+        assert!((p1.prob_of("g_noni") - 0.62).abs() < 1e-6);
+
+        let reloaded = load_progress(&root, "u_cont");
+        assert_eq!(reloaded.state_of("g_noni"), "reading");
+        assert!((reloaded.prob_of("g_noni") - 0.62).abs() < 1e-6);
+
+        // 2. Explicit drag to 0.91 -> settled band (>= 0.82)
+        let (p2, st2, pr2, dropped2) =
+            update_progress_with_prob(&root, "u_cont", "g_noni", None, Some(0.91), 1_700_000_020)
+                .unwrap();
+        assert_eq!(st2, "settled");
+        assert!((pr2 - 0.91).abs() < 1e-6);
+        assert!(!dropped2);
+        assert_eq!(p2.state_of("g_noni"), "settled");
+
+        // 3. Drop into Unknown (< 0.30) -> unseen band + dropped_to_unseen = true
+        let (p3, st3, pr3, dropped3) =
+            update_progress_with_prob(&root, "u_cont", "g_noni", None, Some(0.14), 1_700_000_030)
+                .unwrap();
+        assert_eq!(st3, "unseen");
+        assert!((pr3 - 0.14).abs() < 1e-6);
+        assert!(dropped3, "dropping from settled into unknown must flag dropped_to_unseen");
+        assert_eq!(p3.state_of("g_noni"), "unseen");
+
+        // 4. Fine-tuning inside Unknown (0.14 -> 0.10) does NOT double-punish
+        let (_, _, _, dropped4) =
+            update_progress_with_prob(&root, "u_cont", "g_noni", None, Some(0.10), 1_700_000_040)
+                .unwrap();
+        assert!(!dropped4, "tweaking within unknown band must not double-punish words");
+
+        // 5. predict_grammar_prob honors exact override
+        let vocab = VocabStore::default();
+        let km = KnowledgeModel::build_with_freq(&vocab, None);
+        let ev = HashMap::new();
+        let ctx = UserGrammarContext {
+            vocab: &vocab,
+            knowledge: &km,
+            evidence: &ev,
+            jmdict: None,
+            jmnedict: None,
+            freq: None,
+            morph: None,
+            watched_shows: HashSet::new(),
+            watched_episodes: HashSet::new(),
+            watched_positions: HashMap::new(),
+            watched_ep_order: Vec::new(),
+            media_root: None,
+            ep_media_stems: HashMap::new(),
+            oracle: None,
+            show_titles: HashMap::new(),
+            ep_labels: HashMap::new(),
+        };
+        let p_pred = predict_grammar_prob(noni, &p3, &ctx);
+        assert!((p_pred - 0.14).abs() < 1e-6);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_grammar_unknown_specificity_gated_word_punishment() {
+        let corpus_path = Path::new("data/grammar_corpus.json");
+        if !corpus_path.is_file() {
+            return;
+        }
+        let raw = fs::read_to_string(corpus_path).expect("read grammar_corpus.json");
+        let corpus = GrammarCorpus::from_json_str(&raw).expect("parse grammar_corpus.json");
+        let mut vocab = VocabStore::default();
+        vocab.set_status("関する", "known");
+        vocab.set_status("訳", "known");
+        vocab.set_status("取る", "known");
+        vocab.set_status("決まる", "known");
+
+        // High-specificity lexical anchors ARE returned (`関する` for 〜に関して, `訳` for 〜わけだ, `次第` for 〜次第で)
+        let kanshite = corpus.get("g_ni_kanshite").unwrap();
+        let anchors_kanshite = specific_word_anchors(kanshite, None, None, None, None, &vocab);
+        assert!(
+            anchors_kanshite.iter().any(|w| w == "関する"),
+            "expected 関する anchor for 〜に関して, got {:?}",
+            anchors_kanshite
+        );
+
+        let wake = corpus.get("g_wake_da").unwrap();
+        let anchors_wake = specific_word_anchors(wake, None, None, None, None, &vocab);
+        assert!(
+            anchors_wake.iter().any(|w| w == "訳" || w == "わけ"),
+            "expected 訳/わけ anchor for 〜わけだ, got {:?}",
+            anchors_wake
+        );
+
+        // Generic polysemous verbs/nouns (`取る`, `決まる`, `する`, `最後`, `持つ`) MUST NOT be punished!
+        for safe_id in ["g_ni_totte", "g_ni_kimatte_iru", "g_to_shite", "g_ga_saigo", "g_wo_motte"] {
+            if let Some(e) = corpus.get(safe_id) {
+                let anchors = specific_word_anchors(e, None, None, None, None, &vocab);
+                assert!(
+                    anchors.is_empty(),
+                    "generic polysemous grammar {} ({}) must not punish unrelated core words, got {:?}",
+                    safe_id,
+                    e.pattern,
+                    anchors
+                );
+            }
+        }
+
+        // Applying record_grammar_friction cleanly drops P(関する) while leaving `取る` untouched
+        let root = make_temp_root("spec_punish");
+        let km = KnowledgeModel::build_with_freq(&vocab, None);
+        let p_before = km.predict_continuum_prob_for_vocab(
+            &vocab,
+            "関する",
+            "",
+            None,
+            None,
+            &ContinuumEvidence::default(),
+        );
+        let touched = crate::attention::record_grammar_friction(
+            &root,
+            "u_punish",
+            &anchors_kanshite,
+            1_700_000_500,
+        )
+        .unwrap();
+        assert!(touched >= 1);
+        let deltas = crate::attention::compute_word_deltas(&root, "u_punish", 1_700_000_500);
+        let d_k = deltas.get("関する").expect("関する must have friction delta");
+        assert!(d_k.lookup_delta > 0.5 && d_k.lookups >= 1);
+        assert!(!deltas.contains_key("取る"), "取る must remain untouched");
+        let p_after = km.predict_continuum_prob_for_vocab(
+            &vocab,
+            "関する",
+            "",
+            None,
+            None,
+            &ContinuumEvidence {
+                lookup_delta: d_k.lookup_delta,
+                sus_scrutiny: d_k.sus_scrutiny,
+                lookups: d_k.lookups,
+                ..Default::default()
+            },
+        );
+        assert!(
+            p_after < p_before,
+            "grammar unknown friction must pull down P(関する): {} -> {}",
+            p_before,
+            p_after
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_grammar_priority_and_ignore_flags_rank_and_persist() {
+        let root = make_temp_root("pri_ign");
+        let corpus = load_corpus(&PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+        assert!(corpus.len() >= 10);
+
+        let pri_id = corpus.entries[corpus.len() - 1].id.clone();
+        let ign_id = corpus.entries[0].id.clone();
+
+        // Star the last entry as Priority -> persists & floats to index 0!
+        let (p1, _, _, _, is_pri, is_ign) = update_progress_full(
+            &root,
+            "u_flags",
+            &pri_id,
+            None,
+            None,
+            Some(true),
+            None,
+            1_700_000_001,
+        )
+        .unwrap();
+        assert!(is_pri && !is_ign);
+        assert!(p1.is_priority(&pri_id));
+
+        // Ignore the first entry -> persists & sinks to the bottom!
+        let (p2, _, _, _, is_pri2, is_ign2) = update_progress_full(
+            &root,
+            "u_flags",
+            &ign_id,
+            None,
+            None,
+            None,
+            Some(true),
+            1_700_000_002,
+        )
+        .unwrap();
+        assert!(!is_pri2 && is_ign2);
+        assert!(p2.is_ignored(&ign_id));
+
+        // Reload from disk and verify ranking order
+        let reloaded = load_progress(&root, "u_flags");
+        assert!(reloaded.is_priority(&pri_id));
+        assert!(reloaded.is_ignored(&ign_id));
+
+        let vocab = VocabStore::default();
+        let km = KnowledgeModel::build_with_freq(&vocab, None);
+        let ev = HashMap::new();
+        let ctx = UserGrammarContext {
+            vocab: &vocab,
+            knowledge: &km,
+            evidence: &ev,
+            jmdict: None,
+            jmnedict: None,
+            freq: None,
+            morph: None,
+            watched_shows: HashSet::new(),
+            watched_episodes: HashSet::new(),
+            watched_positions: HashMap::new(),
+            watched_ep_order: Vec::new(),
+            media_root: None,
+            ep_media_stems: HashMap::new(),
+            oracle: None,
+            show_titles: HashMap::new(),
+            ep_labels: HashMap::new(),
+        };
+        let ranked = rank_entry_indices(&corpus, &reloaded, &ctx);
+        assert_eq!(corpus.entries[ranked[0]].id, pri_id, "Priority grammar must float to the front of Up Next");
+        assert_eq!(corpus.entries[*ranked.last().unwrap()].id, ign_id, "Ignored grammar must sink to the bottom");
+
+        // Setting priority clears ignored (mutually exclusive)
+        let (p3, _, _, _, is_pri3, is_ign3) = update_progress_full(
+            &root,
+            "u_flags",
+            &ign_id,
+            None,
+            None,
+            Some(true),
+            None,
+            1_700_000_003,
+        )
+        .unwrap();
+        assert!(is_pri3 && !is_ign3);
+        assert!(p3.is_priority(&ign_id) && !p3.is_ignored(&ign_id));
 
         let _ = fs::remove_dir_all(&root);
     }
