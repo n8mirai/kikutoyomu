@@ -149,14 +149,14 @@
   min-width:0;
 }
 
-/* Words Filter Segmented Bar inside Left Rail (Search | Learn | Known) — Exact 162x32 Twin of Grammar Toggle! */
+/* Words Filter 2-Way Toggle inside Left Rail (Learn | Known) — Exact 116x32 Twin of Grammar Cinema | Book Toggle! */
 #v-books .ds-rail-tabs-seg{
-  flex:0 0 162px;
-  width:162px;
+  flex:0 0 116px;
+  width:116px;
   height:32px;
   box-sizing:border-box;
   display:grid;
-  grid-template-columns:repeat(3,minmax(0,1fr));
+  grid-template-columns:repeat(2,minmax(0,1fr));
   align-items:center;
   gap:2px;
   padding:2px;
@@ -170,13 +170,13 @@
   height:26px;
   width:100%;
   min-width:0;
-  padding:0 3px;
+  padding:0 6px;
   border:1px solid transparent;
   border-radius:999px;
   background:transparent;
   color:rgba(255,255,255,.68);
   font-family:var(--font);
-  font-size:10.5px;
+  font-size:11px;
   font-weight:700;
   letter-spacing:0;
   line-height:1;
@@ -190,10 +190,10 @@
   color:#FFFFFF;
 }
 #v-books .ds-rail-tabs-seg > button.on{
-  background:linear-gradient(155deg,rgba(255,255,255,.24) 0%,rgba(255,255,255,.09) 100%);
+  background:linear-gradient(155deg,rgba(255,255,255,.28) 0%,rgba(255,255,255,.11) 100%);
   color:#FFFFFF;
-  border-color:rgba(255,255,255,.34);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.46),0 2px 8px rgba(0,0,0,.20);
+  border-color:rgba(255,255,255,.42);
+  box-shadow:inset 0 1.5px 1px rgba(255,255,255,.58),0 4px 14px rgba(0,0,0,.24);
 }
 .ds-rail-search-row{
   display:flex;
@@ -201,7 +201,8 @@
   gap:6px;
   min-width:0;
 }
-.ds-rail-search-row .ds-search-box{
+.ds-rail-search-row .ds-search-box,
+.ds-rail-search-row .dg-search-wrap{
   flex:1 1 auto;
   min-width:0;
 }
@@ -232,6 +233,7 @@
   flex:0 0 32px;
   width:32px;
   height:32px;
+  box-sizing:border-box;
   padding:0;
   border-radius:999px;
   display:inline-grid;
@@ -241,12 +243,24 @@
   color:var(--muted);
   font-size:13px;
   cursor:pointer;
-  transition:color .15s var(--smooth),background .15s var(--smooth),border-color .15s var(--smooth),transform .18s var(--spring);
+  transition:color .15s var(--smooth),background .15s var(--smooth),border-color .15s var(--smooth),box-shadow .15s var(--smooth),transform .18s var(--spring);
+}
+.ds-rail-icon-btn svg{
+  width:15px;
+  height:15px;
+  display:block;
 }
 .ds-rail-icon-btn:hover{
   color:#FFFFFF;
   background:rgba(255,255,255,.13);
   border-color:rgba(255,255,255,.30);
+}
+.ds-rail-icon-btn.on,
+.ds-rail-icon-btn[aria-pressed="true"]{
+  background:linear-gradient(155deg,rgba(255,255,255,.28) 0%,rgba(255,255,255,.11) 100%);
+  color:#FFFFFF;
+  border-color:rgba(255,255,255,.42);
+  box-shadow:inset 0 1.5px 1px rgba(255,255,255,.52),0 3px 12px rgba(0,0,0,.22);
 }
 .ds-rail-icon-btn:active{
   transform:scale(.92);
@@ -319,7 +333,17 @@
 }
 #v-books .ds-topbar{
   padding:0!important;
-  min-height:30px;
+  min-height:34px;
+}
+#v-books .ds-top-acts .cs-shot-dm-btn,
+#v-books .dg-lesson-topbar .cs-shot-dm-btn{
+  width:34px;
+  height:34px;
+}
+#v-books .dg-lesson-topbar .cs-shot-dm-btn.is-queued{
+  color:#6EE7B7!important;
+  border-color:rgba(52,211,153,.55)!important;
+  background:rgba(16,185,129,.20)!important;
 }
 .ds-crumb-title{
   font-size:11px;
@@ -668,15 +692,15 @@
   display:none!important;
 }
 
-/* Native Liquid Glass 3-Slot Toggle (Glossary | Cinema | Book) — Exact 162x32 Twin of Words Search | Learn | Known! */
+/* Native Liquid Glass 2-Slot Toggle (Cinema | Book) — Exact 116x32 Twin of Words Learn | Known! */
 .dg-view-seg{
   pointer-events:auto;
-  flex:0 0 162px;
-  width:162px;
+  flex:0 0 116px;
+  width:116px;
   height:32px;
   box-sizing:border-box;
   display:grid;
-  grid-template-columns:repeat(3,minmax(0,1fr));
+  grid-template-columns:repeat(2,minmax(0,1fr));
   align-items:center;
   gap:2px;
   padding:2px;
@@ -1230,6 +1254,10 @@
   position:relative;
   scrollbar-width:thin;
   scrollbar-color:var(--line2) transparent;
+  -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 92%,transparent 100%);
+  mask-image:linear-gradient(to bottom,#000 0%,#000 92%,transparent 100%);
+}
+.dg-stream.is-cinema-mode{
   -webkit-mask-image:linear-gradient(to bottom,transparent 0%,#000 9%,#000 90%,transparent 100%);
   mask-image:linear-gradient(to bottom,transparent 0%,#000 9%,#000 90%,transparent 100%);
 }
@@ -1237,30 +1265,117 @@
   display:flex;
   flex-direction:column;
   align-items:flex-start;
-  gap:clamp(46px,7.5vh,76px);
-  padding:clamp(24px,4.5vh,44px) clamp(28px,4vw,64px) clamp(110px,18vh,180px);
+  gap:clamp(48px,7vh,76px);
+  padding:18px clamp(24px,3.8vw,56px) clamp(110px,18vh,180px);
   min-width:0;
   box-sizing:border-box;
 }
 
-/* Individual Grammar Lesson — Left-Aligned Fluid Reading Column (Zero Overlap Possible!) */
+/* Individual Grammar Lesson — 100% Editorial Twin of Word Dictionary (.ds-editorial-col)! */
 .dg-lesson{
   position:relative;
   flex:0 0 auto;
   width:100%;
-  max-width:980px;
+  max-width:900px;
   margin:0;
-  scroll-snap-align:center;
-  scroll-margin:56px 0;
+  scroll-snap-align:start;
+  scroll-margin:24px 0;
   display:flex;
   flex-direction:column;
-  gap:16px;
+  gap:22px;
   min-width:0;
   box-sizing:border-box;
   opacity:.32;
   transform:scale(.982);
-  transform-origin:left center;
+  transform-origin:left top;
   transition:opacity .38s var(--smooth),transform .42s var(--smooth);
+}
+.dg-lesson-topbar{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  min-width:0;
+}
+.dg-lesson-hero{
+  display:flex!important;
+  flex-direction:column!important;
+  align-items:stretch!important;
+  justify-content:flex-start!important;
+  gap:12px!important;
+  width:100%;
+  box-sizing:border-box;
+}
+.dg-lesson-hero .ds-hero-main{
+  width:100%;
+  align-items:flex-end;
+  justify-content:space-between;
+}
+.dg-hero-left{
+  display:flex;
+  align-items:center;
+  gap:14px;
+  min-width:0;
+  flex:1 1 auto;
+}
+.dg-hero-left .ds-word-stack{
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:6px 14px;
+  min-width:0;
+}
+.dg-lesson-hero .dg-pattern{
+  margin:0;
+  font-size:clamp(32px,4vw,46px);
+  font-weight:750;
+  line-height:1.15;
+  letter-spacing:-.015em;
+  color:var(--text);
+}
+.dg-lesson-hero .dg-reading{
+  font-size:clamp(15px,1.75vw,19px);
+  font-weight:500;
+  color:var(--muted);
+}
+.dg-meta-near{
+  display:inline-flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:6px 8px;
+}
+.dg-lesson .ds-status-bar.is-fused-bar{
+  width:100%;
+  max-width:440px;
+  margin-top:4px;
+}
+.dg-lesson .dg-cont-bar.is-fused.is-textbook-head{
+  flex:1 1 auto;
+  width:auto;
+  height:36px;
+  opacity:.96;
+}
+.dg-lesson .dg-ex-act.sango-orb{
+  width:34px;
+  height:34px;
+  border-radius:999px;
+}
+.dg-lesson .dg-ex-act.sango-orb svg{
+  width:15px;
+  height:15px;
+}
+.dg-lesson .dg-ex-act.sango-orb.is-queued{
+  color:#6EE7B7;
+  border-color:rgba(52,211,153,.58);
+  background:rgba(16,185,129,.22);
+}
+.dg-lesson .dg-ex-en{
+  font-size:13.5px;
+  line-height:1.5;
+  color:var(--muted);
+}
+.dg-lesson .dg-notes-oracle{
+  margin-top:4px;
 }
 .dg-lesson.is-focus{
   opacity:1;
@@ -1571,7 +1686,7 @@
   line-height:1;
   cursor:pointer;
   opacity:.92;
-  filter:drop-shadow(0 0 6px color-mix(in srgb,var(--p) 62%,transparent));
+  filter:drop-shadow(0 0 6px color-mix(in srgb,var(--p2,#c084fc) 62%,transparent));
   transition:transform .16s var(--smooth),opacity .16s var(--smooth),filter .16s var(--smooth);
 }
 .dg-spine-cinema-out svg{
@@ -1582,7 +1697,7 @@
 .dg-spine-cinema-out:hover{
   transform:scale(1.22);
   opacity:1;
-  filter:drop-shadow(0 0 10px color-mix(in srgb,var(--p) 90%,transparent));
+  filter:drop-shadow(0 0 10px color-mix(in srgb,var(--p2,#c084fc) 90%,transparent));
 }
 
 /* Shiny Purple Popcorn Hero Orb on the LEFT of the Grammar Header (NO TEXT!) */
@@ -1639,7 +1754,7 @@
 }
 .dg-view-seg-btn.has-watched-cinema:not(.on){
   color:var(--p2,#c084fc);
-  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--p) 38%,transparent);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--p2,#c084fc) 38%,transparent);
 }
 .dg-cinema-locked{
   max-width:520px;
@@ -1683,7 +1798,7 @@
   padding:8px 16px;
   border-radius:999px;
   border:1px solid var(--line);
-  background:color-mix(in srgb,var(--surface) 74%,transparent);
+  background:color-mix(in srgb,var(--panel,#171925) 74%,transparent);
   backdrop-filter:blur(14px);
   -webkit-backdrop-filter:blur(14px);
   color:var(--text);
@@ -1696,8 +1811,8 @@
   border-color:color-mix(in srgb,var(--text) 28%,var(--line));
 }
 .dg-cinema-lock-btn.is-primary{
-  border-color:color-mix(in srgb,var(--p) 44%,var(--line));
-  background:color-mix(in srgb,var(--p) 16%,transparent);
+  border-color:color-mix(in srgb,var(--p2,#c084fc) 44%,var(--line));
+  background:color-mix(in srgb,var(--p2,#c084fc) 16%,transparent);
 }
 
 .dg-ex-acts{
@@ -2428,33 +2543,35 @@
   color:rgba(255,255,255,.94);
   text-shadow:var(--vid-rt-shadow,0 1px 2.5px rgba(0,0,0,.86),0 0 6px rgba(0,0,0,.55));
 }
-/* In Cinema, contiguous target grammar tokens live inside ONE .dg-hl-group using the EXACT .sango-tok.has-pill media-player box model: real inline padding+margin with ::before left:0; right:0 so adjacent characters (like 52) can NEVER collide with the highlight! */
+/* In Cinema, contiguous target grammar tokens live inside ONE .dg-hl-group using the EXACT modular --sango-hl-* box model: symmetrical top/bottom/left/right padding around base glyphs while <rt> floats cleanly above! */
 .dg-player-sub-dock .dg-ex-jp .dg-hl-group{
   position:relative;
   display:inline-flex;
   align-items:baseline;
   vertical-align:baseline;
-  line-height:1.18;
+  line-height:1.28;
   isolation:isolate;
-  padding:0 6px;
-  margin:0 2px;
+  padding:0 var(--sango-hl-px);
+  margin:0 var(--sango-hl-mx);
 }
 .dg-player-sub-dock .dg-ex-jp .dg-hl-group .tok,
 .dg-player-sub-dock .dg-ex-jp .dg-hl-group .sango-tok{
-  line-height:1.18;
+  line-height:1.28;
 }
 .dg-player-sub-dock .dg-ex-jp .dg-hl-group rt{
-  transform:translateY(-2.5px);
+  position:relative;
+  top:var(--sango-hl-rt-lift);
+  padding-bottom:var(--sango-hl-rt-gap);
 }
 .dg-player-sub-dock .dg-ex-jp .dg-hl-group::before{
   content:'';
   position:absolute;
   left:0;
   right:0;
-  bottom:-0.06em;
-  height:1.28em;
+  bottom:var(--sango-hl-bottom);
+  height:var(--sango-hl-height);
   z-index:-1;
-  border-radius:7px;
+  border-radius:var(--sango-hl-radius);
   background:linear-gradient(155deg,rgba(255,255,255,.30) 0%,rgba(255,255,255,.12) 100%);
   border:1px solid rgba(255,255,255,.38);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.52),0 4px 16px rgba(0,0,0,.32);
@@ -3578,6 +3695,26 @@
   background:#FFFFFF!important;
   color:#0F172A!important;
 }
+:root[data-theme="washi"] #v-books .ds-rail-icon-btn.on,
+:root[data-theme="washi"] #v-books .ds-rail-icon-btn[aria-pressed="true"]{
+  background:#FFFFFF!important;
+  color:#0F172A!important;
+  border-color:rgba(15,23,42,.20)!important;
+  box-shadow:0 2px 8px rgba(15,23,42,.10)!important;
+}
+:root[data-theme="washi"] #v-books .dg-lesson-topbar .cs-shot-dm-btn,
+:root[data-theme="washi"] #v-books .dg-lesson .sango-orb{
+  background:rgba(255,255,255,.92)!important;
+  border-color:rgba(15,23,42,.13)!important;
+  color:#0F172A!important;
+  box-shadow:inset 0 1px 0 #FFFFFF,0 3px 10px rgba(15,23,42,.07)!important;
+}
+:root[data-theme="washi"] #v-books .dg-lesson .ds-ex-src{
+  color:#475569!important;
+}
+:root[data-theme="washi"] #v-books .dg-lesson .ds-ex-src strong{
+  color:#0F172A!important;
+}
 :root[data-theme="washi"] #v-books .ds-pitch-box{
   background:rgba(255,255,255,.78)!important;
   border:1px solid rgba(15,23,42,.10)!important;
@@ -3822,6 +3959,8 @@
 :root[data-glass="off"] .dg-mode-btn.on,
 :root[data-glass="off"] #v-books .ds-rail-tabs-seg > button.on,
 :root[data-glass="off"] .dg-view-seg-btn.on,
+:root[data-glass="off"] .ds-rail-icon-btn.on,
+:root[data-glass="off"] .ds-rail-icon-btn[aria-pressed="true"],
 :root[data-glass="off"] .dg-spine-chk.is-settled{
   background:var(--text);
   color:var(--bg0);
@@ -3834,6 +3973,7 @@
 :root[data-corners="sharp"] #v-books .ds-rail-tabs-seg > button,
 :root[data-corners="sharp"] .dg-view-seg,
 :root[data-corners="sharp"] .dg-view-seg-btn,
+:root[data-corners="sharp"] .ds-rail-icon-btn,
 :root[data-corners="sharp"] .dg-spine-row,
 :root[data-corners="sharp"] #v-books .ds-rail-item,
 :root[data-corners="sharp"] .dg-search-wrap input,

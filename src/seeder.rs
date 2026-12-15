@@ -1,9 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -360,6 +361,8 @@ pub struct StreamBatchJob {
     pub last_error: String,
     #[serde(default)]
     pub subs_matched_once: bool,
+    #[serde(default)]
+    pub revision: u64,
     pub created_at: i64,
 }
 
@@ -398,7 +401,11 @@ fn atomic_write_json<T: Serialize + ?Sized>(path: &Path, val: &T) -> Result<(), 
     }
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, &json).map_err(|e| format!("write tmp failed: {}", e))?;
-    fs::rename(&tmp, path).map_err(|e| format!("rename tmp failed: {}", e))
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("rename tmp failed: {}", e));
+    }
+    Ok(())
 }
 
 fn stream_queue_path(app_root: &Path) -> PathBuf {
@@ -410,11 +417,601 @@ pub fn load_stream_queue(app_root: &Path) -> Vec<StreamBatchJob> {
     atomic_read_json(&stream_queue_path(app_root)).unwrap_or_default()
 }
 
-fn save_stream_queue(app_root: &Path, jobs: &[StreamBatchJob]) {
+/// Single-owner serialized read-modify-write for `stream_queue.json`.
+/// Callers MUST perform slow RPCs and file I/O outside `f`, and commit only validated per-job deltas inside `f`.
+fn mutate_stream_queue<F, R>(app_root: &Path, f: F) -> R
+where
+    F: FnOnce(&mut Vec<StreamBatchJob>) -> (bool, R),
+{
     let _g = seeder_io_lock().lock().unwrap();
-    if let Err(e) = atomic_write_json(&stream_queue_path(app_root), jobs) {
-        eprintln!("[seeder] save_stream_queue failed: {}", e);
+    let path = stream_queue_path(app_root);
+    let mut jobs: Vec<StreamBatchJob> = atomic_read_json(&path).unwrap_or_default();
+    let (dirty, out) = f(&mut jobs);
+    if dirty {
+        if let Err(e) = atomic_write_json(&path, &jobs) {
+            eprintln!("[seeder] save_stream_queue failed: {}", e);
+        }
     }
+    out
+}
+
+fn matches_stream_job_gid(j: &StreamBatchJob, gid: &str) -> bool {
+    !gid.is_empty()
+        && (j.active_gid == gid
+            || j.id == gid
+            || format!("stream-{}", &j.id[..12.min(j.id.len())]) == gid)
+}
+
+fn upsert_stream_job_in_queue(app_root: &Path, mut job: StreamBatchJob) {
+    mutate_stream_queue(app_root, |q| {
+        let prev_rev = q
+            .iter()
+            .find(|j| j.id.eq_ignore_ascii_case(&job.id))
+            .map(|j| j.revision)
+            .unwrap_or(0);
+        job.revision = prev_rev.saturating_add(1).max(job.revision.saturating_add(1));
+        q.retain(|j| !j.id.eq_ignore_ascii_case(&job.id));
+        q.insert(0, job);
+        (true, ())
+    });
+}
+
+fn insert_stream_job_if_absent(app_root: &Path, mut job: StreamBatchJob) -> bool {
+    mutate_stream_queue(app_root, |q| {
+        if q.iter().any(|j| j.id.eq_ignore_ascii_case(&job.id)) {
+            return (false, false);
+        }
+        job.revision = job.revision.saturating_add(1).max(1);
+        q.insert(0, job);
+        (true, true)
+    })
+}
+
+fn apply_manual_pause_in_queue(app_root: &Path, gid: &str) -> Vec<(String, String)> {
+    mutate_stream_queue(app_root, |jobs| {
+        let mut paused_hits: Vec<(String, String)> = Vec::new();
+        for j in jobs.iter_mut() {
+            if matches_stream_job_gid(j, gid) {
+                j.paused = true;
+                j.user_paused = true;
+                j.revision = j.revision.saturating_add(1);
+                paused_hits.push((j.id.clone(), j.active_gid.clone()));
+            }
+        }
+        (!paused_hits.is_empty(), paused_hits)
+    })
+}
+
+fn apply_manual_resume_in_queue(
+    app_root: &Path,
+    gid: &str,
+) -> Vec<(String, String, Option<StreamBatchJob>)> {
+    mutate_stream_queue(app_root, |jobs| {
+        let mut resumed_hits: Vec<(String, String, Option<StreamBatchJob>)> = Vec::new();
+        for j in jobs.iter_mut() {
+            if matches_stream_job_gid(j, gid) {
+                j.paused = false;
+                j.user_paused = false;
+                j.auto_retries = 0;
+                j.last_error.clear();
+                for it in &mut j.files {
+                    if it.status == "failed" {
+                        it.status = "pending".to_string();
+                    }
+                }
+                j.revision = j.revision.saturating_add(1);
+                let launch_snap = if j.active_gid.is_empty() {
+                    Some(j.clone())
+                } else {
+                    None
+                };
+                resumed_hits.push((j.id.clone(), j.active_gid.clone(), launch_snap));
+            }
+        }
+        (!resumed_hits.is_empty(), resumed_hits)
+    })
+}
+
+fn apply_manual_remove_in_queue(
+    app_root: &Path,
+    gid: &str,
+    info_hash: &str,
+) -> Vec<StreamBatchJob> {
+    mutate_stream_queue(app_root, |jobs| {
+        let mut removed_jobs = Vec::new();
+        jobs.retain(|j| {
+            let hit = matches_stream_job_gid(j, gid)
+                || (!info_hash.is_empty() && j.id.eq_ignore_ascii_case(info_hash));
+            if hit {
+                removed_jobs.push(j.clone());
+                false
+            } else {
+                true
+            }
+        });
+        (!removed_jobs.is_empty(), removed_jobs)
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LaunchedWindowCommit {
+    Committed,
+    DiscardedOrphanGid(String),
+    NoChange,
+}
+
+/// Revalidates live queue state before committing a window launched outside the queue lock.
+/// If the job was concurrently removed, paused by the user, or superseded, returns `DiscardedOrphanGid`
+/// so the caller cancels the stale aria2c GID without overwriting user intent.
+fn commit_launched_window_delta(
+    app_root: &Path,
+    job_id: &str,
+    expected_rev: u64,
+    launched_gid: String,
+    launched_indices: Vec<usize>,
+    last_error: String,
+) -> LaunchedWindowCommit {
+    mutate_stream_queue(app_root, |jobs| {
+        let Some(live) = jobs.iter_mut().find(|j| j.id.eq_ignore_ascii_case(job_id)) else {
+            return if launched_gid.is_empty() {
+                (false, LaunchedWindowCommit::NoChange)
+            } else {
+                (false, LaunchedWindowCommit::DiscardedOrphanGid(launched_gid))
+            };
+        };
+
+        if live.paused || live.user_paused {
+            return if launched_gid.is_empty() {
+                (false, LaunchedWindowCommit::NoChange)
+            } else {
+                (false, LaunchedWindowCommit::DiscardedOrphanGid(launched_gid))
+            };
+        }
+
+        if launched_gid.is_empty() {
+            if live.revision == expected_rev && live.last_error != last_error {
+                live.last_error = last_error;
+                live.revision = live.revision.saturating_add(1);
+                return (true, LaunchedWindowCommit::Committed);
+            }
+            return (false, LaunchedWindowCommit::NoChange);
+        }
+
+        if !live.active_gid.is_empty() {
+            return (false, LaunchedWindowCommit::DiscardedOrphanGid(launched_gid));
+        }
+
+        // Verify every launched index is still pending in live state before committing.
+        let all_still_pending = !launched_indices.is_empty()
+            && launched_indices.iter().all(|idx| {
+                live.files
+                    .iter()
+                    .find(|f| f.aria2_idx == *idx)
+                    .map(|f| f.status == "pending")
+                    .unwrap_or(false)
+            });
+        if !all_still_pending {
+            return (false, LaunchedWindowCommit::DiscardedOrphanGid(launched_gid));
+        }
+
+        live.active_gid = launched_gid;
+        live.active_indices = launched_indices.clone();
+        live.last_error = last_error;
+        for f in &mut live.files {
+            if launched_indices.contains(&f.aria2_idx) {
+                f.status = "downloading".to_string();
+            }
+        }
+        live.revision = live.revision.saturating_add(1);
+        (true, LaunchedWindowCommit::Committed)
+    })
+}
+
+enum CoordinatorJobDelta {
+    AutoResumeDisk {
+        job_id: String,
+        expected_rev: u64,
+    },
+    AutoPauseLowDisk {
+        job_id: String,
+        error: String,
+    },
+    ResetLostActiveGid {
+        job_id: String,
+        expected_active_gid: String,
+    },
+    CompletedWindowPlacement {
+        job_id: String,
+        expected_active_gid: String,
+        requeue_indices: Vec<usize>,
+        failed_place_indices: Vec<usize>,
+        place_error: Option<String>,
+    },
+    Aria2ErrorPause {
+        job_id: String,
+        expected_active_gid: String,
+        error: String,
+    },
+    RecoverOrphanedDownloading {
+        job_id: String,
+    },
+    RecordLaunchError {
+        job_id: String,
+        expected_rev: u64,
+        error: String,
+    },
+}
+
+#[derive(Debug, Default)]
+struct CoordinatorCommitOutcome {
+    committed: bool,
+    active_gid_to_unpause: Option<String>,
+    remaining_pending: usize,
+    recovered_snapshot: Option<StreamBatchJob>,
+    recovered_orphans: bool,
+}
+
+fn commit_coordinator_delta(
+    app_root: &Path,
+    delta: CoordinatorJobDelta,
+) -> CoordinatorCommitOutcome {
+    mutate_stream_queue(app_root, |jobs| {
+        let mut outcome = CoordinatorCommitOutcome::default();
+        match delta {
+            CoordinatorJobDelta::AutoResumeDisk {
+                job_id,
+                expected_rev,
+            } => {
+                let Some(live) = jobs.iter_mut().find(|j| j.id.eq_ignore_ascii_case(&job_id)) else {
+                    return (false, outcome);
+                };
+                if live.revision != expected_rev
+                    || !live.paused
+                    || live.user_paused
+                    || !live.last_error.starts_with(AUTO_PAUSE_DISK_PREFIX)
+                {
+                    return (false, outcome);
+                }
+                live.paused = false;
+                live.last_error.clear();
+                live.revision = live.revision.saturating_add(1);
+                if !live.active_gid.is_empty() {
+                    outcome.active_gid_to_unpause = Some(live.active_gid.clone());
+                }
+                outcome.committed = true;
+                (true, outcome)
+            }
+            CoordinatorJobDelta::AutoPauseLowDisk { job_id, error } => {
+                let Some(live) = jobs.iter_mut().find(|j| j.id.eq_ignore_ascii_case(&job_id)) else {
+                    return (false, outcome);
+                };
+                live.paused = true;
+                // Never overwrite `live.user_paused`!
+                live.last_error = error;
+                live.revision = live.revision.saturating_add(1);
+                outcome.committed = true;
+                (true, outcome)
+            }
+            CoordinatorJobDelta::ResetLostActiveGid {
+                job_id,
+                expected_active_gid,
+            } => {
+                let Some(live) = jobs.iter_mut().find(|j| j.id.eq_ignore_ascii_case(&job_id)) else {
+                    return (false, outcome);
+                };
+                if live.active_gid != expected_active_gid {
+                    return (false, outcome);
+                }
+                for f in &mut live.files {
+                    if f.status == "downloading" {
+                        f.status = "pending".to_string();
+                    }
+                }
+                live.active_gid.clear();
+                live.active_indices.clear();
+                live.revision = live.revision.saturating_add(1);
+                outcome.committed = true;
+                (true, outcome)
+            }
+            CoordinatorJobDelta::CompletedWindowPlacement {
+                job_id,
+                expected_active_gid,
+                requeue_indices,
+                failed_place_indices,
+                place_error,
+            } => {
+                let Some(live) = jobs.iter_mut().find(|j| j.id.eq_ignore_ascii_case(&job_id)) else {
+                    return (false, outcome);
+                };
+                if live.active_gid != expected_active_gid {
+                    return (false, outcome);
+                }
+                for f in &mut live.files {
+                    if requeue_indices.contains(&f.aria2_idx)
+                        || failed_place_indices.contains(&f.aria2_idx)
+                    {
+                        f.status = "pending".to_string();
+                    }
+                }
+                live.active_gid.clear();
+                live.active_indices.clear();
+                live.subs_matched_once = true;
+                if let Some(err) = place_error {
+                    live.last_error = err;
+                }
+                // Preserve live.paused & live.user_paused untouched!
+                live.revision = live.revision.saturating_add(1);
+                outcome.remaining_pending =
+                    live.files.iter().filter(|f| f.status == "pending").count();
+                outcome.committed = true;
+                (true, outcome)
+            }
+            CoordinatorJobDelta::Aria2ErrorPause {
+                job_id,
+                expected_active_gid,
+                error,
+            } => {
+                let Some(live) = jobs.iter_mut().find(|j| j.id.eq_ignore_ascii_case(&job_id)) else {
+                    return (false, outcome);
+                };
+                if live.active_gid != expected_active_gid {
+                    return (false, outcome);
+                }
+                for f in &mut live.files {
+                    if f.status == "downloading" {
+                        f.status = "pending".to_string();
+                    }
+                }
+                live.active_gid.clear();
+                live.active_indices.clear();
+                live.paused = true;
+                live.last_error = error;
+                live.revision = live.revision.saturating_add(1);
+                outcome.committed = true;
+                (true, outcome)
+            }
+            CoordinatorJobDelta::RecoverOrphanedDownloading { job_id } => {
+                let Some(live) = jobs.iter_mut().find(|j| j.id.eq_ignore_ascii_case(&job_id)) else {
+                    return (false, outcome);
+                };
+                if live.paused || live.user_paused || !live.active_gid.is_empty() {
+                    return (false, outcome);
+                }
+                let mut recovered = false;
+                for f in &mut live.files {
+                    if f.status == "downloading" {
+                        f.status = "pending".to_string();
+                        recovered = true;
+                    }
+                }
+                if recovered {
+                    live.revision = live.revision.saturating_add(1);
+                }
+                outcome.recovered_orphans = recovered;
+                outcome.recovered_snapshot = Some(live.clone());
+                outcome.committed = true;
+                (recovered, outcome)
+            }
+            CoordinatorJobDelta::RecordLaunchError {
+                job_id,
+                expected_rev,
+                error,
+            } => {
+                let Some(live) = jobs.iter_mut().find(|j| j.id.eq_ignore_ascii_case(&job_id)) else {
+                    return (false, outcome);
+                };
+                if live.revision != expected_rev || live.paused || live.user_paused {
+                    return (false, outcome);
+                }
+                live.last_error = error;
+                live.revision = live.revision.saturating_add(1);
+                outcome.committed = true;
+                (true, outcome)
+            }
+        }
+    })
+}
+
+static STAGE_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn files_byte_identical(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let ma = fs::metadata(a)?;
+    let mb = fs::metadata(b)?;
+    if !ma.is_file() || !mb.is_file() || ma.len() != mb.len() {
+        return Ok(false);
+    }
+    let mut fa = File::open(a)?;
+    let mut fb = File::open(b)?;
+    let mut buf_a = [0u8; 64 * 1024];
+    let mut buf_b = [0u8; 64 * 1024];
+    loop {
+        let mut na = 0usize;
+        while na < buf_a.len() {
+            let r = fa.read(&mut buf_a[na..])?;
+            if r == 0 {
+                break;
+            }
+            na += r;
+        }
+        let mut nb = 0usize;
+        while nb < buf_b.len() {
+            let r = fb.read(&mut buf_b[nb..])?;
+            if r == 0 {
+                break;
+            }
+            nb += r;
+        }
+        if na != nb || buf_a[..na] != buf_b[..nb] {
+            return Ok(false);
+        }
+        if na == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+/// Atomically stages a replacement media file to a unique sibling path, verifies size and content,
+/// and swaps it into `dst` via `fs::rename`. NEVER unlinks an existing `dst` before verification succeeds.
+fn atomic_place_media_file_with<HL, CP>(
+    src_path: &Path,
+    dst: &Path,
+    mut hard_link_fn: HL,
+    mut copy_fn: CP,
+) -> std::io::Result<()>
+where
+    HL: FnMut(&Path, &Path) -> std::io::Result<()>,
+    CP: FnMut(&Path, &Path) -> std::io::Result<()>,
+{
+    let src_meta = fs::metadata(src_path)?;
+    if !src_meta.is_file() || src_meta.len() == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "source media file missing or empty",
+        ));
+    }
+    let src_len = src_meta.len();
+    let parent = dst.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "destination missing parent")
+    })?;
+    fs::create_dir_all(parent)?;
+
+    let dst_fname = dst
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("media");
+    let seq = STAGE_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let stage_path = parent.join(format!(
+        ".{}.sango_stage.{}.{}.tmp",
+        dst_fname,
+        std::process::id(),
+        seq
+    ));
+
+    let linked = match hard_link_fn(src_path, &stage_path) {
+        Ok(()) => {
+            let ok = fs::metadata(&stage_path)
+                .map(|m| m.is_file() && m.len() == src_len)
+                .unwrap_or(false);
+            if !ok {
+                let _ = fs::remove_file(&stage_path);
+                false
+            } else {
+                true
+            }
+        }
+        Err(_) => {
+            let _ = fs::remove_file(&stage_path);
+            false
+        }
+    };
+
+    if !linked {
+        if let Err(e) = copy_fn(src_path, &stage_path) {
+            let _ = fs::remove_file(&stage_path);
+            return Err(e);
+        }
+        match files_byte_identical(src_path, &stage_path) {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = fs::remove_file(&stage_path);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "staged media copy failed byte verification",
+                ));
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&stage_path);
+                return Err(e);
+            }
+        }
+    }
+
+    if let Err(e) = fs::rename(&stage_path, dst) {
+        let _ = fs::remove_file(&stage_path);
+        return Err(e);
+    }
+    // POSIX rename(2) is a no-op if stage_path and dst already refer to the exact same inode.
+    if stage_path.exists() {
+        let _ = fs::remove_file(&stage_path);
+    }
+    Ok(())
+}
+
+fn atomic_place_media_file(src_path: &Path, dst: &Path) -> std::io::Result<()> {
+    atomic_place_media_file_with(
+        src_path,
+        dst,
+        |s, d| fs::hard_link(s, d),
+        |s, d| {
+            let mut inp = File::open(s)?;
+            let mut out = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(d)?;
+            std::io::copy(&mut inp, &mut out)?;
+            out.sync_all()?;
+            Ok(())
+        },
+    )
+}
+
+#[derive(Debug, Default)]
+struct WindowPlacementResult {
+    placed_indices: Vec<usize>,
+    placed_files: Vec<(usize, String, PathBuf)>,
+    placed_download_sources: Vec<(usize, PathBuf)>,
+    local_download_paths: Vec<PathBuf>,
+    requeue_indices: Vec<usize>,
+    failed_place_indices: Vec<usize>,
+    place_errors: Vec<String>,
+}
+
+fn place_window_files_with<F>(
+    job: &StreamBatchJob,
+    dest_dir: &Path,
+    files_arr: &[Value],
+    mut placer: F,
+) -> WindowPlacementResult
+where
+    F: FnMut(&Path, &Path) -> std::io::Result<()>,
+{
+    let mut res = WindowPlacementResult::default();
+    for &idx in &job.active_indices {
+        let Some(entry) = job.files.iter().find(|f| f.aria2_idx == idx) else {
+            continue;
+        };
+        let src_path = files_arr
+            .get(idx.saturating_sub(1))
+            .and_then(|x| x.get("path"))
+            .and_then(|x| x.as_str())
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from(&job.download_dir).join(&job.name).join(&entry.rel_path));
+        let actual_len = fs::metadata(&src_path).map(|m| m.len()).unwrap_or(0);
+        let len_invalid = actual_len == 0
+            || (entry.length > 0 && actual_len < entry.length.saturating_sub(4096));
+        if !src_path.is_file() || len_invalid {
+            let _ = fs::remove_file(&src_path);
+            res.requeue_indices.push(idx);
+            continue;
+        }
+        let dst = dest_dir.join(&entry.final_name);
+        match placer(&src_path, &dst) {
+            Ok(()) => {
+                res.placed_indices.push(idx);
+                res.placed_files.push((idx, entry.final_name.clone(), dst));
+                res.placed_download_sources.push((idx, src_path.clone()));
+                res.local_download_paths.push(src_path);
+            }
+            Err(e) => {
+                // Keep src_path intact on disk and requeue this index — NEVER treat as placed/offloaded!
+                res.failed_place_indices.push(idx);
+                res.place_errors
+                    .push(format!("Failed placing {}: {}", entry.final_name, e));
+            }
+        }
+    }
+    res
 }
 
 pub fn has_active_stream_jobs(app_root: &Path) -> bool {
@@ -944,6 +1541,7 @@ fn create_stream_batch_from_torrent(
         auto_retries: 0,
         last_error: String::new(),
         subs_matched_once: false,
+        revision: 1,
         created_at: now_unix_secs(),
     };
 
@@ -951,10 +1549,7 @@ fn create_stream_batch_from_torrent(
         job.last_error = format!("Window launch error: {}", e);
     }
 
-    let mut q = load_stream_queue(app_root);
-    q.retain(|j| !j.id.eq_ignore_ascii_case(&job.id));
-    q.insert(0, job.clone());
-    save_stream_queue(app_root, &q);
+    upsert_stream_job_in_queue(app_root, job.clone());
 
     // Register rich PipelineJob in jobs.json for complete Liquid Glass transparency!
     let mut pjob = crate::pipeline::PipelineJob::new(
@@ -1029,8 +1624,9 @@ pub struct StreamWindowReady {
     pub series_id: String,
     pub episode_indices: Vec<usize>,
     pub local_download_paths: Vec<PathBuf>,
+    pub placed_download_sources: Vec<(usize, PathBuf)>,
     pub placed_files: Vec<(usize, String, PathBuf)>,
-    #[allow(dead_code)]
+    pub failed_place_indices: Vec<usize>,
     pub place_errors: Vec<String>,
     #[allow(dead_code)]
     pub trigger_subs: bool,
@@ -1167,11 +1763,12 @@ pub fn tick_streaming_batches(app_root: &Path, media_root: &Path) -> Vec<StreamW
         }
     }
 
-    // Phase 2: Advance active StreamBatchJobs window-by-window + Live Disk-Pressure Circuit Breaker
-    let mut jobs = load_stream_queue(app_root);
-    let mut dirty = false;
+    // Phase 2: Advance active StreamBatchJobs window-by-window + Live Disk-Pressure Circuit Breaker.
+    // All slow RPCs & file placements run OUTSIDE the queue lock; every state mutation commits
+    // a revalidated per-job delta via `commit_coordinator_delta` / `commit_launched_window_delta`.
+    let jobs_snapshot = load_stream_queue(app_root);
 
-    for job in &mut jobs {
+    for mut job in jobs_snapshot {
         let dl_dir_check = PathBuf::from(&job.download_dir);
         let live_avail = available_disk_bytes(&dl_dir_check);
 
@@ -1179,21 +1776,30 @@ pub fn tick_streaming_batches(app_root: &Path, media_root: &Path) -> Vec<StreamW
         if job.paused && !job.user_paused && job.last_error.starts_with(AUTO_PAUSE_DISK_PREFIX) {
             if let Some(avail) = live_avail {
                 if avail >= AUTO_RESUME_BYTES {
-                    job.paused = false;
-                    job.last_error.clear();
-                    if !job.active_gid.is_empty() {
-                        let _ = rpc_call("aria2.unpause", json!([job.active_gid]));
+                    let res = commit_coordinator_delta(
+                        app_root,
+                        CoordinatorJobDelta::AutoResumeDisk {
+                            job_id: job.id.clone(),
+                            expected_rev: job.revision,
+                        },
+                    );
+                    if res.committed {
+                        job.paused = false;
+                        job.last_error.clear();
+                        job.revision = job.revision.saturating_add(1);
+                        if let Some(gid) = res.active_gid_to_unpause {
+                            let _ = rpc_call("aria2.unpause", json!([gid]));
+                        }
+                        crate::pipeline::update_job(app_root, &job.id, |pj| {
+                            pj.status = "active".into();
+                            let msg = format!(
+                                "Auto-resumed download: Mac SSD headroom restored ({:.1} GB free)",
+                                (avail as f64) / 1e9
+                            );
+                            pj.set_stage("acquire", "running", &msg, None);
+                            pj.push_event("info", "acquire", None, msg);
+                        });
                     }
-                    dirty = true;
-                    crate::pipeline::update_job(app_root, &job.id, |pj| {
-                        pj.status = "active".into();
-                        let msg = format!(
-                            "Auto-resumed download: Mac SSD headroom restored ({:.1} GB free)",
-                            (avail as f64) / 1e9
-                        );
-                        pj.set_stage("acquire", "running", &msg, None);
-                        pj.push_event("info", "acquire", None, msg);
-                    });
                 }
             }
         }
@@ -1214,225 +1820,314 @@ pub fn tick_streaming_batches(app_root: &Path, media_root: &Path) -> Vec<StreamW
                 }
                 if avail < CRITICAL_PAUSE_BYTES {
                     let _ = rpc_call("aria2.forcePause", json!([job.active_gid]));
-                    job.paused = true;
-                    job.last_error = format!(
+                    let emsg = format!(
                         "{} below {:.1} GB free ({:.1} GB available) — will auto-resume at ≥ {:.1} GB",
                         AUTO_PAUSE_DISK_PREFIX,
                         (CRITICAL_PAUSE_BYTES as f64) / 1e9,
                         (avail as f64) / 1e9,
                         (AUTO_RESUME_BYTES as f64) / 1e9
                     );
-                    dirty = true;
-                    let emsg = job.last_error.clone();
-                    crate::pipeline::update_job(app_root, &job.id, |pj| {
-                        pj.status = "paused".into();
-                        pj.set_stage("acquire", "warning", &emsg, Some(emsg.clone()));
-                        pj.push_event("warn", "acquire", None, emsg);
-                    });
+                    let res = commit_coordinator_delta(
+                        app_root,
+                        CoordinatorJobDelta::AutoPauseLowDisk {
+                            job_id: job.id.clone(),
+                            error: emsg.clone(),
+                        },
+                    );
+                    if res.committed {
+                        crate::pipeline::update_job(app_root, &job.id, |pj| {
+                            pj.status = "paused".into();
+                            pj.set_stage("acquire", "warning", &emsg, Some(emsg.clone()));
+                            pj.push_event("warn", "acquire", None, emsg);
+                        });
+                    }
                     continue;
                 }
             }
         }
 
         if !job.active_gid.is_empty() {
-            let Ok(tv) = rpc_call("aria2.tellStatus", json!([job.active_gid])) else {
-                for f in &mut job.files {
-                    if f.status == "downloading" {
-                        f.status = "pending".to_string();
-                    }
-                }
-                job.active_gid.clear();
-                job.active_indices.clear();
-                dirty = true;
+            let expected_active_gid = job.active_gid.clone();
+            let Ok(tv) = rpc_call("aria2.tellStatus", json!([expected_active_gid])) else {
+                let _ = commit_coordinator_delta(
+                    app_root,
+                    CoordinatorJobDelta::ResetLostActiveGid {
+                        job_id: job.id.clone(),
+                        expected_active_gid,
+                    },
+                );
                 continue;
             };
             let st = tv.get("status").and_then(|x| x.as_str()).unwrap_or("");
-            let seeder = tv.get("seeder").and_then(|x| x.as_str()).map(|s| s == "true").unwrap_or(false);
+            let seeder = tv
+                .get("seeder")
+                .and_then(|x| x.as_str())
+                .map(|s| s == "true")
+                .unwrap_or(false);
             let done_window = st == "complete" || (st == "active" && seeder);
 
             if done_window {
-                let files_arr = tv.get("files").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+                let files_arr = tv
+                    .get("files")
+                    .and_then(|x| x.as_array())
+                    .cloned()
+                    .unwrap_or_default();
                 let dest_dir = media_root.join(&job.series_id);
                 if let Err(e) = fs::create_dir_all(&dest_dir) {
-                    job.last_error = format!("Failed creating {}: {}", dest_dir.display(), e);
-                    dirty = true;
+                    let _ = commit_coordinator_delta(
+                        app_root,
+                        CoordinatorJobDelta::RecordLaunchError {
+                            job_id: job.id.clone(),
+                            expected_rev: job.revision,
+                            error: format!("Failed creating {}: {}", dest_dir.display(), e),
+                        },
+                    );
                     continue;
                 }
 
-                let mut dl_paths_to_clean = Vec::new();
-                let mut placed_files = Vec::new();
-                let mut place_errors = Vec::new();
-                let mut requeue_indices: Vec<usize> = Vec::new();
+                let placement =
+                    place_window_files_with(&job, &dest_dir, &files_arr, atomic_place_media_file);
 
-                for &idx in &job.active_indices {
-                    let Some(entry) = job.files.iter().find(|f| f.aria2_idx == idx) else {
-                        continue;
-                    };
-                    let src_path = files_arr
-                        .get(idx.saturating_sub(1))
-                        .and_then(|x| x.get("path"))
-                        .and_then(|x| x.as_str())
-                        .map(PathBuf::from)
-                        .filter(|p| p.is_file())
-                        .unwrap_or_else(|| PathBuf::from(&job.download_dir).join(&job.name).join(&entry.rel_path));
-                    let actual_len = fs::metadata(&src_path).map(|m| m.len()).unwrap_or(0);
-                    let len_invalid = actual_len == 0
-                        || (entry.length > 0 && actual_len < entry.length.saturating_sub(4096));
-                    if !src_path.is_file() || len_invalid {
-                        let _ = fs::remove_file(&src_path);
-                        requeue_indices.push(idx);
-                        continue;
-                    }
-                    let dst = dest_dir.join(&entry.final_name);
-                    if let Some(parent) = dst.parent() {
-                        let _ = fs::create_dir_all(parent);
-                    }
-                    if dst.exists() {
-                        let _ = fs::remove_file(&dst);
-                    }
-                    let place_res = fs::hard_link(&src_path, &dst)
-                        .or_else(|_| fs::copy(&src_path, &dst).map(|_| ()));
-                    match place_res {
-                        Ok(()) => {
-                            placed_files.push((idx, entry.final_name.clone(), dst));
-                            dl_paths_to_clean.push(src_path);
-                        }
-                        Err(e) => {
-                            place_errors.push(format!("Failed placing {}: {}", entry.final_name, e));
-                        }
-                    }
-                }
-
-                let _ = rpc_call("aria2.forceRemove", json!([job.active_gid]));
-                let _ = rpc_call("aria2.removeDownloadResult", json!([job.active_gid]));
+                let _ = rpc_call("aria2.forceRemove", json!([expected_active_gid]));
+                let _ = rpc_call("aria2.removeDownloadResult", json!([expected_active_gid]));
                 let ctrl = PathBuf::from(&job.download_dir).join(format!("{}.aria2", job.name));
                 let _ = fs::remove_file(&ctrl);
-                let idxs: Vec<usize> = job
-                    .active_indices
-                    .iter()
-                    .copied()
-                    .filter(|i| !requeue_indices.contains(i))
-                    .collect();
-                for f in &mut job.files {
-                    if requeue_indices.contains(&f.aria2_idx) {
-                        f.status = "pending".to_string();
-                    }
-                }
-                job.active_gid.clear();
-                job.active_indices.clear();
-                dirty = true;
 
-                if placed_files.is_empty() && !requeue_indices.is_empty() {
-                    let rc = requeue_indices.len();
+                let place_err_summary = if placement.place_errors.is_empty() {
+                    None
+                } else {
+                    Some(placement.place_errors.join("; "))
+                };
+
+                let commit = commit_coordinator_delta(
+                    app_root,
+                    CoordinatorJobDelta::CompletedWindowPlacement {
+                        job_id: job.id.clone(),
+                        expected_active_gid,
+                        requeue_indices: placement.requeue_indices.clone(),
+                        failed_place_indices: placement.failed_place_indices.clone(),
+                        place_error: place_err_summary.clone(),
+                    },
+                );
+                if !commit.committed {
+                    // Job was concurrently removed or replaced — do not enqueue a stale window!
+                    continue;
+                }
+
+                if let Some(ref perr) = place_err_summary {
+                    let perr_c = perr.clone();
+                    let fail_cnt = placement.failed_place_indices.len();
                     crate::pipeline::update_job(app_root, &job.id, |pj| {
                         pj.push_event(
                             "warn",
                             "acquire",
                             None,
-                            format!("Rejected {} incomplete/0-byte file(s) from aria2c — re-queuing cleanly", rc),
+                            format!(
+                                "Placement failed for {} file(s) — preserved download copy & requeued cleanly: {}",
+                                fail_cnt, perr_c
+                            ),
                         );
                     });
+                }
+
+                if placement.placed_files.is_empty() {
+                    if !placement.requeue_indices.is_empty() {
+                        let rc = placement.requeue_indices.len();
+                        crate::pipeline::update_job(app_root, &job.id, |pj| {
+                            pj.push_event(
+                                "warn",
+                                "acquire",
+                                None,
+                                format!(
+                                    "Rejected {} incomplete/0-byte file(s) from aria2c — re-queuing cleanly",
+                                    rc
+                                ),
+                            );
+                        });
+                    }
                     continue;
                 }
 
-                let remaining_after = job
-                    .files
-                    .iter()
-                    .filter(|f| f.status == "pending")
-                    .count();
-                // Trigger subtitle + sync + tokenize on EVERY completed window so every episode gets verified & timed while local!
-                let trigger_subs = true;
-                job.subs_matched_once = true;
+                let is_final_window = commit.remaining_pending == 0
+                    && placement.failed_place_indices.is_empty()
+                    && placement.place_errors.is_empty();
 
+                // Trigger subtitle + sync + tokenize on EVERY completed window so every episode gets verified & timed while local!
                 ready_windows.push(StreamWindowReady {
                     job_id: job.id.clone(),
                     series_id: job.series_id.clone(),
-                    episode_indices: idxs,
-                    local_download_paths: dl_paths_to_clean,
-                    placed_files,
-                    place_errors,
-                    trigger_subs,
-                    is_final_window: remaining_after == 0,
+                    episode_indices: placement.placed_indices,
+                    local_download_paths: placement.local_download_paths,
+                    placed_download_sources: placement.placed_download_sources,
+                    placed_files: placement.placed_files,
+                    failed_place_indices: placement.failed_place_indices,
+                    place_errors: placement.place_errors,
+                    trigger_subs: true,
+                    is_final_window,
                 });
             } else if st == "error" {
-                let emsg = tv.get("errorMessage").and_then(|x| x.as_str()).unwrap_or("Download error");
-                job.last_error = emsg.to_string();
-                let _ = rpc_call("aria2.forceRemove", json!([job.active_gid]));
-                let _ = rpc_call("aria2.removeDownloadResult", json!([job.active_gid]));
-                for f in &mut job.files {
-                    if f.status == "downloading" {
-                        f.status = "pending".to_string();
-                    }
+                let emsg = tv
+                    .get("errorMessage")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("Download error")
+                    .to_string();
+                let _ = rpc_call("aria2.forceRemove", json!([expected_active_gid]));
+                let _ = rpc_call("aria2.removeDownloadResult", json!([expected_active_gid]));
+                let res = commit_coordinator_delta(
+                    app_root,
+                    CoordinatorJobDelta::Aria2ErrorPause {
+                        job_id: job.id.clone(),
+                        expected_active_gid,
+                        error: emsg.clone(),
+                    },
+                );
+                if res.committed {
+                    crate::pipeline::update_job(app_root, &job.id, |pj| {
+                        pj.status = "paused".into();
+                        pj.set_stage("acquire", "failed", "aria2c download error", Some(emsg.clone()));
+                        pj.push_event("error", "acquire", None, format!("aria2c error: {}", emsg));
+                    });
                 }
-                job.active_gid.clear();
-                job.active_indices.clear();
-                job.paused = true;
-                dirty = true;
-                crate::pipeline::update_job(app_root, &job.id, |pj| {
-                    pj.status = "paused".into();
-                    pj.set_stage("acquire", "failed", "aria2c download error", Some(emsg.to_string()));
-                    pj.push_event("error", "acquire", None, format!("aria2c error: {}", emsg));
-                });
             }
         } else {
             // CRASH RECOVERY: If process died mid-offload with active_gid == "", reset orphaned "downloading" entries to "pending"!
-            let mut recovered = false;
-            for f in &mut job.files {
-                if f.status == "downloading" {
-                    f.status = "pending".to_string();
-                    recovered = true;
-                }
-            }
-            if recovered {
-                dirty = true;
-                crate::pipeline::update_job(app_root, &job.id, |pj| {
-                    pj.push_event("warn", "acquire", None, "Recovered interrupted window after restart — re-queuing cleanly");
+            let rec = commit_coordinator_delta(
+                app_root,
+                CoordinatorJobDelta::RecoverOrphanedDownloading {
+                    job_id: job.id.clone(),
+                },
+            );
+            let Some(mut launch_job) = rec.recovered_snapshot else {
+                continue;
+            };
+            if rec.recovered_orphans {
+                crate::pipeline::update_job(app_root, &launch_job.id, |pj| {
+                    pj.push_event(
+                        "warn",
+                        "acquire",
+                        None,
+                        "Recovered interrupted window after restart — re-queuing cleanly",
+                    );
                 });
             }
-            let prev_err = job.last_error.clone();
-            match launch_next_stream_window(app_root, job) {
+            let expected_rev = launch_job.revision;
+            let prev_err = launch_job.last_error.clone();
+            match launch_next_stream_window(app_root, &mut launch_job) {
                 Ok(launched) => {
-                    if launched || job.last_error != prev_err {
-                        dirty = true;
-                        if !job.last_error.is_empty() {
-                            let emsg = job.last_error.clone();
-                            crate::pipeline::update_job(app_root, &job.id, |pj| {
-                                pj.set_stage("acquire", "warning", &emsg, Some(emsg.clone()));
-                                pj.push_event("warn", "acquire", None, emsg);
-                            });
+                    if launched || launch_job.last_error != prev_err {
+                        let commit_res = commit_launched_window_delta(
+                            app_root,
+                            &launch_job.id,
+                            expected_rev,
+                            if launched {
+                                launch_job.active_gid.clone()
+                            } else {
+                                String::new()
+                            },
+                            if launched {
+                                launch_job.active_indices.clone()
+                            } else {
+                                Vec::new()
+                            },
+                            launch_job.last_error.clone(),
+                        );
+                        match commit_res {
+                            LaunchedWindowCommit::DiscardedOrphanGid(orphan_gid) => {
+                                let _ = rpc_call("aria2.forceRemove", json!([orphan_gid]));
+                                let _ = rpc_call("aria2.removeDownloadResult", json!([orphan_gid]));
+                            }
+                            LaunchedWindowCommit::Committed => {
+                                if !launch_job.last_error.is_empty() {
+                                    let emsg = launch_job.last_error.clone();
+                                    crate::pipeline::update_job(app_root, &launch_job.id, |pj| {
+                                        pj.set_stage("acquire", "warning", &emsg, Some(emsg.clone()));
+                                        pj.push_event("warn", "acquire", None, emsg);
+                                    });
+                                }
+                            }
+                            LaunchedWindowCommit::NoChange => {}
                         }
                     }
                 }
                 Err(e) => {
-                    job.last_error = e.clone();
-                    dirty = true;
-                    crate::pipeline::update_job(app_root, &job.id, |pj| {
-                        pj.set_stage("acquire", "failed", "Failed launching next window", Some(e.clone()));
-                        pj.push_event("error", "acquire", None, e);
-                    });
+                    let res = commit_coordinator_delta(
+                        app_root,
+                        CoordinatorJobDelta::RecordLaunchError {
+                            job_id: launch_job.id.clone(),
+                            expected_rev,
+                            error: e.clone(),
+                        },
+                    );
+                    if res.committed {
+                        crate::pipeline::update_job(app_root, &launch_job.id, |pj| {
+                            pj.set_stage(
+                                "acquire",
+                                "failed",
+                                "Failed launching next window",
+                                Some(e.clone()),
+                            );
+                            pj.push_event("error", "acquire", None, e);
+                        });
+                    }
                 }
             }
         }
     }
 
-    if dirty {
-        save_stream_queue(app_root, &jobs);
-    }
     ready_windows
 }
 
 /// Completes a streaming window cleanly for BOTH R2-enabled (`delete_downloads = true`) AND local-only
 /// non-R2 (`delete_downloads = false`) setups!
-/// CRITICAL: Only marks episodes done & deletes `downloads/` copies when `succeeded == true` (zero data loss!).
+/// CRITICAL: Only marks episodes offloaded & deletes `downloads/` copies for indices with verified durable storage,
+/// and NEVER closes the batch or deletes the torrent download folder while any placement error or pending index remains!
+#[allow(dead_code)]
 pub fn finish_stream_window(
     app_root: &Path,
     win: &StreamWindowReady,
     succeeded: bool,
     delete_downloads: bool,
 ) {
-    if succeeded && delete_downloads {
+    let verified_indices: Vec<usize> = if succeeded {
+        win.placed_files
+            .iter()
+            .map(|(idx, _, _)| *idx)
+            .filter(|idx| !win.failed_place_indices.contains(idx))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    finish_stream_window_verified(app_root, win, &verified_indices, delete_downloads);
+}
+
+pub fn finish_stream_window_verified(
+    app_root: &Path,
+    win: &StreamWindowReady,
+    verified_indices: &[usize],
+    delete_downloads: bool,
+) {
+    finish_stream_window_core(app_root, win, verified_indices, delete_downloads, true);
+}
+
+fn finish_stream_window_core(
+    app_root: &Path,
+    win: &StreamWindowReady,
+    verified_indices: &[usize],
+    delete_downloads: bool,
+    auto_launch_next: bool,
+) {
+    // Only indices that were actually placed AND passed durable storage verification may be marked offloaded/deleted.
+    let placed_set: HashSet<usize> = win.placed_files.iter().map(|(i, _, _)| *i).collect();
+    let failed_place_set: HashSet<usize> = win.failed_place_indices.iter().copied().collect();
+    let verified_set: HashSet<usize> = verified_indices
+        .iter()
+        .copied()
+        .filter(|i| placed_set.contains(i) && !failed_place_set.contains(i))
+        .collect();
+
+    if delete_downloads && !verified_set.is_empty() {
         let dl_root = seeder_dir(app_root).join("downloads");
-        for p in &win.local_download_paths {
+        let remove_and_prune_empty = |p: &Path| {
             let _ = fs::remove_file(p);
             let mut cur = p.parent();
             while let Some(dir) = cur {
@@ -1444,46 +2139,102 @@ pub fn finish_stream_window(
                 }
                 cur = dir.parent();
             }
+        };
+        if !win.placed_download_sources.is_empty() {
+            for (idx, p) in &win.placed_download_sources {
+                if verified_set.contains(idx) {
+                    remove_and_prune_empty(p);
+                }
+            }
+        } else if win.failed_place_indices.is_empty()
+            && win.place_errors.is_empty()
+            && verified_set.len() == win.episode_indices.len()
+        {
+            for p in &win.local_download_paths {
+                remove_and_prune_empty(p);
+            }
         }
     }
 
-    let mut jobs = load_stream_queue(app_root);
     let mut completed_batch: Option<(String, String, String)> = None;
+    let mut next_launch_snap: Option<StreamBatchJob> = None;
+    let mut ctrl_to_clean: Option<PathBuf> = None;
 
-    for job in &mut jobs {
-        if !job.id.eq_ignore_ascii_case(&win.job_id) {
-            continue;
-        }
-        for f in &mut job.files {
-            if win.episode_indices.contains(&f.aria2_idx) {
-                f.status = if succeeded {
-                    "offloaded".to_string()
-                } else {
-                    "failed".to_string()
-                };
+    mutate_stream_queue(app_root, |jobs| {
+        let mut dirty = false;
+        let mut remove_jid: Option<String> = None;
+
+        for job in jobs.iter_mut() {
+            if !job.id.eq_ignore_ascii_case(&win.job_id) {
+                continue;
             }
-        }
-        let ctrl = PathBuf::from(&job.download_dir).join(format!("{}.aria2", job.name));
-        let _ = fs::remove_file(&ctrl);
+            for f in &mut job.files {
+                if failed_place_set.contains(&f.aria2_idx) {
+                    f.status = "pending".to_string();
+                } else if win.episode_indices.contains(&f.aria2_idx) {
+                    f.status = if verified_set.contains(&f.aria2_idx) {
+                        "offloaded".to_string()
+                    } else {
+                        "failed".to_string()
+                    };
+                }
+            }
+            ctrl_to_clean = Some(PathBuf::from(&job.download_dir).join(format!("{}.aria2", job.name)));
 
-        let pending_left = job.files.iter().filter(|f| f.status == "pending").count();
-        let failed_cnt = job.files.iter().filter(|f| f.status == "failed").count();
-        if pending_left == 0 {
-            if failed_cnt == 0 {
+            let pending_left = job.files.iter().filter(|f| f.status == "pending").count();
+            let downloading_left = job.files.iter().filter(|f| f.status == "downloading").count();
+            let failed_cnt = job.files.iter().filter(|f| f.status == "failed").count();
+            let all_included_offloaded = job
+                .files
+                .iter()
+                .all(|f| f.status == "offloaded" || f.status == "skipped");
+
+            let batch_fully_verified = pending_left == 0
+                && downloading_left == 0
+                && failed_cnt == 0
+                && all_included_offloaded
+                && win.place_errors.is_empty()
+                && win.failed_place_indices.is_empty();
+
+            if batch_fully_verified {
+                remove_jid = Some(job.id.clone());
                 completed_batch = Some((job.id.clone(), job.download_dir.clone(), job.name.clone()));
-            } else {
+            } else if pending_left == 0 && downloading_left == 0 && failed_cnt > 0 {
                 job.paused = true;
-                job.last_error = format!("{} item(s) failed pipeline — inspect Glass view to retry", failed_cnt);
+                job.last_error = format!(
+                    "{} item(s) failed pipeline — inspect Glass view to retry",
+                    failed_cnt
+                );
+            } else {
+                if !win.place_errors.is_empty() {
+                    job.last_error = win.place_errors.join("; ");
+                }
+                if pending_left > 0
+                    && !job.paused
+                    && !job.user_paused
+                    && job.active_gid.is_empty()
+                {
+                    next_launch_snap = Some(job.clone());
+                }
             }
-        } else if !job.paused {
-            if let Err(e) = launch_next_stream_window(app_root, job) {
-                job.last_error = format!("Next window launch failed: {}", e);
+            job.revision = job.revision.saturating_add(1);
+            if let Some(ref mut snap) = next_launch_snap {
+                snap.revision = job.revision;
             }
+            dirty = true;
         }
+
+        if let Some(ref jid) = remove_jid {
+            jobs.retain(|j| !j.id.eq_ignore_ascii_case(jid));
+        }
+        (dirty, ())
+    });
+
+    if let Some(ctrl) = ctrl_to_clean {
+        let _ = fs::remove_file(&ctrl);
     }
 
     if let Some((jid, dl_dir, tname)) = completed_batch {
-        jobs.retain(|j| !j.id.eq_ignore_ascii_case(&jid));
         if delete_downloads {
             let root_folder = PathBuf::from(&dl_dir).join(&tname);
             if root_folder.is_dir() {
@@ -1496,7 +2247,7 @@ pub fn finish_stream_window(
         }
 
         // Guarantee final PipelineJob state transitions cleanly out of "active" into "complete"!
-        let total_w = win.episode_indices.len();
+        let total_w = verified_set.len();
         crate::pipeline::update_job(app_root, &jid, |pj| {
             pj.gid.clear();
             pj.download_speed = 0;
@@ -1531,6 +2282,7 @@ pub fn finish_stream_window(
             let healed_names: Vec<String> = win
                 .placed_files
                 .iter()
+                .filter(|(idx, _, _)| verified_set.contains(idx))
                 .map(|(_, fname, _)| fname.clone())
                 .collect();
             let heal_id_c = jid.clone();
@@ -1570,7 +2322,10 @@ pub fn finish_stream_window(
                     "info",
                     "ready",
                     None,
-                    format!("Auto-heal job {} succeeded — cleared resolved corrupt-media error(s)", heal_id_c),
+                    format!(
+                        "Auto-heal job {} succeeded — cleared resolved corrupt-media error(s)",
+                        heal_id_c
+                    ),
                 );
                 rj.recompute_overall_status();
             });
@@ -1584,31 +2339,73 @@ pub fn finish_stream_window(
             }
         }
         save_index(app_root, &list);
+    } else if auto_launch_next {
+        if let Some(mut launch_job) = next_launch_snap {
+            let expected_rev = launch_job.revision;
+            match launch_next_stream_window(app_root, &mut launch_job) {
+                Ok(true) => {
+                    if let LaunchedWindowCommit::DiscardedOrphanGid(orphan_gid) =
+                        commit_launched_window_delta(
+                            app_root,
+                            &launch_job.id,
+                            expected_rev,
+                            launch_job.active_gid.clone(),
+                            launch_job.active_indices.clone(),
+                            launch_job.last_error.clone(),
+                        )
+                    {
+                        let _ = rpc_call("aria2.forceRemove", json!([orphan_gid]));
+                        let _ = rpc_call("aria2.removeDownloadResult", json!([orphan_gid]));
+                    }
+                }
+                Ok(false) => {
+                    if !launch_job.last_error.is_empty() {
+                        let _ = commit_coordinator_delta(
+                            app_root,
+                            CoordinatorJobDelta::RecordLaunchError {
+                                job_id: launch_job.id.clone(),
+                                expected_rev,
+                                error: launch_job.last_error.clone(),
+                            },
+                        );
+                    }
+                }
+                Err(e) => {
+                    let _ = commit_coordinator_delta(
+                        app_root,
+                        CoordinatorJobDelta::RecordLaunchError {
+                            job_id: launch_job.id.clone(),
+                            expected_rev,
+                            error: format!("Next window launch failed: {}", e),
+                        },
+                    );
+                }
+            }
+        }
     }
-
-    save_stream_queue(app_root, &jobs);
 }
 
 /// Allows the user to 1-click "Include" a previously skipped Extra/NCOP item in an active or finished torrent job!
 pub fn include_skipped_torrent_item(app_root: &Path, job_id: &str, aria2_idx: usize) -> Result<(), String> {
-    let mut jobs = load_stream_queue(app_root);
-    let mut found_in_queue = false;
-    for j in &mut jobs {
-        if j.id.eq_ignore_ascii_case(job_id) {
-            for f in &mut j.files {
-                if f.aria2_idx == aria2_idx {
-                    f.status = "pending".to_string();
-                    found_in_queue = true;
+    mutate_stream_queue(app_root, |jobs| {
+        let mut found_in_queue = false;
+        for j in jobs.iter_mut() {
+            if j.id.eq_ignore_ascii_case(job_id) {
+                for f in &mut j.files {
+                    if f.aria2_idx == aria2_idx {
+                        f.status = "pending".to_string();
+                        found_in_queue = true;
+                    }
+                }
+                if found_in_queue {
+                    j.paused = false;
+                    j.user_paused = false;
+                    j.revision = j.revision.saturating_add(1);
                 }
             }
-            if found_in_queue {
-                j.paused = false;
-            }
         }
-    }
-    if found_in_queue {
-        save_stream_queue(app_root, &jobs);
-    }
+        (found_in_queue, ())
+    });
     crate::pipeline::update_job(app_root, job_id, |pj| {
         for it in &mut pj.items {
             if it.aria2_idx == Some(aria2_idx) {
@@ -2262,32 +3059,37 @@ fn restore_saved_seeds(app_root: &Path) {
 
 pub fn auto_resume_if_cached(app_root: &Path) {
     // Self-heal any non-user-paused StreamBatchJobs that got parked by a restart/transient error (up to 2 automatic retries)
-    let mut sjobs = load_stream_queue(app_root);
-    let mut sdirty = false;
-    for j in &mut sjobs {
-        if j.paused && !j.user_paused && j.auto_retries < 2 {
-            let has_retryable = j.files.iter().any(|f| f.status == "failed" || f.status == "pending" || f.status == "downloading");
-            if has_retryable {
-                for f in &mut j.files {
-                    if f.status == "failed" || f.status == "downloading" {
-                        f.status = "pending".to_string();
+    let resumed_ids: Vec<String> = mutate_stream_queue(app_root, |sjobs| {
+        let mut ids = Vec::new();
+        for j in sjobs.iter_mut() {
+            if j.paused && !j.user_paused && j.auto_retries < 2 {
+                let has_retryable = j
+                    .files
+                    .iter()
+                    .any(|f| f.status == "failed" || f.status == "pending" || f.status == "downloading");
+                if has_retryable {
+                    for f in &mut j.files {
+                        if f.status == "failed" || f.status == "downloading" {
+                            f.status = "pending".to_string();
+                        }
                     }
+                    j.paused = false;
+                    j.active_gid.clear();
+                    j.active_indices.clear();
+                    j.last_error.clear();
+                    j.auto_retries = j.auto_retries.saturating_add(1);
+                    j.revision = j.revision.saturating_add(1);
+                    ids.push(j.id.clone());
                 }
-                j.paused = false;
-                j.active_gid.clear();
-                j.active_indices.clear();
-                j.last_error.clear();
-                j.auto_retries = j.auto_retries.saturating_add(1);
-                sdirty = true;
-                crate::pipeline::update_job(app_root, &j.id, |pj| {
-                    pj.status = "active".into();
-                    pj.push_event("info", "acquire", None, "Auto-resumed interrupted batch after restart");
-                });
             }
         }
-    }
-    if sdirty {
-        save_stream_queue(app_root, &sjobs);
+        (!ids.is_empty(), ids)
+    });
+    for jid in resumed_ids {
+        crate::pipeline::update_job(app_root, &jid, |pj| {
+            pj.status = "active".into();
+            pj.push_event("info", "acquire", None, "Auto-resumed interrupted batch after restart");
+        });
     }
 
     let has_pending_idx = load_index(app_root).iter().any(|r| !r.catalogued);
@@ -2926,26 +3728,12 @@ pub fn add_torrent_bytes(
 }
 
 pub fn pause_gid(app_root: &Path, gid: &str) -> Result<(), String> {
-    let mut jobs = load_stream_queue(app_root);
-    let mut hit_job = false;
-    let mut paused_job_ids: Vec<String> = Vec::new();
-    for j in &mut jobs {
-        if j.active_gid == gid
-            || j.id == gid
-            || format!("stream-{}", &j.id[..12.min(j.id.len())]) == gid
-        {
-            j.paused = true;
-            j.user_paused = true;
-            if !j.active_gid.is_empty() {
-                let _ = rpc_call("aria2.forcePause", json!([j.active_gid]));
+    let paused_hits = apply_manual_pause_in_queue(app_root, gid);
+    if !paused_hits.is_empty() {
+        for (jid, active_gid) in paused_hits {
+            if !active_gid.is_empty() {
+                let _ = rpc_call("aria2.forcePause", json!([active_gid]));
             }
-            paused_job_ids.push(j.id.clone());
-            hit_job = true;
-        }
-    }
-    if hit_job {
-        save_stream_queue(app_root, &jobs);
-        for jid in paused_job_ids {
             crate::pipeline::update_job(app_root, &jid, |pj| {
                 pj.status = "paused".to_string();
                 pj.push_event("info", "acquire", None, "Paused by user");
@@ -2967,36 +3755,53 @@ pub fn pause_gid(app_root: &Path, gid: &str) -> Result<(), String> {
 }
 
 pub fn resume_gid(app_root: &Path, gid: &str) -> Result<(), String> {
-    let mut jobs = load_stream_queue(app_root);
-    let mut hit_job = false;
-    let mut resumed_job_ids: Vec<String> = Vec::new();
-    for j in &mut jobs {
-        if j.active_gid == gid
-            || j.id == gid
-            || format!("stream-{}", &j.id[..12.min(j.id.len())]) == gid
-        {
-            j.paused = false;
-            j.user_paused = false;
-            j.auto_retries = 0;
-            j.last_error.clear();
-            // Reset failed items so Resume retries them cleanly!
-            for it in &mut j.files {
-                if it.status == "failed" {
-                    it.status = "pending".to_string();
+    let resumed_hits = apply_manual_resume_in_queue(app_root, gid);
+    if !resumed_hits.is_empty() {
+        for (jid, active_gid, launch_snap) in resumed_hits {
+            if !active_gid.is_empty() {
+                let _ = rpc_call("aria2.unpause", json!([active_gid]));
+            } else if let Some(mut snap) = launch_snap {
+                let expected_rev = snap.revision;
+                match launch_next_stream_window(app_root, &mut snap) {
+                    Ok(true) => {
+                        if let LaunchedWindowCommit::DiscardedOrphanGid(orphan_gid) =
+                            commit_launched_window_delta(
+                                app_root,
+                                &snap.id,
+                                expected_rev,
+                                snap.active_gid.clone(),
+                                snap.active_indices.clone(),
+                                snap.last_error.clone(),
+                            )
+                        {
+                            let _ = rpc_call("aria2.forceRemove", json!([orphan_gid]));
+                            let _ = rpc_call("aria2.removeDownloadResult", json!([orphan_gid]));
+                        }
+                    }
+                    Ok(false) => {
+                        if !snap.last_error.is_empty() {
+                            let _ = commit_coordinator_delta(
+                                app_root,
+                                CoordinatorJobDelta::RecordLaunchError {
+                                    job_id: snap.id.clone(),
+                                    expected_rev,
+                                    error: snap.last_error.clone(),
+                                },
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        let _ = commit_coordinator_delta(
+                            app_root,
+                            CoordinatorJobDelta::RecordLaunchError {
+                                job_id: snap.id.clone(),
+                                expected_rev,
+                                error: e,
+                            },
+                        );
+                    }
                 }
             }
-            if !j.active_gid.is_empty() {
-                let _ = rpc_call("aria2.unpause", json!([j.active_gid]));
-            } else {
-                let _ = launch_next_stream_window(app_root, j);
-            }
-            resumed_job_ids.push(j.id.clone());
-            hit_job = true;
-        }
-    }
-    if hit_job {
-        save_stream_queue(app_root, &jobs);
-        for jid in resumed_job_ids {
             crate::pipeline::update_job(app_root, &jid, |pj| {
                 pj.status = "active".to_string();
                 pj.push_event("info", "acquire", None, "Resumed by user");
@@ -3020,22 +3825,9 @@ pub fn resume_gid(app_root: &Path, gid: &str) -> Result<(), String> {
 pub fn remove_gid(app_root: &Path, gid: &str, info_hash: &str) -> Result<(), String> {
     let _ = rpc_call("aria2.forceRemove", json!([gid]));
     let _ = rpc_call("aria2.removeDownloadResult", json!([gid]));
-    // Also remove any matching episode-by-episode StreamBatchJob and clean partial download folder!
-    let mut jobs = load_stream_queue(app_root);
-    let mut removed_jobs = Vec::new();
-    jobs.retain(|j| {
-        let hit = (!gid.is_empty()
-            && (j.active_gid == gid
-                || j.id == gid
-                || format!("stream-{}", &j.id[..12.min(j.id.len())]) == gid))
-            || (!info_hash.is_empty() && j.id.eq_ignore_ascii_case(info_hash));
-        if hit {
-            removed_jobs.push(j.clone());
-            false
-        } else {
-            true
-        }
-    });
+    // Atomically remove any matching episode-by-episode StreamBatchJob BEFORE slow RPC/FS cleanup
+    // so concurrent coordinator ticks can never resurrect it!
+    let removed_jobs = apply_manual_remove_in_queue(app_root, gid, info_hash);
     if !removed_jobs.is_empty() {
         for j in &removed_jobs {
             if !j.active_gid.is_empty() {
@@ -3056,7 +3848,6 @@ pub fn remove_gid(app_root: &Path, gid: &str, info_hash: &str) -> Result<(), Str
             }
             crate::pipeline::remove_job(app_root, &j.id);
         }
-        save_stream_queue(app_root, &jobs);
     }
     if !info_hash.is_empty() {
         let tf = torrent_file_path(app_root, info_hash);
@@ -3869,13 +4660,16 @@ pub fn queue_single_file_heal_from_stored_torrents(
     let _ = fs::create_dir_all(&dl_dir);
     crate::library::unmark_anime_deleted(media_root, series_id);
 
-    let mut q = load_stream_queue(app_root);
+    let existing_q = load_stream_queue(app_root);
 
     for (ih, (tpath, meta, matched)) in by_torrent {
         let short_ih = &ih[..ih.len().min(8)];
         let heal_job_id = format!("heal-{}-{}", series_id, short_ih);
         // Never double-queue if this exact heal job is already active in stream_queue.json!
-        if q.iter().any(|j| j.id.eq_ignore_ascii_case(&heal_job_id)) {
+        if existing_q
+            .iter()
+            .any(|j| j.id.eq_ignore_ascii_case(&heal_job_id))
+        {
             out.queued_jobs.push(heal_job_id);
             continue;
         }
@@ -3931,6 +4725,7 @@ pub fn queue_single_file_heal_from_stored_torrents(
             auto_retries: 0,
             last_error: String::new(),
             subs_matched_once: false,
+            revision: 1,
             created_at: now_unix_secs(),
         };
 
@@ -3938,7 +4733,14 @@ pub fn queue_single_file_heal_from_stored_torrents(
             sjob.last_error = format!("Auto-heal launch error: {}", e);
         }
 
-        q.insert(0, sjob.clone());
+        if !insert_stream_job_if_absent(app_root, sjob.clone()) {
+            if !sjob.active_gid.is_empty() {
+                let _ = rpc_call("aria2.forceRemove", json!([sjob.active_gid]));
+                let _ = rpc_call("aria2.removeDownloadResult", json!([sjob.active_gid]));
+            }
+            out.queued_jobs.push(heal_job_id);
+            continue;
+        }
 
         // Track transparently as a CLI PipelineJob!
         let mut pjob = crate::pipeline::PipelineJob::new(
@@ -3990,7 +4792,6 @@ pub fn queue_single_file_heal_from_stored_torrents(
         out.queued_jobs.push(heal_job_id);
     }
 
-    save_stream_queue(app_root, &q);
     Ok(out)
 }
 
@@ -4045,5 +4846,525 @@ mod storage_budget_tests {
         assert_eq!(p.reserve_bytes, 6 * GIB);
         assert_eq!(p.usable_bytes, 6 * GIB);
         assert!(p.window_budget_bytes >= 2 * GIB && p.window_budget_bytes <= 3 * GIB);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+
+    static SEEDER_TEST_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    fn make_temp_app_root(tag: &str) -> PathBuf {
+        let seq = SEEDER_TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "sango_seeder_test_{}_{}_{}",
+            tag,
+            std::process::id(),
+            seq
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("data").join("seeder").join("downloads")).unwrap();
+        fs::create_dir_all(dir.join("media")).unwrap();
+        dir
+    }
+
+    fn mk_stream_job(app_root: &Path, id: &str, name: &str, series_id: &str, files: Vec<StreamFileEntry>) -> StreamBatchJob {
+        let dl_dir = seeder_dir(app_root).join("downloads");
+        let total_bytes = files.iter().map(|f| f.length).sum();
+        StreamBatchJob {
+            id: id.to_string(),
+            name: name.to_string(),
+            torrent_path: seeder_dir(app_root).join(format!("{}.torrent", id)).to_string_lossy().to_string(),
+            download_dir: dl_dir.to_string_lossy().to_string(),
+            series_id: series_id.to_string(),
+            target_series_id: series_id.to_string(),
+            total_bytes,
+            files,
+            active_gid: String::new(),
+            active_indices: Vec::new(),
+            paused: false,
+            user_paused: false,
+            auto_retries: 0,
+            last_error: String::new(),
+            subs_matched_once: false,
+            revision: 1,
+            created_at: now_unix_secs(),
+        }
+    }
+
+    #[test]
+    fn sg005_failed_replacement_preserves_existing_episode_byte_identical() {
+        let root = make_temp_app_root("sg005");
+        let series_dir = root.join("media").join("test-show");
+        let src_dir = root.join("data").join("seeder").join("downloads").join("Show");
+        fs::create_dir_all(&series_dir).unwrap();
+        fs::create_dir_all(&src_dir).unwrap();
+
+        // Playable original MKV bytes (EBML magic header + payload)
+        let orig_bytes: Vec<u8> = b"\x1A\x45\xDF\xA3ORIGINAL_PLAYABLE_EPISODE_PAYLOAD_1234567890".to_vec();
+        let new_bytes: Vec<u8> = b"\x1A\x45\xDF\xA3REPLACEMENT_EPISODE_PAYLOAD_ABCDEFGHIJKL".to_vec();
+
+        let dst = series_dir.join("ep01.mkv");
+        let src = src_dir.join("ep01.mkv");
+        fs::write(&dst, &orig_bytes).unwrap();
+        fs::write(&src, &new_bytes).unwrap();
+
+        // 1) Inject error BEFORE copy (hard_link fails + copy fails immediately)
+        let res_before = atomic_place_media_file_with(
+            &src,
+            &dst,
+            |_, _| Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "EXDEV")),
+            |_, _| Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "injected before copy")),
+        );
+        assert!(res_before.is_err());
+        assert_eq!(fs::read(&dst).unwrap(), orig_bytes, "original episode must remain byte-identical on pre-copy failure");
+
+        // 2) Inject error DURING copy after writing partial/corrupt bytes to sibling stage
+        let res_during = atomic_place_media_file_with(
+            &src,
+            &dst,
+            |_, _| Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "EXDEV")),
+            |_, stage| {
+                fs::write(stage, b"PARTIAL_CORRUPT_BYTES")?;
+                Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "injected mid-copy failure"))
+            },
+        );
+        assert!(res_during.is_err());
+        assert_eq!(fs::read(&dst).unwrap(), orig_bytes, "original episode must remain byte-identical on mid-copy failure");
+
+        // 3) Copy claims Ok(()) but wrote truncated/wrong bytes -> verification must reject and preserve original!
+        let res_corrupt = atomic_place_media_file_with(
+            &src,
+            &dst,
+            |_, _| Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "EXDEV")),
+            |_, stage| {
+                fs::write(stage, b"SHORT_BAD_DATA")?;
+                Ok(())
+            },
+        );
+        assert!(res_corrupt.is_err());
+        assert_eq!(fs::read(&dst).unwrap(), orig_bytes, "original episode must survive corrupt stage verification");
+
+        // Ensure zero lingering staging temp files remain after failures.
+        let stage_leftovers: Vec<_> = fs::read_dir(&series_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".sango_stage."))
+            .collect();
+        assert!(stage_leftovers.is_empty(), "all failed staging files must be cleaned up");
+
+        // 4) Successful fallback copy atomically replaces destination with verified bytes!
+        let res_ok = atomic_place_media_file_with(
+            &src,
+            &dst,
+            |_, _| Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "EXDEV")),
+            |s, stage| {
+                fs::copy(s, stage)?;
+                Ok(())
+            },
+        );
+        assert!(res_ok.is_ok());
+        assert_eq!(fs::read(&dst).unwrap(), new_bytes);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sg004_partial_copy_window_keeps_failed_file_recoverable_and_retries_once() {
+        let root = make_temp_app_root("sg004");
+        let media_root = root.join("media");
+        let dest_dir = media_root.join("sg004-show");
+        fs::create_dir_all(&dest_dir).unwrap();
+
+        let dl_folder = seeder_dir(&root).join("downloads").join("SG004Show");
+        fs::create_dir_all(&dl_folder).unwrap();
+        let bytes_a = vec![b'A'; 8192];
+        let bytes_b = vec![b'B'; 8192];
+        let src_a = dl_folder.join("ep01.mkv");
+        let src_b = dl_folder.join("ep02.mkv");
+        fs::write(&src_a, &bytes_a).unwrap();
+        fs::write(&src_b, &bytes_b).unwrap();
+
+        let mut job = mk_stream_job(
+            &root,
+            "sg004batch000000000000000000000000000001",
+            "SG004Show",
+            "sg004-show",
+            vec![
+                StreamFileEntry {
+                    aria2_idx: 1,
+                    rel_path: "ep01.mkv".into(),
+                    final_name: "ep01.mkv".into(),
+                    length: bytes_a.len() as u64,
+                    status: "downloading".into(),
+                },
+                StreamFileEntry {
+                    aria2_idx: 2,
+                    rel_path: "ep02.mkv".into(),
+                    final_name: "ep02.mkv".into(),
+                    length: bytes_b.len() as u64,
+                    status: "downloading".into(),
+                },
+            ],
+        );
+        job.active_gid = "gid-win-1".into();
+        job.active_indices = vec![1, 2];
+        upsert_stream_job_in_queue(&root, job.clone());
+
+        let pjob = crate::pipeline::PipelineJob::new(
+            job.id.clone(),
+            "torrent",
+            "SG004Show",
+            "sg004-show",
+        );
+        crate::pipeline::upsert_job(&root, pjob);
+
+        // Pass 1 (final 2-file window): A copies cleanly, B copy fails!
+        let mut b_place_attempts = 0usize;
+        let mut a_place_attempts = 0usize;
+        let placement1 = place_window_files_with(&job, &dest_dir, &[], |src, dst| {
+            let fname = dst.file_name().unwrap().to_string_lossy();
+            if fname == "ep02.mkv" {
+                b_place_attempts += 1;
+                return Err(std::io::Error::new(std::io::ErrorKind::Other, "injected copy failure for B"));
+            }
+            a_place_attempts += 1;
+            atomic_place_media_file(src, dst)
+        });
+
+        assert_eq!(a_place_attempts, 1);
+        assert_eq!(b_place_attempts, 1);
+        assert_eq!(placement1.placed_indices, vec![1]);
+        assert_eq!(placement1.failed_place_indices, vec![2]);
+        assert_eq!(placement1.place_errors.len(), 1);
+        assert!(src_b.is_file(), "B download copy must remain untouched after placement failure");
+
+        let commit1 = commit_coordinator_delta(
+            &root,
+            CoordinatorJobDelta::CompletedWindowPlacement {
+                job_id: job.id.clone(),
+                expected_active_gid: "gid-win-1".into(),
+                requeue_indices: placement1.requeue_indices.clone(),
+                failed_place_indices: placement1.failed_place_indices.clone(),
+                place_error: Some(placement1.place_errors.join("; ")),
+            },
+        );
+        assert!(commit1.committed);
+        assert_eq!(commit1.remaining_pending, 1, "B must be requeued as pending");
+
+        let win1 = StreamWindowReady {
+            job_id: job.id.clone(),
+            series_id: job.series_id.clone(),
+            episode_indices: placement1.placed_indices,
+            local_download_paths: placement1.local_download_paths,
+            placed_download_sources: placement1.placed_download_sources,
+            placed_files: placement1.placed_files,
+            failed_place_indices: placement1.failed_place_indices,
+            place_errors: placement1.place_errors,
+            trigger_subs: true,
+            is_final_window: false,
+        };
+
+        // A passes verification with cloud cleanup (`delete_downloads = true`) enabled!
+        finish_stream_window_core(&root, &win1, &[1], true, false);
+
+        // Verify A's download source was freed, B's download source SURVIVED intact, and batch is NOT complete!
+        assert!(!src_a.exists(), "verified A download copy may be cleaned up");
+        assert!(src_b.is_file(), "failed B download copy MUST remain recoverable on disk");
+        assert_eq!(fs::read(&src_b).unwrap(), bytes_b);
+
+        let q_after_1 = load_stream_queue(&root);
+        assert_eq!(q_after_1.len(), 1, "batch MUST remain incomplete in queue");
+        let st_a = q_after_1[0].files.iter().find(|f| f.aria2_idx == 1).unwrap().status.as_str();
+        let st_b = q_after_1[0].files.iter().find(|f| f.aria2_idx == 2).unwrap().status.as_str();
+        assert_eq!(st_a, "offloaded");
+        assert_eq!(st_b, "pending", "B must stay pending, never marked offloaded");
+
+        let pj_after_1 = crate::pipeline::load_jobs(&root);
+        assert_ne!(pj_after_1[0].status, "complete", "pipeline job must not complete before B succeeds");
+
+        // Pass 2 (retry): only pending index B (idx 2) is scheduled and processed exactly once!
+        let pending_retry: Vec<usize> = q_after_1[0]
+            .files
+            .iter()
+            .filter(|f| f.status == "pending")
+            .map(|f| f.aria2_idx)
+            .collect();
+        assert_eq!(pending_retry, vec![2], "retry must select ONLY B (not already-offloaded A)");
+
+        let launch_commit = commit_launched_window_delta(
+            &root,
+            &job.id,
+            q_after_1[0].revision,
+            "gid-win-2".into(),
+            pending_retry.clone(),
+            String::new(),
+        );
+        assert_eq!(launch_commit, LaunchedWindowCommit::Committed);
+
+        let job_retry = load_stream_queue(&root).into_iter().next().unwrap();
+        let mut retry_processed_indices = Vec::new();
+        let placement2 = place_window_files_with(&job_retry, &dest_dir, &[], |src, dst| {
+            retry_processed_indices.push(dst.file_name().unwrap().to_string_lossy().to_string());
+            atomic_place_media_file(src, dst)
+        });
+        assert_eq!(retry_processed_indices, vec!["ep02.mkv".to_string()], "retry must process B exactly once");
+        assert_eq!(placement2.placed_indices, vec![2]);
+        assert!(placement2.failed_place_indices.is_empty());
+
+        let commit2 = commit_coordinator_delta(
+            &root,
+            CoordinatorJobDelta::CompletedWindowPlacement {
+                job_id: job.id.clone(),
+                expected_active_gid: "gid-win-2".into(),
+                requeue_indices: placement2.requeue_indices.clone(),
+                failed_place_indices: placement2.failed_place_indices.clone(),
+                place_error: None,
+            },
+        );
+        assert!(commit2.committed);
+        assert_eq!(commit2.remaining_pending, 0);
+
+        let win2 = StreamWindowReady {
+            job_id: job.id.clone(),
+            series_id: job.series_id.clone(),
+            episode_indices: placement2.placed_indices,
+            local_download_paths: placement2.local_download_paths,
+            placed_download_sources: placement2.placed_download_sources,
+            placed_files: placement2.placed_files,
+            failed_place_indices: placement2.failed_place_indices,
+            place_errors: placement2.place_errors,
+            trigger_subs: true,
+            is_final_window: true,
+        };
+        finish_stream_window_core(&root, &win2, &[2], true, false);
+
+        assert_eq!(fs::read(dest_dir.join("ep02.mkv")).unwrap(), bytes_b);
+        assert!(load_stream_queue(&root).is_empty(), "batch closes cleanly only after B is verified");
+        assert!(!dl_folder.exists(), "download folder cleaned only after all indices verified");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sg018_interleaved_coordinator_pause_remove_and_new_import_with_barriers() {
+        let root = make_temp_app_root("sg018");
+
+        let mut job_a = mk_stream_job(
+            &root,
+            "job-a-0000000000000000000000000000000001",
+            "ShowA",
+            "show-a",
+            vec![StreamFileEntry {
+                aria2_idx: 1,
+                rel_path: "ep01.mkv".into(),
+                final_name: "ep01.mkv".into(),
+                length: 1024,
+                status: "pending".into(),
+            }],
+        );
+        job_a.active_gid = String::new();
+
+        let mut job_b = mk_stream_job(
+            &root,
+            "job-b-0000000000000000000000000000000002",
+            "ShowB",
+            "show-b",
+            vec![StreamFileEntry {
+                aria2_idx: 1,
+                rel_path: "ep01.mkv".into(),
+                final_name: "ep01.mkv".into(),
+                length: 1024,
+                status: "downloading".into(),
+            }],
+        );
+        job_b.active_gid = "gid-b".into();
+        job_b.active_indices = vec![1];
+
+        let mut job_d = mk_stream_job(
+            &root,
+            "job-d-0000000000000000000000000000000004",
+            "ShowD",
+            "show-d",
+            vec![StreamFileEntry {
+                aria2_idx: 1,
+                rel_path: "ep01.mkv".into(),
+                final_name: "ep01.mkv".into(),
+                length: 1024,
+                status: "pending".into(),
+            }],
+        );
+        job_d.paused = true;
+        job_d.user_paused = false;
+        job_d.last_error = format!("{} below 4.0 GB free", AUTO_PAUSE_DISK_PREFIX);
+
+        upsert_stream_job_in_queue(&root, job_a.clone());
+        upsert_stream_job_in_queue(&root, job_b.clone());
+        upsert_stream_job_in_queue(&root, job_d.clone());
+
+        let b_after_load = Arc::new(Barrier::new(4));
+        let b_before_coord_commit = Arc::new(Barrier::new(4));
+
+        // Thread 1 (Coordinator): loads stale snapshot, pauses at barrier while concurrent user commands run,
+        // then attempts dirty coordinator commits against live queue state.
+        let t_coord = {
+            let r = root.clone();
+            let b1 = Arc::clone(&b_after_load);
+            let b2 = Arc::clone(&b_before_coord_commit);
+            let id_a = job_a.id.clone();
+            let id_b = job_b.id.clone();
+            let id_d = job_d.id.clone();
+            std::thread::spawn(move || {
+                let snap = load_stream_queue(&r);
+                let rev_a = snap.iter().find(|j| j.id == id_a).unwrap().revision;
+                let rev_d = snap.iter().find(|j| j.id == id_d).unwrap().revision;
+                b1.wait();
+                // Wait until manual pause, manual removal, and new import have all committed!
+                b2.wait();
+
+                // Stale coordinator tries to commit a launched window for A (now user-paused!)
+                let launch_a = commit_launched_window_delta(
+                    &r,
+                    &id_a,
+                    rev_a,
+                    "gid-a-stale".into(),
+                    vec![1],
+                    String::new(),
+                );
+                // Stale coordinator tries to commit placement & launch for B (now removed!)
+                let place_b = commit_coordinator_delta(
+                    &r,
+                    CoordinatorJobDelta::CompletedWindowPlacement {
+                        job_id: id_b.clone(),
+                        expected_active_gid: "gid-b".into(),
+                        requeue_indices: vec![],
+                        failed_place_indices: vec![],
+                        place_error: None,
+                    },
+                );
+                let launch_b = commit_launched_window_delta(
+                    &r,
+                    &id_b,
+                    1,
+                    "gid-b-stale".into(),
+                    vec![1],
+                    String::new(),
+                );
+                // Stale coordinator tries to auto-resume D for disk rebound (now manually user-paused!)
+                let resume_d = commit_coordinator_delta(
+                    &r,
+                    CoordinatorJobDelta::AutoResumeDisk {
+                        job_id: id_d,
+                        expected_rev: rev_d,
+                    },
+                );
+                (launch_a, place_b.committed, launch_b, resume_d.committed)
+            })
+        };
+
+        // Thread 2 (Manual Pause): user pauses Job A and Job D while coordinator is mid-tick.
+        let t_pause = {
+            let r = root.clone();
+            let b1 = Arc::clone(&b_after_load);
+            let b2 = Arc::clone(&b_before_coord_commit);
+            let id_a = job_a.id.clone();
+            let id_d = job_d.id.clone();
+            std::thread::spawn(move || {
+                b1.wait();
+                let hit_a = apply_manual_pause_in_queue(&r, &id_a);
+                let hit_d = apply_manual_pause_in_queue(&r, &id_d);
+                assert_eq!(hit_a.len(), 1);
+                assert_eq!(hit_d.len(), 1);
+                b2.wait();
+            })
+        };
+
+        // Thread 3 (Manual Removal): user removes Job B while coordinator is mid-tick.
+        let t_remove = {
+            let r = root.clone();
+            let b1 = Arc::clone(&b_after_load);
+            let b2 = Arc::clone(&b_before_coord_commit);
+            let id_b = job_b.id.clone();
+            std::thread::spawn(move || {
+                b1.wait();
+                let removed = apply_manual_remove_in_queue(&r, "gid-b", &id_b);
+                assert_eq!(removed.len(), 1);
+                b2.wait();
+            })
+        };
+
+        // Thread 4 (New Import): user adds brand-new Job C while coordinator is mid-tick.
+        let id_c = "job-c-0000000000000000000000000000000003".to_string();
+        let t_import = {
+            let r = root.clone();
+            let b1 = Arc::clone(&b_after_load);
+            let b2 = Arc::clone(&b_before_coord_commit);
+            let id_c_c = id_c.clone();
+            std::thread::spawn(move || {
+                b1.wait();
+                let job_c = mk_stream_job(
+                    &r,
+                    &id_c_c,
+                    "ShowC",
+                    "show-c",
+                    vec![StreamFileEntry {
+                        aria2_idx: 1,
+                        rel_path: "ep01.mkv".into(),
+                        final_name: "ep01.mkv".into(),
+                        length: 2048,
+                        status: "pending".into(),
+                    }],
+                );
+                upsert_stream_job_in_queue(&r, job_c);
+                b2.wait();
+            })
+        };
+
+        let (launch_a, place_b_committed, launch_b, resume_d_committed) = t_coord.join().unwrap();
+        t_pause.join().unwrap();
+        t_remove.join().unwrap();
+        t_import.join().unwrap();
+
+        // Coordinator stale commits must have respected every concurrent user command!
+        assert_eq!(
+            launch_a,
+            LaunchedWindowCommit::DiscardedOrphanGid("gid-a-stale".into()),
+            "stale coordinator launch must discard orphan GID instead of overriding manual pause"
+        );
+        assert!(!place_b_committed, "removed job B must not accept stale coordinator commits");
+        assert_eq!(
+            launch_b,
+            LaunchedWindowCommit::DiscardedOrphanGid("gid-b-stale".into()),
+            "removed job B must not be resurrected"
+        );
+        assert!(!resume_d_committed, "manual pause on D must block stale disk auto-resume");
+
+        // Verify final persisted queue preserves the last intentional command for EVERY job:
+        let final_q = load_stream_queue(&root);
+        let final_a = final_q.iter().find(|j| j.id == job_a.id).expect("Job A must exist");
+        assert!(final_a.paused && final_a.user_paused, "Job A manual pause must survive");
+        assert!(final_a.active_gid.is_empty(), "Job A must not attach stale launched GID");
+
+        assert!(
+            final_q.iter().all(|j| j.id != job_b.id),
+            "Job B manual removal must survive"
+        );
+
+        let final_c = final_q.iter().find(|j| j.id == id_c).expect("New import Job C must survive");
+        assert!(!final_c.paused && final_c.series_id == "show-c");
+
+        let final_d = final_q.iter().find(|j| j.id == job_d.id).expect("Job D must exist");
+        assert!(final_d.paused && final_d.user_paused, "Job D manual pause must survive");
+
+        // Follow-up intentional Resume on Job A must now win cleanly as the latest command!
+        let resumed = apply_manual_resume_in_queue(&root, &job_a.id);
+        assert_eq!(resumed.len(), 1);
+        let after_resume = load_stream_queue(&root);
+        let a_resumed = after_resume.iter().find(|j| j.id == job_a.id).unwrap();
+        assert!(!a_resumed.paused && !a_resumed.user_paused);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

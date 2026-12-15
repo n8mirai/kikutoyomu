@@ -178,9 +178,24 @@ function dsSyncKnownCountDisplay() {
   }
 }
 
+function dsSyncRailFilterButtons() {
+  const isSearch = dsFilter === 'all' || dsFilter === 'recent';
+  const sBtn = $('#ds-search-mode-btn');
+  if (sBtn) {
+    sBtn.classList.toggle('on', isSearch);
+    sBtn.setAttribute('aria-pressed', isSearch ? 'true' : 'false');
+  }
+  $$('#ds-rail-tabs .cs-seg-btn').forEach(x => {
+    const on = !isSearch && x.dataset.dsRtab === dsFilter;
+    x.classList.toggle('on', on);
+    x.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+}
+
 function renderDictStudioRail() {
   const listEl = $('#ds-rail-list');
   if (!listEl) return;
+  dsSyncRailFilterButtons();
   dsSyncKnownCountDisplay();
   const showingRecent = (dsFilter === 'all' || dsFilter === 'recent') && !dsQuery.trim();
   const items = showingRecent
@@ -1201,7 +1216,7 @@ function openInDictStudio(word, reading = '') {
   dsFilter = 'all';
   setTab('books');
   syncDictSearchInputs(w);
-  $$('#ds-rail-tabs .cs-seg-btn').forEach(b => b.classList.toggle('on', b.dataset.dsRtab === 'all'));
+  dsSyncRailFilterButtons();
   runDictStudioSearch(false);
   selectDictStudioWord(w, reading, true);
 }
@@ -1249,7 +1264,7 @@ function initDictStudioBindings() {
       syncDictSearchInputs(el.value);
       if (el.value.trim() && dsFilter !== 'all') {
         dsFilter = 'all';
-        $$('#ds-rail-tabs .cs-seg-btn').forEach(x => x.classList.toggle('on', x.dataset.dsRtab === 'all'));
+        dsSyncRailFilterButtons();
       }
       clearTimeout(dsSearchTimer);
       dsSearchTimer = setTimeout(() => runDictStudioSearch(el.id === 'ds-port-search-inp' && !!el.value.trim()), 120);
@@ -1280,12 +1295,22 @@ function initDictStudioBindings() {
     runDictStudioSearch(false);
   });
 
+  $('#ds-search-mode-btn')?.addEventListener('click', () => {
+    if (dsFilter !== 'all') {
+      dsFilter = 'all';
+      dsSyncRailFilterButtons();
+      runDictStudioSearch(false);
+    }
+    $('#ds-search-inp')?.focus();
+  });
+
   $('#ds-rail-tabs')?.addEventListener('click', e => {
     const b = e.target.closest('[data-ds-rtab]');
     if (!b) return;
-    dsFilter = b.dataset.dsRtab || 'all';
+    const clicked = b.dataset.dsRtab === 'known' ? 'known' : 'learning';
+    dsFilter = (dsFilter === clicked) ? (clicked === 'learning' ? 'known' : 'learning') : clicked;
     if (dsFilter === 'learning' && dsQuery.trim()) syncDictSearchInputs('');
-    $$('#ds-rail-tabs .cs-seg-btn').forEach(x => x.classList.toggle('on', x === b));
+    dsSyncRailFilterButtons();
     runDictStudioSearch(false);
   });
 

@@ -383,10 +383,64 @@ let vocabRev = 0;
 let vocabWriteChain = Promise.resolve();
 const pendingWordOps = new Map(); // word -> { status, seq, altWord }
 const vocabAliasMap = new Map();  // rawWord -> canonicalWord
+let sangoAcctGen = 1;
+let sangoCacheEpoch = 1;
+
+function bumpAcctGen(newId) {
+  sangoAcctGen++;
+  sangoCacheEpoch++;
+  if (newId !== undefined) {
+    const next = newId || '';
+    activeClientAccountId = next;
+    if (activeClientAccountId) localStorage.setItem('mingo_account_id', activeClientAccountId);
+    else localStorage.removeItem('mingo_account_id');
+    resetAllPerAccountClientState();
+  }
+  return sangoAcctGen;
+}
+
+const SangoAcct = {
+  gen() { return sangoAcctGen; },
+  id() { return activeClientAccountId || ''; },
+  snapshot() { return { gen: sangoAcctGen, id: activeClientAccountId || '' }; },
+  isCurrent(gen, id) {
+    if (gen !== sangoAcctGen) return false;
+    if (id !== undefined && String(id || '') !== String(activeClientAccountId || '')) return false;
+    return true;
+  },
+  assertCurrent(gen, id) {
+    if (!this.isCurrent(gen, id)) {
+      const err = new Error('Stale account generation');
+      err.isStaleAccount = true;
+      throw err;
+    }
+    return true;
+  },
+  headers(id) {
+    const aid = id !== undefined ? String(id || '') : (activeClientAccountId || '');
+    if (!aid) return {};
+    return { 'X-Mingo-Account': aid, 'X-Sango-Account': aid };
+  },
+  bump(newId) {
+    return bumpAcctGen(newId);
+  }
+};
+window.SangoAcct = SangoAcct;
+
 function resetClientVocabSyncState() {
   vocabRev = 0;
+  vocabWriteChain = Promise.resolve();
   pendingWordOps.clear();
   vocabAliasMap.clear();
+  try {
+    if (typeof vocab !== 'undefined' && vocab) {
+      vocab.known?.clear();
+      vocab.learning?.clear();
+      vocab.ignored?.clear();
+      vocab.priority?.clear();
+      vocab.unignored?.clear();
+    }
+  } catch {}
 }
 // Account-scoped SWR Page & Data Cache (memory + sessionStorage) for instant Back/Forward/Reload!
 const sangoApiMemCache = new Map(); // cacheKey -> { data, ts, ttl }
@@ -398,10 +452,11 @@ function sangoCachePolicyForUrl(url) {
   if (url === '/api/dictionaries') return 60 * 1000;
   return 0;
 }
-function sangoCacheKey(url) {
-  return `${activeClientAccountId || 'default'}::${url}`;
+function sangoCacheKey(url, acctId = activeClientAccountId) {
+  return `${acctId || 'default'}::${url}`;
 }
 function clearSangoPageCache(prefix = '') {
+  sangoCacheEpoch++;
   if (!prefix) {
     sangoApiMemCache.clear();
     try {
@@ -458,8 +513,10 @@ function resetAllPerAccountClientState() {
   if (typeof resetDictStudioState === 'function') resetDictStudioState();
   if (typeof resetGrammarBookState === 'function') resetGrammarBookState();
   if (typeof resetDictPopupAndSpanState === 'function') resetDictPopupAndSpanState();
+  if (typeof resetSessionAccountState === 'function') resetSessionAccountState();
   if (typeof sangoUndoStack !== 'undefined' && Array.isArray(sangoUndoStack)) sangoUndoStack.length = 0;
   if (typeof dmLiveVer !== 'undefined') dmLiveVer = 0;
+  if (typeof resetAnkiSyncAccountState === 'function') resetAnkiSyncAccountState();
   if (typeof ankiLiveState !== 'undefined' && ankiLiveState && typeof ankiLiveState === 'object') {
     ankiLiveState.connected = false;
     ankiLiveState.decks = [];
@@ -470,18 +527,27 @@ function resetAllPerAccountClientState() {
 function setClientAccountId(id) {
   const next = id || '';
   const changed = next !== activeClientAccountId;
-  activeClientAccountId = next;
-  if (activeClientAccountId) localStorage.setItem('mingo_account_id', activeClientAccountId);
-  else localStorage.removeItem('mingo_account_id');
   if (changed) {
-    resetAllPerAccountClientState();
+    bumpAcctGen(next);
+  } else {
+    activeClientAccountId = next;
+    if (activeClientAccountId) localStorage.setItem('mingo_account_id', activeClientAccountId);
+    else localStorage.removeItem('mingo_account_id');
   }
 }
 async function api(url, opts = {}) {
   const method = String(opts.method || 'GET').toUpperCase();
+  const reqAcctId = opts.accountId !== undefined ? String(opts.accountId || '') : (activeClientAccountId || '');
+  const reqAcctGen = opts.acctGen !== undefined ? opts.acctGen : sangoAcctGen;
+  const reqCacheEpoch = sangoCacheEpoch;
+  if (opts.acctGen !== undefined && !SangoAcct.isCurrent(reqAcctGen, reqAcctId)) {
+    const err = new Error('Cancelled stale account request');
+    err.isStaleAccount = true;
+    throw err;
+  }
   const ttl = (method === 'GET' && !opts.noCache) ? sangoCachePolicyForUrl(url) : 0;
+  const ck = ttl > 0 ? sangoCacheKey(url, reqAcctId) : '';
   if (ttl > 0) {
-    const ck = sangoCacheKey(url);
     const hit = sangoApiMemCache.get(ck);
     if (hit && (Date.now() - hit.ts) <= ttl) return hit.data;
     const ssHit = readSangoSessionCache(ck, ttl);
@@ -495,9 +561,12 @@ async function api(url, opts = {}) {
     if (url.startsWith('/api/dictionaries')) clearSangoPageCache('/api/dict-studio/detail');
     if (url.startsWith('/api/subtitles')) clearSangoPageCache('/api/subtitles/');
   }
-  const headers = Object.assign({}, opts.headers || {});
-  if (activeClientAccountId) headers['X-Mingo-Account'] = activeClientAccountId;
-  const res = await fetch(url, { credentials: 'same-origin', ...opts, headers });
+  const headers = Object.assign({}, SangoAcct.headers(reqAcctId), opts.headers || {});
+  const fetchOpts = { credentials: 'same-origin', ...opts, headers };
+  delete fetchOpts.acctGen;
+  delete fetchOpts.accountId;
+  delete fetchOpts.noCache;
+  const res = await fetch(url, fetchOpts);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data.error || `HTTP ${res.status}`);
@@ -505,8 +574,13 @@ async function api(url, opts = {}) {
     err.authRequired = !!data.auth_required;
     throw err;
   }
-  if (ttl > 0) {
-    const ck = sangoCacheKey(url);
+  if (
+    ttl > 0
+    && ck
+    && reqAcctGen === sangoAcctGen
+    && reqAcctId === (activeClientAccountId || '')
+    && reqCacheEpoch === sangoCacheEpoch
+  ) {
     if (sangoApiMemCache.size >= SANGO_API_CACHE_MAX) {
       const oldestKey = sangoApiMemCache.keys().next().value;
       if (oldestKey) sangoApiMemCache.delete(oldestKey);
@@ -594,6 +668,10 @@ let sessionStartedMs = 0, sessionActive = false;
 let sessionAccruedSecs = 0;
 let sessionLastTickMs = 0;
 let sessionLastMediaPos = -1;
+let sessionId = null;
+let sessionCheckpointSeq = 0;
+let sessionPendingIntervals = [];
+let sessionLastRetryMs = 0;
 let lastUserActivityMs = Date.now();
 let unattendedAutoAdvanceCount = 0;
 const SANGO_TAB_ID = Math.random().toString(36).slice(2) + '-' + Date.now().toString(36);
@@ -1400,16 +1478,27 @@ function setWordStatus(word, status, _unused = '', skipCompareRerender = false, 
 
   // Strict FIFO write serialization: guarantees rapid clicks ALWAYS execute in click order on the server
   // and EVERY canonical_word migration runs (never dropped by rapid clicks!).
-  const acctSnapshot = activeClientAccountId;
+  const acctSnapshot = SangoAcct.id();
+  const acctGenSnap = SangoAcct.gen();
   const task = vocabWriteChain.then(async () => {
+    // SG-006: Never dispatch queued writes after an account switch or generation bump!
+    if (!SangoAcct.isCurrent(acctGenSnap, acctSnapshot)) return;
     try {
       const res = await api('/api/vocab', {
         method: 'PUT',
+        acctGen: acctGenSnap,
+        accountId: acctSnapshot,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ word: reqWord, status, alt_word: altWord, was_auto_ignored: wasAutoIgnored })
+        body: JSON.stringify({
+          word: reqWord,
+          status,
+          alt_word: altWord,
+          was_auto_ignored: wasAutoIgnored,
+          account_id: acctSnapshot,
+        })
       });
       // Ignore response if user switched accounts while in-flight
-      if (acctSnapshot !== activeClientAccountId) return;
+      if (!SangoAcct.isCurrent(acctGenSnap, acctSnapshot)) return;
       const canon = (res && res.canonical_word) ? String(res.canonical_word).trim() : reqWord;
       if (canon && canon !== reqWord) {
         migrateWordEverywhere(reqWord, canon);
@@ -1458,13 +1547,14 @@ function setWordStatus(word, status, _unused = '', skipCompareRerender = false, 
         }
       }
     } catch (e) {
+      if (e?.isStaleAccount || !SangoAcct.isCurrent(acctGenSnap, acctSnapshot)) return;
       const curPending = pendingWordOps.get(reqWord);
       if (curPending && curPending.seq === myPutSeq) pendingWordOps.delete(reqWord);
       toast(e.message || 'Could not save word status', true);
       // Re-sync authoritative vocab from server so UI never diverges
       try {
-        const fresh = await api('/api/state');
-        if (fresh && fresh.vocab && acctSnapshot === activeClientAccountId) {
+        const fresh = await api('/api/state', { acctGen: acctGenSnap, accountId: acctSnapshot });
+        if (fresh && fresh.vocab && SangoAcct.isCurrent(acctGenSnap, acctSnapshot)) {
           loadVocabFromState(fresh.vocab, fresh.vocab_rev);
           refreshVocabHighlights();
         }
@@ -1770,8 +1860,7 @@ function flushPendingPrefsKeepalive() {
   clearTimeout(prefSaveTimer);
   prefSaveTimer = 0;
   try {
-    const headers = { 'Content-Type': 'application/json' };
-    if (activeClientAccountId) headers['X-Mingo-Account'] = activeClientAccountId;
+    const headers = Object.assign({ 'Content-Type': 'application/json' }, SangoAcct.headers());
     fetch('/api/config', {
       method: 'PUT',
       headers,
@@ -2092,7 +2181,8 @@ async function setWordContinuumProb(word, prob) {
     : (typeof apUiState !== 'undefined' && apUiState?.probs && typeof apUiState.probs[reqWord] === 'number' ? apUiState.probs[reqWord] : null);
   const clamped = Math.max(0, Math.min(1, Math.round(numProb * 100) / 100));
   const targetStatus = clamped >= 0.70 ? 'known' : (clamped >= 0.30 ? 'learning' : 'unknown');
-  const acctSnap = activeClientAccountId;
+  const acctSnap = SangoAcct.id();
+  const acctGenSnap = SangoAcct.gen();
   if (typeof sangoPushUndo === 'function' && (prevProbForUndo === null || Math.abs(prevProbForUndo - clamped) >= 0.01 || prevStatusForUndo !== targetStatus)) {
     const restoreWord = reqWord;
     const restoreSt = prevStatusForUndo || 'unknown';
@@ -2117,10 +2207,12 @@ async function setWordContinuumProb(word, prob) {
 
   const res = await api('/api/autopilot/word', {
     method: 'POST',
+    acctGen: acctGenSnap,
+    accountId: acctSnap,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ word: reqWord, prob: clamped }),
+    body: JSON.stringify({ word: reqWord, prob: clamped, account_id: acctSnap }),
   });
-  if (acctSnap !== activeClientAccountId) return null;
+  if (!SangoAcct.isCurrent(acctGenSnap, acctSnap)) return null;
 
   const canon = (res && res.word) ? String(res.word).trim() : reqWord;
   const finalProb = (res && typeof res.prob === 'number') ? res.prob : clamped;

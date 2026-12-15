@@ -252,6 +252,9 @@ pub struct PipelineJob {
     /// True when only irreducible dead-end issues remain (e.g. no human JP subs exist)
     #[serde(default)]
     pub dead_end: bool,
+    /// Monotonic update sequence for deterministic tie-breaking of terminal history within the same second
+    #[serde(default)]
+    pub updated_seq: u64,
     /// Deterministic structured diagnostics explaining why a job needs attention or failed
     #[serde(default)]
     pub diagnostics: Vec<JobDiagnostic>,
@@ -742,6 +745,15 @@ impl PipelineJob {
         }
     }
 
+    /// True when the job has reached a terminal state eligible for history retention pruning.
+    /// Non-terminal jobs (active, queued, running, pending, paused, needs_attention) are never evicted.
+    pub fn is_terminal(&self) -> bool {
+        matches!(
+            self.status.as_str(),
+            "complete" | "completed" | "failed" | "cancelled" | "canceled"
+        )
+    }
+
     /// True when the job has a technical failure the autonomous supervisor can silently retry/heal.
     pub fn is_recoverable_technical_failure(&self) -> bool {
         if self.auto_heal_attempts >= 3 || self.resolved_series_id.is_empty() {
@@ -919,6 +931,45 @@ fn load_jobs_unlocked(app_root: &Path) -> Vec<PipelineJob> {
     jobs
 }
 
+pub const MAX_TERMINAL_JOB_HISTORY: usize = 80;
+
+fn next_job_update_seq(jobs: &[PipelineJob]) -> u64 {
+    jobs.iter()
+        .map(|j| j.updated_seq)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1)
+}
+
+/// Enforces retention ONLY on terminal jobs (`complete`, `failed`, `cancelled`),
+/// preserving 100% of non-terminal (active/queued/running/paused/needs_attention) jobs.
+fn prune_terminal_history(jobs: &mut Vec<PipelineJob>, max_terminal: usize) {
+    let mut terminal_entries: Vec<(usize, i64, u64)> = jobs
+        .iter()
+        .enumerate()
+        .filter(|(_, j)| j.is_terminal())
+        .map(|(idx, j)| (idx, j.updated_at, j.updated_seq))
+        .collect();
+    if terminal_entries.len() <= max_terminal {
+        return;
+    }
+    let to_evict = terminal_entries.len() - max_terminal;
+    // Evict oldest terminal jobs first: lowest `updated_at`, then lowest monotonic `updated_seq`, then tail index.
+    terminal_entries
+        .sort_by_key(|&(idx, updated_at, updated_seq)| (updated_at, updated_seq, std::cmp::Reverse(idx)));
+    let evict_set: std::collections::HashSet<usize> = terminal_entries
+        .into_iter()
+        .take(to_evict)
+        .map(|(idx, _, _)| idx)
+        .collect();
+    let mut cur = 0usize;
+    jobs.retain(|_| {
+        let keep = !evict_set.contains(&cur);
+        cur += 1;
+        keep
+    });
+}
+
 fn save_jobs_unlocked(app_root: &Path, jobs: &[PipelineJob]) -> Result<(), String> {
     let p = jobs_file_path(app_root);
     if let Some(parent) = p.parent() {
@@ -934,11 +985,43 @@ fn save_jobs_unlocked(app_root: &Path, jobs: &[PipelineJob]) -> Result<(), Strin
     }
     let tmp = p.with_extension("json.tmp");
     fs::write(&tmp, &json).map_err(|e| format!("write jobs.tmp failed: {}", e))?;
-    fs::rename(&tmp, &p).map_err(|e| format!("rename jobs.tmp failed: {}", e))?;
+    if let Err(e) = fs::rename(&tmp, &p) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("rename jobs.tmp failed: {}", e));
+    }
     if let Ok(mut c) = jobs_mem_cache().lock() {
         c.insert(p, jobs.to_vec());
     }
     Ok(())
+}
+
+/// Conditional mutation that surfaces persistence errors directly to callers.
+/// Only writes `jobs.json` to disk when closure returns `(true, R)`.
+pub fn try_mutate_jobs_if_dirty<F, R>(app_root: &Path, f: F) -> Result<R, String>
+where
+    F: FnOnce(&mut Vec<PipelineJob>) -> (bool, R),
+{
+    let _g = jobs_lock().lock().unwrap();
+    let mut jobs = load_jobs_unlocked(app_root);
+    let (dirty, out) = f(&mut jobs);
+    if dirty {
+        prune_terminal_history(&mut jobs, MAX_TERMINAL_JOB_HISTORY);
+        save_jobs_unlocked(app_root, &jobs)?;
+    }
+    Ok(out)
+}
+
+/// Unconditional mutation that surfaces persistence errors directly to callers.
+pub fn try_mutate_jobs<F, R>(app_root: &Path, f: F) -> Result<R, String>
+where
+    F: FnOnce(&mut Vec<PipelineJob>) -> R,
+{
+    let _g = jobs_lock().lock().unwrap();
+    let mut jobs = load_jobs_unlocked(app_root);
+    let out = f(&mut jobs);
+    prune_terminal_history(&mut jobs, MAX_TERMINAL_JOB_HISTORY);
+    save_jobs_unlocked(app_root, &jobs)?;
+    Ok(out)
 }
 
 /// Conditional mutation: only writes `jobs.json` to disk when closure returns `(true, R)`!
@@ -950,10 +1033,10 @@ where
     let mut jobs = load_jobs_unlocked(app_root);
     let (dirty, out) = f(&mut jobs);
     if dirty {
-        if jobs.len() > 80 {
-            jobs.truncate(80);
+        prune_terminal_history(&mut jobs, MAX_TERMINAL_JOB_HISTORY);
+        if let Err(e) = save_jobs_unlocked(app_root, &jobs) {
+            eprintln!("[pipeline] save_jobs failed: {}", e);
         }
-        let _ = save_jobs_unlocked(app_root, &jobs);
     }
     out
 }
@@ -965,17 +1048,29 @@ where
     let _g = jobs_lock().lock().unwrap();
     let mut jobs = load_jobs_unlocked(app_root);
     let out = f(&mut jobs);
-    // Keep at most 80 jobs in history so jobs.json stays snappy
-    if jobs.len() > 80 {
-        jobs.truncate(80);
+    prune_terminal_history(&mut jobs, MAX_TERMINAL_JOB_HISTORY);
+    if let Err(e) = save_jobs_unlocked(app_root, &jobs) {
+        eprintln!("[pipeline] save_jobs failed: {}", e);
     }
-    let _ = save_jobs_unlocked(app_root, &jobs);
     out
+}
+
+pub fn try_upsert_job(app_root: &Path, mut job: PipelineJob) -> Result<(), String> {
+    job.ensure_stages();
+    try_mutate_jobs(app_root, |jobs| {
+        job.updated_seq = next_job_update_seq(jobs);
+        if let Some(existing) = jobs.iter_mut().find(|j| j.id.eq_ignore_ascii_case(&job.id)) {
+            *existing = job;
+        } else {
+            jobs.insert(0, job);
+        }
+    })
 }
 
 pub fn upsert_job(app_root: &Path, mut job: PipelineJob) {
     job.ensure_stages();
     mutate_jobs(app_root, |jobs| {
+        job.updated_seq = next_job_update_seq(jobs);
         if let Some(existing) = jobs.iter_mut().find(|j| j.id.eq_ignore_ascii_case(&job.id)) {
             *existing = job;
         } else {
@@ -984,18 +1079,38 @@ pub fn upsert_job(app_root: &Path, mut job: PipelineJob) {
     });
 }
 
-pub fn update_job<F>(app_root: &Path, job_id: &str, f: F) -> bool
+pub fn try_update_job<F>(app_root: &Path, job_id: &str, f: F) -> Result<bool, String>
 where
     F: FnOnce(&mut PipelineJob),
 {
-    mutate_jobs(app_root, |jobs| {
+    try_mutate_jobs_if_dirty(app_root, |jobs| {
+        let seq = next_job_update_seq(jobs);
         if let Some(j) = jobs.iter_mut().find(|j| j.id.eq_ignore_ascii_case(job_id)) {
             j.ensure_stages();
             f(j);
             j.updated_at = now_unix_secs();
-            true
+            j.updated_seq = seq;
+            (true, true)
         } else {
-            false
+            (false, false)
+        }
+    })
+}
+
+pub fn update_job<F>(app_root: &Path, job_id: &str, f: F) -> bool
+where
+    F: FnOnce(&mut PipelineJob),
+{
+    mutate_jobs_if_dirty(app_root, |jobs| {
+        let seq = next_job_update_seq(jobs);
+        if let Some(j) = jobs.iter_mut().find(|j| j.id.eq_ignore_ascii_case(job_id)) {
+            j.ensure_stages();
+            f(j);
+            j.updated_at = now_unix_secs();
+            j.updated_seq = seq;
+            (true, true)
+        } else {
+            (false, false)
         }
     })
 }
@@ -1826,5 +1941,108 @@ mod tests {
         assert!(!sub_job.is_recoverable_technical_failure());
         assert!(sub_job.dead_end);
         assert!(sub_job.diagnostics.iter().all(|d| d.action_hint.is_empty()));
+    }
+
+    #[test]
+    fn sg019_81_active_jobs_remain_addressable_until_terminal_then_enforce_history_limit() {
+        let tmp = std::env::temp_dir().join(format!(
+            "sango_pipe_sg019_{}_{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        // Insert 81 active (non-terminal) jobs: NONE may be evicted!
+        for i in 0..81usize {
+            let mut job = PipelineJob::new(
+                format!("job-{:02}", i),
+                "torrent",
+                &format!("Show {}", i),
+                &format!("show-{}", i),
+            );
+            job.status = "active".into();
+            job.updated_at = 1_000 + (i as i64);
+            try_upsert_job(&tmp, job).unwrap();
+        }
+
+        let after_insert = load_jobs(&tmp);
+        assert_eq!(after_insert.len(), 81);
+        for i in 0..81usize {
+            let id = format!("job-{:02}", i);
+            assert!(
+                update_job(&tmp, &id, |j| j.active_step = "running".into()),
+                "active job {} must remain addressable",
+                id
+            );
+        }
+
+        // Complete 80 jobs out of order (all except job-00), checking all 81 remain addressable.
+        let mut order: Vec<usize> = (1..81usize).filter(|i| i % 2 == 1).collect();
+        order.extend((1..81usize).filter(|i| i % 2 == 0));
+        for (step, i) in order.into_iter().enumerate() {
+            let id = format!("job-{:02}", i);
+            let ok = try_update_job(&tmp, &id, |j| {
+                j.status = "complete".into();
+                j.updated_at = 2_000 + (step as i64);
+            })
+            .unwrap();
+            assert!(ok, "job {} must still be addressable when completing", id);
+        }
+
+        // 80 terminal + 1 still-active job-00 => all 81 must still exist!
+        let before_last = load_jobs(&tmp);
+        assert_eq!(before_last.len(), 81);
+        assert!(before_last
+            .iter()
+            .any(|j| j.id == "job-00" && j.status == "active"));
+
+        // Completing the 81st job pushes terminal count to 81 -> history cap (80) is now enforced!
+        let completed_oldest = try_update_job(&tmp, "job-00", |j| {
+            j.status = "complete".into();
+        })
+        .unwrap();
+        assert!(completed_oldest);
+
+        let after_all_terminal = load_jobs(&tmp);
+        assert_eq!(after_all_terminal.len(), MAX_TERMINAL_JOB_HISTORY);
+        assert!(after_all_terminal.iter().all(|j| j.is_terminal()));
+        assert!(
+            after_all_terminal.iter().any(|j| j.id == "job-00"),
+            "most recently completed job-00 must survive terminal history pruning"
+        );
+
+        // Adding a new active job on top of 80 terminal jobs must keep 80 terminal + 1 active = 81.
+        let mut live_82 = PipelineJob::new("job-82-live".into(), "torrent", "Live", "live");
+        live_82.status = "active".into();
+        try_upsert_job(&tmp, live_82).unwrap();
+        let with_live = load_jobs(&tmp);
+        assert_eq!(with_live.len(), MAX_TERMINAL_JOB_HISTORY + 1);
+        assert!(with_live
+            .iter()
+            .any(|j| j.id == "job-82-live" && !j.is_terminal()));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn sg019_try_mutate_surfaces_persistence_errors() {
+        let tmp = std::env::temp_dir().join(format!(
+            "sango_pipe_sg019_err_{}_{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        // Make jobs.json path a directory so atomic rename fails deterministically.
+        fs::create_dir_all(jobs_file_path(&tmp)).unwrap();
+
+        let job = PipelineJob::new("job-fail-io".into(), "torrent", "FailIO", "fail-io");
+        let res = try_upsert_job(&tmp, job);
+        assert!(
+            res.is_err(),
+            "try_upsert_job must surface persistence errors to callers"
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

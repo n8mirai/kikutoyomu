@@ -91,9 +91,19 @@ function applyTheme(name) {
 function getAnime(id) { return state.library.find(a => a.id === id); }
 function getEpisode(aid, eid) { const a = getAnime(aid); return a ? a.episodes.find(e => e.id === eid) : null; }
 function coverUrl(a) { return a && a.has_cover ? `/cover/${encodeURIComponent(a.id)}?v=2` : ''; }
+function sessionUnackedSecsForSession(sid = sessionId) {
+  if (!Array.isArray(sessionPendingIntervals) || !sessionPendingIntervals.length) return 0;
+  let sum = 0;
+  for (const iv of sessionPendingIntervals) {
+    if (!iv) continue;
+    if (sid && iv.session_id !== sid) continue;
+    sum += Number(iv.seconds) || 0;
+  }
+  return sum;
+}
 function currentSessionSecs() {
   if (!sessionActive) return 0;
-  return Math.max(0, Math.floor(sessionAccruedSecs));
+  return Math.max(0, Math.floor(sessionUnackedSecsForSession(sessionId) + sessionAccruedSecs));
 }
 function tickSessionAccumulator(liveActive, paused) {
   if (!liveActive || paused) {
@@ -164,7 +174,11 @@ function saveTrackOffset(key, val) {
   } catch {}
 }
 
+let subLoadSeq = 0;
 async function loadSubtitlesForTrack(animeId, episodeId) {
+  const mySubSeq = ++subLoadSeq;
+  const subAcctGen = (typeof SangoAcct !== 'undefined') ? SangoAcct.gen() : 0;
+  const subAcctId = (typeof SangoAcct !== 'undefined') ? SangoAcct.id() : (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '');
   subCues = []; subCueIdx = -1; subMaxSeen = -1; subRenderedCount = 0;
   subOffset = (animeId && episodeId) ? readSavedTrackOffset(`sango.suboff.v1.${animeId}/${episodeId}`) : 0;
   pingedCues = new Set(); idleRenderedIdx = -2;
@@ -173,9 +187,20 @@ async function loadSubtitlesForTrack(animeId, episodeId) {
   ensureSeriesFreq(animeId); // Preload series-wide Zipf frequency stats in background for 1-5★ dict hovers
   loadSynopsisForTrack(animeId, episodeId);
   try {
-    const res = await api(`/api/subtitles/${encodeURIComponent(animeId)}/${encodeURIComponent(episodeId)}`);
+    const res = await api(`/api/subtitles/${encodeURIComponent(animeId)}/${encodeURIComponent(episodeId)}`, {
+      acctGen: subAcctGen,
+      accountId: subAcctId,
+    });
+    if (mySubSeq !== subLoadSeq) return;
+    if (typeof SangoAcct !== 'undefined' && !SangoAcct.isCurrent(subAcctGen, subAcctId)) return;
     subCues = res.cues || [];
-  } catch (e) { subCues = []; }
+  } catch (e) {
+    if (e?.isStaleAccount || mySubSeq !== subLoadSeq) return;
+    if (typeof SangoAcct !== 'undefined' && !SangoAcct.isCurrent(subAcctGen, subAcctId)) return;
+    subCues = [];
+  }
+  if (mySubSeq !== subLoadSeq) return;
+  if (typeof SangoAcct !== 'undefined' && !SangoAcct.isCurrent(subAcctGen, subAcctId)) return;
   rebuildSubtitleFeed();
   updateEphemeralSynopsis();
 }
@@ -427,7 +452,7 @@ function refreshVocabHighlights(changedWord = '') {
     if (!w) return;
     const autoIgn = tok.dataset.autoign === '1';
     const st = getWordStatus(w, autoIgn);
-    const isPurple = typeof vocabPurple !== 'undefined' && vocabPurple.has(w);
+    const isPurple = !!(vocab && vocab.purple && vocab.purple.has(w));
     tok.classList.remove('st-known', 'st-learning', 'st-unknown', 'st-ignored', 'st-ignore', 'st-purple', 'ign');
     if (st === 'ignore') {
       tok.classList.add('ign');
@@ -3297,8 +3322,12 @@ function updateLiveTimers() {
     stopBackendSession(true, false).catch(() => {});
   }
   // 3) Periodic 45-second live checkpoint while actively playing -> commits history to disk so restarts/midnight/crashes NEVER lose watch time!
-  if (liveActive && !paused && secs >= 45 && !sessionStopInFlight) {
+  // SG-020/SG-022: Trigger new checkpoint from newly accrued seconds (not unacked retries), and retry failed intervals cleanly on backoff.
+  const freshAccruedSecs = Math.max(0, Math.floor(sessionAccruedSecs));
+  if (liveActive && !paused && freshAccruedSecs >= 45 && !sessionStopInFlight) {
     stopBackendSession(true, true).catch(() => {});
+  } else if (sessionPendingIntervals.length > 0 && !sessionStopInFlight && (Date.now() - sessionLastRetryMs >= 5000)) {
+    flushPendingSessionCheckpoints(true).catch(() => {});
   }
 
   // Periodically cache progress every 4s while playing (Audio OR background YT!)
@@ -3330,23 +3359,52 @@ function updateGoalBar() {
 
 let sessionStartInFlight = false;
 let sessionStopInFlight = false;
+let sessionStopQueued = null;
 let sessionMeta = null;
+
+function makeClientSessionId() {
+  return 'ses-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+}
+
+function resetSessionAccountState() {
+  sessionActive = false;
+  sessionStartedMs = 0;
+  sessionAccruedSecs = 0;
+  sessionLastTickMs = 0;
+  sessionLastMediaPos = -1;
+  sessionMeta = null;
+  sessionId = null;
+  sessionCheckpointSeq = 0;
+  sessionStopQueued = null;
+  // Quarantine/drop any unacknowledged intervals belonging to another account so they never flush to the new profile
+  const curId = (typeof SangoAcct !== 'undefined') ? SangoAcct.id() : (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '');
+  const curGen = (typeof SangoAcct !== 'undefined') ? SangoAcct.gen() : 0;
+  sessionPendingIntervals = sessionPendingIntervals.filter(iv => iv && iv.account_id === curId && (!curGen || iv.acct_gen === curGen));
+}
 
 async function startBackendSession(animeId, episodeId, playlistId) {
   if (!animeId || !episodeId) return;
   const key = `${animeId}::${episodeId}`;
   if (sessionStartInFlight) return;
   if (sessionActive && sessionMeta && sessionMeta.key === key) return;
+  const acctGen = (typeof SangoAcct !== 'undefined') ? SangoAcct.gen() : 0;
+  const acctId = (typeof SangoAcct !== 'undefined') ? SangoAcct.id() : (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '');
   sessionStartInFlight = true;
   try {
     const res = await api('/api/session/start', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+      acctGen,
+      accountId: acctId,
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ anime_id: animeId, episode_id: episodeId, playlist_id: playlistId || null })
     });
+    if (typeof SangoAcct !== 'undefined' && !SangoAcct.isCurrent(acctGen, acctId)) return;
     state.active_session = res.active_session;
     state.history = res.history || state.history;
     state.stats = res.stats || state.stats;
-    sessionMeta = { key, anime_id: animeId, episode_id: episodeId, playlist_id: playlistId || null };
+    sessionId = res.active_session?.id || makeClientSessionId();
+    sessionCheckpointSeq = 0;
+    sessionMeta = { key, session_id: sessionId, anime_id: animeId, episode_id: episodeId, playlist_id: playlistId || null };
     sessionStartedMs = Date.now();
     sessionAccruedSecs = 0;
     sessionLastTickMs = Date.now();
@@ -3360,48 +3418,134 @@ async function startBackendSession(animeId, episodeId, playlistId) {
   renderAll();
 }
 
+async function flushPendingSessionCheckpoints(silent = false) {
+  if (sessionStopInFlight || !sessionPendingIntervals.length) return;
+  sessionStopInFlight = true;
+  sessionLastRetryMs = Date.now();
+  let committedFinal = false;
+  let committedAny = false;
+  try {
+    while (sessionPendingIntervals.length > 0) {
+      const iv = sessionPendingIntervals[0];
+      if (!iv) {
+        sessionPendingIntervals.shift();
+        continue;
+      }
+      if (typeof SangoAcct !== 'undefined' && iv.acct_gen && !SangoAcct.isCurrent(iv.acct_gen, iv.account_id)) {
+        // Stale account interval: discard cleanly without sending under the new profile
+        sessionPendingIntervals.shift();
+        continue;
+      }
+      try {
+        const res = await api('/api/session/stop', {
+          method: 'POST',
+          acctGen: iv.acct_gen,
+          accountId: iv.account_id,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            session_id: iv.session_id,
+            checkpoint_seq: iv.checkpoint_seq,
+            elapsed_secs: iv.seconds,
+            seconds: iv.seconds,
+            anime_id: iv.anime_id || null,
+            episode_id: iv.episode_id || null,
+            playlist_id: iv.playlist_id || null,
+            checkpoint: !!iv.checkpoint,
+            account_id: iv.account_id || null,
+          })
+        });
+        // Server acknowledged this exact (session_id, checkpoint_seq) — safe to remove!
+        sessionPendingIntervals.shift();
+        committedAny = true;
+        if (!iv.checkpoint) committedFinal = true;
+        if (typeof SangoAcct === 'undefined' || !iv.acct_gen || SangoAcct.isCurrent(iv.acct_gen, iv.account_id)) {
+          state.active_session = iv.checkpoint ? (res.active_session || state.active_session) : null;
+          state.history = res.history || state.history;
+          state.stats = res.stats || state.stats;
+          if (!iv.checkpoint && !silent && res.logged) {
+            toast(res.logged.toggl_synced ? `${fmtHuman(res.logged.duration_secs)} → Toggl` : `Logged ${fmtHuman(res.logged.duration_secs)}`);
+          }
+        }
+      } catch (e) {
+        if (e?.isStaleAccount) {
+          sessionPendingIntervals.shift();
+          continue;
+        }
+        // SG-022: Keep unacknowledged interval in sessionPendingIntervals for retry with the exact same (session_id, checkpoint_seq)!
+        break;
+      }
+    }
+  } finally {
+    sessionStopInFlight = false;
+  }
+  if (sessionStopQueued) {
+    const nextStop = sessionStopQueued;
+    sessionStopQueued = null;
+    await stopBackendSession(nextStop.silent, nextStop.checkpoint);
+    return;
+  }
+  if (committedFinal) renderAll();
+  else if (committedAny && (curTab === 'settings' || curTab === 'history')) renderHistoryView();
+}
+
 async function stopBackendSession(silent = false, checkpoint = false) {
-  if (!sessionActive || sessionStopInFlight) return;
-  const elapsed = currentSessionSecs();
+  if (!sessionActive && !sessionPendingIntervals.length) return;
+  if (sessionStopInFlight) {
+    // Never drop a final stop if a periodic checkpoint is still in-flight!
+    if (!checkpoint) sessionStopQueued = { silent, checkpoint: false };
+    return;
+  }
+  const acctGen = (typeof SangoAcct !== 'undefined') ? SangoAcct.gen() : 0;
+  const acctId = (typeof SangoAcct !== 'undefined') ? SangoAcct.id() : (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '');
   const meta = sessionMeta || (ytSessionRunning && ytCurrentVideo
     ? { anime_id: 'yt', episode_id: ytCurrentVideo.id, playlist_id: null }
     : (currentTrack ? { anime_id: currentTrack.anime.id, episode_id: currentTrack.ep.id, playlist_id: currentTrack.playlistId || null } : null));
-  if (checkpoint) {
-    sessionStartedMs = Date.now();
-    sessionAccruedSecs = 0;
-    sessionLastTickMs = Date.now();
-    sessionLastMediaPos = -1;
-  } else {
-    sessionActive = false;
-    sessionStartedMs = 0;
-    sessionAccruedSecs = 0;
-    sessionLastTickMs = 0;
-    sessionLastMediaPos = -1;
-    sessionMeta = null;
-  }
-  sessionStopInFlight = true;
-  try {
-    const res = await api('/api/session/stop', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        elapsed_secs: elapsed,
+
+  if (sessionActive) {
+    if (!sessionId) {
+      sessionId = meta?.session_id || state.active_session?.id || makeClientSessionId();
+    }
+    const freshSecs = Math.max(0, Math.floor(sessionAccruedSecs));
+    if (checkpoint) {
+      if (freshSecs > 0) {
+        sessionPendingIntervals.push({
+          session_id: sessionId,
+          checkpoint_seq: ++sessionCheckpointSeq,
+          seconds: freshSecs,
+          anime_id: meta?.anime_id || null,
+          episode_id: meta?.episode_id || null,
+          playlist_id: meta?.playlist_id || null,
+          checkpoint: true,
+          account_id: acctId,
+          acct_gen: acctGen,
+        });
+        sessionAccruedSecs = Math.max(0, sessionAccruedSecs - freshSecs);
+        sessionStartedMs = Date.now();
+        sessionLastTickMs = Date.now();
+        sessionLastMediaPos = -1;
+      }
+    } else {
+      sessionPendingIntervals.push({
+        session_id: sessionId,
+        checkpoint_seq: ++sessionCheckpointSeq,
+        seconds: freshSecs,
         anime_id: meta?.anime_id || null,
         episode_id: meta?.episode_id || null,
         playlist_id: meta?.playlist_id || null,
-        checkpoint: !!checkpoint,
-      })
-    });
-    state.active_session = checkpoint ? (res.active_session || state.active_session) : null;
-    state.history = res.history || state.history;
-    state.stats = res.stats || state.stats;
-    if (!checkpoint && !silent && res.logged) {
-      toast(res.logged.toggl_synced ? `${fmtHuman(res.logged.duration_secs)} → Toggl` : `Logged ${fmtHuman(res.logged.duration_secs)}`);
+        checkpoint: false,
+        account_id: acctId,
+        acct_gen: acctGen,
+      });
+      sessionActive = false;
+      sessionStartedMs = 0;
+      sessionAccruedSecs = 0;
+      sessionLastTickMs = 0;
+      sessionLastMediaPos = -1;
+      sessionMeta = null;
+      sessionId = null;
     }
-  } catch (e) {} finally {
-    sessionStopInFlight = false;
   }
-  if (!checkpoint) renderAll();
-  else if (curTab === 'settings' || curTab === 'history') renderHistoryView();
+  await flushPendingSessionCheckpoints(silent);
 }
 
 let localPlayGen = 0;
@@ -3829,12 +3973,31 @@ window.addEventListener('beforeunload', () => {
   if (currentTrack) saveTrackProgress(false, true);
   if (curTab === 'yt-play' && ytCurrentVideo) saveYtProgress(false, true);
   // Flush active session & batch-commit any pending local history to Toggl on app close (scoped to THIS user account via ?acct=!)
-  const q = activeClientAccountId ? `?acct=${encodeURIComponent(activeClientAccountId)}` : '';
+  const curAcct = (typeof SangoAcct !== 'undefined') ? SangoAcct.id() : activeClientAccountId;
+  const q = curAcct ? `?acct=${encodeURIComponent(curAcct)}` : '';
   const meta = sessionMeta || (ytSessionRunning && ytCurrentVideo
     ? { anime_id: 'yt', episode_id: ytCurrentVideo.id, playlist_id: null }
     : (currentTrack ? { anime_id: currentTrack.anime.id, episode_id: currentTrack.ep.id, playlist_id: currentTrack.playlistId || null } : null));
+  for (const iv of sessionPendingIntervals) {
+    if (!iv || (iv.account_id && curAcct && iv.account_id !== curAcct)) continue;
+    navigator.sendBeacon(`/api/session/stop${q}`, new Blob([JSON.stringify({
+      session_id: iv.session_id,
+      checkpoint_seq: iv.checkpoint_seq,
+      elapsed_secs: iv.seconds,
+      seconds: iv.seconds,
+      anime_id: iv.anime_id || null,
+      episode_id: iv.episode_id || null,
+      playlist_id: iv.playlist_id || null,
+      checkpoint: !!iv.checkpoint,
+      account_id: iv.account_id || null,
+    })], { type: 'application/json' }));
+  }
+  const freshTailSecs = sessionActive ? Math.max(0, Math.floor(sessionAccruedSecs)) : null;
   navigator.sendBeacon(`/api/toggl/flush${q}`, new Blob([JSON.stringify({
-    elapsed_secs: sessionActive ? currentSessionSecs() : null,
+    session_id: sessionId || meta?.session_id || null,
+    checkpoint_seq: sessionActive ? (sessionCheckpointSeq + 1) : null,
+    elapsed_secs: freshTailSecs,
+    seconds: freshTailSecs,
     anime_id: meta?.anime_id || null,
     episode_id: meta?.episode_id || null,
     playlist_id: meta?.playlist_id || null,
@@ -3848,11 +4011,29 @@ window.addEventListener('beforeunload', () => {
 /* ================= ENGINEERED HUMAN ATTENTION TELEMETRY QUEUE ================= */
 (function initSangoAttentionTelemetry() {
   if (window['__sangoPushAttention']) return;
-  const queue = [];
+  // SG-009: Per-account owned attention queues — events are strictly bound to their owner account
+  // at enqueue time and quarantined if the profile switches before flushing.
+  const queuesByAcct = new Map(); // acctId -> Event[]
   const MAX_Q = 160;
   const BATCH_MAX = 64;
   let lastHoverEl = null;
   let lastHoverStartMs = 0;
+
+  function currentAttentionAcctId() {
+    if (typeof SangoAcct !== 'undefined' && typeof SangoAcct.id === 'function') return SangoAcct.id();
+    return (typeof activeClientAccountId !== 'undefined' && activeClientAccountId) ? String(activeClientAccountId) : '';
+  }
+
+  function getAcctQueue(acctId, create = false) {
+    const key = String(acctId || '');
+    if (!key) return null;
+    let q = queuesByAcct.get(key);
+    if (!q && create) {
+      q = [];
+      queuesByAcct.set(key, q);
+    }
+    return q || null;
+  }
 
   document.addEventListener('pointerover', e => {
     const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
@@ -3921,20 +4102,30 @@ window.addEventListener('beforeunload', () => {
     return out;
   }
 
-  function flushAttention(useBeacon = false) {
-    if (!queue.length) return;
-    const events = queue.splice(0, BATCH_MAX);
-    const body = JSON.stringify({ events });
-    const acctId = (typeof activeClientAccountId !== 'undefined' && activeClientAccountId) ? activeClientAccountId : '';
-    const url = acctId ? `/api/autopilot/telemetry?acct=${encodeURIComponent(acctId)}` : '/api/autopilot/telemetry';
+  function flushAttention(useBeacon = false, explicitAcctId = null) {
+    const curAcct = currentAttentionAcctId();
+    const targetAcct = (explicitAcctId !== null && explicitAcctId !== undefined)
+      ? String(explicitAcctId || '')
+      : curAcct;
+    // SG-009: Never flush events without an owner, and never flush another account's quarantined queue
+    // while a different profile is active!
+    if (!targetAcct || targetAcct !== curAcct) return false;
+    const q = getAcctQueue(targetAcct, false);
+    if (!q || !q.length) return false;
+    const events = q.splice(0, BATCH_MAX);
+    if (!q.length) queuesByAcct.delete(targetAcct);
+    const body = JSON.stringify({ account_id: targetAcct, events });
+    const url = `/api/autopilot/telemetry?acct=${encodeURIComponent(targetAcct)}`;
     if (useBeacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
       try {
-        if (navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }))) return;
+        if (navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }))) return true;
       } catch {}
     }
     try {
-      const headers = { 'Content-Type': 'application/json' };
-      if (acctId) headers['X-Mingo-Account'] = acctId;
+      const acctHeaders = (typeof SangoAcct !== 'undefined' && typeof SangoAcct.headers === 'function')
+        ? SangoAcct.headers(targetAcct)
+        : { 'X-Mingo-Account': targetAcct, 'X-Sango-Account': targetAcct };
+      const headers = Object.assign({ 'Content-Type': 'application/json' }, acctHeaders);
       fetch(url, {
         method: 'POST',
         credentials: 'same-origin',
@@ -3942,15 +4133,20 @@ window.addEventListener('beforeunload', () => {
         body,
         keepalive: !!useBeacon,
       }).catch(() => {});
+      return true;
     } catch {}
+    return false;
   }
 
   function pushAttention(ev) {
     if (!ev || typeof ev !== 'object' || !ev.kind) return;
-    const item = Object.assign({ ts_ms: Date.now() }, ev);
-    queue.push(item);
-    if (queue.length > MAX_Q) queue.splice(0, queue.length - MAX_Q);
-    if (queue.length >= 24) flushAttention(false);
+    const ownerAcct = currentAttentionAcctId();
+    if (!ownerAcct) return;
+    const q = getAcctQueue(ownerAcct, true);
+    const item = Object.assign({ ts_ms: Date.now(), account_id: ownerAcct }, ev);
+    q.push(item);
+    if (q.length > MAX_Q) q.splice(0, q.length - MAX_Q);
+    if (q.length >= 24) flushAttention(false, ownerAcct);
   }
 
   setInterval(() => flushAttention(false), 15000);
@@ -3961,6 +4157,11 @@ window.addEventListener('beforeunload', () => {
 
   window['__sangoPushAttention'] = pushAttention;
   window['__sangoFlushAttention'] = flushAttention;
+  window['__sangoAttentionQueueSize'] = (acctId = null) => {
+    const k = acctId !== null && acctId !== undefined ? String(acctId) : currentAttentionAcctId();
+    const q = getAcctQueue(k, false);
+    return q ? q.length : 0;
+  };
   window['__sangoAttentionCueWords'] = extractCueWords;
   window['__sangoEnHidden'] = isEnSubHidden;
   window['__sangoTokHoverMs'] = getTokHoverMs;

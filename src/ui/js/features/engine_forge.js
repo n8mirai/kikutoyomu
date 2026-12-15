@@ -63,10 +63,14 @@ function forgeStateRank(m) {
   return 4;
 }
 
+function isForgeAuthorizedClient() {
+  return !!(engineUnlocked && ((typeof state !== 'undefined' && state && state.engine_unlocked) || (typeof window !== 'undefined' && window._sangoEnginePin)));
+}
+
 function forgeSyncPillDockVisibility() {
   const dock = $('#forge-cmd-dock');
   if (!dock) return;
-  const visible = curTab === 'seed' && !!engineUnlocked;
+  const visible = curTab === 'seed' && isForgeAuthorizedClient();
   dock.hidden = !visible;
   if (!visible && forgeTrayOpen) {
     forgeSetTrayOpen(false);
@@ -82,7 +86,7 @@ function forgeStopPolling() {
 
 function syncEngineForgeLifecycle(forceFetch = false) {
   forgeSyncPillDockVisibility();
-  const active = curTab === 'seed' && !!engineUnlocked;
+  const active = curTab === 'seed' && isForgeAuthorizedClient();
   if (!active) {
     forgeStopPolling();
     return;
@@ -92,7 +96,7 @@ function syncEngineForgeLifecycle(forceFetch = false) {
   }
   if (!forgePollTimer) {
     forgePollTimer = setInterval(() => {
-      if (curTab !== 'seed' || !engineUnlocked) {
+      if (curTab !== 'seed' || !isForgeAuthorizedClient()) {
         forgeStopPolling();
         return;
       }
@@ -103,7 +107,7 @@ function syncEngineForgeLifecycle(forceFetch = false) {
 }
 
 async function refreshForgeState() {
-  if (forgeFetching || curTab !== 'seed' || !engineUnlocked) return;
+  if (forgeFetching || curTab !== 'seed' || !isForgeAuthorizedClient()) return;
   forgeFetching = true;
   try {
     const data = await forgeApi('/api/forge/state');

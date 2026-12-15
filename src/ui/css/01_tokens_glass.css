@@ -26,6 +26,17 @@
   --svg-max-bot:rgba(148,163,184,.03);
   --svg-max-stroke:rgba(255,255,255,.36);
   --svg-av-bg:rgba(10,12,22,.88);
+  /* Modular Symmetrical Token Highlight System (Single Source of Truth)
+     Wraps Japanese base glyphs evenly (top == bottom, left == right) while <ruby><rt>
+     furigana floats cleanly above the highlight box with zero clipping. */
+  --sango-hl-px: 0.34em;
+  --sango-hl-py: 0.16em;
+  --sango-hl-mx: 0.10em;
+  --sango-hl-bottom: -0.04em;
+  --sango-hl-height: 1.44em;
+  --sango-hl-radius: 7px;
+  --sango-hl-rt-lift: -0.50em;
+  --sango-hl-rt-gap: 0.36em;
   color-scheme:dark;
   font-family:var(--font);
 }

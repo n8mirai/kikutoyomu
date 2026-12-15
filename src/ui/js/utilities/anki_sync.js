@@ -478,15 +478,80 @@ function extractJpWordFromAnkiFields(fields, customWordField = '', modelName = '
 }
 
 let ankiSrsSyncBusy = false;
+let ankiSrsSyncRunId = 0;
 let ankiLastSrsSyncTs = 0;
 let ankiAudioPatchBusy = false;
+let ankiAudioPatchRunId = 0;
+
+const SANGO_ANKI_CARD_TAG_PREFIX = 'sango::card::';
+
+function resetAnkiSyncAccountState() {
+  ankiSrsSyncRunId++;
+  ankiAudioPatchRunId++;
+  ankiSrsSyncBusy = false;
+  ankiAudioPatchBusy = false;
+  ankiLastSrsSyncTs = 0;
+}
+
+function sangoCardTagForId(cardId) {
+  const clean = String(cardId || '').trim().replace(/\s+/g, '_');
+  return clean ? `${SANGO_ANKI_CARD_TAG_PREFIX}${clean}` : '';
+}
+
+function extractSangoCardIdFromTags(tags) {
+  if (!Array.isArray(tags)) return '';
+  for (const t of tags) {
+    const s = String(t || '').trim();
+    if (s.startsWith(SANGO_ANKI_CARD_TAG_PREFIX) && s.length > SANGO_ANKI_CARD_TAG_PREFIX.length) {
+      return s.slice(SANGO_ANKI_CARD_TAG_PREFIX.length);
+    }
+  }
+  return '';
+}
+
+// SG-014: Never overwrite an unrelated Anki note by word alone; verify explicit sango::card::<id> tag
+// or a unique verified Sango note link before calling updateNoteFields.
+function verifyAnkiNoteLinkForCard(card, noteInfo, allCards = null) {
+  const cardId = String(card?.id || '').trim().replace(/\s+/g, '_');
+  if (!cardId || !noteInfo || !noteInfo.noteId) {
+    return { ok: false, reason: 'missing', needsCardTag: false };
+  }
+  const tags = Array.isArray(noteInfo.tags) ? noteInfo.tags : [];
+  const taggedCardId = extractSangoCardIdFromTags(tags);
+  if (taggedCardId) {
+    if (taggedCardId === cardId) {
+      return { ok: true, reason: 'explicit_card_id', needsCardTag: false };
+    }
+    return { ok: false, reason: 'belongs_to_other_card', needsCardTag: false };
+  }
+  const pool = Array.isArray(allCards) ? allCards : (typeof mingoCards !== 'undefined' && Array.isArray(mingoCards) ? mingoCards : []);
+  const sharedOwners = pool.filter(c => c && c.anki_note_id === noteInfo.noteId && String(c.id || '').trim().replace(/\s+/g, '_') !== cardId);
+  if (sharedOwners.length > 0) {
+    return { ok: false, reason: 'ambiguous_shared_note', needsCardTag: false };
+  }
+  if (card?.anki_link_verified === true) {
+    return { ok: true, reason: 'verified_link', needsCardTag: true };
+  }
+  const hasSangoTag = tags.some(t => t === 'sango' || String(t).startsWith('sango::'));
+  const isSangoModel = typeof SANGO_ANKI_MODEL !== 'undefined' && noteInfo.modelName === SANGO_ANKI_MODEL;
+  if (hasSangoTag || isSangoModel) {
+    return { ok: true, reason: 'legacy_sango_note', needsCardTag: true };
+  }
+  return { ok: false, reason: 'unverified_foreign_note', needsCardTag: false };
+}
 
 // Automatically pushes server-repaired Japanese audio clips into the user's local AnkiConnect
 // collection.media (overwriting any previous English-dub MP3) and clears `anki_audio_needs_patch`.
 async function patchPendingAnkiCardAudio() {
   if (ankiAudioPatchBusy || !ankiLiveState.connected) return 0;
+  const acctGen = (typeof SangoAcct !== 'undefined') ? SangoAcct.gen() : 0;
+  const acctId = (typeof SangoAcct !== 'undefined') ? SangoAcct.id() : (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '');
+  const myRunId = ++ankiAudioPatchRunId;
+  const isStillCurrent = () => myRunId === ankiAudioPatchRunId && ((typeof SangoAcct !== 'undefined') ? SangoAcct.isCurrent(acctGen, acctId) : (acctId === activeClientAccountId));
+
   if (!mingoCardsLoaded) {
     try { await loadMingoCards(); } catch {}
+    if (!isStillCurrent()) return 0;
   }
   const pending = (mingoCards || []).filter(c => c && c.anki_audio_needs_patch && c.anki_note_id && c.audio_url);
   if (!pending.length) return 0;
@@ -497,20 +562,28 @@ async function patchPendingAnkiCardAudio() {
     const noteMap = new Map();
     try {
       const infos = await ankiInvoke('notesInfo', { notes: noteIds });
+      if (!isStillCurrent()) return 0;
       if (Array.isArray(infos)) {
         for (const ni of infos) {
           if (ni && ni.noteId) noteMap.set(ni.noteId, ni);
         }
       }
     } catch {}
+    if (!isStillCurrent()) return 0;
 
     const cfg = getAnkiConfig();
     for (const card of pending) {
+      if (!isStillCurrent()) return patched;
       try {
-        const m = await api(`/api/cards/${encodeURIComponent(card.id)}/media-b64`);
+        const ni = noteMap.get(card.anki_note_id);
+        if (ni) {
+          const linkCheck = verifyAnkiNoteLinkForCard(card, ni, mingoCards);
+          if (!linkCheck.ok) continue;
+        }
+        const m = await api(`/api/cards/${encodeURIComponent(card.id)}/media-b64`, { acctGen, accountId: acctId });
+        if (!isStillCurrent()) return patched;
         if (!m || !m.audio_b64 || !m.audio_filename) continue;
         let targetFilename = m.audio_filename;
-        const ni = noteMap.get(card.anki_note_id);
         let audioFieldKey = '';
         if (ni && ni.fields) {
           const preferred = cfg.field_map?.audio || 'SentenceAudio';
@@ -532,30 +605,36 @@ async function patchPendingAnkiCardAudio() {
           }
         }
         await ankiInvoke('storeMediaFile', { filename: targetFilename, data: m.audio_b64 });
+        if (!isStillCurrent()) return patched;
         if (ni && audioFieldKey) {
           const curVal = String(ni.fields[audioFieldKey]?.value || '');
           if (!curVal.includes(`[sound:${targetFilename}]`)) {
             await ankiInvoke('updateNoteFields', {
               note: { id: card.anki_note_id, fields: { [audioFieldKey]: `[sound:${targetFilename}]` } },
             });
+            if (!isStillCurrent()) return patched;
           }
         }
         await api(`/api/cards/${encodeURIComponent(card.id)}`, {
           method: 'PUT',
+          acctGen,
+          accountId: acctId,
           body: JSON.stringify({ anki_audio_needs_patch: false }),
         });
+        if (!isStillCurrent()) return patched;
         card.anki_audio_needs_patch = false;
         patched++;
       } catch (e) {
+        if (e?.isStaleAccount || !isStillCurrent()) return patched;
         console.warn('[Sango] Anki audio patch failed for', card.id, e);
       }
     }
-    if (patched > 0) {
+    if (patched > 0 && isStillCurrent()) {
       toast(`🔊 Patched ${patched} Anki card${patched === 1 ? '' : 's'} with Japanese audio ✓`);
     }
     return patched;
   } finally {
-    ankiAudioPatchBusy = false;
+    if (myRunId === ankiAudioPatchRunId) ankiAudioPatchBusy = false;
   }
 }
 
@@ -563,6 +642,11 @@ async function syncAnkiVocabAndMaturity(silent = true, force = false) {
   if (ankiSrsSyncBusy) return null;
   const cfg = getAnkiConfig();
   if (!force && !cfg.auto_sync_vocab) return null;
+  const acctGen = (typeof SangoAcct !== 'undefined') ? SangoAcct.gen() : 0;
+  const acctId = (typeof SangoAcct !== 'undefined') ? SangoAcct.id() : (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '');
+  const myRunId = ++ankiSrsSyncRunId;
+  const isStillCurrent = () => myRunId === ankiSrsSyncRunId && ((typeof SangoAcct !== 'undefined') ? SangoAcct.isCurrent(acctGen, acctId) : (acctId === activeClientAccountId));
+
   ankiSrsSyncBusy = true;
   const sumEl = $('#s-anki-srs-summary');
   const btn = $('#s-anki-sync-now');
@@ -572,6 +656,7 @@ async function syncAnkiVocabAndMaturity(silent = true, force = false) {
   try {
     if (!ankiLiveState.connected) {
       const ok = await ankiConnectAndDiscover(true, true);
+      if (!isStillCurrent()) return null;
       if (!ok) {
         if (!silent) toast('Open Anki Desktop (with AnkiConnect 2055492159) to sync', true);
         return null;
@@ -584,14 +669,27 @@ async function syncAnkiVocabAndMaturity(silent = true, force = false) {
     if (decks.length) {
       const q = decks.map(d => `deck:"${d.replace(/"/g, '\\"')}"`).join(' OR ');
       const ids = await ankiInvoke('findCards', { query: q });
+      if (!isStillCurrent()) return null;
       if (Array.isArray(ids)) ids.forEach(id => cardIdSet.add(id));
     }
     // 2. Also always include cards linked by anki_note_id on any Sango MingoCard (even if moved to another deck!)
-    const sangoNoteIds = (mingoCards || []).map(c => c.anki_note_id).filter(Boolean);
+    const sangoCardsSnap = Array.isArray(mingoCards) ? mingoCards.slice() : [];
+    const noteIdCounts = new Map();
+    for (const c of sangoCardsSnap) {
+      if (c && c.anki_note_id) noteIdCounts.set(c.anki_note_id, (noteIdCounts.get(c.anki_note_id) || 0) + 1);
+    }
+    const verifiedNoteToCardId = new Map();
+    for (const c of sangoCardsSnap) {
+      if (c && c.id && c.anki_note_id && noteIdCounts.get(c.anki_note_id) === 1) {
+        verifiedNoteToCardId.set(c.anki_note_id, String(c.id));
+      }
+    }
+    const sangoNoteIds = [...noteIdCounts.keys()];
     if (sangoNoteIds.length) {
       const nq = sangoNoteIds.map(nid => `nid:${nid}`).join(' OR ');
       try {
         const nids = await ankiInvoke('findCards', { query: nq });
+        if (!isStillCurrent()) return null;
         if (Array.isArray(nids)) nids.forEach(id => cardIdSet.add(id));
       } catch {}
     }
@@ -601,11 +699,14 @@ async function syncAnkiVocabAndMaturity(silent = true, force = false) {
     const customWordField = cfg.field_map?.word || '';
     const sangoDeckPrefix = (cfg.deck || 'Sango::Mining').trim();
     const sangoNidSet = new Set(sangoNoteIds);
+    const candidateSangoNoteIds = new Set();
 
     // Fetch cardsInfo in fast batches of 400
     for (let i = 0; i < allCardIds.length; i += 400) {
+      if (!isStillCurrent()) return null;
       const batch = allCardIds.slice(i, i + 400);
       const infos = await ankiInvoke('cardsInfo', { cards: batch });
+      if (!isStillCurrent()) return null;
       if (!Array.isArray(infos)) continue;
       for (const ci of infos) {
         const deck = ci.deckName || '';
@@ -618,9 +719,11 @@ async function syncAnkiVocabAndMaturity(silent = true, force = false) {
           || deck === sangoDeckPrefix
           || deck.startsWith(sangoDeckPrefix + '::')
           || /^sango\b/i.test(deck);
+        if (isSango && ci.note) candidateSangoNoteIds.add(ci.note);
         compact.push({
           word,
           note_id: ci.note || 0,
+          sango_card_id: verifiedNoteToCardId.get(ci.note) || null,
           interval: Number(ci.interval) || 0,
           reps: Number(ci.reps) || 0,
           lapses: Number(ci.lapses) || 0,
@@ -630,16 +733,49 @@ async function syncAnkiVocabAndMaturity(silent = true, force = false) {
       }
     }
 
+    // SG-014: Resolve explicit sango::card::<id> tags from Anki notesInfo for candidate Sango notes
+    // so card identity binding NEVER falls back to word-only guessing.
+    if (candidateSangoNoteIds.size > 0) {
+      const noteIdList = [...candidateSangoNoteIds];
+      const tagCardIdByNote = new Map();
+      for (let i = 0; i < noteIdList.length; i += 400) {
+        if (!isStillCurrent()) return null;
+        try {
+          const nInfos = await ankiInvoke('notesInfo', { notes: noteIdList.slice(i, i + 400) });
+          if (!isStillCurrent()) return null;
+          if (Array.isArray(nInfos)) {
+            for (const ni of nInfos) {
+              if (!ni || !ni.noteId) continue;
+              const explicitCid = extractSangoCardIdFromTags(ni.tags);
+              if (explicitCid) tagCardIdByNote.set(ni.noteId, explicitCid);
+            }
+          }
+        } catch {}
+      }
+      for (const item of compact) {
+        if (item.note_id && tagCardIdByNote.has(item.note_id)) {
+          item.sango_card_id = tagCardIdByNote.get(item.note_id);
+        }
+      }
+    }
+
+    if (!isStillCurrent()) return null;
+
     const res = await api('/api/anki/sync-vocab', {
       method: 'POST',
+      acctGen,
+      accountId: acctId,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         sync_v: 2,
+        account_id: acctId,
+        link_mode: 'explicit_id_only',
         maturity_days: cfg.maturity_days || 21,
         force: !!force,
         cards: compact,
       }),
     });
+    if (!isStillCurrent()) return null;
     ankiLastSrsSyncTs = Date.now();
     ankiLiveState.lastSync = res;
 
@@ -676,12 +812,15 @@ async function syncAnkiVocabAndMaturity(silent = true, force = false) {
     }
     return res;
   } catch (e) {
+    if (e?.isStaleAccount || !isStillCurrent()) return null;
     if (!silent) toast(e.message || 'Anki vocab sync failed', true);
     return null;
   } finally {
-    ankiSrsSyncBusy = false;
-    if (btn) { btn.disabled = false; btn.textContent = '↻ Sync Vocab & Maturity'; }
-    if (railBtn) { railBtn.disabled = false; railBtn.classList.remove('spinning'); }
+    if (myRunId === ankiSrsSyncRunId) {
+      ankiSrsSyncBusy = false;
+      if (btn) { btn.disabled = false; btn.textContent = '↻ Sync Vocab & Maturity'; }
+      if (railBtn) { railBtn.disabled = false; railBtn.classList.remove('spinning'); }
+    }
   }
 }
 
@@ -1274,32 +1413,42 @@ function isAutopilotAnkiCard(card) {
 async function pushCardToAnki(card, silent = false) {
   if (!card) return { ok: false };
   const cfg = getAnkiConfig();
+  const acctGen = (typeof SangoAcct !== 'undefined') ? SangoAcct.gen() : 0;
+  const acctId = (typeof SangoAcct !== 'undefined') ? SangoAcct.id() : (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '');
+  const isStillCurrent = () => (typeof SangoAcct !== 'undefined') ? SangoAcct.isCurrent(acctGen, acctId) : (acctId === activeClientAccountId);
   try {
     // Quick probe + ensure deck & note type exist
     if (!ankiLiveState.connected) {
       const ok = await ankiConnectAndDiscover(true);
+      if (!isStillCurrent()) return { ok: false, stale: true };
       if (!ok) {
         if (!silent) toast('Open Anki Desktop (with AnkiConnect 2055492159) first', true);
         return { ok: false };
       }
     }
     const targetFields = await ankiEnsureModelAndDeck(cfg);
+    if (!isStillCurrent()) return { ok: false, stale: true };
 
     // Fetch base64 media & upload into Anki's collection.media via storeMediaFile
     let imgName = '';
     let audName = '';
     if (card.image_url || card.audio_url) {
       try {
-        const m = await api(`/api/cards/${encodeURIComponent(card.id)}/media-b64`);
+        const m = await api(`/api/cards/${encodeURIComponent(card.id)}/media-b64`, { acctGen, accountId: acctId });
+        if (!isStillCurrent()) return { ok: false, stale: true };
         if (m.image_b64 && m.image_filename) {
           await ankiInvoke('storeMediaFile', { filename: m.image_filename, data: m.image_b64 });
+          if (!isStillCurrent()) return { ok: false, stale: true };
           imgName = m.image_filename;
         }
         if (m.audio_b64 && m.audio_filename) {
           await ankiInvoke('storeMediaFile', { filename: m.audio_filename, data: m.audio_b64 });
+          if (!isStillCurrent()) return { ok: false, stale: true };
           audName = m.audio_filename;
         }
-      } catch {}
+      } catch (me) {
+        if (me?.isStaleAccount || !isStillCurrent()) return { ok: false, stale: true };
+      }
     }
 
     const cfgMode = getAnkiConfig().card_mode || 'reading';
@@ -1364,11 +1513,26 @@ async function pushCardToAnki(card, silent = false) {
 
     let noteId = card.anki_note_id || null;
     const isApCard = isAutopilotAnkiCard(card);
+    const cardIdTag = sangoCardTagForId(card.id);
     if (noteId) {
       try {
-        await ankiInvoke('updateNoteFields', { note: { id: noteId, fields } });
-        if (isApCard) {
-          await ankiInvoke('addTags', { notes: [noteId], tags: 'sango-autopilot' }).catch(() => {});
+        // SG-014: Verify the target note actually belongs to THIS Sango card before updating its fields!
+        const nInfos = await ankiInvoke('notesInfo', { notes: [noteId] });
+        if (!isStillCurrent()) return { ok: false, stale: true };
+        const targetInfo = Array.isArray(nInfos) ? nInfos.find(n => n && n.noteId === noteId) : null;
+        const linkCheck = verifyAnkiNoteLinkForCard(card, targetInfo, mingoCards);
+        if (!linkCheck.ok) {
+          // Do NOT overwrite an unrelated/foreign/other-card note — create a dedicated note instead.
+          noteId = null;
+        } else {
+          await ankiInvoke('updateNoteFields', { note: { id: noteId, fields } });
+          if (!isStillCurrent()) return { ok: false, stale: true };
+          const tagsToAdd = [];
+          if (linkCheck.needsCardTag && cardIdTag) tagsToAdd.push(cardIdTag);
+          if (isApCard) tagsToAdd.push('sango-autopilot');
+          if (tagsToAdd.length) {
+            await ankiInvoke('addTags', { notes: [noteId], tags: tagsToAdd.join(' ') }).catch(() => {});
+          }
         }
       } catch (updErr) {
         if (updErr?.isAnkiNetworkError) throw updErr;
@@ -1377,8 +1541,10 @@ async function pushCardToAnki(card, silent = false) {
       }
     }
     if (!noteId) {
+      if (!isStillCurrent()) return { ok: false, stale: true };
       const tags = [...new Set([
         ...(cfg.tags || ['sango']),
+        cardIdTag,
         `sango::${cMode}`,
         `sango::${cScope}`,
         isApCard ? 'sango-autopilot' : '',
@@ -1393,15 +1559,19 @@ async function pushCardToAnki(card, silent = false) {
           tags,
         },
       });
+      if (!isStillCurrent()) return { ok: false, stale: true };
     }
 
     // Persist anki_synced & anki_note_id on the Sango card
     const upd = await api(`/api/cards/${encodeURIComponent(card.id)}`, {
       method: 'PUT',
+      acctGen,
+      accountId: acctId,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ anki_synced: true, anki_note_id: noteId }),
+      body: JSON.stringify({ anki_synced: true, anki_note_id: noteId, anki_link_verified: true }),
     });
-    const savedCard = upd.card || { ...card, anki_synced: true, anki_note_id: noteId };
+    if (!isStillCurrent()) return { ok: false, stale: true };
+    const savedCard = upd.card || { ...card, anki_synced: true, anki_note_id: noteId, anki_link_verified: true };
     if (upd.vocab) {
       loadVocabFromState(upd.vocab, upd.vocab_rev);
       refreshVocabHighlights();
@@ -1421,6 +1591,7 @@ async function pushCardToAnki(card, silent = false) {
     if (!silent) toast(card.anki_synced ? `Updated in Anki (${cfg.deck})` : `Created in Anki (${cfg.deck}) ✓`);
     return { ok: true, card: savedCard, noteId };
   } catch (e) {
+    if (e?.isStaleAccount || !isStillCurrent()) return { ok: false, stale: true };
     const isNet = !!e?.isAnkiNetworkError;
     if (isNet) {
       ankiLiveState.connected = false;

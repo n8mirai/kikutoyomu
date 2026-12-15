@@ -27,7 +27,9 @@
       { "file": "scripts/verify/suites/06_responsive.mjs", "role": "Tier 6: 1440/768/390 & Dark/Washi" },
       { "file": "scripts/verify/suites/07_visual.mjs", "role": "Tier 7: Deterministic Golden Screenshots" },
       { "file": "scripts/verify/suites/08_sandbox_writes.mjs", "role": "Tier 8: Ephemeral Sandbox Write E2E" },
-      { "file": "scripts/verify/suites/09_ux_aesthetic.mjs", "role": "Tier 9: UI/UX Aesthetic & App-Wide JP Brain Gate" }
+      { "file": "scripts/verify/suites/09_ux_aesthetic.mjs", "role": "Tier 9: UI/UX Aesthetic & App-Wide JP Brain Gate" },
+      { "file": "scripts/verify/test_harness_honesty.mjs", "role": "Wave 1 Verification Harness Honesty Unit Tests (SG-028..SG-032)" },
+      { "file": "scripts/verify/test_frontend_wave1.mjs", "role": "Wave 1 Frontend Identity, Anki & Watch Session Tests" }
     ],
     "dbs": []
   },
@@ -215,6 +217,8 @@
         { "file": "src/ui/body.html", "role": "SPA HTML Shell (808 Unique IDs)" },
         { "file": "src/ui/css/01_tokens_glass.css", "role": "Design Tokens, Glass & Washi Theme" },
         { "file": "src/ui/css/03_dock_yt_apps.css", "role": "Dock, Engine & App Shell CSS" },
+        { "file": "src/ui/css/09_sangos.css", "role": "SangOS Sharp Hyprland Tiling, Frosted Resize Veil & Left-Edge Liquid Glass Dock CSS" },
+        { "file": "src/ui/js/features/sangos_desk.js", "role": "SangOS Hyprland Tiling Engine, Magnetic Dock & Right-Click Dictionary Pipe" },
         { "file": "src/ui/js/features/accounts_onboarding.js", "role": "Accounts, PIN Lock, Profile Editor & Onboarding" },
         { "file": "src/ui/js/features/profile_notifs.js", "role": "Profile Bento, Friends Roster & Notifications" },
         { "file": "src/ui/js/features/dm_games.js", "role": "Sus Quiz, Draw & Guess & Sango Poker UI" },

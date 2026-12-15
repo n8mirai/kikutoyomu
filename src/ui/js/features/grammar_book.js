@@ -46,7 +46,7 @@ let dgCinemaAutoPlayedId = '';
 let dgCinemaAutoPlay = false;
 let dgCinemaAutoTimer = 0;
 let dgModeSwapTimer = 0;
-const DG_POPCORN_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 9.5a2.4 2.4 0 0 1 2.2-3.3 2.7 2.7 0 0 1 4.9-.5 2.5 2.5 0 0 1 4.4 1.2 2.2 2.2 0 0 1 .2 2.6"/><path d="M5.5 9.5h13l-1.7 10.6a1.4 1.4 0 0 1-1.4 1.2H8.6a1.4 1.4 0 0 1-1.4-1.2L5.5 9.5z"/><line x1="9.6" y1="9.5" x2="10.4" y2="21.3"/><line x1="14.4" y1="9.5" x2="13.6" y2="21.3"/></svg>`;
+const DG_POPCORN_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11h16v7.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V11z"/><path d="M4 11L3.35 7.9a1.2 1.2 0 0 1 .93-1.42L18.1 3.7a1.2 1.2 0 0 1 1.42.93l.65 3.1L4 11z"/><line x1="7.9" y1="6.85" x2="10.1" y2="9.75"/><line x1="12.9" y1="5.8" x2="15.1" y2="8.7"/><polygon points="10.2 13.4 15.2 15.8 10.2 18.2" fill="currentColor" stroke="none"/></svg>`;
 let dgCinemaReplayedId = '';
 let dgCinemaAutoAdvancing = false;
 let dgCinemaHandoffTimer = 0;
@@ -64,6 +64,8 @@ const DG_CLIP_CACHE_MAX = 14;
 const dgPointIndex = new Map();
 const dgQueuedKeys = new Set();
 const dgOpenScenes = new Set();
+const dgDictExtraCache = new Map();
+const dgDictExtraInFlight = new Set();
 
 const DG_CANONICAL_CHAPTERS = [
   { id: 'N5', label: 'N5', sub: 'Core Foundations' },
@@ -1990,6 +1992,200 @@ function dgRenderUpNextItemHtml(pt) {
     </article>`;
 }
 
+function dgDefaultStarsForPoint(pt) {
+  const j = String((pt && pt.jlpt) || '').toUpperCase();
+  if (j === 'N5') return 4.8;
+  if (j === 'N4') return 4.2;
+  if (j === 'N3') return 3.5;
+  if (j === 'N2') return 2.6;
+  if (j === 'N1') return 1.8;
+  if (j === 'SPOKEN') return 4.0;
+  return 3.0;
+}
+
+function dgResolveExampleCoverUrl(ex) {
+  if (!ex) return '';
+  if (ex.cover_url) return String(ex.cover_url);
+  const aid = String(ex.anime_id || '').trim();
+  if (!aid) return '';
+  const animeObj = typeof getAnime === 'function'
+    ? getAnime(aid)
+    : ((typeof state !== 'undefined' && Array.isArray(state.library))
+      ? state.library.find(a => a && a.id === aid)
+      : null);
+  if (animeObj && animeObj.has_cover) {
+    return typeof coverUrl === 'function' ? coverUrl(animeObj) : `/cover/${encodeURIComponent(aid)}?v=2`;
+  }
+  return '';
+}
+
+function dgExtractDictAnchorCandidates(pt) {
+  if (!pt) return [];
+  const rawPat = String(pt.pattern || '').split(/[\/／・(（]/)[0]
+    .replace(/[〜～…\s+＋・]+/g, '')
+    .trim();
+  const rawRead = String(pt.reading || '').split(/[\/／・(（]/)[0]
+    .replace(/[〜～…\s+＋・]+/g, '')
+    .trim();
+  const cands = [];
+  const seen = new Set();
+  const push = (s, pitchOnly = false) => {
+    const clean = String(s || '').trim();
+    if (!clean || !/[\u3040-\u30FF\u4E00-\u9FFF々]/.test(clean) || seen.has(clean)) return;
+    seen.add(clean);
+    cands.push({ word: clean, pitchOnly });
+  };
+  push(rawPat, false);
+  const stripCopula = s => {
+    for (const suf of ['である', 'です', 'だ']) {
+      if (s.endsWith(suf) && s.length - suf.length >= 2) return s.slice(0, -suf.length);
+    }
+    return '';
+  };
+  push(stripCopula(rawPat), false);
+  push(rawRead, false);
+  push(stripCopula(rawRead), false);
+  const anchors = ['わけ', 'はず', 'つもり', 'ばかり', 'もの', 'こと', 'ため', 'まま', 'とおり', 'せい', 'おかげ'];
+  for (const a of anchors) {
+    if (rawPat.includes(a) || rawRead.includes(a)) {
+      push(a, true);
+      break;
+    }
+  }
+  return cands.slice(0, 4);
+}
+
+function dgBuildGrammarMonoSectionHtml(extra) {
+  if (!extra || !Array.isArray(extra.monoDefs) || !extra.monoDefs.length) return '';
+  const monoDefs = extra.monoDefs;
+  const monoToks = Array.isArray(extra.monoToks) ? extra.monoToks : [];
+  const monoRowsHtml = monoDefs.slice(0, 4).map((defText, idx) => {
+    const toks = monoToks[idx];
+    if (Array.isArray(toks) && toks.length && typeof renderSangoTokensHtml === 'function') {
+      return `<div class="ds-mono-item">${renderSangoTokensHtml(toks, { targetWords: [], clickableJump: true, sentence: defText })}</div>`;
+    }
+    return `<div class="ds-mono-item">${esc(defText)}</div>`;
+  }).join('');
+  const allToks = monoToks.flat().filter(Boolean);
+  const liveStats = (allToks.length && typeof computeLiveMonoStats === 'function')
+    ? computeLiveMonoStats(allToks, [extra.word || '', extra.reading || ''])
+    : null;
+  const effPct = liveStats ? liveStats.pct : (typeof extra.monoCompPct === 'number' ? extra.monoCompPct : null);
+  const effReady = liveStats ? liveStats.ready : !!extra.monoReady;
+  const monoSrc = extra.monoSource ? ` · ${extra.monoSource}` : '';
+  const pct = typeof effPct === 'number' ? `${effPct}% understood${effReady ? ' · Ready ✓' : ''}` : '';
+  return `
+    <div class="ds-tile-hd">
+      <span>国語辞典 · Monolingual${esc(monoSrc)}</span>
+      <span${effReady ? ' class="ds-mono-pct-ready"' : ''}>${esc(pct)}</span>
+    </div>
+    <div class="ds-sense-list">${monoRowsHtml}</div>`;
+}
+
+function dgApplyDictExtraToDom(ptId, extra) {
+  if (!ptId || !extra) return;
+  const escId = CSS.escape(String(ptId));
+  const pitchEl = document.querySelector(`[data-dg-pitch-for="${escId}"]`);
+  if (pitchEl) {
+    if (extra.pitchHtml) {
+      pitchEl.innerHTML = extra.pitchHtml;
+      pitchEl.hidden = false;
+    } else {
+      pitchEl.hidden = true;
+    }
+  }
+  const monoEl = document.querySelector(`[data-dg-mono-for="${escId}"]`);
+  if (monoEl) {
+    const html = dgBuildGrammarMonoSectionHtml(extra);
+    if (html) {
+      monoEl.innerHTML = html;
+      monoEl.hidden = false;
+    } else {
+      monoEl.hidden = true;
+    }
+  }
+  const badgeEl = document.querySelector(`[data-dg-mono-badge-for="${escId}"]`);
+  if (badgeEl) badgeEl.hidden = !(extra.monoDefs && extra.monoDefs.length);
+  const sepEl = document.querySelector(`[data-dg-mono-sep-for="${escId}"]`);
+  if (sepEl) sepEl.hidden = !(extra.monoDefs && extra.monoDefs.length);
+  const hitsEl = document.querySelector(`[data-dg-hits-for="${escId}"]`);
+  if (hitsEl && extra.libHits > 0) {
+    const baseHits = Number(hitsEl.getAttribute('data-dg-base-hits') || 0);
+    const effHits = Math.max(baseHits, extra.libHits);
+    if (effHits > 0) {
+      hitsEl.textContent = `${effHits}× in your anime`;
+      hitsEl.hidden = false;
+      const hSep = document.querySelector(`[data-dg-hits-sep-for="${escId}"]`);
+      if (hSep) hSep.hidden = false;
+    }
+  }
+}
+
+async function dgHydrateLessonDictExtras() {
+  if (dgViewMode === 'cinema' || dgMapOpen || !dgPoints.length) return;
+  const idx = dgPoints.findIndex(p => p && p.id === dgFocusedId);
+  const center = idx >= 0 ? idx : 0;
+  const targets = [];
+  for (const offset of [0, 1, -1, 2]) {
+    const pt = dgPoints[center + offset];
+    if (pt && pt.id && !dgDictExtraCache.has(pt.id) && !dgDictExtraInFlight.has(pt.id)) {
+      targets.push(pt);
+    }
+  }
+  if (!targets.length) return;
+  for (const pt of targets) {
+    const ptId = String(pt.id);
+    dgDictExtraInFlight.add(ptId);
+    (async () => {
+      try {
+        const cands = dgExtractDictAnchorCandidates(pt);
+        let pitch = null;
+        let pitchReading = '';
+        let monoDefs = [];
+        let monoToks = [];
+        let monoSource = '';
+        let monoCompPct = null;
+        let monoReady = false;
+        let libHits = 0;
+        let word = '';
+        let reading = '';
+        for (const item of cands) {
+          if (pitch && monoDefs.length) break;
+          if (item.pitchOnly && pitch) continue;
+          const cand = item.word;
+          const res = await api(`/api/dict/detail?word=${encodeURIComponent(cand)}`);
+          const e = res && res.entry ? res.entry : null;
+          if (!e) continue;
+          if (!pitch && Array.isArray(e.pitch) && e.pitch.length) {
+            pitch = e.pitch;
+            pitchReading = e.reading || e.word || cand;
+          }
+          if (!item.pitchOnly && !monoDefs.length && Array.isArray(e.mono_defs) && e.mono_defs.length) {
+            monoDefs = e.mono_defs;
+            monoToks = Array.isArray(res.mono_tokenized) ? res.mono_tokenized : [];
+            monoSource = e.mono_source || '';
+            monoCompPct = typeof e.mono_comp_pct === 'number' ? e.mono_comp_pct : null;
+            monoReady = !!e.mono_ready;
+            word = e.word || cand;
+            reading = e.reading || '';
+          }
+          if (!item.pitchOnly && Number(res.library_hits || 0) > libHits) {
+            libHits = Number(res.library_hits || 0);
+          }
+        }
+        const pitchHtml = (pitch && pitch.length && typeof renderPitchSvgGraph === 'function')
+          ? renderPitchSvgGraph(pitchReading, pitch)
+          : '';
+        const extra = { pitchHtml, monoDefs, monoToks, monoSource, monoCompPct, monoReady, libHits, word, reading };
+        dgDictExtraCache.set(ptId, extra);
+        dgApplyDictExtraToDom(ptId, extra);
+      } catch {} finally {
+        dgDictExtraInFlight.delete(ptId);
+      }
+    })();
+  }
+}
+
 function dgRenderLessonHtml(pt) {
   const id = String(pt.id || '');
   const isFocus = id === dgFocusedId;
@@ -2003,9 +2199,18 @@ function dgRenderLessonHtml(pt) {
     ? renderGrammarTokensHtml(pt.pattern_tokens, { sentence: pattern, hideKnownFuri: true })
     : esc(pattern);
 
+  const cachedExtra = dgDictExtraCache.get(id) || null;
+  const hasCachedMono = !!(cachedExtra && cachedExtra.monoDefs && cachedExtra.monoDefs.length);
+  const cachedPitchHtml = (cachedExtra && cachedExtra.pitchHtml) ? cachedExtra.pitchHtml : '';
+  const cachedMonoHtml = hasCachedMono ? dgBuildGrammarMonoSectionHtml(cachedExtra) : '';
+
+  const examples = Array.isArray(pt.examples) ? pt.examples : [];
+  const baseHits = Math.max(examples.length, Number(pt.corpus_hits || pt.library_hits || 0));
+  const effHits = Math.max(baseHits, Number(cachedExtra?.libHits || 0));
+
   const nearList = Array.isArray(pt.near) ? pt.near.slice(0, 4) : [];
   const nearHtml = nearList.length
-    ? `<span class="dg-meta-pair"><span class="dg-meta-k">near</span>${nearList.map(n => {
+    ? `<span class="ds-meta-bit dg-meta-near"><span class="dg-meta-k">Near</span>${nearList.map(n => {
         const nid = typeof n === 'string' ? n : String(n.id || '');
         const npat = typeof n === 'string' ? n : String(n.pattern || n.id || '');
         const ntitle = (n && typeof n === 'object' && n.meaning_short) ? ` title="${esc(n.meaning_short)}"` : '';
@@ -2015,18 +2220,30 @@ function dgRenderLessonHtml(pt) {
 
   const structureText = String(pt.structure || '').trim();
   const structureHtml = structureText
-    ? `<span class="dg-meta-pair"><span class="dg-meta-k">form</span><span class="dg-structure">${esc(structureText)}</span></span>`
-    : '';
-  const metaHtml = (structureHtml || nearHtml)
-    ? `<div class="dg-meta-line">${structureHtml}${structureHtml && nearHtml ? '<span class="dg-meta-sep" aria-hidden="true">·</span>' : ''}${nearHtml}</div>`
+    ? `<span class="ds-meta-bit"><span class="dg-meta-k">Form</span><span class="dg-structure">${esc(structureText)}</span></span>`
     : '';
 
-  const examples = Array.isArray(pt.examples) ? pt.examples : [];
+  const starsHtml = typeof dsRenderStarsHtml === 'function'
+    ? dsRenderStarsHtml(dgDefaultStarsForPoint(pt))
+    : '';
+
+  const metaBits = [];
+  if (pt.jlpt) metaBits.push(`<span class="ds-meta-bit is-jlpt">${esc(pt.jlpt)}</span>`);
+  if (starsHtml) metaBits.push(`<span class="ds-meta-bit">${starsHtml}</span>`);
+  const hitsPart = `<span class="ds-meta-sep" data-dg-hits-sep-for="${esc(id)}" aria-hidden="true"${effHits > 0 ? '' : ' hidden'}>·</span><span class="ds-meta-bit is-lib" data-dg-hits-for="${esc(id)}" data-dg-base-hits="${baseHits}"${effHits > 0 ? '' : ' hidden'}>${effHits}× in your anime</span>`;
+  const tailBits = [];
+  if (structureHtml) tailBits.push(structureHtml);
+  if (nearHtml) tailBits.push(nearHtml);
+
+  const metaStripHtml = `
+    <div class="ds-meta-strip dg-meta-strip">
+      <span class="ds-meta-bit is-mono" data-dg-mono-badge-for="${esc(id)}"${hasCachedMono ? '' : ' hidden'}>国語辞典</span><span class="ds-meta-sep" data-dg-mono-sep-for="${esc(id)}" aria-hidden="true"${hasCachedMono ? '' : ' hidden'}>·</span>${metaBits.join('<span class="ds-meta-sep" aria-hidden="true">·</span>')}${hitsPart}${tailBits.length ? '<span class="ds-meta-sep" aria-hidden="true">·</span>' + tailBits.join('<span class="ds-meta-sep" aria-hidden="true">·</span>') : ''}
+    </div>`;
+
   const examplesHtml = examples.map((ex, idx) => {
     const jp = String(ex.jp || '');
     const en = String(ex.en || '').trim();
     const animeId = String(ex.anime_id || '');
-    const epId = String(ex.ep_id || ex.episode_id || '');
     const showTitle = String(ex.show_title || ex.anime_title || '');
     const epLabel = String(ex.ep_label || '');
     const hasClip = !!dgResolveAudioUrl(ex);
@@ -2038,7 +2255,12 @@ function dgRenderLessonHtml(pt) {
       title: showTitle,
       hideKnownFuri: true,
     });
-    const srcText = showTitle ? `${showTitle}${epLabel ? ` · ${epLabel}` : ''}` : '';
+    const tsStr = (typeof ex.start_sec === 'number' && typeof fmtClock === 'function')
+      ? fmtClock(Math.floor(ex.start_sec))
+      : '';
+    const epMeta = [epLabel, tsStr].filter(Boolean).join(' · ');
+    const thumbUrl = dgResolveExampleCoverUrl(ex);
+    const thumbHtml = thumbUrl ? `<img class="ds-ex-thumb" src="${esc(thumbUrl)}" alt="" loading="lazy">` : '';
     const exKey = dgExampleKey(id, idx);
     const queued = dgQueuedKeys.has(exKey);
     const prevJp = String(ex.prev_jp || '').trim();
@@ -2051,18 +2273,18 @@ function dgRenderLessonHtml(pt) {
     const ol = ex.oracle_lesson && typeof ex.oracle_lesson === 'object' ? ex.oracle_lesson : null;
 
     const playBtnHtml = hasClip
-      ? `<button type="button" class="dg-ex-act" data-dg-ex-play="${esc(id)}" data-dg-ex-idx="${idx}" title="Play scene clip" aria-label="Play clip">
+      ? `<button type="button" class="sango-orb dg-ex-act" data-dg-ex-play="${esc(id)}" data-dg-ex-idx="${idx}" title="Play scene clip" aria-label="Play clip">
            <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="8 5 19 12 8 19 8 5"/></svg>
          </button>`
       : '';
 
-    const addBtnHtml = `<button type="button" class="dg-ex-act${queued ? ' is-queued' : ''}" data-dg-ex-card="${esc(id)}" data-dg-ex-idx="${idx}" title="${queued ? 'Queued in Card Creator' : 'Queue sentence in Card Creator'}" aria-label="Queue in Card Creator">
+    const addBtnHtml = `<button type="button" class="sango-orb dg-ex-act${queued ? ' is-queued' : ''}" data-dg-ex-card="${esc(id)}" data-dg-ex-idx="${idx}" title="${queued ? 'Queued in Card Creator' : 'Create Anki Card from this scene'}" aria-label="Create Anki Card">
         ${queued
           ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
-          : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>'}
+          : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>'}
       </button>`;
 
-    const seenHtml = seenByUser ? `<span class="dg-ex-seen">from a scene you watched</span>` : '';
+    const seenHtml = seenByUser ? `<span class="dg-ex-seen">watched</span>` : '';
     const sceneBtnHtml = hasSceneCtx
       ? `<button type="button" class="dg-scene-toggle" data-dg-scene-key="${esc(exKey)}" aria-expanded="${sceneOpen ? 'true' : 'false'}">${sceneOpen ? 'Hide scene' : 'Scene'}</button>`
       : '';
@@ -2075,22 +2297,28 @@ function dgRenderLessonHtml(pt) {
       : '';
 
     const enHtml = en
-      ? `<span class="dg-ex-en">${esc(en)}</span>`
-      : `<span class="dg-ex-en is-translating" data-dg-need-en="${esc(jp)}"></span>`;
-    const subHtml = `<div class="dg-ex-sub">${enHtml}${srcText ? `<span class="dg-ex-src">${esc(srcText)}</span>` : ''}${seenHtml}${sceneBtnHtml}</div>`;
+      ? `<div class="dg-ex-en">${esc(en)}</div>`
+      : `<div class="dg-ex-en is-translating" data-dg-need-en="${esc(jp)}"></div>`;
 
     const oracleWhisper = ol && ol.why_here
       ? `<div class="dg-notes-oracle">${ol.scene_setup ? `<strong>${dgFormatProseHtml(ol.scene_setup)}</strong> ` : ''}${dgFormatProseHtml(ol.why_here)}</div>`
       : '';
 
     return `
-      <div class="dg-ex-row${sceneOpen ? ' is-scene-open' : ''}" data-dg-ex-idx="${idx}">
+      <div class="dg-ex-row ds-ex-card${sceneOpen ? ' is-scene-open' : ''}" data-dg-ex-idx="${idx}">
         ${prevBeatHtml}
-        <div class="dg-ex-top">
-          <div class="dg-ex-jp" data-dg-jp-pt="${esc(id)}" data-dg-jp-idx="${idx}">${jpHtml}</div>
-          <div class="dg-ex-acts">${playBtnHtml}${addBtnHtml}</div>
+        <div class="dg-ex-jp ds-ex-sent" data-dg-jp-pt="${esc(id)}" data-dg-jp-idx="${idx}">${jpHtml}</div>
+        ${enHtml}
+        <div class="ds-ex-meta">
+          <div class="ds-ex-src">
+            ${thumbHtml}
+            ${showTitle ? `<strong style="font-weight:700;color:rgba(255,255,255,.88)">${esc(showTitle)}</strong>` : ''}
+            ${epMeta ? `<span>${esc(epMeta)}</span>` : ''}
+            ${seenHtml}
+            ${sceneBtnHtml}
+          </div>
+          <div class="ds-ex-acts">${playBtnHtml}${addBtnHtml}</div>
         </div>
-        ${subHtml}
         ${oracleWhisper}
         ${nextBeatHtml}
       </div>`;
@@ -2108,33 +2336,67 @@ function dgRenderLessonHtml(pt) {
          ${DG_POPCORN_SVG}
        </button>`
     : '';
+
+  const meaningRowHtml = pt.meaning_short
+    ? `<div class="ds-sense-list"><div class="ds-sense-row"><span class="ds-sense-num">1</span><div class="ds-sense-body"><span class="ds-sense-def">${esc(pt.meaning_short)}</span></div></div></div>`
+    : '';
+  const intuitionHtml = pt.intuition ? dgRenderNotesProseHtml(pt.intuition) : '';
+  const regLabel = pt.register ? esc(String(pt.register)) : '';
+
   return `
     <article class="dg-lesson${isFocus ? ' is-focus' : ''}${isSettled ? ' is-settled' : ''}${isPri ? ' is-priority' : ''}${isIgn ? ' is-ignored' : ''}${watchedEx ? ' has-cinema-unlock' : ''}" data-grammar-id="${esc(id)}">
-      <header class="dg-head">
-        ${cinemaHeroHtml}
-        <div class="dg-title-group">
-          <h2 class="dg-pattern">${patternHtml}</h2>
-          ${showReading ? `<span class="dg-reading">${esc(reading)}</span>` : ''}
-          ${pt.meaning_short ? `<span class="dg-gloss">${esc(pt.meaning_short)}</span>` : ''}
-        </div>
-      </header>
-      ${pt.intuition ? dgRenderNotesProseHtml(pt.intuition) : ''}
-      <div class="dg-lesson-ctrl-row">
-        <div class="dg-head-ctrl">
-          ${dgBuildContinuumBarHtml(pt, 'is-textbook-head')}
-          <button type="button" class="dg-side-btn is-ign${isIgn ? ' on' : ''}" data-dg-toggle-ignore="${esc(id)}" aria-pressed="${isIgn ? 'true' : 'false'}" title="${isIgn ? 'Ignored (click to restore)' : 'Ignore (skip in active queue)'}" aria-label="Ignore">—</button>
-          <button type="button" class="dg-side-btn" data-dg-share-dm="${esc(id)}" title="Send grammar in DMs" aria-label="Send grammar in DMs">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+      <div class="ds-topbar dg-lesson-topbar">
+        <div class="ds-crumbs"><span class="ds-crumb-title">Sango Dictionary · Grammar</span></div>
+        <div class="ds-top-acts">
+          <button type="button" class="cs-shot-dm-btn" data-dg-share-dm="${esc(id)}" title="Send grammar in DMs" aria-label="Send grammar in DMs">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
           </button>
-          <button type="button" class="dg-side-btn${ptQueued ? ' is-queued' : ''}" data-dg-make-card="${esc(id)}" title="${ptQueued ? 'Queued in Card Creator' : 'Create Anki Card for this grammar'}" aria-label="Create Anki Card">
+          <button type="button" class="cs-shot-dm-btn${ptQueued ? ' is-queued' : ''}" data-dg-make-card="${esc(id)}" title="${ptQueued ? 'Queued in Card Creator' : 'Create Anki Card for this grammar'}" aria-label="Create Anki Card">
             ${ptQueued
-              ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>'
-              : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>'}
+              ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>'
+              : '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>'}
           </button>
         </div>
       </div>
-      ${metaHtml}
-      ${examplesHtml ? `<div class="dg-examples">${examplesHtml}</div>` : ''}
+
+      <header class="ds-hero dg-head dg-lesson-hero">
+        <div class="ds-hero-main">
+          <div class="dg-hero-left">
+            ${cinemaHeroHtml}
+            <div class="ds-word-stack dg-title-group">
+              <h2 class="dg-pattern ds-headword">${patternHtml}</h2>
+              ${showReading ? `<div class="dg-reading ds-reading">${esc(reading)}</div>` : ''}
+            </div>
+          </div>
+          <div class="ds-pitch-box dg-pitch-box" data-dg-pitch-for="${esc(id)}"${cachedPitchHtml ? '' : ' hidden'}>${cachedPitchHtml}</div>
+        </div>
+        ${metaStripHtml}
+        <div class="ds-status-bar is-fused-bar dg-status-bar">
+          ${dgBuildContinuumBarHtml(pt, 'is-textbook-head')}
+          <button type="button" class="ds-st-btn ds-st-side dg-side-btn is-ign${isIgn ? ' on' : ''}" data-dg-toggle-ignore="${esc(id)}" aria-pressed="${isIgn ? 'true' : 'false'}" title="${isIgn ? 'Ignored (click to restore)' : 'Ignore (skip in active queue)'}" aria-label="Ignore">—</button>
+        </div>
+      </header>
+
+      <div class="ds-sections-stack">
+        ${(meaningRowHtml || intuitionHtml) ? `
+        <div class="ds-tile">
+          <div class="ds-tile-hd"><span>Meaning &amp; Intuition</span><span>${regLabel}</span></div>
+          ${meaningRowHtml}
+          ${intuitionHtml}
+        </div>` : ''}
+
+        <div class="ds-tile" data-dg-mono-for="${esc(id)}"${cachedMonoHtml ? '' : ' hidden'}>${cachedMonoHtml}</div>
+
+        <div class="ds-tile">
+          <div class="ds-tile-hd">
+            <span>Immersion Sentences · Your Library</span>
+            <span>${examples.length} sentence${examples.length === 1 ? '' : 's'}</span>
+          </div>
+          ${examplesHtml
+            ? `<div class="ds-ex-list dg-examples">${examplesHtml}</div>`
+            : `<div style="font-size:12.5px;color:var(--faint);padding:4px 0">No local anime sentences matched yet for this grammar point.</div>`}
+        </div>
+      </div>
     </article>`;
 }
 
@@ -2245,6 +2507,7 @@ function dgRenderStream() {
 
   dgHydrateMissingTokens();
   dgHydrateMissingExampleEn();
+  dgHydrateLessonDictExtras();
   dgUpdateFocusVisuals();
 }
 
@@ -2736,6 +2999,10 @@ function dgGlideToBeat(beatNum) {
 }
 
 async function dgHydrateMissingTokens() {
+  const acctGen = (typeof SangoAcct !== 'undefined') ? SangoAcct.gen() : 0;
+  const acctId = (typeof SangoAcct !== 'undefined') ? SangoAcct.id() : dgActiveAccountId();
+  const bookSeq = dgStreamSeq;
+  const isStillValid = () => bookSeq === dgStreamSeq && ((typeof SangoAcct !== 'undefined') ? SangoAcct.isCurrent(acctGen, acctId) : (acctId === dgActiveAccountId()));
   const missing = [];
   for (const pt of dgPoints) {
     const exs = Array.isArray(pt.examples) ? pt.examples : [];
@@ -2748,12 +3015,16 @@ async function dgHydrateMissingTokens() {
   }
   if (!missing.length) return;
   for (const item of missing.slice(0, 6)) {
+    if (!isStillValid()) return;
     try {
       const res = await api('/api/tokenize', {
         method: 'POST',
+        acctGen,
+        accountId: acctId,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: item.ex.jp }),
       });
+      if (!isStillValid()) return;
       if (res && Array.isArray(res.tokens) && res.tokens.length) {
         item.ex.tokens = res.tokens;
         const el = document.querySelector(`.dg-ex-jp[data-dg-jp-pt="${CSS.escape(String(item.pt.id))}"][data-dg-jp-idx="${item.idx}"]`);
@@ -2767,7 +3038,9 @@ async function dgHydrateMissingTokens() {
           });
         }
       }
-    } catch {}
+    } catch (e) {
+      if (e?.isStaleAccount || !isStillValid()) return;
+    }
   }
 }
 
@@ -2786,6 +3059,7 @@ function dgSetFocusedId(id, markReadingDelayed = true) {
   dgFocusedId = nextId;
   dgUpdateFocusVisuals();
   dgHydrateMissingExampleEn();
+  dgHydrateLessonDictExtras();
   clearTimeout(dgReadingMarkTimer);
   if (markReadingDelayed) {
     dgReadingMarkTimer = setTimeout(() => {
@@ -2877,10 +3151,20 @@ function dgScrollLessonIntoFocus(id, smooth = true) {
   dgSetFocusedId(targetId, true);
   const el = document.querySelector(`#dg-stream-track .dg-lesson[data-grammar-id="${CSS.escape(targetId)}"]`);
   if (!el) return;
-  try {
-    el.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'center' });
-  } catch {
-    el.scrollIntoView();
+  const stream = $('#dg-stream');
+  if (stream) {
+    const topTarget = Math.max(0, el.offsetTop - 18);
+    try {
+      stream.scrollTo({ top: topTarget, behavior: smooth ? 'smooth' : 'auto' });
+    } catch {
+      stream.scrollTop = topTarget;
+    }
+  } else {
+    try {
+      el.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+    } catch {
+      el.scrollIntoView();
+    }
   }
 }
 
@@ -2982,23 +3266,45 @@ function dgSelectChapter(chapterId) {
   loadGrammarStream(true);
 }
 
-async function dgPromoteGrammarWordsToKnown(targetId, ptOpt, promotedSnaps = null) {
+async function dgPromoteGrammarWordsToKnown(targetId, ptOpt, promotedSnaps = null, guard = null) {
   if (typeof setWordStatus !== 'function') return [];
+  // SG-010: Bind grammar word promotion strictly to initiating account, generation, and book reset sequence.
+  const acctGen = (guard && guard.acctGen !== undefined)
+    ? guard.acctGen
+    : ((typeof SangoAcct !== 'undefined') ? SangoAcct.gen() : 0);
+  const acctId = (guard && guard.acctId !== undefined)
+    ? guard.acctId
+    : ((typeof SangoAcct !== 'undefined') ? SangoAcct.id() : (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : ''));
+  const bookSeq = (guard && guard.bookSeq !== undefined) ? guard.bookSeq : dgStreamSeq;
+  const isStillValid = () => {
+    if (bookSeq !== dgStreamSeq) return false;
+    if (typeof SangoAcct !== 'undefined') return SangoAcct.isCurrent(acctGen, acctId);
+    return acctId === (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '');
+  };
+  if (!isStillValid()) return [];
+
   let pt = ptOpt || dgPointIndex.get(targetId) || null;
   if (!pt || !Array.isArray(pt.pattern_tokens) || !pt.pattern_tokens.length) {
     try {
-      const res = await api(`/api/grammar/point?id=${encodeURIComponent(targetId)}`);
+      const res = await api(`/api/grammar/point?id=${encodeURIComponent(targetId)}`, {
+        acctGen,
+        accountId: acctId,
+      });
+      if (!isStillValid()) return [];
       if (res && res.point) {
         pt = res.point;
         if (!dgPointIndex.has(pt.id)) dgPointIndex.set(pt.id, pt);
       }
-    } catch {}
+    } catch (e) {
+      if (e?.isStaleAccount || !isStillValid()) return [];
+    }
   }
-  if (!pt) return [];
+  if (!isStillValid() || !pt) return [];
 
   const promoted = [];
   const seen = new Set();
   const tryPromote = (word, reading = '') => {
+    if (!isStillValid()) return;
     const w = String(word || '').trim();
     if (!w || seen.has(w)) return;
     if (!/[\u3040-\u30FF\u4E00-\u9FFF々]/.test(w)) return;
@@ -3009,6 +3315,7 @@ async function dgPromoteGrammarWordsToKnown(targetId, ptOpt, promotedSnaps = nul
       if (Array.isArray(promotedSnaps)) {
         promotedSnaps.push({ word: w, prevStatus: cur || 'unknown', reading: reading || '' });
       }
+      if (!isStillValid()) return;
       if (typeof sangoWithoutUndo === 'function') {
         sangoWithoutUndo(() => setWordStatus(w, 'known', reading || '', true));
       } else {
@@ -3051,6 +3358,10 @@ async function dgPromoteGrammarWordsToKnown(targetId, ptOpt, promotedSnaps = nul
 async function dgPersistGrammarState(id, nextState, silent = false, explicitProb = null) {
   const targetId = String(id || '');
   if (!targetId) return;
+  const acctGen = (typeof SangoAcct !== 'undefined') ? SangoAcct.gen() : 0;
+  const acctId = (typeof SangoAcct !== 'undefined') ? SangoAcct.id() : (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '');
+  const bookSeq = dgStreamSeq;
+  const isStillValid = () => bookSeq === dgStreamSeq && ((typeof SangoAcct !== 'undefined') ? SangoAcct.isCurrent(acctGen, acctId) : (acctId === activeClientAccountId));
   if (!silent) clearTimeout(dgReadingMarkTimer);
   const pt = dgPointIndex.get(targetId);
   const spineItem = dgSpine.find(s => s.id === targetId);
@@ -3075,9 +3386,12 @@ async function dgPersistGrammarState(id, nextState, silent = false, explicitProb
     const undoPrevProb = prevProb;
     if (undoPrevState !== resolvedState || (hasProb && Math.abs(undoPrevProb - clampedProb) >= 0.01)) {
       sangoPushUndo(`${undoPat} → ${hasProb ? clampedProb.toFixed(2) : resolvedState}`, async () => {
+        if (!isStillValid()) return;
         await dgPersistGrammarState(targetId, undoPrevState, false, undoPrevProb);
+        if (!isStillValid()) return;
         if (promotedWordSnaps.length && typeof setWordStatus === 'function') {
           for (const snap of promotedWordSnaps) {
+            if (!isStillValid()) return;
             if (typeof sangoWithoutUndo === 'function') {
               sangoWithoutUndo(() => setWordStatus(snap.word, snap.prevStatus, snap.reading, true));
             } else {
@@ -3092,7 +3406,7 @@ async function dgPersistGrammarState(id, nextState, silent = false, explicitProb
   // When marking a grammar point known/settled, also update the user's known word space
   // with the parsed Japanese words/particles that make up this grammar point (bundled into the same atomic undo)!
   if (willSettle && !wasSettled) {
-    dgPromoteGrammarWordsToKnown(targetId, pt, promotedWordSnaps);
+    dgPromoteGrammarWordsToKnown(targetId, pt, promotedWordSnaps, { acctGen, acctId, bookSeq });
   }
 
   const optimisticProb = hasProb
@@ -3154,9 +3468,12 @@ async function dgPersistGrammarState(id, nextState, silent = false, explicitProb
   try {
     const res = await api('/api/grammar/progress', {
       method: 'POST',
+      acctGen,
+      accountId: acctId,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(bodyObj),
     });
+    if (!isStillValid()) return;
     if (res && typeof res.continuum_prob === 'number' && Number.isFinite(res.continuum_prob)) {
       let serverProb = Math.max(0, Math.min(1, Math.round(res.continuum_prob * 100) / 100));
       let serverState = res.state || dgStateForProb(serverProb);
@@ -3214,6 +3531,7 @@ async function dgPersistGrammarState(id, nextState, silent = false, explicitProb
     }
     if (dgMapOpen) dgRenderMap();
   } catch (err) {
+    if (err?.isStaleAccount || !isStillValid()) return;
     if (!silent) toast('Could not save progress');
     console.warn('grammar progress error', err);
   }
@@ -3773,6 +4091,8 @@ function dgStepFocus(delta) {
 
 function resetGrammarBookState() {
   if (typeof dgStopCinemaAudio === 'function') dgStopCinemaAudio();
+  clearTimeout(dgReadingMarkTimer);
+  dgReadingMarkTimer = 0;
   dgStreamSeq++;
   dgLoading = false;
   dgPoints = [];
@@ -3786,6 +4106,8 @@ function resetGrammarBookState() {
   dgSettledCount = 0;
   dgTotal = 0;
   dgCinemaAutoPlayedId = '';
+  dgDictExtraCache.clear();
+  dgDictExtraInFlight.clear();
 }
 
 function setDictStudioMode(mode) {
@@ -3909,13 +4231,16 @@ function initGrammarBookBindings() {
     });
   }
 
-  // 3-Icon Parallel Liquid Glass Toggle: Chapters | Cinema | Textbook
+  // Docked Glossary toggle button (left of #dg-search-inp)
+  $('#dg-map-toggle')?.addEventListener('click', () => dgToggleMap());
+
+  // 2-Way Single-Click Liquid Glass Toggle: Cinema | Book
   $('#dg-view-seg')?.addEventListener('click', e => {
     const btn = e.target.closest('[data-dg-view-mode]');
     if (!btn) return;
     const mode = btn.getAttribute('data-dg-view-mode') || 'cinema';
-    if (mode === 'chapters') {
-      dgToggleMap(true);
+    if (!dgMapOpen && dgViewMode === mode) {
+      dgSetViewMode(mode === 'cinema' ? 'notes' : 'cinema');
     } else {
       dgSetViewMode(mode);
     }
@@ -4113,6 +4438,15 @@ function initGrammarBookBindings() {
         dgUserGestured = true;
         if (gid) dgFocusedId = gid;
         dgSetViewMode('cinema');
+        return;
+      }
+
+      const jumpWord = e.target.closest('[data-ds-jump]');
+      if (jumpWord && !e.shiftKey) {
+        e.stopPropagation();
+        if (typeof openInDictStudio === 'function') {
+          openInDictStudio(jumpWord.dataset.dsJump || '', jumpWord.dataset.dsJumpRead || '');
+        }
         return;
       }
 

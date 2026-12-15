@@ -84,6 +84,8 @@ pub struct UserSessionData {
     pub vocab: VocabStore,
     pub active_session: Option<ActiveSession>,
     pub yt_cat_cache: HashMap<String, (Vec<youtube::FeedVideo>, u64)>,
+    /// Tracks highest committed `checkpoint_seq` per logical `session_id` (SG-022 idempotent retry dedupe).
+    pub committed_checkpoint_seqs: HashMap<String, u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -426,7 +428,7 @@ impl SharedState {
                 if !profile_file.is_file() {
                     initial_profile_needs_save = true;
                 }
-                let pd = PersistedData {
+                let mut pd = PersistedData {
                     config: prof.config,
                     custom_anime: prof.custom_anime,
                     playlists: prof.playlists,
@@ -437,7 +439,14 @@ impl SharedState {
                     autopilot_dismissed: prof.autopilot_dismissed,
                     autopilot_accepted_today: prof.autopilot_accepted_today,
                     continuum_overrides: prof.continuum_overrides,
+                    playlist_updated_at: prof.playlist_updated_at,
+                    deleted_playlist_ids: prof.deleted_playlist_ids,
+                    cloud_revision: prof.cloud_revision,
+                    cloud_etag: prof.cloud_etag,
                 };
+                if cloud_sync::migrate_duplicate_history_ids(&mut pd.history, &pd.deleted_history_ids) {
+                    initial_profile_needs_save = true;
+                }
                 (pd, prof.vocab)
             }
             Ok(None) => {
@@ -699,6 +708,7 @@ impl SharedState {
                 vocab,
                 active_session: None,
                 yt_cat_cache: HashMap::new(),
+                committed_checkpoint_seqs: HashMap::new(),
             },
         );
         let mut state = Self {
@@ -899,6 +909,7 @@ impl SharedState {
                 vocab: VocabStore::default(),
                 active_session: None,
                 yt_cat_cache: HashMap::new(),
+                committed_checkpoint_seqs: HashMap::new(),
             })
     }
 
@@ -922,6 +933,10 @@ impl SharedState {
                 autopilot_dismissed: sess.data.autopilot_dismissed.clone(),
                 autopilot_accepted_today: sess.data.autopilot_accepted_today.clone(),
                 continuum_overrides: sess.data.continuum_overrides.clone(),
+                playlist_updated_at: sess.data.playlist_updated_at.clone(),
+                deleted_playlist_ids: sess.data.deleted_playlist_ids.clone(),
+                cloud_revision: sess.data.cloud_revision,
+                cloud_etag: sess.data.cloud_etag.clone(),
             };
         }
         let pf = profile_path_for_account(&self.app_root, acct_id);
@@ -1020,8 +1035,8 @@ impl SharedState {
             None
         };
         let (mut pd, vb) = match load_profile_from_disk_safe(&profile_file, leg_vf) {
-            Ok(Some(prof)) => (
-                PersistedData {
+            Ok(Some(prof)) => {
+                let mut loaded_pd = PersistedData {
                     config: prof.config,
                     custom_anime: prof.custom_anime,
                     playlists: prof.playlists,
@@ -1032,9 +1047,17 @@ impl SharedState {
                     autopilot_dismissed: prof.autopilot_dismissed,
                     autopilot_accepted_today: prof.autopilot_accepted_today,
                     continuum_overrides: prof.continuum_overrides,
-                },
-                prof.vocab,
-            ),
+                    playlist_updated_at: prof.playlist_updated_at,
+                    deleted_playlist_ids: prof.deleted_playlist_ids,
+                    cloud_revision: prof.cloud_revision,
+                    cloud_etag: prof.cloud_etag,
+                };
+                cloud_sync::migrate_duplicate_history_ids(
+                    &mut loaded_pd.history,
+                    &loaded_pd.deleted_history_ids,
+                );
+                (loaded_pd, prof.vocab)
+            }
             Ok(None) => (PersistedData::default(), VocabStore::default()),
             Err(err_msg) => {
                 eprintln!("[sango] CRITICAL (D1 fail-closed on account {}): {}", acc.id, err_msg);
@@ -1069,6 +1092,7 @@ impl SharedState {
                 vocab: vb,
                 active_session: None,
                 yt_cat_cache: HashMap::new(),
+                committed_checkpoint_seqs: HashMap::new(),
             },
         );
         true
@@ -1131,6 +1155,12 @@ impl SharedState {
                 }
             }
             u.data.deleted_history_ids = prof.deleted_history_ids;
+            u.data.playlist_updated_at = prof.playlist_updated_at;
+            u.data.deleted_playlist_ids = prof.deleted_playlist_ids;
+            if prof.cloud_revision > u.data.cloud_revision {
+                u.data.cloud_revision = prof.cloud_revision;
+                u.data.cloud_etag = prof.cloud_etag;
+            }
             u.data.autopilot_dismissed.extend(prof.autopilot_dismissed);
             for (k, v) in prof.continuum_overrides {
                 if v.is_finite() {
@@ -1146,13 +1176,15 @@ impl SharedState {
                     .1
                     .max(prof.autopilot_accepted_today.1);
             }
-            sync_japanese_stories_playlist(&mut u.data.playlists, lib_ref);
+            if !u.data.deleted_playlist_ids.contains_key("japanese-stories") {
+                sync_japanese_stories_playlist(&mut u.data.playlists, lib_ref);
+            }
         }
     }
 
     // Only publish a revision once the authoritative profile has been replaced.
     // The legacy default-account mirror is secondary and must never get ahead.
-    fn try_save_vocab(&mut self, acct_id: &str) -> std::io::Result<u64> {
+    pub fn try_save_vocab(&mut self, acct_id: &str) -> std::io::Result<u64> {
         if !self.ensure_loaded_account(acct_id) {
             return Err(std::io::ErrorKind::NotFound.into());
         }
@@ -1293,6 +1325,34 @@ impl SharedState {
         let prof = self.to_clean_profile_for(acct_id);
         crate::vocab::write_rotating_profile_backups(&path, acct_id, &prof);
         crate::vocab::save_json_with_backup(&path, &prof)
+    }
+
+    pub fn try_save_account(&self, acct_id: &str) -> std::io::Result<()> {
+        if !self.loaded_users.contains_key(acct_id) {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        self.write_profile(acct_id)?;
+        self.save_secrets_only();
+        Ok(())
+    }
+
+    /// Transactionally mutates `PersistedData` for `acct_id`: commits to disk BEFORE publishing,
+    /// and rolls back in-memory `data` identically if `write_profile` fails (SG-012).
+    pub fn mutate_account_data<R>(
+        &mut self,
+        acct_id: &str,
+        edit: impl FnOnce(&mut PersistedData) -> R,
+    ) -> std::io::Result<R> {
+        if !self.ensure_loaded_account(acct_id) {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        let prev_data = self.user_ref(acct_id).data.clone();
+        let out = edit(&mut self.user_mut(acct_id).data);
+        if let Err(e) = self.try_save_account(acct_id) {
+            self.user_mut(acct_id).data = prev_data;
+            return Err(e);
+        }
+        Ok(out)
     }
 
     pub fn save_account(&self, acct_id: &str) {
@@ -1444,107 +1504,195 @@ impl SharedState {
 }
 
 
+/// Allocates a globally unique history row ID for a non-merged chunk while preserving the
+/// stable logical `session_id` (SG-021).
+fn allocate_unique_history_id(
+    session_id: &str,
+    chunk_seq: &mut u32,
+    history: &[HistoryEntry],
+    deleted_ids: &BTreeSet<String>,
+) -> String {
+    let id_taken = |cand: &str| -> bool {
+        deleted_ids.contains(cand) || history.iter().any(|h| h.id == cand)
+    };
+    if *chunk_seq == 0 && !id_taken(session_id) {
+        *chunk_seq = 1;
+        return session_id.to_string();
+    }
+    let mut seq = (*chunk_seq).max(1);
+    loop {
+        seq = seq.saturating_add(1);
+        let cand = format!("{}-c{}", session_id, seq);
+        if !id_taken(&cand) {
+            *chunk_seq = seq;
+            return cand;
+        }
+    }
+}
+
+fn record_committed_checkpoint_seq(
+    seqs: &mut HashMap<String, u64>,
+    session_id: &str,
+    seq: u64,
+) {
+    if seqs.len() >= 128 && !seqs.contains_key(session_id) {
+        if let Some(oldest_k) = seqs.keys().next().cloned() {
+            seqs.remove(&oldest_k);
+        }
+    }
+    let entry = seqs.entry(session_id.to_string()).or_insert(0);
+    if seq > *entry {
+        *entry = seq;
+    }
+}
+
 fn stop_active_session_internal(
     state_arc: &Arc<Mutex<SharedState>>,
     acct_id: Option<&str>,
     stop_req: Option<&SessionStopReq>,
 ) -> Option<HistoryEntry> {
+    stop_active_session_at(state_arc, acct_id, stop_req, timeutil::now_unix_secs())
+}
+
+fn stop_active_session_at(
+    state_arc: &Arc<Mutex<SharedState>>,
+    acct_id: Option<&str>,
+    stop_req: Option<&SessionStopReq>,
+    now_unix: i64,
+) -> Option<HistoryEntry> {
     let checkpoint = stop_req.map(|r| r.checkpoint).unwrap_or(false);
     let override_duration_secs = stop_req.and_then(|r| r.elapsed_secs);
-    let now_unix = timeutil::now_unix_secs();
+    let req_session_id = stop_req
+        .and_then(|r| r.session_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    let req_checkpoint_seq = stop_req.and_then(|r| r.checkpoint_seq);
     let ended_at = timeutil::format_utc_rfc3339(now_unix);
-
     let target_aid = acct_id.unwrap_or("default").to_string();
-    let (active, cfg) = {
-        let mut st = state_arc.lock().unwrap();
-        let _ = st.ensure_loaded_account(&target_aid);
-        let cfg = st.user_mut(&target_aid).data.config.clone();
-        let active_opt = if checkpoint {
-            if let Some(ref mut cur) = st.user_mut(&target_aid).active_session {
-                let snap = cur.clone();
-                // Keep active_session alive across checkpoints, resetting window start & draining word counters
-                cur.started_at = ended_at.clone();
-                cur.words_looked_up = 0;
-                cur.words_marked_known = 0;
-                cur.looked_up_words.clear();
-                cur.learning_words.clear();
-                cur.known_words.clear();
-                Some(snap)
-            } else {
-                None
-            }
-        } else {
-            st.user_mut(&target_aid).active_session.take()
-        };
 
-        let active = match active_opt {
-            Some(a) => a,
-            None => {
-                // Recovery path: if server restarted mid-episode (in-memory active_session lost),
-                // synthesize a clean session from the client's fallback (anime_id, episode_id, elapsed_secs)!
-                let req = stop_req?;
-                let req_aid = req.anime_id.as_deref()?.trim();
-                let req_eid = req.episode_id.as_deref()?.trim();
-                let req_dur = override_duration_secs.unwrap_or(0);
-                if req_aid.is_empty() || req_eid.is_empty() || req_dur < cfg.toggl_min_seconds {
-                    return None;
-                }
-                let (anime_title, episode_title) = if req_aid == "yt" {
-                    let yt_vid = st.youtube.videos.iter().find(|v| v.id == req_eid);
-                    let ch = yt_vid.map(|v| v.channel.as_str()).filter(|s| !s.is_empty()).unwrap_or("YouTube");
-                    let title = yt_vid.map(|v| v.title.clone()).unwrap_or_else(|| req_eid.to_string());
-                    (format!("YT · {}", ch), title)
-                } else {
-                    let anime = st.library.iter().find(|a| a.id == req_aid);
-                    let at = anime.map(|a| a.title.clone()).unwrap_or_else(|| req_aid.to_string());
-                    let et = anime
-                        .and_then(|a| a.episodes.iter().find(|e| e.id == req_eid))
-                        .map(|e| format!("Ep {:02}: {}", e.number, e.title))
-                        .unwrap_or_else(|| req_eid.to_string());
-                    (at, et)
-                };
-                let playlist_name = req.playlist_id.as_ref().and_then(|pid| {
-                    st.user(&target_aid)
-                        .and_then(|u| u.data.playlists.iter().find(|p| &p.id == pid))
-                        .map(|p| p.name.clone())
-                });
-                let start_unix = now_unix.saturating_sub(req_dur.min(7200) as i64);
-                let recovered = ActiveSession {
-                    id: format!("ses-{}", timeutil::now_unix_millis()),
-                    anime_id: req_aid.to_string(),
-                    anime_title,
-                    episode_id: req_eid.to_string(),
-                    episode_title,
-                    playlist_id: req.playlist_id.clone(),
-                    playlist_name,
-                    started_at: timeutil::format_utc_rfc3339(start_unix),
-                    toggl_entry_id: None,
-                    toggl_workspace_id: cfg.toggl_workspace_id,
-                    toggl_live: false,
-                    toggl_error: None,
-                    words_looked_up: 0,
-                    words_marked_known: 0,
-                    looked_up_words: Vec::new(),
-                    learning_words: Vec::new(),
-                    known_words: Vec::new(),
-                };
-                if checkpoint {
-                    let mut live_again = recovered.clone();
-                    live_again.started_at = ended_at.clone();
-                    st.user_mut(&target_aid).active_session = Some(live_again);
-                }
-                recovered
+    let mut st = state_arc.lock().unwrap();
+    if !st.ensure_loaded_account(&target_aid) {
+        return None;
+    }
+
+    // SG-022: Idempotency check BEFORE mutating active_session or history.
+    // Retries of an already-committed (session_id, checkpoint_seq) return cleanly without double-counting!
+    let effective_sid_for_dedupe: Option<String> = st
+        .user_ref(&target_aid)
+        .active_session
+        .as_ref()
+        .map(|a| a.id.clone())
+        .or_else(|| req_session_id.clone());
+    if let (Some(ref sid), Some(seq)) = (effective_sid_for_dedupe, req_checkpoint_seq) {
+        let already_committed = st
+            .user_ref(&target_aid)
+            .committed_checkpoint_seqs
+            .get(sid)
+            .copied()
+            .map(|prev| seq <= prev)
+            .unwrap_or(false)
+            || st
+                .user_ref(&target_aid)
+                .active_session
+                .as_ref()
+                .filter(|a| &a.id == sid)
+                .and_then(|a| a.last_checkpoint_seq)
+                .map(|prev| seq <= prev)
+                .unwrap_or(false);
+        if already_committed {
+            return st
+                .user_ref(&target_aid)
+                .data
+                .history
+                .iter()
+                .find(|h| h.session_id.as_deref() == Some(sid.as_str()) || h.id == *sid)
+                .cloned();
+        }
+    }
+
+    let cfg = st.user_ref(&target_aid).data.config.clone();
+    let min_secs = cfg.toggl_min_seconds;
+
+    // Snapshot for SG-012 transactional rollback if write_profile fails
+    let prev_data = st.user_ref(&target_aid).data.clone();
+    let prev_active = st.user_ref(&target_aid).active_session.clone();
+    let prev_seqs = st.user_ref(&target_aid).committed_checkpoint_seqs.clone();
+
+    let mut active = match st.user_mut(&target_aid).active_session.take() {
+        Some(a) => a,
+        None => {
+            // Recovery path: if server restarted mid-episode (in-memory active_session lost),
+            // synthesize a clean logical session from the client's fallback!
+            let req = stop_req?;
+            let req_aid = req.anime_id.as_deref()?.trim();
+            let req_eid = req.episode_id.as_deref()?.trim();
+            let req_dur = override_duration_secs.unwrap_or(0);
+            if req_aid.is_empty() || req_eid.is_empty() || (!checkpoint && req_dur < min_secs) {
+                return None;
             }
-        };
-        (active, cfg)
+            let (anime_title, episode_title) = if req_aid == "yt" {
+                let yt_vid = st.youtube.videos.iter().find(|v| v.id == req_eid);
+                let ch = yt_vid.map(|v| v.channel.as_str()).filter(|s| !s.is_empty()).unwrap_or("YouTube");
+                let title = yt_vid.map(|v| v.title.clone()).unwrap_or_else(|| req_eid.to_string());
+                (format!("YT · {}", ch), title)
+            } else {
+                let anime = st.library.iter().find(|a| a.id == req_aid);
+                let at = anime.map(|a| a.title.clone()).unwrap_or_else(|| req_aid.to_string());
+                let et = anime
+                    .and_then(|a| a.episodes.iter().find(|e| e.id == req_eid))
+                    .map(|e| format!("Ep {:02}: {}", e.number, e.title))
+                    .unwrap_or_else(|| req_eid.to_string());
+                (at, et)
+            };
+            let playlist_name = req.playlist_id.as_ref().and_then(|pid| {
+                st.user(&target_aid)
+                    .and_then(|u| u.data.playlists.iter().find(|p| &p.id == pid))
+                    .map(|p| p.name.clone())
+            });
+            let start_unix = now_unix.saturating_sub(req_dur.min(7200) as i64);
+            ActiveSession {
+                id: req_session_id.unwrap_or_else(|| format!("ses-{}", timeutil::now_unix_millis())),
+                anime_id: req_aid.to_string(),
+                anime_title,
+                episode_id: req_eid.to_string(),
+                episode_title,
+                playlist_id: req.playlist_id.clone(),
+                playlist_name,
+                started_at: timeutil::format_utc_rfc3339(start_unix),
+                toggl_entry_id: None,
+                toggl_workspace_id: cfg.toggl_workspace_id,
+                toggl_live: false,
+                toggl_error: None,
+                words_looked_up: 0,
+                words_marked_known: 0,
+                looked_up_words: Vec::new(),
+                learning_words: Vec::new(),
+                known_words: Vec::new(),
+                pending_secs: 0,
+                pending_started_at: None,
+                committed_secs: 0,
+                chunk_seq: 0,
+                last_checkpoint_seq: None,
+            }
+        }
     };
+
+    if let Some(seq) = req_checkpoint_seq {
+        active.last_checkpoint_seq = Some(seq);
+        record_committed_checkpoint_seq(
+            &mut st.user_mut(&target_aid).committed_checkpoint_seqs,
+            &active.id,
+            seq,
+        );
+    }
 
     let wall_secs = timeutil::parse_rfc3339_unix(&active.started_at)
         .map(|s| (now_unix - s).clamp(0, 7200) as u64)
         .unwrap_or(0);
     // Hard wall-clock cap: client-reported playback seconds can NEVER exceed real elapsed wall-clock
-    // time since session start (prevents 2x speed-up or stale client timers from logging 30m in 15m!).
-    let raw_duration_secs = match override_duration_secs {
+    // time since session window start (prevents 2x speed-up or stale client timers from logging 30m in 15m!).
+    let raw_delta_secs = match override_duration_secs {
         Some(d) => {
             let clamped = d.clamp(0, 7200);
             if wall_secs > 0 {
@@ -1556,25 +1704,54 @@ fn stop_active_session_internal(
         None => wall_secs,
     };
 
-    let min_secs = cfg.toggl_min_seconds;
-    if raw_duration_secs < min_secs {
+    // SG-020: Accumulate duration & word events against the logical session so sub-minimum
+    // periodic checkpoints (e.g. 45s < 60s min) are retained until running_total >= toggl_min_seconds!
+    let new_pending_secs = active.pending_secs.saturating_add(raw_delta_secs);
+    let running_total_secs = active.committed_secs.saturating_add(new_pending_secs);
+    let effective_start = active
+        .pending_started_at
+        .clone()
+        .unwrap_or_else(|| active.started_at.clone());
+
+    if running_total_secs < min_secs {
+        if checkpoint {
+            active.pending_secs = new_pending_secs;
+            active.pending_started_at = Some(effective_start);
+            active.started_at = ended_at;
+            st.user_mut(&target_aid).active_session = Some(active);
+        }
+        return None;
+    }
+
+    if new_pending_secs == 0 {
+        if checkpoint {
+            active.started_at = ended_at;
+            st.user_mut(&target_aid).active_session = Some(active);
+        }
         return None;
     }
 
     // Airgapped local logging with strict multi-tab / multi-device wall-clock de-overlapping:
     // Coalesce consecutive unsynced chunks for the SAME episode on the SAME local calendar day
     // (within 2 hours) so post-midnight watching NEVER gets swallowed into yesterday's stats!
-    let today_day = timeutil::today_local_day_index();
-    let mut st = state_arc.lock().unwrap();
-    let cand_start = now_unix - raw_duration_secs as i64;
+    let today_day = timeutil::local_day_index(now_unix);
+    let cand_start = now_unix - new_pending_secs as i64;
     let duration_secs = compute_non_overlapping_secs(
         cand_start,
         now_unix,
         &st.user_ref(&target_aid).data.history,
     );
-    if duration_secs < min_secs {
+    if duration_secs == 0 || (active.committed_secs == 0 && duration_secs < min_secs) {
+        if checkpoint {
+            active.pending_secs = if duration_secs == 0 { 0 } else { new_pending_secs };
+            active.pending_started_at = if duration_secs == 0 { None } else { Some(effective_start) };
+            active.started_at = ended_at;
+            st.user_mut(&target_aid).active_session = Some(active);
+        }
         return None;
     }
+
+    let mut merged_into_prev: Option<HistoryEntry> = None;
     if let Some(prev) = st.user_mut(&target_aid).data.history.first_mut() {
         let prev_start_unix = timeutil::parse_rfc3339_unix(&prev.started_at);
         let same_local_day = prev_start_unix
@@ -1593,47 +1770,87 @@ fn stop_active_session_internal(
                 .map(|su| (now_unix - su).max(0) as u64 + 3)
                 .unwrap_or(u64::MAX);
             prev.duration_secs = (prev.duration_secs + duration_secs).min(max_wall);
-            prev.ended_at = ended_at;
+            prev.ended_at = ended_at.clone();
+            if prev.session_id.is_none() {
+                prev.session_id = Some(active.id.clone());
+            }
             prev.words_looked_up = prev.words_looked_up.saturating_add(active.words_looked_up);
             prev.words_marked_known = prev.words_marked_known.saturating_add(active.words_marked_known);
-            for w in active.looked_up_words {
-                if !prev.looked_up_words.contains(&w) { prev.looked_up_words.push(w); }
+            for w in &active.looked_up_words {
+                if !prev.looked_up_words.contains(w) { prev.looked_up_words.push(w.clone()); }
             }
-            for w in active.learning_words {
-                if !prev.learning_words.contains(&w) { prev.learning_words.push(w); }
+            for w in &active.learning_words {
+                if !prev.learning_words.contains(w) { prev.learning_words.push(w.clone()); }
             }
-            for w in active.known_words {
-                if !prev.known_words.contains(&w) { prev.known_words.push(w); }
+            for w in &active.known_words {
+                if !prev.known_words.contains(w) { prev.known_words.push(w.clone()); }
             }
-            let merged = prev.clone();
-            st.save_account(&target_aid);
-            return Some(merged);
+            merged_into_prev = Some(prev.clone());
         }
     }
 
-    let entry = HistoryEntry {
-        id: active.id,
-        anime_id: active.anime_id,
-        anime_title: active.anime_title,
-        episode_id: active.episode_id,
-        episode_title: active.episode_title,
-        playlist_id: active.playlist_id,
-        playlist_name: active.playlist_name,
-        started_at: active.started_at,
-        ended_at,
-        duration_secs,
-        toggl_entry_id: None,
-        toggl_synced: false,
-        toggl_error: None,
-        words_looked_up: active.words_looked_up,
-        words_marked_known: active.words_marked_known,
-        looked_up_words: active.looked_up_words,
-        learning_words: active.learning_words,
-        known_words: active.known_words,
+    let committed_entry = if let Some(merged) = merged_into_prev {
+        merged
+    } else {
+        // SG-021: Keep stable logical `session_id` while allocating a unique history row `id`
+        // for every non-merged chunk (e.g. after Toggl sync or midnight split)!
+        let row_id = {
+            let u = st.user_ref(&target_aid);
+            allocate_unique_history_id(
+                &active.id,
+                &mut active.chunk_seq,
+                &u.data.history,
+                &u.data.deleted_history_ids,
+            )
+        };
+        let entry = HistoryEntry {
+            id: row_id,
+            anime_id: active.anime_id.clone(),
+            anime_title: active.anime_title.clone(),
+            episode_id: active.episode_id.clone(),
+            episode_title: active.episode_title.clone(),
+            playlist_id: active.playlist_id.clone(),
+            playlist_name: active.playlist_name.clone(),
+            started_at: effective_start,
+            ended_at: ended_at.clone(),
+            duration_secs,
+            toggl_entry_id: None,
+            toggl_synced: false,
+            toggl_error: None,
+            words_looked_up: active.words_looked_up,
+            words_marked_known: active.words_marked_known,
+            looked_up_words: active.looked_up_words.clone(),
+            learning_words: active.learning_words.clone(),
+            known_words: active.known_words.clone(),
+            session_id: Some(active.id.clone()),
+        };
+        st.user_mut(&target_aid).data.history.insert(0, entry.clone());
+        entry
     };
-    st.user_mut(&target_aid).data.history.insert(0, entry.clone());
-    st.save_account(&target_aid);
-    Some(entry)
+
+    if checkpoint {
+        active.committed_secs = active.committed_secs.saturating_add(duration_secs);
+        active.pending_secs = 0;
+        active.pending_started_at = None;
+        active.started_at = ended_at;
+        active.words_looked_up = 0;
+        active.words_marked_known = 0;
+        active.looked_up_words.clear();
+        active.learning_words.clear();
+        active.known_words.clear();
+        st.user_mut(&target_aid).active_session = Some(active);
+    }
+
+    if let Err(e) = st.try_save_account(&target_aid) {
+        eprintln!("[sango] Session history save failed (rolling back): {e}");
+        let u = st.user_mut(&target_aid);
+        u.data = prev_data;
+        u.active_session = prev_active;
+        u.committed_checkpoint_seqs = prev_seqs;
+        return None;
+    }
+
+    Some(committed_entry)
 }
 
 /// Batch-commits all pending unsynced local history entries to Toggl (called on 15-min cycle & on app close).
@@ -1641,6 +1858,10 @@ fn flush_pending_toggl(state_arc: &Arc<Mutex<SharedState>>, acct_id: Option<&str
     let target_aid = acct_id.unwrap_or("default").to_string();
     let (cfg, pending): (AppConfig, Vec<HistoryEntry>) = {
         let mut st = state_arc.lock().unwrap();
+        let u = st.user_mut(&target_aid);
+        if cloud_sync::migrate_duplicate_history_ids(&mut u.data.history, &u.data.deleted_history_ids) {
+            let _ = st.try_save_account(&target_aid);
+        }
         let u = st.user_mut(&target_aid);
         let cfg = u.data.config.clone();
         if cfg.tracking_mode != "toggl" || !cfg.toggl_auto_sync || cfg.toggl_api_token.trim().is_empty() || cfg.toggl_workspace_id.is_none() {
@@ -1761,6 +1982,10 @@ struct SessionStopReq {
     playlist_id: Option<String>,
     #[serde(default)]
     checkpoint: bool,
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    checkpoint_seq: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -1954,6 +2179,117 @@ fn merge_remote_profile_into_live_state(
     Ok(st.to_clean_profile_for(target_id))
 }
 
+trait CloudProfileTransport {
+    fn pull(&self, account_id: &str) -> Result<cloud_sync::CloudSnapshot, String>;
+    fn push(
+        &self,
+        account_id: &str,
+        profile: &UserProfile,
+        base_revision: u64,
+        base_etag: Option<&str>,
+    ) -> Result<cloud_sync::PushOutcome, String>;
+}
+
+struct HttpCloudTransport<'a> {
+    url: &'a str,
+    secret: &'a str,
+}
+
+impl<'a> CloudProfileTransport for HttpCloudTransport<'a> {
+    fn pull(&self, account_id: &str) -> Result<cloud_sync::CloudSnapshot, String> {
+        cloud_sync::pull_profile_with_rev(self.url, self.secret, account_id)
+    }
+
+    fn push(
+        &self,
+        account_id: &str,
+        profile: &UserProfile,
+        base_revision: u64,
+        base_etag: Option<&str>,
+    ) -> Result<cloud_sync::PushOutcome, String> {
+        cloud_sync::push_profile_conditional(
+            self.url,
+            self.secret,
+            account_id,
+            profile,
+            base_revision,
+            base_etag,
+        )
+    }
+}
+
+/// SG-011 optimistic-concurrency sync engine: sends conditional PUT (`X-Base-Revision` + `If-Match`)
+/// and on HTTP 409 Conflict pulls the latest remote snapshot, merges cleanly with live local state,
+/// and retries without ever clobbering newer remote progress!
+fn sync_cloud_profile_with_transport(
+    state_arc: &Arc<Mutex<SharedState>>,
+    target_id: &str,
+    pull_merge: bool,
+    transport: &dyn CloudProfileTransport,
+) -> Result<u64, String> {
+    const MAX_CONFLICT_RETRIES: usize = 6;
+    let mut need_pull = pull_merge;
+
+    for _attempt in 0..MAX_CONFLICT_RETRIES {
+        let (mut base_rev, mut base_etag) = {
+            let mut st = state_arc.lock().unwrap();
+            if st.corrupt_accounts.contains(target_id) {
+                return Err(format!("Refusing to cloud-sync corrupt account '{}'", target_id));
+            }
+            if !st.ensure_loaded_account(target_id) {
+                return Ok(0);
+            }
+            let u = st.user_ref(target_id);
+            (u.data.cloud_revision, u.data.cloud_etag.clone())
+        };
+
+        let to_push = if need_pull {
+            let snap = transport.pull(target_id)?;
+            base_rev = snap.revision;
+            base_etag = snap.etag.clone();
+            if let Some(mut rem) = snap.profile {
+                rem.cloud_revision = base_rev;
+                rem.cloud_etag = base_etag.clone();
+                merge_remote_profile_into_live_state(state_arc, target_id, rem)?
+            } else {
+                let mut st = state_arc.lock().unwrap();
+                if !st.ensure_loaded_account(target_id) {
+                    return Ok(0);
+                }
+                let u = st.user_mut(target_id);
+                u.data.cloud_revision = base_rev;
+                u.data.cloud_etag = base_etag.clone();
+                st.to_clean_profile_for(target_id)
+            }
+        } else {
+            let mut st = state_arc.lock().unwrap();
+            if !st.ensure_loaded_account(target_id) {
+                return Ok(0);
+            }
+            st.to_clean_profile_for(target_id)
+        };
+
+        match transport.push(target_id, &to_push, base_rev, base_etag.as_deref())? {
+            cloud_sync::PushOutcome::Ok { revision, etag } => {
+                let mut st = state_arc.lock().unwrap();
+                if st.ensure_loaded_account(target_id) {
+                    let _ = st.mutate_account_data(target_id, |data| {
+                        data.cloud_revision = revision;
+                        data.cloud_etag = etag.clone();
+                    });
+                }
+                return Ok(revision);
+            }
+            cloud_sync::PushOutcome::Conflict { .. } => {
+                // Another machine wrote a newer revision -> pull latest, merge, and retry!
+                need_pull = true;
+            }
+        }
+    }
+
+    Err("Cloud sync conflict: exceeded maximum retry attempts".into())
+}
+
 fn sync_cloud_profile_internal(
     state_arc: &Arc<Mutex<SharedState>>,
     account_id: &str,
@@ -1983,21 +2319,11 @@ fn sync_cloud_profile_internal(
     if url.is_empty() {
         return Err("Enter your Cloudflare Worker URL in Settings first".into());
     }
-    let remote = if pull_merge {
-        cloud_sync::pull_profile(&url, &secret, &target_id)?
-    } else {
-        None
+    let transport = HttpCloudTransport {
+        url: &url,
+        secret: &secret,
     };
-    let merged_to_push = if let Some(rem) = remote {
-        merge_remote_profile_into_live_state(state_arc, &target_id, rem)?
-    } else {
-        let mut st = state_arc.lock().unwrap();
-        if !st.ensure_loaded_account(&target_id) {
-            return Ok(());
-        }
-        st.to_clean_profile_for(&target_id)
-    };
-    cloud_sync::push_profile(&url, &secret, &target_id, &merged_to_push)?;
+    let _rev = sync_cloud_profile_with_transport(state_arc, &target_id, pull_merge, &transport)?;
     // Also refresh remote R2 media listing so offloaded episodes appear across all devices!
     if let Ok(remote_files) = cloud_sync::list_remote_media(&url, &secret) {
         let mut st = state_arc.lock().unwrap();
@@ -2303,6 +2629,7 @@ fn apply_autopilot_auto_transitions(
     if !st.ensure_loaded_account(acct_id) {
         return 0;
     }
+    let prev_vocab = st.user_ref(acct_id).vocab.clone();
     let mut changed = 0usize;
     {
         let vocab = &mut st.user_mut(acct_id).vocab;
@@ -2313,7 +2640,11 @@ fn apply_autopilot_auto_transitions(
         }
     }
     if changed > 0 {
-        let _ = st.save_vocab_and_profile_for(acct_id);
+        if let Err(e) = st.try_save_vocab(acct_id) {
+            eprintln!("[sango] Autopilot auto-transition save failed (rolling back): {e}");
+            st.user_mut(acct_id).vocab = prev_vocab;
+            return 0;
+        }
     }
     changed
 }
@@ -2474,6 +2805,8 @@ fn handle_autopilot_request(
     path_only: &str,
     query: &str,
     caller_acct_id: String,
+    explicit_acct_pinned: bool,
+    is_local_req: bool,
     state_arc: Arc<Mutex<SharedState>>,
 ) {
     let acct = if caller_acct_id.trim().is_empty() {
@@ -2703,7 +3036,9 @@ fn handle_autopilot_request(
         return respond_err(req, 404, "Autopilot audio not available");
     }
 
-    if method == Method::Post && path_only == "/api/autopilot/telemetry" {
+    if method == Method::Post
+        && (path_only == "/api/autopilot/telemetry" || path_only == "/api/attention/events")
+    {
         let body = match read_body_string(&mut req) {
             Ok(b) => b,
             Err(e) => return respond_err(req, 400, &e),
@@ -2712,10 +3047,55 @@ fn handle_autopilot_request(
             Ok(v) => v,
             Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
         };
+        // SG-009: honor optional `account_id` in telemetry payload — reject mismatch with 409 Conflict
+        // instead of silently mutating the wrong account's attention store!
+        let payload_acct = payload["account_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let target_acct = if let Some(req_acct) = payload_acct {
+            if req_acct != acct {
+                if explicit_acct_pinned || !is_local_req {
+                    respond_json(
+                        req,
+                        409,
+                        &serde_json::json!({
+                            "error": "Account mismatch: telemetry account_id does not match active session account",
+                            "account_mismatch": true,
+                            "expected_account": acct,
+                            "requested_account": req_acct,
+                        }),
+                    );
+                    return;
+                }
+                let exists = {
+                    let st = state_arc.lock().unwrap();
+                    st.accounts.accounts.iter().any(|a| a.id == req_acct)
+                };
+                if !exists {
+                    respond_json(
+                        req,
+                        409,
+                        &serde_json::json!({
+                            "error": "Account mismatch: unknown account_id in telemetry payload",
+                            "account_mismatch": true,
+                            "requested_account": req_acct,
+                        }),
+                    );
+                    return;
+                }
+                req_acct.to_string()
+            } else {
+                acct.clone()
+            }
+        } else {
+            acct.clone()
+        };
+
         let (app_root, auto_trans, vocab, overrides, jm_arc, fr_arc) = {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&acct);
-            let u = st.user_ref(&acct);
+            let _ = st.ensure_loaded_account(&target_acct);
+            let u = st.user_ref(&target_acct);
             (
                 st.app_root.clone(),
                 u.data.config.autopilot.auto_transitions,
@@ -2725,14 +3105,14 @@ fn handle_autopilot_request(
                 Arc::clone(&st.freq),
             )
         };
-        match crate::attention::ingest_telemetry_batch(&app_root, &acct, &payload) {
+        match crate::attention::ingest_telemetry_batch(&app_root, &target_acct, &payload) {
             Ok(ingested) => {
                 if auto_trans && ingested > 0 {
                     let jm_g = jm_arc.lock().unwrap();
                     let fr_g = fr_arc.lock().unwrap();
                     let (_, ev_map) = build_continuum_evidence_map_with_overrides(
                         &app_root,
-                        &acct,
+                        &target_acct,
                         &overrides,
                         &vocab,
                         jm_g.as_ref(),
@@ -2740,14 +3120,18 @@ fn handle_autopilot_request(
                     let km = KnowledgeModel::build_with_freq(&vocab, fr_g.as_ref());
                     let _ = apply_autopilot_auto_transitions(
                         &state_arc,
-                        &acct,
+                        &target_acct,
                         &km,
                         jm_g.as_ref(),
                         fr_g.as_ref(),
                         &ev_map,
                     );
                 }
-                respond_json(req, 200, &serde_json::json!({ "ok": true, "ingested": ingested }));
+                respond_json(
+                    req,
+                    200,
+                    &serde_json::json!({ "ok": true, "ingested": ingested, "account_id": target_acct }),
+                );
             }
             Err(e) => respond_err(req, 400, &e),
         }
@@ -3063,6 +3447,8 @@ fn handle_autopilot_request(
         let (vocab_rev, vocab_snap) = {
             let mut st = state_arc.lock().unwrap();
             let _ = st.ensure_loaded_account(&acct);
+            let prev_vocab = st.user_ref(&acct).vocab.clone();
+            let prev_ov = st.user_ref(&acct).data.continuum_overrides.clone();
             {
                 let u = st.user_mut(&acct);
                 if raw != canon {
@@ -3071,7 +3457,15 @@ fn handle_autopilot_request(
                 u.data.continuum_overrides.insert(canon.clone(), prob);
                 u.vocab.set_status(&canon, status);
             }
-            let rev = st.save_vocab_and_profile_for(&acct);
+            let rev = match st.try_save_vocab(&acct) {
+                Ok(r) => r,
+                Err(e) => {
+                    let u = st.user_mut(&acct);
+                    u.vocab = prev_vocab;
+                    u.data.continuum_overrides = prev_ov;
+                    return respond_err(req, 500, &format!("Failed saving word state: {}", e));
+                }
+            };
             let snap = st.user_ref(&acct).vocab.clone();
             (rev, snap)
         };
@@ -3105,22 +3499,24 @@ fn handle_autopilot_request(
         let today = today_local_ymd();
         let (ap_cfg, accepted_today) = {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&acct);
-            let u = st.user_mut(&acct);
-            if let Some(en) = patch.enabled {
-                u.data.config.autopilot.enabled = en;
+            match st.mutate_account_data(&acct, |data| {
+                if let Some(en) = patch.enabled {
+                    data.config.autopilot.enabled = en;
+                }
+                if let Some(cap) = patch.max_daily_cards {
+                    data.config.autopilot.max_daily_cards = cap.min(50);
+                }
+                if let Some(at) = patch.auto_transitions {
+                    data.config.autopilot.auto_transitions = at;
+                }
+                let clamped = data.config.autopilot.clamped();
+                data.config.autopilot = clamped.clone();
+                let acc = autopilot_accepted_count_today(&data.autopilot_accepted_today, &today);
+                (clamped, acc)
+            }) {
+                Ok(v) => v,
+                Err(e) => return respond_err(req, 500, &format!("Failed saving autopilot config: {}", e)),
             }
-            if let Some(cap) = patch.max_daily_cards {
-                u.data.config.autopilot.max_daily_cards = cap.min(50);
-            }
-            if let Some(at) = patch.auto_transitions {
-                u.data.config.autopilot.auto_transitions = at;
-            }
-            let clamped = u.data.config.autopilot.clamped();
-            u.data.config.autopilot = clamped.clone();
-            let acc = autopilot_accepted_count_today(&u.data.autopilot_accepted_today, &today);
-            st.save_account(&acct);
-            (clamped, acc)
         };
         let remaining_today = if ap_cfg.enabled {
             ap_cfg.max_daily_cards.saturating_sub(accepted_today)
@@ -3166,13 +3562,14 @@ fn handle_autopilot_request(
         };
         {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&acct);
-            let u = st.user_mut(&acct);
-            u.data.autopilot_dismissed.insert(canon.clone());
-            if raw != canon {
-                u.data.autopilot_dismissed.insert(raw);
+            if let Err(e) = st.mutate_account_data(&acct, |data| {
+                data.autopilot_dismissed.insert(canon.clone());
+                if raw != canon {
+                    data.autopilot_dismissed.insert(raw);
+                }
+            }) {
+                return respond_err(req, 500, &format!("Failed saving dismissal: {}", e));
             }
-            st.save_account(&acct);
         }
         respond_json(
             req,
@@ -3211,28 +3608,30 @@ fn handle_autopilot_request(
         let today = today_local_ymd();
         let (accepted_today, max_daily_cards, remaining_today) = {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&acct);
-            let u = st.user_mut(&acct);
-            if u.data.autopilot_accepted_today.0 != today {
-                u.data.autopilot_accepted_today = (today.clone(), 1);
-            } else {
-                u.data.autopilot_accepted_today.1 =
-                    u.data.autopilot_accepted_today.1.saturating_add(1);
+            match st.mutate_account_data(&acct, |data| {
+                if data.autopilot_accepted_today.0 != today {
+                    data.autopilot_accepted_today = (today.clone(), 1);
+                } else {
+                    data.autopilot_accepted_today.1 =
+                        data.autopilot_accepted_today.1.saturating_add(1);
+                }
+                // Remove from pending queue immediately across reloads
+                data.autopilot_dismissed.insert(canon.clone());
+                if raw != canon {
+                    data.autopilot_dismissed.insert(raw);
+                }
+                let acc = data.autopilot_accepted_today.1;
+                let cfg = data.config.autopilot.clamped();
+                let rem = if cfg.enabled {
+                    cfg.max_daily_cards.saturating_sub(acc)
+                } else {
+                    0
+                };
+                (acc, cfg.max_daily_cards, rem)
+            }) {
+                Ok(v) => v,
+                Err(e) => return respond_err(req, 500, &format!("Failed saving acceptance: {}", e)),
             }
-            // Remove from pending queue immediately across reloads
-            u.data.autopilot_dismissed.insert(canon.clone());
-            if raw != canon {
-                u.data.autopilot_dismissed.insert(raw);
-            }
-            let acc = u.data.autopilot_accepted_today.1;
-            let cfg = u.data.config.autopilot.clamped();
-            let rem = if cfg.enabled {
-                cfg.max_daily_cards.saturating_sub(acc)
-            } else {
-                0
-            };
-            st.save_account(&acct);
-            (acc, cfg.max_daily_cards, rem)
         };
         respond_json(
             req,
@@ -3394,6 +3793,12 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
     //   - Honor verified session cookie when present; otherwise allow local convenience header / "default".
     let is_local_req = auth::is_local_request(&req);
     let is_https_req = auth::is_https_request(&req);
+    let sango_acct_hdr: Option<String> = req
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("X-Sango-Account"))
+        .map(|h| h.value.as_str().trim().to_string())
+        .filter(|s| !s.is_empty());
     let local_req_acct = if is_local_req {
         req.headers()
             .iter()
@@ -3654,6 +4059,69 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
         return;
     }
     let is_stateless_social_api = path_only == "/api/presence" || path_only.starts_with("/api/party/");
+    let is_mutating_profile_api = path_only.starts_with("/api/")
+        && !matches!(method, Method::Get | Method::Head | Method::Options)
+        && !is_public_unauth_route
+        && !path_only.starts_with("/api/engine/");
+
+    // SG-009: Enforce `X-Sango-Account` header across profile-mutating endpoints so a stale tab
+    // after an account switch NEVER silently mutates the wrong user's profile!
+    if is_mutating_profile_api {
+        if let Some(ref hdr_acct) = sango_acct_hdr {
+            if let Some(ref verified) = verified_cookie_acct {
+                if hdr_acct != verified {
+                    respond_json(
+                        req,
+                        409,
+                        &serde_json::json!({
+                            "error": "Account mismatch: active session account changed",
+                            "account_mismatch": true,
+                            "expected_account": verified,
+                            "requested_account": hdr_acct,
+                        }),
+                    );
+                    return;
+                }
+            } else if is_local_req {
+                if let Some(ref alt_acct) = local_req_acct {
+                    if alt_acct != hdr_acct {
+                        respond_json(
+                            req,
+                            409,
+                            &serde_json::json!({
+                                "error": "Account mismatch: X-Sango-Account conflicts with request account",
+                                "account_mismatch": true,
+                                "expected_account": alt_acct,
+                                "requested_account": hdr_acct,
+                            }),
+                        );
+                        return;
+                    }
+                }
+                let exists = {
+                    let st = state_arc.lock().unwrap();
+                    st.accounts.accounts.iter().any(|a| a.id == *hdr_acct)
+                };
+                if !exists {
+                    respond_json(
+                        req,
+                        409,
+                        &serde_json::json!({
+                            "error": "Account mismatch: unknown X-Sango-Account",
+                            "account_mismatch": true,
+                            "requested_account": hdr_acct,
+                        }),
+                    );
+                    return;
+                }
+            }
+        }
+    }
+
+    let explicit_acct_pinned = verified_cookie_acct.is_some()
+        || sango_acct_hdr.is_some()
+        || local_req_acct.is_some();
+
     let caller_acct_id: String = if let Some(ref verified) = verified_cookie_acct {
         if path_only.starts_with("/api/") && !is_public_unauth_route && !is_stateless_social_api {
             let mut st = state_arc.lock().unwrap();
@@ -3662,8 +4130,8 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
         verified.clone()
     } else if is_local_req {
         let mut st = state_arc.lock().unwrap();
-        let resolved = local_req_acct
-            .as_deref()
+        let candidate = sango_acct_hdr.as_deref().or(local_req_acct.as_deref());
+        let resolved = candidate
             .filter(|id| st.accounts.accounts.iter().any(|a| a.id == *id))
             .unwrap_or("default")
             .to_string();
@@ -3675,8 +4143,17 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
         String::new()
     };
 
-    if path_only.starts_with("/api/autopilot/") {
-        handle_autopilot_request(req, method, path_only, query, caller_acct_id, state_arc);
+    if path_only.starts_with("/api/autopilot/") || path_only == "/api/attention/events" {
+        handle_autopilot_request(
+            req,
+            method,
+            path_only,
+            query,
+            caller_acct_id,
+            explicit_acct_pinned,
+            is_local_req,
+            state_arc,
+        );
         return;
     }
 
@@ -4231,6 +4708,7 @@ mod vocab_truth_tests {
             looked_up_words: Vec::new(),
             learning_words: Vec::new(),
             known_words: Vec::new(),
+            session_id: None,
         };
 
         // 1. Concurrent Tab B overlapping the exact same 45s window as Tab A -> 0s added!
@@ -4667,6 +5145,1016 @@ mod vocab_truth_tests {
             corrupt_sec,
             "D7 fail-closed: save_secrets_only must refuse to overwrite corrupt secrets.json"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod wave1_audit_regression_tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpStream;
+
+    fn fresh_temp_dir(prefix: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "{}_{}_{}",
+            prefix,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sample_jp_srt(line: &str) -> Vec<u8> {
+        format!("1\n00:00:01,000 --> 00:00:03,000\n{}\n\n2\n00:00:04,000 --> 00:00:06,000\n元気ですか？\n", line)
+            .into_bytes()
+    }
+
+    fn mk_episode(id: &str, season: u32, number: u32, filename: &str) -> crate::models::Episode {
+        crate::models::Episode {
+            id: id.into(),
+            season,
+            number,
+            title: format!("Ep {:02}", number),
+            jp_title: String::new(),
+            filename: Some(filename.into()),
+            file_size: 1024,
+            duration_secs: Some(1400),
+            available: true,
+            has_subtitles: false,
+            subtitle_file: None,
+        }
+    }
+
+    fn http_raw_request(
+        port: u16,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> (u16, String) {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect test server");
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let mut req_txt = format!(
+            "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nContent-Length: {}\r\n",
+            method,
+            path,
+            port,
+            body.as_bytes().len()
+        );
+        for (k, v) in headers {
+            req_txt.push_str(&format!("{}: {}\r\n", k, v));
+        }
+        req_txt.push_str("\r\n");
+        stream.write_all(req_txt.as_bytes()).unwrap();
+        if !body.is_empty() {
+            stream.write_all(body.as_bytes()).unwrap();
+        }
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+        let (hdr_part, resp_body) = raw
+            .split_once("\r\n\r\n")
+            .unwrap_or((&raw, ""));
+        let code = hdr_part
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(0);
+        (code, resp_body.to_string())
+    }
+
+    #[test]
+    fn test_sg003_bulk_folder_upload_preserves_seasons_both_orders() {
+        // Verify parser preserves season from full relative path for both S02 and Season 02
+        let p_s02 = crate::media_parser::parse_media_path(None, "QuasarTea/S02/01.mkv");
+        assert_eq!(p_s02.season, Some(2));
+        assert_eq!(p_s02.episode, Some(1));
+        let p_season02 = crate::media_parser::parse_media_path(None, "QuasarTea/Season 02/01.mkv");
+        assert_eq!(p_season02.season, Some(2));
+        assert_eq!(p_season02.episode, Some(1));
+        // Defensive: even if caller passes rel_path as first arg, multi-segment root preserves season
+        let p_defensive = crate::media_parser::parse_media_path(Some("QuasarTea/S02/01.mkv"), "01.mkv");
+        assert_eq!(p_defensive.season, Some(2));
+
+        // Upload S01/01.mkv + S02/01.mkv (plus matching subtitles) in BOTH orders and verify both persist & pair!
+        for (order_label, uploads) in [
+            (
+                "S01_then_S02",
+                vec![
+                    ("QuasarTea/S01/01.mkv", "01.mkv", b"s1-video".as_slice()),
+                    ("QuasarTea/S01/01.srt", "01.srt", b"1\n00:00:01,000 --> 00:00:02,000\n\xe3\x81\x8a\xe3\x81\xaf\xe3\x82\x88\xe3\x81\x86\n"),
+                    ("QuasarTea/S02/01.mkv", "01.mkv", b"s2-video".as_slice()),
+                    ("QuasarTea/S02/01.srt", "01.srt", b"1\n00:00:01,000 --> 00:00:02,000\n\xe3\x81\x93\xe3\x82\x93\xe3\x81\xab\xe3\x81\xa1\xe3\x81\xaf\n"),
+                ],
+            ),
+            (
+                "S02_then_S01",
+                vec![
+                    ("QuasarTea/S02/01.mkv", "01.mkv", b"s2-video".as_slice()),
+                    ("QuasarTea/S02/01.srt", "01.srt", b"1\n00:00:01,000 --> 00:00:02,000\n\xe3\x81\x93\xe3\x82\x93\xe3\x81\xab\xe3\x81\xa1\xe3\x81\xaf\n"),
+                    ("QuasarTea/S01/01.mkv", "01.mkv", b"s1-video".as_slice()),
+                    ("QuasarTea/S01/01.srt", "01.srt", b"1\n00:00:01,000 --> 00:00:02,000\n\xe3\x81\x8a\xe3\x81\xaf\xe3\x82\x88\xe3\x81\x86\n"),
+                ],
+            ),
+        ] {
+            let root = fresh_temp_dir(&format!("sango_sg003_{}", order_label));
+            let series_dir = root.join("quasartea");
+            fs::create_dir_all(&series_dir).unwrap();
+            for (rel, fname, payload) in uploads {
+                let (_parsed, final_name) =
+                    routes_library_session::resolve_bulk_upload_target(rel, fname, &series_dir)
+                        .expect("seasoned upload must resolve cleanly");
+                fs::write(series_dir.join(&final_name), payload).unwrap();
+            }
+
+            // Both video files and both subtitles must remain distinct on disk with original content
+            assert_eq!(fs::read(series_dir.join("S01 - 01.mkv")).unwrap(), b"s1-video");
+            assert_eq!(fs::read(series_dir.join("S02 - 01.mkv")).unwrap(), b"s2-video");
+            assert!(series_dir.join("S01 - 01.srt").is_file());
+            assert!(series_dir.join("S02 - 01.srt").is_file());
+
+            // Library scan must detect both S01E01 and S02E01 with their exact paired subtitle tracks
+            let scanned = scan_library(&root, &[]);
+            let show = scanned.iter().find(|s| s.id == "quasartea").expect("series scanned");
+            let s1e1 = show.episodes.iter().find(|e| e.season == 1 && e.number == 1).expect("S01E01");
+            let s2e1 = show.episodes.iter().find(|e| e.season == 2 && e.number == 1).expect("S02E01");
+            assert_eq!(s1e1.subtitle_file.as_deref(), Some("S01 - 01.srt"));
+            assert_eq!(s2e1.subtitle_file.as_deref(), Some("S02 - 01.srt"));
+
+            // Ambiguous seasonless replacement against an existing file in a multi-season folder must fail with 409
+            fs::write(series_dir.join("01.mkv"), b"existing").unwrap();
+            let ambig = routes_library_session::resolve_bulk_upload_target("", "01.mkv", &series_dir);
+            assert_eq!(ambig.unwrap_err().0, 409);
+
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn test_sg009_account_header_and_attention_events_guard() {
+        let dir = fresh_temp_dir("sango_sg009");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        let bob_cookie = {
+            let mut st = state_arc.lock().unwrap();
+            st.accounts.accounts.push(AccountRecord {
+                id: "u-bob".into(),
+                username: "bob".into(),
+                display_name: "Bob".into(),
+                avatar_color: "#38BDF8".into(),
+                avatar_url: String::new(),
+                background_url: String::new(),
+                pin_hash: String::new(),
+                created_at: timeutil::now_utc_rfc3339(),
+                onboarded: true,
+            });
+            st.save_accounts();
+            let _ = st.ensure_loaded_account("default");
+            let _ = st.ensure_loaded_account("u-bob");
+            let tok = st.session_signer.sign("u-bob");
+            format!("{}={}", auth::SESSION_COOKIE_NAME, tok)
+        };
+
+        let (port, server) = run_server(0, Arc::clone(&state_arc)).expect("bind ephemeral server");
+        let st_srv = Arc::clone(&state_arc);
+        thread::spawn(move || {
+            for req in server.incoming_requests() {
+                handle_request(req, Arc::clone(&st_srv));
+            }
+        });
+
+        let ev_body_default = serde_json::json!({
+            "account_id": "default",
+            "events": [{ "kind": "lookup", "word": "猫", "ts_ms": timeutil::now_unix_millis() }]
+        })
+        .to_string();
+
+        // 1. Cookie is u-bob, payload claims account_id=default -> MUST reject 409 Conflict!
+        let (code, _) = http_raw_request(
+            port,
+            "POST",
+            "/api/attention/events",
+            &[("Content-Type", "application/json"), ("Cookie", &bob_cookie)],
+            &ev_body_default,
+        );
+        assert_eq!(code, 409, "mismatched attention account_id must be rejected with 409");
+
+        // 2. Cookie is u-bob, X-Sango-Account header claims default on mutating playlist route -> MUST reject 409!
+        let pl_body = r#"{"name":"Wrong Acct Playlist","description":"","items":[]}"#;
+        let (code, _) = http_raw_request(
+            port,
+            "POST",
+            "/api/playlists",
+            &[
+                ("Content-Type", "application/json"),
+                ("Cookie", &bob_cookie),
+                ("X-Sango-Account", "default"),
+            ],
+            pl_body,
+        );
+        assert_eq!(code, 409, "mismatched X-Sango-Account header must be rejected with 409");
+        assert!(
+            !state_arc.lock().unwrap().get_profile_live("u-bob").playlists.iter().any(|p| p.name == "Wrong Acct Playlist"),
+            "rejected playlist must not mutate u-bob"
+        );
+
+        // 3. Cookie is u-bob, X-Sango-Account matches u-bob -> 200 OK and writes ONLY to u-bob!
+        let pl_ok = r#"{"name":"Bob Playlist","description":"","items":[]}"#;
+        let (code, _) = http_raw_request(
+            port,
+            "POST",
+            "/api/playlists",
+            &[
+                ("Content-Type", "application/json"),
+                ("Cookie", &bob_cookie),
+                ("X-Sango-Account", "u-bob"),
+            ],
+            pl_ok,
+        );
+        assert_eq!(code, 200);
+        assert!(state_arc.lock().unwrap().get_profile_live("u-bob").playlists.iter().any(|p| p.name == "Bob Playlist"));
+        assert!(!state_arc.lock().unwrap().get_profile_live("default").playlists.iter().any(|p| p.name == "Bob Playlist"));
+
+        // 4. Local request with no cookie/header but explicit account_id=u-bob in /api/attention/events -> routes cleanly to u-bob!
+        let ev_body_bob = serde_json::json!({
+            "account_id": "u-bob",
+            "events": [{ "kind": "lookup", "word": "犬", "ts_ms": timeutil::now_unix_millis() }]
+        })
+        .to_string();
+        let (code, resp_txt) = http_raw_request(
+            port,
+            "POST",
+            "/api/attention/events",
+            &[("Content-Type", "application/json")],
+            &ev_body_bob,
+        );
+        assert_eq!(code, 200, "explicit account_id routing failed: {}", resp_txt);
+        assert!(dir.join("profile").join("attention_u-bob.json").is_file());
+        assert!(!dir.join("profile").join("attention_default.json").is_file());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sg011_cloud_optimistic_concurrency_and_idle_background_push() {
+        struct MockCloud {
+            inner: Mutex<(u64, Option<UserProfile>)>,
+            conflicts_seen: Mutex<usize>,
+        }
+        impl CloudProfileTransport for MockCloud {
+            fn pull(&self, _account_id: &str) -> Result<cloud_sync::CloudSnapshot, String> {
+                let g = self.inner.lock().unwrap();
+                Ok(cloud_sync::CloudSnapshot {
+                    profile: g.1.clone(),
+                    revision: g.0,
+                    etag: if g.0 > 0 { Some(format!("\"rev-{}\"", g.0)) } else { None },
+                })
+            }
+            fn push(
+                &self,
+                _account_id: &str,
+                profile: &UserProfile,
+                base_revision: u64,
+                _base_etag: Option<&str>,
+            ) -> Result<cloud_sync::PushOutcome, String> {
+                let mut g = self.inner.lock().unwrap();
+                if base_revision != g.0 {
+                    *self.conflicts_seen.lock().unwrap() += 1;
+                    return Ok(cloud_sync::PushOutcome::Conflict {
+                        remote_revision: Some(g.0),
+                        remote_etag: Some(format!("\"rev-{}\"", g.0)),
+                    });
+                }
+                g.0 += 1;
+                let mut stored = profile.clone();
+                stored.cloud_revision = g.0;
+                stored.cloud_etag = Some(format!("\"rev-{}\"", g.0));
+                g.1 = Some(stored);
+                Ok(cloud_sync::PushOutcome::Ok {
+                    revision: g.0,
+                    etag: Some(format!("\"rev-{}\"", g.0)),
+                })
+            }
+        }
+
+        let mk_entry = |id: &str| HistoryEntry {
+            id: id.into(),
+            anime_id: "sg".into(),
+            anime_title: "Steins;Gate".into(),
+            episode_id: "ep1".into(),
+            episode_title: "Ep 1".into(),
+            playlist_id: None,
+            playlist_name: None,
+            started_at: "2026-12-15T10:00:00Z".into(),
+            ended_at: "2026-12-15T10:15:00Z".into(),
+            duration_secs: 900,
+            toggl_entry_id: None,
+            toggl_synced: false,
+            toggl_error: None,
+            words_looked_up: 0,
+            words_marked_known: 0,
+            looked_up_words: Vec::new(),
+            learning_words: Vec::new(),
+            known_words: Vec::new(),
+            session_id: None,
+        };
+
+        let cloud = MockCloud {
+            inner: Mutex::new((0, None)),
+            conflicts_seen: Mutex::new(0),
+        };
+
+        let dir_a = fresh_temp_dir("sango_sg011_a");
+        let dir_b = fresh_temp_dir("sango_sg011_b");
+        let dir_c = fresh_temp_dir("sango_sg011_c");
+        let st_a = Arc::new(Mutex::new(SharedState::load_with_opts(&dir_a, true)));
+        let st_b = Arc::new(Mutex::new(SharedState::load_with_opts(&dir_b, true)));
+        let st_c = Arc::new(Mutex::new(SharedState::load_with_opts(&dir_c, true)));
+
+        // Seed rev 1 on cloud and give all 3 clients the SAME base revision (rev = 1)
+        let rev1 = sync_cloud_profile_with_transport(&st_a, "default", true, &cloud).unwrap();
+        assert_eq!(rev1, 1);
+        for st in [&st_b, &st_c] {
+            let mut g = st.lock().unwrap();
+            let _ = g.ensure_loaded_account("default");
+            g.user_mut("default").data.cloud_revision = 1;
+            g.user_mut("default").data.cloud_etag = Some("\"rev-1\"".into());
+        }
+
+        // Client A adds h-a and pushes (pull_merge=false) -> succeeds at rev 2
+        st_a.lock().unwrap().user_mut("default").data.history.push(mk_entry("h-a"));
+        let rev2 = sync_cloud_profile_with_transport(&st_a, "default", false, &cloud).unwrap();
+        assert_eq!(rev2, 2);
+
+        // Client B (stale base_revision=1) adds h-b and does a background push (pull_merge=false)
+        // Must detect 409 Conflict, pull rev 2, merge BOTH h-a and h-b, and push rev 3!
+        st_b.lock().unwrap().user_mut("default").data.history.push(mk_entry("h-b"));
+        let rev3 = sync_cloud_profile_with_transport(&st_b, "default", false, &cloud).unwrap();
+        assert_eq!(rev3, 3);
+        assert!(*cloud.conflicts_seen.lock().unwrap() >= 1);
+
+        // Idle Client C (stale base_revision=1, ZERO local edits) fires a 15-min background push (pull_merge=false)!
+        // Must conflict, pull rev 3, merge cleanly, and NEVER overwrite h-a or h-b!
+        let rev4 = sync_cloud_profile_with_transport(&st_c, "default", false, &cloud).unwrap();
+        assert_eq!(rev4, 4);
+
+        let final_remote = cloud.inner.lock().unwrap().1.clone().unwrap();
+        assert!(final_remote.history.iter().any(|h| h.id == "h-a"), "h-a must be retained");
+        assert!(final_remote.history.iter().any(|h| h.id == "h-b"), "h-b must be retained");
+
+        let _ = fs::remove_dir_all(&dir_a);
+        let _ = fs::remove_dir_all(&dir_b);
+        let _ = fs::remove_dir_all(&dir_c);
+    }
+
+    #[test]
+    fn test_sg012_failed_profile_write_rolls_back_memory_and_returns_500() {
+        let dir = fresh_temp_dir("sango_sg012");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account("default");
+            st.user_mut("default").vocab.set_status("初期語", "known");
+            st.try_save_vocab("default").unwrap();
+        }
+        let rev_before = state_arc.lock().unwrap().vocab_rev("default");
+        let pl_count_before = state_arc.lock().unwrap().get_profile_live("default").playlists.len();
+
+        let (port, server) = run_server(0, Arc::clone(&state_arc)).expect("bind server");
+        let st_srv = Arc::clone(&state_arc);
+        thread::spawn(move || {
+            for req in server.incoming_requests() {
+                handle_request(req, Arc::clone(&st_srv));
+            }
+        });
+
+        // Inject a failed profile write/rename by blocking `profile.json.tmp` with a directory
+        let blocker = dir.join("profile").join("profile.json.tmp");
+        fs::create_dir_all(&blocker).unwrap();
+
+        // 1. Playlist creation must return 500 and NOT mutate memory
+        let (code, _) = http_raw_request(
+            port,
+            "POST",
+            "/api/playlists",
+            &[("Content-Type", "application/json")],
+            r#"{"name":"Ghost Playlist","description":"","items":[]}"#,
+        );
+        assert_eq!(code, 500, "failed profile write on playlist create must return 500");
+        assert_eq!(
+            state_arc.lock().unwrap().get_profile_live("default").playlists.len(),
+            pl_count_before
+        );
+
+        // 2. Anki vocab promotion must return 500, keep vocab_rev unchanged, and roll back memory
+        let anki_body = serde_json::json!({
+            "sync_v": 2,
+            "force": true,
+            "cards": [{ "word": "冒険", "note_id": 555, "interval": 30, "reps": 5, "lapses": 0, "queue": 2, "is_sango": true }]
+        })
+        .to_string();
+        let (code, _) = http_raw_request(
+            port,
+            "POST",
+            "/api/anki/sync-vocab",
+            &[("Content-Type", "application/json")],
+            &anki_body,
+        );
+        assert_eq!(code, 500, "failed profile write on Anki sync must return 500");
+        assert_eq!(state_arc.lock().unwrap().vocab_rev("default"), rev_before);
+        assert!(!state_arc.lock().unwrap().get_profile_live("default").vocab.known.contains("冒険"));
+
+        // 3. Reload fresh from disk -> identical state to before the failed writes!
+        let _ = fs::remove_dir_all(&blocker);
+        let reloaded = SharedState::load_with_opts(&dir, true);
+        let prof = reloaded.get_profile_live("default");
+        assert_eq!(prof.playlists.len(), pl_count_before);
+        assert!(prof.vocab.known.contains("初期語"));
+        assert!(!prof.vocab.known.contains("冒険"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sg014_anki_import_never_claims_queued_card_by_word_alone() {
+        let mk_card = |id: &str, word: &str, sentence: &str, note_id: Option<i64>| MingoCard {
+            id: id.into(),
+            created_at: "2026-12-15T00:00:00Z".into(),
+            source_kind: "anime".into(),
+            source_id: "sg".into(),
+            source_title: "Steins;Gate".into(),
+            episode_id: "ep1".into(),
+            start_secs: 1.0,
+            end_secs: 3.0,
+            sentence: sentence.into(),
+            sentence_translation: String::new(),
+            target_word: word.into(),
+            target_reading: "たべる".into(),
+            target_pitch: Vec::new(),
+            definitions: Vec::new(),
+            image_url: String::new(),
+            card_art_url: String::new(),
+            audio_url: String::new(),
+            notes: String::new(),
+            anki_synced: note_id.is_some(),
+            anki_note_id: note_id,
+            anki_interval_days: 0,
+            anki_reps: 0,
+            anki_lapses: 0,
+            anki_mature: false,
+            anki_audio_needs_patch: false,
+            card_mode: "reading".into(),
+            card_scope: "sentence".into(),
+        };
+
+        // Scenario A: Two mined sentences with the SAME lemma "食べる", and two imported Anki notes
+        // without explicit sango_card_id. Neither unlinked Sango card may gain a note_id link!
+        let mut cards = vec![
+            mk_card("c-1", "食べる", "りんごを食べる。", None),
+            mk_card("c-2", "食べる", "すしを食べる。", None),
+        ];
+        let mut by_note = HashMap::new();
+        by_note.insert(
+            1001,
+            routes_anki::AnkiWordSrs {
+                interval: 25,
+                reps: 6,
+                lapses: 0,
+                mature: true,
+                active_learning: true,
+                note_id: Some(1001),
+            },
+        );
+        by_note.insert(
+            1002,
+            routes_anki::AnkiWordSrs {
+                interval: 5,
+                reps: 2,
+                lapses: 0,
+                mature: false,
+                active_learning: true,
+                note_id: Some(1002),
+            },
+        );
+        let by_sango_empty = HashMap::new();
+        let (dirty, _) =
+            routes_anki::reconcile_anki_cards_with_srs(&mut cards, &by_note, &by_sango_empty, None);
+        assert!(!dirty, "word-only match must NOT bind or dirty unlinked queued cards");
+        assert_eq!(cards[0].anki_note_id, None);
+        assert!(!cards[0].anki_synced);
+        assert_eq!(cards[1].anki_note_id, None);
+        assert!(!cards[1].anki_synced);
+
+        // Scenario B: Explicit sango_card_id binds ONLY c-1 to note 1001; c-2 remains unlinked!
+        let mut by_sango = HashMap::new();
+        by_sango.insert("c-1".to_string(), by_note.get(&1001).unwrap().clone());
+        let (dirty2, _) =
+            routes_anki::reconcile_anki_cards_with_srs(&mut cards, &by_note, &by_sango, None);
+        assert!(dirty2);
+        assert_eq!(cards[0].anki_note_id, Some(1001));
+        assert!(cards[0].anki_synced);
+        assert_eq!(cards[0].anki_interval_days, 25);
+        assert_eq!(cards[1].anki_note_id, None, "unrelated card c-2 must NOT gain note 1001 or 1002");
+        assert!(!cards[1].anki_synced);
+    }
+
+    #[test]
+    fn test_sg015_episode_specific_upload_rejects_archive_and_batch() {
+        let dir = fresh_temp_dir("sango_sg015");
+        let eps = vec![
+            mk_episode("ep-01", 1, 1, "Show - 01.mkv"),
+            mk_episode("ep-03", 1, 3, "Show - 03.mkv"),
+            mk_episode("ep-05", 1, 5, "Show - 05.mkv"),
+        ];
+        let sub_a = sample_jp_srt("おはようございます");
+        let sub_b = sample_jp_srt("こんばんは");
+
+        // 1. Out-of-order ZIP archive targeting explicit ep-03 -> MUST reject 400
+        let err_zip = routes_library_session::stage_and_commit_subtitles(
+            &dir,
+            &eps,
+            &[
+                ("05.srt".into(), "srt".into(), sub_a.clone()),
+                ("03.srt".into(), "srt".into(), sub_b.clone()),
+            ],
+            Some("ep-03"),
+            true,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err_zip.0, 400);
+        assert!(!dir.join("Show - 03.srt").exists());
+
+        // 2. Multi-file batch targeting explicit ep-03 -> MUST reject 400
+        let err_batch = routes_library_session::stage_and_commit_subtitles(
+            &dir,
+            &eps,
+            &[
+                ("a.srt".into(), "srt".into(), sub_a.clone()),
+                ("b.srt".into(), "srt".into(), sub_b.clone()),
+            ],
+            Some("ep-03"),
+            false,
+            Some(2),
+        )
+        .unwrap_err();
+        assert_eq!(err_batch.0, 400);
+        assert!(!dir.join("Show - 03.srt").exists());
+
+        // 3. Single unambiguous valid subtitle explicitly chosen for ep-03 -> commits ONLY to ep-03!
+        let ok = routes_library_session::stage_and_commit_subtitles(
+            &dir,
+            &eps,
+            &[("03.srt".into(), "srt".into(), sub_b.clone())],
+            Some("ep-03"),
+            false,
+            Some(1),
+        )
+        .expect("single explicit subtitle must commit");
+        assert_eq!(ok.len(), 1);
+        assert_eq!(ok[0]["episode_id"], "ep-03");
+        assert_eq!(fs::read(dir.join("Show - 03.srt")).unwrap(), sub_b);
+        assert!(!dir.join("Show - 01.srt").exists());
+        assert!(!dir.join("Show - 05.srt").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sg016_invalid_or_wrong_language_subtitle_preserves_working_track() {
+        let dir = fresh_temp_dir("sango_sg016");
+        let tok_dir = dir.join(".tokens");
+        fs::create_dir_all(&tok_dir).unwrap();
+        let eps = vec![
+            mk_episode("ep-01", 1, 1, "01.mkv"),
+            mk_episode("ep-02", 1, 2, "02.mkv"),
+        ];
+
+        let original_sub = sample_jp_srt("元の日本語字幕です");
+        fs::write(dir.join("01.srt"), &original_sub).unwrap();
+        fs::write(tok_dir.join("ep-01.json"), b"{\"cached\":1}").unwrap();
+        fs::write(tok_dir.join("ep-02.json"), b"{\"cached\":2}").unwrap();
+
+        // 1. Non-empty SRT without timings -> rejected 400, working track & tokens untouched
+        let no_timings = b"This file has no SRT timestamps at all\njust plain text\n".to_vec();
+        let err1 = routes_library_session::stage_and_commit_subtitles(
+            &dir,
+            &eps,
+            &[("01.srt".into(), "srt".into(), no_timings)],
+            Some("ep-01"),
+            false,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err1.0, 400);
+        assert_eq!(fs::read(dir.join("01.srt")).unwrap(), original_sub);
+        assert!(tok_dir.join("ep-01.json").is_file());
+
+        // 2. Validly timed English-only SRT -> rejected 400, working track & tokens untouched
+        let english_srt = b"1\n00:00:01,000 --> 00:00:03,000\nHello world!\n\n2\n00:00:04,000 --> 00:00:06,000\nHow are you?\n".to_vec();
+        let err2 = routes_library_session::stage_and_commit_subtitles(
+            &dir,
+            &eps,
+            &[("01.srt".into(), "srt".into(), english_srt)],
+            Some("ep-01"),
+            false,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err2.0, 400);
+        assert_eq!(fs::read(dir.join("01.srt")).unwrap(), original_sub);
+        assert!(tok_dir.join("ep-01.json").is_file());
+
+        // 3. Valid Japanese replacement updates ONLY ep-01 and preserves ep-02 token cache
+        let new_jp = sample_jp_srt("新しい日本語字幕です");
+        let ok = routes_library_session::stage_and_commit_subtitles(
+            &dir,
+            &eps,
+            &[("01.srt".into(), "srt".into(), new_jp.clone())],
+            Some("ep-01"),
+            false,
+            None,
+        )
+        .expect("valid Japanese replacement must succeed");
+        assert_eq!(ok.len(), 1);
+        assert_eq!(fs::read(dir.join("01.srt")).unwrap(), new_jp);
+        assert!(!tok_dir.join("ep-01.json").exists(), "repaired episode token cache must be cleared");
+        assert!(tok_dir.join("ep-02.json").is_file(), "unrelated episode token cache must stay intact");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sg017_subtitle_matcher_forbids_cross_season_fallback() {
+        let s1_only = vec![
+            mk_episode("ep-01", 1, 1, "S01E01.mkv"),
+            mk_episode("ep-02", 1, 2, "S01E02.mkv"),
+        ];
+        // S02E01.srt against season-1-only library MUST be rejected (no fallback to S01E01!)
+        assert!(
+            routes_library_session::match_subtitle_to_episode(&s1_only, "S02E01.srt", None).is_err(),
+            "S02E01 must not fall back to S01E01"
+        );
+
+        let multi_season = vec![
+            mk_episode("ep-01", 1, 1, "S01 - 01.mkv"),
+            mk_episode("s02e01", 2, 1, "S02 - 01.mkv"),
+        ];
+        // Season 1/01.srt and Season 2/01.srt must map distinctly to their exact seasons
+        let m1 = routes_library_session::match_subtitle_to_episode(&multi_season, "Season 1/01.srt", None)
+            .expect("Season 1/01.srt matches S01E01");
+        let m2 = routes_library_session::match_subtitle_to_episode(&multi_season, "Season 2/01.srt", None)
+            .expect("Season 2/01.srt matches S02E01");
+        assert_eq!(m1.id, "ep-01");
+        assert_eq!(m2.id, "s02e01");
+
+        // Bare number-only 01.srt against multi-season library must be rejected as ambiguous
+        assert!(
+            routes_library_session::match_subtitle_to_episode(&multi_season, "01.srt", None).is_err(),
+            "ambiguous number-only 01.srt across seasons must be rejected"
+        );
+    }
+
+    #[test]
+    fn test_sg020_session_minimum_accumulates_45s_checkpoints() {
+        let dir = fresh_temp_dir("sango_sg020");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        let base_t: i64 = 1_765_800_000; // Fixed midday timestamp (far from midnight)
+
+        {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account("default");
+            st.user_mut("default").data.config.toggl_min_seconds = 60;
+            st.user_mut("default").active_session = Some(ActiveSession {
+                id: "ses-900".into(),
+                anime_id: "sg".into(),
+                anime_title: "Steins;Gate".into(),
+                episode_id: "ep1".into(),
+                episode_title: "Ep 01".into(),
+                playlist_id: None,
+                playlist_name: None,
+                started_at: timeutil::format_utc_rfc3339(base_t),
+                toggl_entry_id: None,
+                toggl_workspace_id: None,
+                toggl_live: false,
+                toggl_error: None,
+                words_looked_up: 2,
+                words_marked_known: 1,
+                looked_up_words: vec!["時間".into()],
+                learning_words: Vec::new(),
+                known_words: vec!["世界".into()],
+                pending_secs: 0,
+                pending_started_at: None,
+                committed_secs: 0,
+                chunk_seq: 0,
+                last_checkpoint_seq: None,
+            });
+        }
+
+        // 20 consecutive 45s checkpoints at 60s minimum -> must record exactly 900s once!
+        for i in 1..=20u64 {
+            let t = base_t + (i * 45) as i64;
+            let req = SessionStopReq {
+                elapsed_secs: Some(45),
+                anime_id: Some("sg".into()),
+                episode_id: Some("ep1".into()),
+                playlist_id: None,
+                checkpoint: true,
+                session_id: Some("ses-900".into()),
+                checkpoint_seq: Some(i),
+            };
+            let res = stop_active_session_at(&state_arc, Some("default"), Some(&req), t);
+            if i == 1 {
+                assert!(res.is_none(), "first 45s checkpoint below 60s min must buffer, not commit yet");
+            } else {
+                assert!(res.is_some(), "checkpoint {} should commit once running total >= 60s", i);
+            }
+        }
+        // Final stop with 0 extra seconds
+        let final_req = SessionStopReq {
+            elapsed_secs: Some(0),
+            anime_id: Some("sg".into()),
+            episode_id: Some("ep1".into()),
+            playlist_id: None,
+            checkpoint: false,
+            session_id: Some("ses-900".into()),
+            checkpoint_seq: Some(21),
+        };
+        let _ = stop_active_session_at(&state_arc, Some("default"), Some(&final_req), base_t + 900);
+
+        {
+            let st = state_arc.lock().unwrap();
+            let hist = &st.user_ref("default").data.history;
+            let total: u64 = hist.iter().map(|h| h.duration_secs).sum();
+            assert_eq!(total, 900, "20 x 45s checkpoints must record exactly 900s");
+            assert_eq!(hist.len(), 1);
+            assert_eq!(hist[0].words_looked_up, 2, "word events from buffered first checkpoint must survive");
+        }
+
+        // Now run one isolated 30s session at 60s minimum -> must record NOTHING!
+        {
+            let mut st = state_arc.lock().unwrap();
+            st.user_mut("default").active_session = Some(ActiveSession {
+                id: "ses-short".into(),
+                anime_id: "sg".into(),
+                anime_title: "Steins;Gate".into(),
+                episode_id: "ep2".into(),
+                episode_title: "Ep 02".into(),
+                playlist_id: None,
+                playlist_name: None,
+                started_at: timeutil::format_utc_rfc3339(base_t + 2000),
+                toggl_entry_id: None,
+                toggl_workspace_id: None,
+                toggl_live: false,
+                toggl_error: None,
+                words_looked_up: 0,
+                words_marked_known: 0,
+                looked_up_words: Vec::new(),
+                learning_words: Vec::new(),
+                known_words: Vec::new(),
+                pending_secs: 0,
+                pending_started_at: None,
+                committed_secs: 0,
+                chunk_seq: 0,
+                last_checkpoint_seq: None,
+            });
+        }
+        let short_req = SessionStopReq {
+            elapsed_secs: Some(30),
+            anime_id: Some("sg".into()),
+            episode_id: Some("ep2".into()),
+            playlist_id: None,
+            checkpoint: false,
+            session_id: Some("ses-short".into()),
+            checkpoint_seq: Some(1),
+        };
+        let short_res = stop_active_session_at(&state_arc, Some("default"), Some(&short_req), base_t + 2030);
+        assert!(short_res.is_none(), "isolated 30s session below 60s min must record nothing");
+        assert_eq!(state_arc.lock().unwrap().user_ref("default").data.history.len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sg021_sync_and_midnight_splits_allocate_unique_history_ids() {
+        let dir = fresh_temp_dir("sango_sg021");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        let day1_base: i64 = 1_765_800_000;
+        let day1 = timeutil::local_day_index(day1_base);
+        // Find an exact timestamp just before local midnight so crossing +90s lands on day1 + 1
+        let mut t_pre_mid = day1_base;
+        while timeutil::local_day_index(t_pre_mid + 3600) == day1 {
+            t_pre_mid += 3600;
+        }
+        while timeutil::local_day_index(t_pre_mid + 60) == day1 {
+            t_pre_mid += 60;
+        }
+        // Start 120s before the local midnight transition
+        let start_t = t_pre_mid - 120;
+
+        {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account("default");
+            st.user_mut("default").data.config.toggl_min_seconds = 5;
+            st.user_mut("default").active_session = Some(ActiveSession {
+                id: "ses-one".into(),
+                anime_id: "sg".into(),
+                anime_title: "Steins;Gate".into(),
+                episode_id: "ep1".into(),
+                episode_title: "Ep 01".into(),
+                playlist_id: None,
+                playlist_name: None,
+                started_at: timeutil::format_utc_rfc3339(start_t),
+                toggl_entry_id: None,
+                toggl_workspace_id: None,
+                toggl_live: false,
+                toggl_error: None,
+                words_looked_up: 0,
+                words_marked_known: 0,
+                looked_up_words: Vec::new(),
+                learning_words: Vec::new(),
+                known_words: Vec::new(),
+                pending_secs: 0,
+                pending_started_at: None,
+                committed_secs: 0,
+                chunk_seq: 0,
+                last_checkpoint_seq: None,
+            });
+        }
+
+        // Chunk 1 before midnight
+        let cp1 = SessionStopReq {
+            elapsed_secs: Some(45),
+            anime_id: Some("sg".into()),
+            episode_id: Some("ep1".into()),
+            playlist_id: None,
+            checkpoint: true,
+            session_id: Some("ses-one".into()),
+            checkpoint_seq: Some(1),
+        };
+        let row1 = stop_active_session_at(&state_arc, Some("default"), Some(&cp1), start_t + 45).unwrap();
+
+        // Simulate Toggl sync on row 1
+        {
+            let mut st = state_arc.lock().unwrap();
+            let h = st.user_mut("default").data.history.iter_mut().find(|h| h.id == row1.id).unwrap();
+            h.toggl_synced = true;
+            h.toggl_entry_id = Some(999);
+        }
+
+        // Chunk 2 (still day1, forced split by Toggl sync) -> must get a distinct row ID!
+        let cp2 = SessionStopReq {
+            elapsed_secs: Some(45),
+            anime_id: Some("sg".into()),
+            episode_id: Some("ep1".into()),
+            playlist_id: None,
+            checkpoint: true,
+            session_id: Some("ses-one".into()),
+            checkpoint_seq: Some(2),
+        };
+        let row2 = stop_active_session_at(&state_arc, Some("default"), Some(&cp2), start_t + 90).unwrap();
+
+        // Chunk 3 (crosses local midnight into day1 + 1 -> forced split by midnight!) -> distinct row ID!
+        let cp3 = SessionStopReq {
+            elapsed_secs: Some(45),
+            anime_id: Some("sg".into()),
+            episode_id: Some("ep1".into()),
+            playlist_id: None,
+            checkpoint: false,
+            session_id: Some("ses-one".into()),
+            checkpoint_seq: Some(3),
+        };
+        let t_post_mid = t_pre_mid + 90;
+        assert_eq!(timeutil::local_day_index(t_post_mid), day1 + 1);
+        let row3 = stop_active_session_at(&state_arc, Some("default"), Some(&cp3), t_post_mid).unwrap();
+
+        // All 3 rows must have strictly distinct IDs while sharing logical session_id = "ses-one"
+        let ids: HashSet<&str> = [row1.id.as_str(), row2.id.as_str(), row3.id.as_str()]
+            .into_iter()
+            .collect();
+        assert_eq!(ids.len(), 3, "all 3 split chunks must have unique row IDs: {:?}", ids);
+        assert_eq!(row1.session_id.as_deref(), Some("ses-one"));
+        assert_eq!(row2.session_id.as_deref(), Some("ses-one"));
+        assert_eq!(row3.session_id.as_deref(), Some("ses-one"));
+
+        // Deleting row 2 must preserve row 1 and row 3!
+        {
+            let mut st = state_arc.lock().unwrap();
+            st.mutate_account_data("default", |data| {
+                data.history.retain(|h| h.id != row2.id);
+                data.deleted_history_ids.insert(row2.id.clone());
+            })
+            .unwrap();
+            let rem_ids: Vec<String> = st.user_ref("default").data.history.iter().map(|h| h.id.clone()).collect();
+            assert_eq!(rem_ids.len(), 2);
+            assert!(rem_ids.contains(&row1.id));
+            assert!(rem_ids.contains(&row3.id));
+            assert!(!rem_ids.contains(&row2.id));
+        }
+
+        // Legacy collision migration test: two existing rows both named "ses-legacy" get distinct IDs
+        let mut legacy = vec![row1.clone(), row1.clone()];
+        legacy[0].id = "ses-legacy".into();
+        legacy[0].session_id = None;
+        legacy[1].id = "ses-legacy".into();
+        legacy[1].session_id = None;
+        assert!(cloud_sync::migrate_duplicate_history_ids(&mut legacy, &BTreeSet::new()));
+        assert_ne!(legacy[0].id, legacy[1].id);
+        assert_eq!(legacy[1].session_id.as_deref(), Some("ses-legacy"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sg022_checkpoint_seq_idempotent_retry_dedupe() {
+        let dir = fresh_temp_dir("sango_sg022");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        let base_t: i64 = 1_765_800_000;
+
+        {
+            let mut st = state_arc.lock().unwrap();
+            let _ = st.ensure_loaded_account("default");
+            st.user_mut("default").data.config.toggl_min_seconds = 5;
+            st.user_mut("default").active_session = Some(ActiveSession {
+                id: "ses-idem".into(),
+                anime_id: "sg".into(),
+                anime_title: "Steins;Gate".into(),
+                episode_id: "ep1".into(),
+                episode_title: "Ep 01".into(),
+                playlist_id: None,
+                playlist_name: None,
+                started_at: timeutil::format_utc_rfc3339(base_t),
+                toggl_entry_id: None,
+                toggl_workspace_id: None,
+                toggl_live: false,
+                toggl_error: None,
+                words_looked_up: 0,
+                words_marked_known: 0,
+                looked_up_words: Vec::new(),
+                learning_words: Vec::new(),
+                known_words: Vec::new(),
+                pending_secs: 0,
+                pending_started_at: None,
+                committed_secs: 0,
+                chunk_seq: 0,
+                last_checkpoint_seq: None,
+            });
+        }
+
+        let cp1 = SessionStopReq {
+            elapsed_secs: Some(45),
+            anime_id: Some("sg".into()),
+            episode_id: Some("ep1".into()),
+            playlist_id: None,
+            checkpoint: true,
+            session_id: Some("ses-idem".into()),
+            checkpoint_seq: Some(1),
+        };
+        let first = stop_active_session_at(&state_arc, Some("default"), Some(&cp1), base_t + 45).unwrap();
+        assert_eq!(first.duration_secs, 45);
+
+        // Retrying exact checkpoint_seq=1 must NOT double-count seconds!
+        let retry1 = stop_active_session_at(&state_arc, Some("default"), Some(&cp1), base_t + 47).unwrap();
+        assert_eq!(retry1.duration_secs, 45);
+        assert_eq!(state_arc.lock().unwrap().user_ref("default").data.history[0].duration_secs, 45);
+
+        // Next checkpoint_seq=2 adds 45s -> total 90s
+        let cp2 = SessionStopReq {
+            elapsed_secs: Some(45),
+            anime_id: Some("sg".into()),
+            episode_id: Some("ep1".into()),
+            playlist_id: None,
+            checkpoint: true,
+            session_id: Some("ses-idem".into()),
+            checkpoint_seq: Some(2),
+        };
+        let second = stop_active_session_at(&state_arc, Some("default"), Some(&cp2), base_t + 90).unwrap();
+        assert_eq!(second.duration_secs, 90);
+
+        // Final stop checkpoint_seq=3 adds 30s -> total 120s and ends session
+        let stop3 = SessionStopReq {
+            elapsed_secs: Some(30),
+            anime_id: Some("sg".into()),
+            episode_id: Some("ep1".into()),
+            playlist_id: None,
+            checkpoint: false,
+            session_id: Some("ses-idem".into()),
+            checkpoint_seq: Some(3),
+        };
+        let third = stop_active_session_at(&state_arc, Some("default"), Some(&stop3), base_t + 120).unwrap();
+        assert_eq!(third.duration_secs, 120);
+
+        // Retrying final stop checkpoint_seq=3 AFTER active_session is gone must still dedupe!
+        let retry3 = stop_active_session_at(&state_arc, Some("default"), Some(&stop3), base_t + 150).unwrap();
+        assert_eq!(retry3.duration_secs, 120);
+        assert_eq!(state_arc.lock().unwrap().user_ref("default").data.history[0].duration_secs, 120);
 
         let _ = fs::remove_dir_all(&dir);
     }

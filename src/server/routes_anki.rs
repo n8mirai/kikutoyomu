@@ -1,5 +1,97 @@
 use super::*;
 
+#[derive(Clone, Default, Debug)]
+pub(super) struct AnkiWordSrs {
+    pub interval: u32,
+    pub reps: u32,
+    pub lapses: u32,
+    pub mature: bool,
+    pub active_learning: bool,
+    pub note_id: Option<i64>,
+}
+
+/// Reconciles local `MingoCard` rows against imported Anki SRS entries (SG-014):
+/// - Updates SRS ONLY via a verified persistent `anki_note_id` link OR an explicit `sango_card_id`.
+/// - NEVER claims an unlinked queued card by word alone (word matches inform vocab maturity only).
+pub(super) fn reconcile_anki_cards_with_srs(
+    cards: &mut [MingoCard],
+    by_note: &HashMap<i64, AnkiWordSrs>,
+    by_sango_card_id: &HashMap<String, AnkiWordSrs>,
+    jm: Option<&LocalJmDict>,
+) -> (bool, Vec<String>) {
+    let mut claimed_notes: HashMap<i64, String> = HashMap::new();
+    for card in cards.iter() {
+        if let Some(nid) = card.anki_note_id {
+            claimed_notes.entry(nid).or_insert_with(|| card.id.clone());
+        }
+    }
+
+    let mut cards_dirty = false;
+    let mut sango_card_words: Vec<String> = Vec::new();
+
+    for card in cards.iter_mut() {
+        let raw_tw = card.target_word.trim();
+        let canon_tw = if !raw_tw.is_empty() && crate::vocab::has_jp_char(raw_tw) {
+            crate::vocab::canonicalize_word_safe(jm, raw_tw)
+        } else {
+            String::new()
+        };
+
+        let matched_srs: Option<(&AnkiWordSrs, bool)> = if let Some(nid) = card.anki_note_id {
+            by_note.get(&nid).map(|s| (s, false))
+        } else if let Some(srs) = by_sango_card_id.get(&card.id) {
+            let can_bind = match srs.note_id {
+                Some(nid) => claimed_notes
+                    .get(&nid)
+                    .map(|owner| owner == &card.id)
+                    .unwrap_or(true),
+                None => false,
+            };
+            if can_bind {
+                Some((srs, true))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some((srs, bind_from_explicit_id)) = matched_srs {
+            let bind_note_id = if bind_from_explicit_id && card.anki_note_id.is_none() {
+                srs.note_id
+            } else {
+                None
+            };
+            let next_note_id = card.anki_note_id.or(bind_note_id);
+            let next_synced = card.anki_synced || next_note_id.is_some();
+            if card.anki_interval_days != srs.interval
+                || card.anki_reps != srs.reps
+                || card.anki_lapses != srs.lapses
+                || card.anki_mature != srs.mature
+                || card.anki_note_id != next_note_id
+                || card.anki_synced != next_synced
+            {
+                card.anki_interval_days = srs.interval;
+                card.anki_reps = srs.reps;
+                card.anki_lapses = srs.lapses;
+                card.anki_mature = srs.mature;
+                card.anki_note_id = next_note_id;
+                card.anki_synced = next_synced;
+                if let Some(nid) = next_note_id {
+                    claimed_notes.insert(nid, card.id.clone());
+                }
+                cards_dirty = true;
+            }
+        }
+
+        if card.anki_synced && !canon_tw.is_empty() {
+            sango_card_words.push(canon_tw);
+        }
+    }
+
+    (cards_dirty, sango_card_words)
+}
+
 pub(super) fn matches(path_only: &str) -> bool {
     path_only == "/api/anki/sync-vocab"
         || path_only == "/api/anki/proxy"
@@ -54,18 +146,10 @@ pub(super) fn handle(
             .map(|d| (d as u32).clamp(1, 365))
             .unwrap_or_else(|| if cfg_maturity == 0 { 21 } else { cfg_maturity.clamp(1, 365) });
 
-        #[derive(Clone, Default)]
-        struct AnkiWordSrs {
-            interval: u32,
-            reps: u32,
-            lapses: u32,
-            mature: bool,
-            active_learning: bool,
-            note_id: Option<i64>,
-        }
-
         let mut by_word: HashMap<String, AnkiWordSrs> = HashMap::new();
         let mut by_note: HashMap<i64, AnkiWordSrs> = HashMap::new();
+        let mut by_sango_card_id: HashMap<String, AnkiWordSrs> = HashMap::new();
+        let mut ambiguous_sango_card_ids: HashSet<String> = HashSet::new();
 
         {
             let jm_g = jm_arc.lock().unwrap();
@@ -81,6 +165,22 @@ pub(super) fn handle(
                 for c in arr {
                     let raw_w = c["word"].as_str().unwrap_or("").trim();
                     let note_id = c["note_id"].as_i64().filter(|&n| n > 0);
+                    let explicit_sango_card_id: Option<String> = c["sango_card_id"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_string())
+                        .or_else(|| {
+                            c["tags"].as_array().and_then(|tags| {
+                                tags.iter().find_map(|t| {
+                                    t.as_str()
+                                        .and_then(|s| s.strip_prefix("sango::card::"))
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                        .map(|s| s.to_string())
+                                })
+                            })
+                        });
                     let interval = c["interval"].as_i64().unwrap_or(0).max(0) as u32;
                     let reps = c["reps"].as_u64().unwrap_or(0) as u32;
                     let lapses = c["lapses"].as_u64().unwrap_or(0) as u32;
@@ -105,6 +205,26 @@ pub(super) fn handle(
                         ne.mature |= is_mature;
                         ne.active_learning |= is_active;
                         ne.note_id = Some(nid);
+
+                        if let Some(ref scid) = explicit_sango_card_id {
+                            if !ambiguous_sango_card_ids.contains(scid) {
+                                if let Some(existing) = by_sango_card_id.get(scid) {
+                                    if existing.note_id != Some(nid) {
+                                        by_sango_card_id.remove(scid);
+                                        ambiguous_sango_card_ids.insert(scid.clone());
+                                    }
+                                }
+                                if !ambiguous_sango_card_ids.contains(scid) {
+                                    let se = by_sango_card_id.entry(scid.clone()).or_default();
+                                    if interval > se.interval { se.interval = interval; }
+                                    if reps > se.reps { se.reps = reps; }
+                                    if lapses > se.lapses { se.lapses = lapses; }
+                                    se.mature |= is_mature;
+                                    se.active_learning |= is_active;
+                                    se.note_id = Some(nid);
+                                }
+                            }
+                        }
                     }
 
                     let canon = canonicalize(raw_w);
@@ -121,51 +241,22 @@ pub(super) fn handle(
         }
 
         // Update Sango's local MingoCards with live Anki SRS intervals & maturity!
+        // SG-014: Bind note identity ONLY via explicit `sango_card_id` or verified persistent `anki_note_id`.
         let cards_dir = app_root.join("data").join("cards").join(&cur_acct);
         let cards_file = cards_dir.join("cards.json");
         let mut deck = match routes_cards::DeckWrite::open(&cards_file) {
             Ok(deck) => deck,
             Err(e) => return routes_cards::deck_error(req, e),
         };
-        let mut cards_dirty = false;
-        let mut sango_card_words: Vec<String> = Vec::new();
-        {
+        let (cards_dirty, sango_card_words) = {
             let jm_g = jm_arc.lock().unwrap();
-            for card in &mut deck.cards {
-                let raw_tw = card.target_word.trim();
-                let canon_tw = if !raw_tw.is_empty() && crate::vocab::has_jp_char(raw_tw) {
-                    crate::vocab::canonicalize_word_safe(jm_g.as_ref(), raw_tw)
-                } else {
-                    String::new()
-                };
-                let matched_srs = card.anki_note_id
-                    .and_then(|nid| by_note.get(&nid))
-                    .or_else(|| if !canon_tw.is_empty() { by_word.get(&canon_tw) } else { None });
-                if let Some(srs) = matched_srs {
-                    if card.anki_interval_days != srs.interval
-                        || card.anki_reps != srs.reps
-                        || card.anki_lapses != srs.lapses
-                        || card.anki_mature != srs.mature
-                        || (srs.note_id.is_some() && !card.anki_synced)
-                    {
-                        card.anki_interval_days = srs.interval;
-                        card.anki_reps = srs.reps;
-                        card.anki_lapses = srs.lapses;
-                        card.anki_mature = srs.mature;
-                        if card.anki_note_id.is_none() && srs.note_id.is_some() {
-                            card.anki_note_id = srs.note_id;
-                        }
-                        if card.anki_note_id.is_some() {
-                            card.anki_synced = true;
-                        }
-                        cards_dirty = true;
-                    }
-                }
-                if card.anki_synced && !canon_tw.is_empty() {
-                    sango_card_words.push(canon_tw.clone());
-                }
-            }
-        }
+            reconcile_anki_cards_with_srs(
+                &mut deck.cards,
+                &by_note,
+                &by_sango_card_id,
+                jm_g.as_ref(),
+            )
+        };
         if cards_dirty {
             if let Err(e) = deck.commit() {
                 return routes_cards::deck_error(req, e);
@@ -183,6 +274,8 @@ pub(super) fn handle(
             let mut st = state_arc.lock().unwrap();
             // CRITICAL: Re-ensure caller's exact account after releasing mutex during JMdict/cards I/O!
             let _ = st.ensure_loaded_account(&cur_acct);
+            let prev_vocab = st.user_ref(&caller_acct_id).vocab.clone();
+            let prev_active = st.user_ref(&caller_acct_id).active_session.clone();
             let mut vocab_dirty = false;
 
             if auto_sync || force_sync {
@@ -224,7 +317,16 @@ pub(super) fn handle(
                     }
                 }
                 if vocab_dirty {
-                    let rev = st.save_vocab_and_profile_for(&caller_acct_id);
+                    // SG-012: Commit profile to disk BEFORE publishing memory/revision/200 OK!
+                    let rev = match st.try_save_vocab(&caller_acct_id) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            let u = st.user_mut(&caller_acct_id);
+                            u.vocab = prev_vocab;
+                            u.active_session = prev_active;
+                            return respond_err(req, 500, &format!("Failed persisting Anki vocab sync: {}", e));
+                        }
+                    };
                     (st.user_ref(&caller_acct_id).vocab.clone(), rev)
                 } else {
                     let rev = st.vocab_rev(&cur_acct);

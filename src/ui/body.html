@@ -228,10 +228,10 @@
               </div>
               <div class="row-inline" style="margin-bottom:12px">
                 <div class="field" style="flex:1;margin-bottom:0"><label>Daily goal (min)</label><input id="s-goal" type="number" min="5" max="720" value="60"></div>
-                <div class="field" style="flex:1;margin-bottom:0"><label>Min session (s)</label><input id="s-min" type="number" min="1" max="600" value="5"></div>
+                <div class="field" style="flex:1;margin-bottom:0"><label>Min session (s)</label><input id="s-min" type="number" min="1" max="600" value="5" title="Minimum total duration for a logical watch session across checkpoints"></div>
               </div>
               <div id="s-builtin-note" class="set-inset-box">
-                Built-in Sango tracking logs every watch &amp; listen session locally with daily streaks, goal progress, and per-session word stats.
+                Built-in Sango tracking accumulates live checkpoints across each viewing session, applies your minimum session duration to the full session total, and logs daily streaks, goal progress, and per-session word stats.
               </div>
             </div>
             <div class="set-glass-card">
@@ -1018,13 +1018,15 @@
           <div class="books-rail-top">
             <div class="dg-spine-ctrl-row">
               <div class="cs-seg-group ds-rail-tabs-seg" id="ds-rail-tabs" role="tablist" aria-label="Word filter">
-                <button type="button" class="cs-seg-btn" data-ds-rtab="all" role="tab">Search</button>
-                <button type="button" class="cs-seg-btn on" data-ds-rtab="learning" role="tab">Learn</button>
-                <button type="button" class="cs-seg-btn" data-ds-rtab="known" role="tab">Known</button>
+                <button type="button" class="cs-seg-btn on" data-ds-rtab="learning" role="tab" aria-selected="true">Learn</button>
+                <button type="button" class="cs-seg-btn" data-ds-rtab="known" role="tab" aria-selected="false">Known</button>
               </div>
               <span class="dg-spine-count" id="ds-rail-count">0 known</span>
             </div>
             <div class="ds-rail-search-row">
+              <button type="button" class="ds-rail-icon-btn ds-rail-dock-btn" id="ds-search-mode-btn" data-ds-rtab="all" aria-pressed="false" title="Search all words &amp; recent lookups" aria-label="Search all words">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+              </button>
               <div class="ds-search-box dg-search-wrap">
                 <input id="ds-search-inp" type="text" placeholder="Filter words, kana, English…" autocomplete="off" spellcheck="false" aria-label="Search words">
                 <button type="button" class="ds-search-clr dg-search-clr" id="ds-search-clr" hidden aria-label="Clear search">×</button>
@@ -1041,11 +1043,8 @@
           <div class="books-rail-top dg-spine-top">
             <div class="dg-spine-ctrl-row">
               <div class="cs-seg-group dg-view-seg" id="dg-view-seg" role="tablist" aria-label="Grammar view">
-                <button type="button" class="cs-seg-btn dg-view-seg-btn" id="dg-map-toggle" data-dg-view-mode="chapters" role="tab" aria-selected="false" aria-pressed="false" title="Glossary (M)" aria-label="Glossary">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="12" y2="6"/><circle cx="17.5" cy="6" r="2"/><line x1="4" y1="12" x2="12" y2="12"/><circle cx="17.5" cy="12" r="2"/><line x1="4" y1="18" x2="12" y2="18"/><circle cx="17.5" cy="18" r="2"/></svg>
-                </button>
                 <button type="button" class="cs-seg-btn dg-view-seg-btn on" id="dg-view-cinema" data-dg-view-mode="cinema" role="tab" aria-selected="true" title="Cinema" aria-label="Cinema">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 9.5a2.4 2.4 0 0 1 2.2-3.3 2.7 2.7 0 0 1 4.9-.5 2.5 2.5 0 0 1 4.4 1.2 2.2 2.2 0 0 1 .2 2.6"/><path d="M5.5 9.5h13l-1.7 10.6a1.4 1.4 0 0 1-1.4 1.2H8.6a1.4 1.4 0 0 1-1.4-1.2L5.5 9.5z"/><line x1="9.6" y1="9.5" x2="10.4" y2="21.3"/><line x1="14.4" y1="9.5" x2="13.6" y2="21.3"/></svg>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11h16v7.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V11z"/><path d="M4 11L3.35 7.9a1.2 1.2 0 0 1 .93-1.42L18.1 3.7a1.2 1.2 0 0 1 1.42.93l.65 3.1L4 11z"/><line x1="7.9" y1="6.85" x2="10.1" y2="9.75"/><line x1="12.9" y1="5.8" x2="15.1" y2="8.7"/><polygon points="10.2 13.4 15.2 15.8 10.2 18.2" fill="currentColor" stroke="none"/></svg>
                 </button>
                 <button type="button" class="cs-seg-btn dg-view-seg-btn" id="dg-view-textbook" data-dg-view-mode="notes" role="tab" aria-selected="false" title="Book" aria-label="Book">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11a3 3 0 0 1 3 3v14a2 2 0 0 0-2-2H4.5A2.5 2.5 0 0 1 2 15.5v-10z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H13a3 3 0 0 0-3 3v14a2 2 0 0 1 2-2h7.5A2.5 2.5 0 0 0 22 15.5v-10z"/></svg>
@@ -1053,9 +1052,14 @@
               </div>
               <span class="dg-spine-count" id="dg-settled-count">0 settled</span>
             </div>
-            <div class="dg-search-wrap">
-              <input id="dg-search-inp" type="text" placeholder="Filter grammar…" autocomplete="off" spellcheck="false" aria-label="Filter grammar">
-              <button type="button" class="dg-search-clr" id="dg-search-clr" hidden aria-label="Clear filter">×</button>
+            <div class="ds-rail-search-row">
+              <button type="button" class="ds-rail-icon-btn ds-rail-dock-btn" id="dg-map-toggle" data-dg-view-mode="chapters" aria-pressed="false" title="Glossary (M)" aria-label="Glossary">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="12" y2="6"/><circle cx="17.5" cy="6" r="2"/><line x1="4" y1="12" x2="12" y2="12"/><circle cx="17.5" cy="12" r="2"/><line x1="4" y1="18" x2="12" y2="18"/><circle cx="17.5" cy="18" r="2"/></svg>
+              </button>
+              <div class="dg-search-wrap">
+                <input id="dg-search-inp" type="text" placeholder="Filter grammar…" autocomplete="off" spellcheck="false" aria-label="Filter grammar">
+                <button type="button" class="dg-search-clr" id="dg-search-clr" hidden aria-label="Clear filter">×</button>
+              </div>
             </div>
           </div>
           <div class="dg-spine-list" id="dg-spine-list" role="list"></div>
@@ -1208,7 +1212,7 @@
         <button class="icon-btn" id="seed-refresh-btn" title="Refresh Engine" style="width:26px;height:26px">↻</button>
       </div>
 
-      <input type="file" id="engine-sub-file-inp" accept=".srt,.ass,.ssa,.vtt,.zip" multiple hidden>
+      <input type="file" id="engine-sub-file-inp" accept=".srt,.ass,.ssa,.vtt,.zip" hidden>
 
       <div class="engine-workbench" id="engine-workbench">
         <!-- LEFT PANE: CPU-CORE MATRIX GUI -->

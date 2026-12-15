@@ -1,7 +1,85 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
-use crate::models::{HistoryEntry, UserProfile};
+use crate::models::{HistoryEntry, Playlist, UserProfile};
+use crate::vocab::WordStatus;
+
+#[derive(Debug, Clone)]
+struct HttpJsonResp {
+    status: u16,
+    body: String,
+    etag: Option<String>,
+    cloud_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CloudSnapshot {
+    pub profile: Option<UserProfile>,
+    pub revision: u64,
+    pub etag: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushOutcome {
+    Ok {
+        revision: u64,
+        etag: Option<String>,
+    },
+    Conflict {
+        remote_revision: Option<u64>,
+        remote_etag: Option<String>,
+    },
+}
+
+fn parse_http_response_with_headers(raw: &str) -> HttpJsonResp {
+    let mut rest = raw;
+    let mut status: u16 = 0;
+    let mut etag: Option<String> = None;
+    let mut cloud_revision: Option<u64> = None;
+
+    while rest.starts_with("HTTP/") {
+        let (hdr_block, after) = if let Some((h, b)) = rest.split_once("\r\n\r\n") {
+            (h, b)
+        } else if let Some((h, b)) = rest.split_once("\n\n") {
+            (h, b)
+        } else {
+            break;
+        };
+        let mut lines = hdr_block.lines();
+        if let Some(status_line) = lines.next() {
+            status = status_line
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<u16>().ok())
+                .unwrap_or(0);
+        }
+        etag = None;
+        cloud_revision = None;
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':') {
+                let kl = k.trim().to_ascii_lowercase();
+                let val = v.trim();
+                if kl == "etag" && !val.is_empty() {
+                    etag = Some(val.to_string());
+                } else if kl == "x-cloud-revision" {
+                    cloud_revision = val.parse::<u64>().ok();
+                }
+            }
+        }
+        rest = after;
+        // Skip intermediate 1xx responses (e.g. 100 Continue)
+        if !(100..200).contains(&status) {
+            break;
+        }
+    }
+
+    HttpJsonResp {
+        status,
+        body: rest.to_string(),
+        etag,
+        cloud_revision,
+    }
+}
 
 /// Clean URL parser for `https://host[:port]/base_path` (no external crates).
 fn parse_https_url(raw: &str) -> Result<(String, u16, String, bool), String> {
@@ -31,13 +109,14 @@ fn parse_https_url(raw: &str) -> Result<(String, u16, String, bool), String> {
 }
 
 #[cfg(windows)]
-fn winhttp_json_req(
+fn winhttp_json_req_ex(
     method: &str,
     base_url: &str,
     subpath: &str,
     secret: &str,
     body: Option<&str>,
-) -> Result<(u16, String), String> {
+    extra_headers: &[(&str, &str)],
+) -> Result<HttpJsonResp, String> {
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::GetLastError;
@@ -88,6 +167,9 @@ fn winhttp_json_req(
     if !secret.trim().is_empty() {
         hdrs.push_str(&format!("Authorization: Bearer {}\r\n", secret.trim()));
     }
+    for (k, v) in extra_headers {
+        hdrs.push_str(&format!("{}: {}\r\n", k, v));
+    }
     let headers_w = to_wide(&hdrs);
     let bytes = body.map(|b| b.as_bytes()).unwrap_or(&[]);
     let ptr = if bytes.is_empty() {
@@ -127,6 +209,45 @@ fn winhttp_json_req(
         );
     }
 
+    let query_custom_hdr = |name: &str| -> Option<String> {
+        let name_w = to_wide(name);
+        let mut buf_len: u32 = 0;
+        unsafe {
+            WinHttpQueryHeaders(
+                request.0,
+                WINHTTP_QUERY_CUSTOM,
+                name_w.as_ptr(),
+                null_mut(),
+                &mut buf_len,
+                null_mut(),
+            );
+        }
+        if buf_len == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; (buf_len as usize / 2) + 2];
+        let mut actual = (buf.len() * 2) as u32;
+        let ok = unsafe {
+            WinHttpQueryHeaders(
+                request.0,
+                WINHTTP_QUERY_CUSTOM,
+                name_w.as_ptr(),
+                buf.as_mut_ptr() as *mut c_void,
+                &mut actual,
+                null_mut(),
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let wlen = (actual as usize / 2).min(buf.len());
+        let s = String::from_utf16_lossy(&buf[..wlen]).trim_end_matches('\0').trim().to_string();
+        if s.is_empty() { None } else { Some(s) }
+    };
+
+    let etag = query_custom_hdr("ETag");
+    let cloud_revision = query_custom_hdr("X-Cloud-Revision").and_then(|s| s.parse::<u64>().ok());
+
     let mut resp_bytes = Vec::new();
     loop {
         let mut avail: u32 = 0;
@@ -144,17 +265,23 @@ fn winhttp_json_req(
         resp_bytes.extend_from_slice(&chunk);
     }
 
-    Ok((status as u16, String::from_utf8_lossy(&resp_bytes).to_string()))
+    Ok(HttpJsonResp {
+        status: status as u16,
+        body: String::from_utf8_lossy(&resp_bytes).to_string(),
+        etag,
+        cloud_revision,
+    })
 }
 
 #[cfg(not(windows))]
-fn winhttp_json_req(
+fn winhttp_json_req_ex(
     method: &str,
     base_url: &str,
     subpath: &str,
     secret: &str,
     body: Option<&str>,
-) -> Result<(u16, String), String> {
+    extra_headers: &[(&str, &str)],
+) -> Result<HttpJsonResp, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
@@ -171,6 +298,7 @@ fn winhttp_json_req(
     let mut cmd = Command::new("/usr/bin/curl");
     cmd.args([
         "-sS",
+        "-i",
         "--http1.1",
         "--max-time",
         "20",
@@ -182,11 +310,12 @@ fn winhttp_json_req(
         "Accept: application/json",
         "-H",
         "User-Agent: kiku-jp-immersion/0.1",
-        "-w",
-        "\n%{http_code}",
     ]);
     if !secret.trim().is_empty() {
         cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
+    }
+    for (k, v) in extra_headers {
+        cmd.args(["-H", &format!("{}: {}", k, v)]);
     }
     if body.is_some() {
         cmd.args(["--data-binary", "@-"]);
@@ -212,9 +341,18 @@ fn winhttp_json_req(
         ));
     }
     let raw = String::from_utf8_lossy(&out.stdout);
-    let (resp_body, code_s) = raw.rsplit_once('\n').unwrap_or((&raw, "0"));
-    let status: u16 = code_s.trim().parse().unwrap_or(0);
-    Ok((status, resp_body.to_string()))
+    Ok(parse_http_response_with_headers(&raw))
+}
+
+fn winhttp_json_req(
+    method: &str,
+    base_url: &str,
+    subpath: &str,
+    secret: &str,
+    body: Option<&str>,
+) -> Result<(u16, String), String> {
+    let resp = winhttp_json_req_ex(method, base_url, subpath, secret, body, &[])?;
+    Ok((resp.status, resp.body))
 }
 
 fn profile_subpath(account_id: &str) -> String {
@@ -229,79 +367,218 @@ fn profile_subpath(account_id: &str) -> String {
     }
 }
 
-pub fn pull_profile(base_url: &str, secret: &str, account_id: &str) -> Result<Option<UserProfile>, String> {
+pub fn pull_profile_with_rev(base_url: &str, secret: &str, account_id: &str) -> Result<CloudSnapshot, String> {
     let subpath = profile_subpath(account_id);
-    let (status, body) = winhttp_json_req("GET", base_url, &subpath, secret, None)?;
-    if status == 404 {
-        return Ok(None);
+    let resp = winhttp_json_req_ex("GET", base_url, &subpath, secret, None, &[])?;
+    if resp.status == 404 {
+        return Ok(CloudSnapshot {
+            profile: None,
+            revision: 0,
+            etag: None,
+        });
     }
-    if status < 200 || status >= 300 {
-        return Err(format!("Cloud pull HTTP {}: {}", status, body.chars().take(160).collect::<String>()));
+    if resp.status < 200 || resp.status >= 300 {
+        return Err(format!(
+            "Cloud pull HTTP {}: {}",
+            resp.status,
+            resp.body.chars().take(160).collect::<String>()
+        ));
     }
-    if body.trim().is_empty() || body.trim() == "null" {
-        return Ok(None);
+    if resp.body.trim().is_empty() || resp.body.trim() == "null" {
+        return Ok(CloudSnapshot {
+            profile: None,
+            revision: 0,
+            etag: None,
+        });
     }
-    let prof: UserProfile =
-        serde_json::from_str(&body).map_err(|e| format!("Invalid cloud profile JSON: {}", e))?;
-    Ok(Some(prof))
+    let mut prof: UserProfile = serde_json::from_str(&resp.body)
+        .map_err(|e| format!("Invalid cloud profile JSON: {}", e))?;
+    let rev = resp
+        .cloud_revision
+        .filter(|&r| r >= 1)
+        .unwrap_or_else(|| prof.cloud_revision.max(1));
+    prof.cloud_revision = rev;
+    if resp.etag.is_some() {
+        prof.cloud_etag = resp.etag.clone();
+    }
+    Ok(CloudSnapshot {
+        profile: Some(prof),
+        revision: rev,
+        etag: resp.etag,
+    })
 }
 
-pub fn push_profile(base_url: &str, secret: &str, account_id: &str, profile: &UserProfile) -> Result<(), String> {
+#[allow(dead_code)]
+pub fn pull_profile(base_url: &str, secret: &str, account_id: &str) -> Result<Option<UserProfile>, String> {
+    Ok(pull_profile_with_rev(base_url, secret, account_id)?.profile)
+}
+
+pub fn push_profile_conditional(
+    base_url: &str,
+    secret: &str,
+    account_id: &str,
+    profile: &UserProfile,
+    base_revision: u64,
+    base_etag: Option<&str>,
+) -> Result<PushOutcome, String> {
     let mut clean = profile.clone();
     clean.config.toggl_api_token.clear();
     clean.config.gemini_api_key.clear();
+    clean.cloud_revision = base_revision.saturating_add(1);
     let json = serde_json::to_string(&clean).map_err(|e| format!("Serialize error: {}", e))?;
     let subpath = profile_subpath(account_id);
-    let (status, body) = winhttp_json_req("PUT", base_url, &subpath, secret, Some(&json))?;
-    if status < 200 || status >= 300 {
-        return Err(format!("Cloud push HTTP {}: {}", status, body.chars().take(160).collect::<String>()));
+    let rev_str = base_revision.to_string();
+    let mut extra: Vec<(&str, &str)> = vec![("X-Base-Revision", rev_str.as_str())];
+    if let Some(et) = base_etag.map(str::trim).filter(|s| !s.is_empty()) {
+        if base_revision > 0 {
+            extra.push(("If-Match", et));
+        }
     }
-    Ok(())
+    let resp = winhttp_json_req_ex("PUT", base_url, &subpath, secret, Some(&json), &extra)?;
+    if resp.status == 409 || resp.status == 412 {
+        let parsed: serde_json::Value = serde_json::from_str(&resp.body).unwrap_or_default();
+        let remote_revision = resp
+            .cloud_revision
+            .or_else(|| parsed["revision"].as_u64());
+        let remote_etag = resp
+            .etag
+            .or_else(|| parsed["etag"].as_str().map(|s| s.to_string()));
+        return Ok(PushOutcome::Conflict {
+            remote_revision,
+            remote_etag,
+        });
+    }
+    if resp.status < 200 || resp.status >= 300 {
+        return Err(format!(
+            "Cloud push HTTP {}: {}",
+            resp.status,
+            resp.body.chars().take(160).collect::<String>()
+        ));
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&resp.body).unwrap_or_default();
+    let revision = resp
+        .cloud_revision
+        .or_else(|| parsed["revision"].as_u64())
+        .unwrap_or_else(|| base_revision.saturating_add(1));
+    let etag = resp
+        .etag
+        .or_else(|| parsed["etag"].as_str().map(|s| s.to_string()));
+    Ok(PushOutcome::Ok { revision, etag })
 }
 
-/// Lossless union-merge of remote cloud profile into local profile so multiple Kiku instances
-/// never clobber each other's known words, listening history, or episode progress!
-pub fn merge_profiles(local: &mut UserProfile, remote: UserProfile) {
-    // 1. Vocab: union known, learning, ignored, unignored (known wins over learning)
-    for w in remote.vocab.known {
-        local.vocab.learning.remove(&w);
-        local.vocab.ignored.remove(&w);
-        local.vocab.priority.remove(&w);
-        local.vocab.unignored.remove(&w);
-        local.vocab.known.insert(w);
+#[allow(dead_code)]
+pub fn push_profile(base_url: &str, secret: &str, account_id: &str, profile: &UserProfile) -> Result<(), String> {
+    match push_profile_conditional(
+        base_url,
+        secret,
+        account_id,
+        profile,
+        profile.cloud_revision,
+        profile.cloud_etag.as_deref(),
+    )? {
+        PushOutcome::Ok { .. } => Ok(()),
+        PushOutcome::Conflict { remote_revision, .. } => Err(format!(
+            "Cloud push conflict (remote revision {:?})",
+            remote_revision
+        )),
     }
-    for w in remote.vocab.priority {
-        if !local.vocab.known.contains(&w) && !local.vocab.ignored.contains(&w) {
-            local.vocab.learning.remove(&w);
-            local.vocab.unignored.remove(&w);
-            local.vocab.priority.insert(w);
+}
+
+/// Ensures every row in `history` has a globally unique `id` while preserving the shared
+/// logical `session_id` on split chunks (SG-021 migration). Returns `true` if any row changed.
+pub fn migrate_duplicate_history_ids(
+    history: &mut [HistoryEntry],
+    deleted_ids: &BTreeSet<String>,
+) -> bool {
+    let mut existing: HashSet<String> = history.iter().map(|h| h.id.clone()).collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut migrated = false;
+
+    for h in history.iter_mut() {
+        if seen.insert(h.id.clone()) {
+            continue;
+        }
+        let orig_id = h.id.clone();
+        if h.session_id.is_none() {
+            h.session_id = Some(orig_id.clone());
+        }
+        let mut n: u32 = 2;
+        loop {
+            let cand = format!("{}-c{}", orig_id, n);
+            if !existing.contains(&cand) && !seen.contains(&cand) && !deleted_ids.contains(&cand) {
+                h.id = cand.clone();
+                existing.insert(cand.clone());
+                seen.insert(cand);
+                migrated = true;
+                break;
+            }
+            n = n.saturating_add(1);
         }
     }
-    for w in remote.vocab.learning {
-        if !local.vocab.known.contains(&w)
-            && !local.vocab.ignored.contains(&w)
-            && !local.vocab.priority.contains(&w)
-        {
-            local.vocab.unignored.remove(&w);
-            local.vocab.learning.insert(w);
+    migrated
+}
+
+fn word_state_tie_rank(status: WordStatus, unignored: bool) -> u8 {
+    match status {
+        WordStatus::Known => 5,
+        WordStatus::Ignored => 4,
+        WordStatus::Priority => 3,
+        WordStatus::Learning => 2,
+        WordStatus::Unknown => {
+            if unignored {
+                1
+            } else {
+                0
+            }
         }
     }
-    for w in remote.vocab.ignored {
-        if !local.vocab.known.contains(&w) && !local.vocab.unignored.contains(&w) {
-            local.vocab.learning.remove(&w);
-            local.vocab.priority.remove(&w);
-            local.vocab.ignored.insert(w);
-        }
+}
+
+/// Convergent, timestamp-aware merge of remote cloud profile into local profile so multiple
+/// Sango instances preserve progress while respecting newer demotions and playlist deletions (SG-013)!
+pub fn merge_profiles(local: &mut UserProfile, mut remote: UserProfile) {
+    // 1. Vocab: per-word LWW merge using `word_edited_at` timestamps; ties (including legacy 0==0)
+    //    use a deterministic symmetric precedence order (Known > Ignored > Priority > Learning > Unignored > Unknown)
+    //    so merge(A, B) == merge(B, A) and demotions beat stale snapshots!
+    let mut all_words: BTreeSet<String> = BTreeSet::new();
+    for s in [
+        &local.vocab.known,
+        &local.vocab.learning,
+        &local.vocab.priority,
+        &local.vocab.ignored,
+        &local.vocab.unignored,
+        &remote.vocab.known,
+        &remote.vocab.learning,
+        &remote.vocab.priority,
+        &remote.vocab.ignored,
+        &remote.vocab.unignored,
+    ] {
+        all_words.extend(s.iter().cloned());
     }
-    for w in remote.vocab.unignored {
-        if !local.vocab.known.contains(&w)
-            && !local.vocab.learning.contains(&w)
-            && !local.vocab.priority.contains(&w)
-            && !local.vocab.ignored.contains(&w)
-        {
-            local.vocab.unignored.insert(w);
-        }
+    all_words.extend(local.vocab.word_edited_at.keys().cloned());
+    all_words.extend(remote.vocab.word_edited_at.keys().cloned());
+
+    let local_snap = local.vocab.clone();
+    for w in all_words {
+        let l_ts = local_snap.word_edited_at.get(&w).copied().unwrap_or(0);
+        let r_ts = remote.vocab.word_edited_at.get(&w).copied().unwrap_or(0);
+        let l_st = local_snap.status_of(&w);
+        let l_unig = local_snap.unignored.contains(&w);
+        let r_st = remote.vocab.status_of(&w);
+        let r_unig = remote.vocab.unignored.contains(&w);
+
+        let (win_st, win_unig, win_ts) = if l_ts > r_ts {
+            (l_st, l_unig, l_ts)
+        } else if r_ts > l_ts {
+            (r_st, r_unig, r_ts)
+        } else if word_state_tie_rank(r_st, r_unig) > word_state_tie_rank(l_st, l_unig) {
+            (r_st, r_unig, r_ts)
+        } else {
+            (l_st, l_unig, l_ts)
+        };
+        local.vocab.apply_merged_word_state(&w, win_st, win_unig, win_ts);
     }
+
     for (day, cnt) in remote.vocab.daily_known {
         let entry = local.vocab.daily_known.entry(day).or_insert(0);
         if cnt > *entry {
@@ -313,8 +590,10 @@ pub fn merge_profiles(local: &mut UserProfile, remote: UserProfile) {
     }
 
     // 2. History: union deletion tombstones first so deleted sessions NEVER resurrect from cloud sync,
-    //    then deduplicate remaining entries by id, keeping longer duration & toggl_synced=true if either synced
+    //    migrate any legacy duplicate row IDs before deduplicating by id, keeping longer duration & toggl_synced=true
     local.deleted_history_ids.extend(remote.deleted_history_ids);
+    migrate_duplicate_history_ids(&mut local.history, &local.deleted_history_ids);
+    migrate_duplicate_history_ids(&mut remote.history, &local.deleted_history_ids);
     let mut hist_map: BTreeMap<String, HistoryEntry> = BTreeMap::new();
     for h in local.history.drain(..) {
         if !local.deleted_history_ids.contains(&h.id) {
@@ -335,12 +614,15 @@ pub fn merge_profiles(local: &mut UserProfile, remote: UserProfile) {
                 lh.toggl_entry_id = rh.toggl_entry_id;
                 lh.toggl_error = None;
             }
+            if lh.session_id.is_none() && rh.session_id.is_some() {
+                lh.session_id = rh.session_id;
+            }
         } else {
             hist_map.insert(rh.id.clone(), rh);
         }
     }
     let mut merged_hist: Vec<HistoryEntry> = hist_map.into_values().collect();
-    merged_hist.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    merged_hist.sort_by(|a, b| b.started_at.cmp(&a.started_at).then_with(|| a.id.cmp(&b.id)));
     local.history = merged_hist;
 
     // 3. Episode progress: keep higher completions & newer last_played_at position
@@ -371,12 +653,58 @@ pub fn merge_profiles(local: &mut UserProfile, remote: UserProfile) {
         }
     }
 
-    // 5. Playlists: union by id (keep local version if same id)
-    for pl in remote.playlists {
-        if !local.playlists.iter().any(|x| x.id == pl.id) {
-            local.playlists.push(pl);
+    // 5. Playlists: revision-aware LWW merge with deletion tombstones (SG-013)
+    for (pid, r_del) in remote.deleted_playlist_ids {
+        let entry = local.deleted_playlist_ids.entry(pid).or_insert(0);
+        if r_del > *entry {
+            *entry = r_del;
         }
     }
+    let mut pl_map: BTreeMap<String, (Playlist, u64)> = BTreeMap::new();
+    for pl in local.playlists.drain(..) {
+        let ts = local.playlist_updated_at.get(&pl.id).copied().unwrap_or(0);
+        pl_map.insert(pl.id.clone(), (pl, ts));
+    }
+    for rpl in remote.playlists {
+        let r_ts = remote.playlist_updated_at.get(&rpl.id).copied().unwrap_or(0);
+        match pl_map.get_mut(&rpl.id) {
+            Some((lpl, l_ts)) => {
+                let remote_wins = if r_ts != *l_ts {
+                    r_ts > *l_ts
+                } else {
+                    (rpl.items.len(), &rpl.name, &rpl.description)
+                        > (lpl.items.len(), &lpl.name, &lpl.description)
+                };
+                if remote_wins {
+                    *lpl = rpl;
+                    *l_ts = r_ts;
+                }
+            }
+            None => {
+                pl_map.insert(rpl.id.clone(), (rpl, r_ts));
+            }
+        }
+    }
+    for (pid, r_ts) in remote.playlist_updated_at {
+        let entry = local.playlist_updated_at.entry(pid).or_insert(0);
+        if r_ts > *entry {
+            *entry = r_ts;
+        }
+    }
+    let mut merged_playlists: Vec<Playlist> = Vec::new();
+    for (pid, (pl, ts)) in pl_map {
+        if let Some(&del_ts) = local.deleted_playlist_ids.get(&pid) {
+            if del_ts >= ts {
+                continue;
+            }
+        }
+        if ts > 0 {
+            local.playlist_updated_at.insert(pid, ts);
+        }
+        merged_playlists.push(pl);
+    }
+    merged_playlists.sort_by(|a, b| a.id.cmp(&b.id));
+    local.playlists = merged_playlists;
 
     // 6. Anki daily card counts: keep higher count per day
     for (day, cnt) in remote.anki_card_counts {
@@ -403,6 +731,12 @@ pub fn merge_profiles(local: &mut UserProfile, remote: UserProfile) {
                 .entry(w)
                 .or_insert_with(|| p.clamp(0.0, 1.0));
         }
+    }
+
+    // 8. Track latest observed remote revision metadata
+    if remote.cloud_revision > local.cloud_revision {
+        local.cloud_revision = remote.cloud_revision;
+        local.cloud_etag = remote.cloud_etag;
     }
 }
 
@@ -1012,18 +1346,34 @@ mod tests {
                 looked_up_words: Vec::new(),
                 learning_words: Vec::new(),
                 known_words: Vec::new(),
+                session_id: None,
             });
 
-            let expected_known: BTreeSet<String> =
-                local.vocab.known.union(&remote.vocab.known).cloned().collect();
+            // Capture symmetric reverse-merge inputs to prove SG-013 commutativity / convergence
+            let mut rev_local = remote.clone();
+            let rev_remote = local.clone();
+            // Also ensure legacy timestamp-0 profiles preserve known-union semantics
+            let mut leg_local = local.clone();
+            leg_local.vocab.word_edited_at.clear();
+            let mut leg_remote = remote.clone();
+            leg_remote.vocab.word_edited_at.clear();
+            let expected_legacy_known: BTreeSet<String> =
+                leg_local.vocab.known.union(&leg_remote.vocab.known).cloned().collect();
+            merge_profiles(&mut leg_local, leg_remote);
+            prop_assert_eq!(&leg_local.vocab.known, &expected_legacy_known);
 
             merge_profiles(&mut local, remote);
+            merge_profiles(&mut rev_local, rev_remote);
 
             // 1. All 5 vocab sets remain strictly pairwise disjoint
             assert_vocab_pairwise_disjoint(&local.vocab);
 
-            // 2. Known set is strictly monotonic (union of both sides)
-            prop_assert_eq!(&local.vocab.known, &expected_known);
+            // 2. Commutativity / convergence: merge(A, B) == merge(B, A)
+            prop_assert_eq!(&local.vocab.known, &rev_local.vocab.known);
+            prop_assert_eq!(&local.vocab.learning, &rev_local.vocab.learning);
+            prop_assert_eq!(&local.vocab.priority, &rev_local.vocab.priority);
+            prop_assert_eq!(&local.vocab.ignored, &rev_local.vocab.ignored);
+            prop_assert_eq!(&local.vocab.unignored, &rev_local.vocab.unignored);
 
             // 3. Tombstoned history entry never resurrects
             prop_assert!(!local.history.iter().any(|h| h.id == deleted_id));
@@ -1037,5 +1387,95 @@ mod tests {
             prop_assert_eq!(local.vocab.ignored, snap.vocab.ignored);
             prop_assert_eq!(local.vocab.unignored, snap.vocab.unignored);
         }
+    }
+
+    #[test]
+    fn test_sg013_cloud_merge_preserves_demotions_and_playlist_deletions_convergent() {
+        // Seed identical base snapshot on Machine A and Machine B
+        let mut base = UserProfile::default();
+        base.vocab.apply_merged_word_state("食べる", WordStatus::Known, false, 1000);
+        base.vocab.apply_merged_word_state("飲む", WordStatus::Known, false, 1000);
+        base.playlists.push(Playlist {
+            id: "pl-1".into(),
+            name: "Night Watch".into(),
+            description: "Old desc".into(),
+            items: Vec::new(),
+        });
+        base.playlist_updated_at.insert("pl-1".into(), 1000);
+        base.playlists.push(Playlist {
+            id: "pl-keep".into(),
+            name: "Keep Me".into(),
+            description: String::new(),
+            items: Vec::new(),
+        });
+        base.playlist_updated_at.insert("pl-keep".into(), 1000);
+
+        // Machine A makes offline edits: demotes 食べる -> Learning, demotes 飲む -> Unknown, deletes pl-1
+        let mut machine_a = base.clone();
+        machine_a.vocab.apply_merged_word_state("食べる", WordStatus::Learning, false, 2000);
+        machine_a.vocab.apply_merged_word_state("飲む", WordStatus::Unknown, false, 2000);
+        machine_a.playlists.retain(|p| p.id != "pl-1");
+        machine_a.deleted_playlist_ids.insert("pl-1".into(), 2000);
+
+        // Machine B is stale (still has 食べる & 飲む Known and pl-1 present, plus adds its own new word)
+        let mut machine_b = base.clone();
+        machine_b.vocab.apply_merged_word_state("走る", WordStatus::Known, false, 1500);
+
+        // Merge BOTH directions and repeat twice to prove full convergence!
+        let mut ab = machine_a.clone();
+        merge_profiles(&mut ab, machine_b.clone());
+        merge_profiles(&mut ab, machine_b.clone());
+
+        let mut ba = machine_b.clone();
+        merge_profiles(&mut ba, machine_a.clone());
+        merge_profiles(&mut ba, machine_a.clone());
+
+        for (label, m) in [("A<-B", &ab), ("B<-A", &ba)] {
+            assert!(
+                !m.vocab.known.contains("食べる") && m.vocab.learning.contains("食べる"),
+                "{}: demoted word must stay Learning",
+                label
+            );
+            assert!(
+                !m.vocab.known.contains("飲む") && !m.vocab.learning.contains("飲む"),
+                "{}: demoted-to-unknown word must not revive as Known",
+                label
+            );
+            assert!(
+                m.vocab.known.contains("走る"),
+                "{}: independent word from Machine B must be preserved",
+                label
+            );
+            assert!(
+                !m.playlists.iter().any(|p| p.id == "pl-1"),
+                "{}: deleted playlist must NOT resurrect",
+                label
+            );
+            assert!(
+                m.playlists.iter().any(|p| p.id == "pl-keep"),
+                "{}: non-deleted playlist must remain",
+                label
+            );
+        }
+
+        // Exact convergence between both merge orders
+        assert_eq!(ab.vocab.known, ba.vocab.known);
+        assert_eq!(ab.vocab.learning, ba.vocab.learning);
+        assert_eq!(ab.vocab.word_edited_at, ba.vocab.word_edited_at);
+        assert_eq!(
+            ab.playlists.iter().map(|p| &p.id).collect::<Vec<_>>(),
+            ba.playlists.iter().map(|p| &p.id).collect::<Vec<_>>()
+        );
+        assert_eq!(ab.deleted_playlist_ids, ba.deleted_playlist_ids);
+    }
+
+    #[test]
+    fn test_parse_http_response_with_headers_extracts_etag_and_revision() {
+        let raw = "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nETag: \"rev-7\"\r\nX-Cloud-Revision: 7\r\n\r\n{\"conflict\":true,\"revision\":7}";
+        let parsed = parse_http_response_with_headers(raw);
+        assert_eq!(parsed.status, 409);
+        assert_eq!(parsed.etag.as_deref(), Some("\"rev-7\""));
+        assert_eq!(parsed.cloud_revision, Some(7));
+        assert_eq!(parsed.body, "{\"conflict\":true,\"revision\":7}");
     }
 }

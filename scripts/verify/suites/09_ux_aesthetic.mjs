@@ -1251,9 +1251,10 @@ export async function runUxAestheticSuite(ctx) {
       if (document.querySelectorAll('#dg-stream .dg-cinema-topbar').length > 0) {
         issues.push('dg-cinema-topbar clutter still mounted in Cinema');
       }
-      // 3. Left-rail 3-icon Liquid Glass toggle (Chapters | Cinema | Textbook) tucked cleanly under Words | Grammar
+      // 3. Left-rail 2-way Liquid Glass toggle (Cinema | Book) + docked Glossary button left of filter
       const leftRail = document.getElementById('books-left-rail');
       const viewSeg = document.querySelector('#books-left-rail #dg-view-seg');
+      const mapDockBtn = document.querySelector('#books-left-rail #dg-map-toggle');
       const modeBar = document.querySelector('#books-left-rail #dict-mode-bar');
       if (!leftRail || !isVisible(leftRail)) {
         issues.push('missing persistent #books-left-rail');
@@ -1262,7 +1263,8 @@ export async function runUxAestheticSuite(ctx) {
         issues.push('missing #dg-view-seg inside #books-left-rail');
       } else {
         const btns = viewSeg.querySelectorAll('.dg-view-seg-btn');
-        if (btns.length !== 3) issues.push('#dg-view-seg expected 3 icon toggles, got ' + btns.length);
+        if (btns.length !== 2) issues.push('#dg-view-seg expected 2 icon toggles (Cinema|Book), got ' + btns.length);
+        if (!mapDockBtn || !isVisible(mapDockBtn)) issues.push('missing docked #dg-map-toggle button left of #dg-search-inp');
         if (modeBar && isVisible(modeBar)) {
           const vr = viewSeg.getBoundingClientRect();
           const mr = modeBar.getBoundingClientRect();
@@ -1282,10 +1284,10 @@ export async function runUxAestheticSuite(ctx) {
           issues.push('#dg-jlpt-rail must be horizontal below dock (got ' + Math.round(rr.width) + 'x' + Math.round(rr.height) + ')');
         }
       }
-      // 4b. Top-right Grammar DM + Card parity actions visible in Cinema
-      const topActs = document.querySelector('#dg-stream .dg-top-acts');
+      // 4b. Top-right Grammar DM + Card parity actions visible in Cinema & Textbook
+      const topActs = document.querySelector('#dg-stream .dg-top-acts, #dg-stream .dg-lesson-topbar .ds-top-acts');
       if (!topActs || !topActs.querySelector('[data-dg-share-dm]') || !topActs.querySelector('[data-dg-make-card]')) {
-        issues.push('Cinema missing top-right DM / Make Card parity actions (.dg-top-acts)');
+        issues.push('Grammar view missing top-right DM / Make Card parity actions');
       }
       // 5. Highlight group (.dg-hl-group) must use positive layout padding (zero overlap with adjacent tokens like 52)
       const hlGrp = document.querySelector('#dg-stream .dg-hl-group');
@@ -1416,8 +1418,12 @@ export async function runUxAestheticSuite(ctx) {
         }
       }
       const dsTabs = document.getElementById('ds-rail-tabs');
-      if (dsTabs && dsTabs.querySelectorAll('button').length !== 3) {
-        issues.push('#ds-rail-tabs expected 3 pills (Search|Learn|Known), got ' + dsTabs.querySelectorAll('button').length);
+      const dsSearchDock = document.getElementById('ds-search-mode-btn');
+      if (dsTabs && dsTabs.querySelectorAll('button').length !== 2) {
+        issues.push('#ds-rail-tabs expected 2 pills (Learn|Known), got ' + dsTabs.querySelectorAll('button').length);
+      }
+      if (!dsSearchDock) {
+        issues.push('missing docked #ds-search-mode-btn button left of #ds-search-inp');
       }
       return issues;
     })()`);

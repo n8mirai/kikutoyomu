@@ -120,3 +120,18 @@
    - Highlight any arbitrary string of Japanese characters anywhere in Sango (subtitles including on-video `.stage-sub-dock` / `.fs-sub-dock`, dictionary, grammar book, DMs) and tap `Shift` (or drag while holding `Shift`) → strips `<rt>`/`<rp>` ruby furigana, bypasses Layer 1 token boundaries via `/api/dict?exact_sel=1`, and opens `#dict-pop` anchored directly to the selection rect (pinned open until dismissed, preserving sentence/media context for Anki mining).
    - Automatically runs `grammar_spans::match_selection_grammar` on highlighted strings so highlighting grammar constructions (including verb-bleed phrases like `見過ごしてればいいのに`, `なってみせます`) surfaces the full Dual-Aware Grammar Match Card + `Book ↗` jump.
    - Verification ratchet: `test_phase_c_selection_grammar_matcher` + `neg_13_ki_ni_naru_not_ki_wa_nai` in Rust release tests and Chrome E2E selection + `Shift` check in `04_ui_flows.mjs`.
+
+
+---
+
+## 8. Sangoland — Atomic DIY Immersion OS (Hyprland BSP Dwindle Engine + Presets)
+
+**Approved Vision (Direction 1 — Obsidian DIY Dream + Separable Waterfall + Presets):**
+- **Dissolve monolithic pages into raw composable atoms:** Tear the Media Hub (`#v-anime`) and Media Player (`#v-subs` / `#v-yt-play`) apart into independent first-class tiles:
+  - `Stage` (unified 16:9 Anime + ImmersionTube video + cinema HUD + active caption overlay)
+  - `Waterfall` (separable live scrolling subtitle transcript + token hover + chain mining)
+  - `Catalog` (Media Hub + Continue Watching + Episode drawer — acts as live remote control for `Stage`, never hijacking the screen into fullscreen on click)
+  - `Dictionary` / `Grammar`, `Card Studio`, `Anki Reps`, `DMs / Arena`, `Engine / Atlas / Forge`
+- **Real Open-Source Hyprland Dwindle BSP Engine:** Replace the interim 3-slot `left / rightTop / rightBottom` layout in `src/ui/js/features/sangos_desk.js` with a true recursive Binary Space Partitioning tree (`SplitNode(dir, ratio, a, b) | Leaf(atomId)`), smart cursor-triangle split zones, clean subtree collapse on close, `Alt+H/J/K/L` focus/swap, 120fps frosted rounded icon resize veil on every seam, sharp `0px` full-margin settled tiles, and left-edge Liquid Glass spring Dock.
+- **Presets & Workspaces:** Built-in one-click / hotkey layout presets (*Immerse*: `Stage + Waterfall + Dictionary`, *Browse & Watch*: `Catalog + Stage + Waterfall`, *Study*: `Anki + Grammar`, *Forge & Social*: `Engine + DMs`) + user-saved custom layouts per account.
+- **Smart Click-to-Play Default:** Clicking an episode in `Catalog` streams straight into the existing `Stage` (+ `Waterfall` if open); if no `Stage` tile exists yet, Dwindle auto-splits to spawn `Stage` cleanly beside `Catalog` without destroying the user's workspace.

@@ -7,6 +7,7 @@ css/05_arena.css
 css/06_anki_rep.css
 css/07_grammar_shizumu.css
 css/08_engine_forge.css
+css/09_sangos.css
 body.html
 js/engines/core_vocab.js
 js/utilities/subtitles_dict.js
@@ -29,4 +30,5 @@ js/features/watch_party.js
 js/engines/arena3d.js
 js/utilities/anki_reviewer.js
 js/features/skip_boot.js
+js/features/sangos_desk.js
 tail.html

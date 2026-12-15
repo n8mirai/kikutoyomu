@@ -651,7 +651,12 @@ pub fn load_series_aliases(media_root: &Path) -> HashMap<String, String> {
 fn save_series_aliases(media_root: &Path, aliases: &HashMap<String, String>) {
     let p = media_root.join(".series_aliases.json");
     if let Ok(s) = serde_json::to_string_pretty(aliases) {
-        let _ = fs::write(&p, s);
+        let tmp = media_root.join(".series_aliases.json.tmp");
+        if fs::write(&tmp, &s).is_ok() {
+            if fs::rename(&tmp, &p).is_err() {
+                let _ = fs::remove_file(&tmp);
+            }
+        }
     }
 }
 
@@ -720,120 +725,392 @@ fn norm_merge_key(s: &str) -> String {
         .collect()
 }
 
-/// Safely moves all files from `sec_dir` into `primary_dir` recursively.
-/// NEVER deletes colliding media/subtitle files — preserves collisions with a `merged_<sec>_` prefix,
-/// and only removes `sec_dir` once every media/subtitle file has been safely relocated!
+#[derive(Debug, Default)]
+struct MergeManifest {
+    moved: Vec<(PathBuf, PathBuf)>,
+    deduplicated: Vec<(PathBuf, PathBuf)>,
+    merged_json: Vec<(PathBuf, PathBuf)>,
+    errors: Vec<String>,
+}
+
+enum TransferOutcome {
+    Moved(PathBuf),
+    Deduplicated(PathBuf),
+}
+
+fn files_byte_identical(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let ma = fs::metadata(a)?;
+    let mb = fs::metadata(b)?;
+    if !ma.is_file() || !mb.is_file() || ma.len() != mb.len() {
+        return Ok(false);
+    }
+    let mut fa = fs::File::open(a)?;
+    let mut fb = fs::File::open(b)?;
+    let mut buf_a = [0u8; 64 * 1024];
+    let mut buf_b = [0u8; 64 * 1024];
+    loop {
+        let mut na = 0usize;
+        while na < buf_a.len() {
+            let r = fa.read(&mut buf_a[na..])?;
+            if r == 0 {
+                break;
+            }
+            na += r;
+        }
+        let mut nb = 0usize;
+        while nb < buf_b.len() {
+            let r = fb.read(&mut buf_b[nb..])?;
+            if r == 0 {
+                break;
+            }
+            nb += r;
+        }
+        if na != nb || buf_a[..na] != buf_b[..nb] {
+            return Ok(false);
+        }
+        if na == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+/// Atomically transfers `src` to a brand-new `dst` (never overwriting an existing path),
+/// verifies destination size & content, and removes `src` ONLY after verification succeeds.
+fn transfer_file_to_new_dest(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let src_len = fs::metadata(src)?.len();
+    match fs::hard_link(src, dst) {
+        Ok(()) => {
+            // Hard link shares the exact inode; still verify metadata length before unlinking src.
+            let dst_len = fs::metadata(dst)?.len();
+            if dst_len != src_len {
+                let _ = fs::remove_file(dst);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "hard-linked destination length mismatch",
+                ));
+            }
+            fs::remove_file(src)?;
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) => {
+            let mut out = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dst)?;
+            let copy_res = (|| -> std::io::Result<()> {
+                let mut inp = fs::File::open(src)?;
+                std::io::copy(&mut inp, &mut out)?;
+                out.sync_all()?;
+                Ok(())
+            })();
+            drop(out);
+            if let Err(e) = copy_res {
+                let _ = fs::remove_file(dst);
+                return Err(e);
+            }
+            match files_byte_identical(src, dst) {
+                Ok(true) => {
+                    fs::remove_file(src)?;
+                    Ok(())
+                }
+                Ok(false) => {
+                    let _ = fs::remove_file(dst);
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "copied destination verification failed",
+                    ))
+                }
+                Err(e) => {
+                    let _ = fs::remove_file(dst);
+                    Err(e)
+                }
+            }
+        }
+    }
+}
+
+/// Transfers `src` into `dst`, comparing exact bytes on collision and preserving distinct files
+/// under exclusively created `merged_<sec>_` names. Never deletes `src` without verified destination.
+fn transfer_file_verified(
+    src: &Path,
+    dst: &Path,
+    sec_name: &str,
+    fname: &str,
+) -> std::io::Result<TransferOutcome> {
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    if !dst.exists() {
+        match transfer_file_to_new_dest(src, dst) {
+            Ok(()) => return Ok(TransferOutcome::Moved(dst.to_path_buf())),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+
+    // Destination exists: deduplicate ONLY if exact byte contents are identical.
+    if dst.is_file() && files_byte_identical(src, dst)? {
+        fs::remove_file(src)?;
+        return Ok(TransferOutcome::Deduplicated(dst.to_path_buf()));
+    }
+
+    let parent = dst.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "destination missing parent")
+    })?;
+    for n in 1usize..=10_000 {
+        let alt_name = if n == 1 {
+            format!("merged_{}_{}", sec_name, fname)
+        } else {
+            format!("merged_{}_{}_{}", sec_name, n, fname)
+        };
+        let cand = parent.join(alt_name);
+        match transfer_file_to_new_dest(src, &cand) {
+            Ok(()) => return Ok(TransferOutcome::Moved(cand)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("exhausted unique merged names for {}", fname),
+    ))
+}
+
+fn merge_skip_segments_json(src_path: &Path, pri_path: &Path) -> std::io::Result<()> {
+    let sec_raw = fs::read_to_string(src_path)?;
+    let sec_val: serde_json::Value = serde_json::from_str(&sec_raw).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("invalid secondary .skip_segments.json: {}", e),
+        )
+    })?;
+    let Some(so) = sec_val.as_object() else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "secondary .skip_segments.json is not a JSON object",
+        ));
+    };
+
+    let mut pri_val = if pri_path.exists() {
+        let meta = fs::metadata(pri_path)?;
+        if meta.is_dir() || meta.permissions().readonly() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "primary .skip_segments.json is not writable",
+            ));
+        }
+        let pri_raw = fs::read_to_string(pri_path)?;
+        let parsed: serde_json::Value = serde_json::from_str(&pri_raw).map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("invalid primary .skip_segments.json: {}", e),
+            )
+        })?;
+        if !parsed.is_object() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "primary .skip_segments.json is not a JSON object",
+            ));
+        }
+        parsed
+    } else {
+        serde_json::json!({})
+    };
+
+    if let Some(po) = pri_val.as_object_mut() {
+        for (k, v) in so {
+            po.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+    }
+
+    let out = serde_json::to_string_pretty(&pri_val).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("serialize merged .skip_segments.json failed: {}", e),
+        )
+    })?;
+
+    let parent = pri_path.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "primary path missing parent")
+    })?;
+    fs::create_dir_all(parent)?;
+    let tmp_path = parent.join(format!(
+        ".skip_segments.json.merge.{}.tmp",
+        std::process::id()
+    ));
+    let write_res = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp_path)?;
+        f.write_all(out.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&tmp_path, pri_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+
+    // Verify merged file on disk before removing source.
+    let verify_raw = fs::read_to_string(pri_path)?;
+    let verify_val: serde_json::Value = serde_json::from_str(&verify_raw).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("post-write .skip_segments.json verify failed: {}", e),
+        )
+    })?;
+    let Some(vo) = verify_val.as_object() else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "post-write .skip_segments.json is not an object",
+        ));
+    };
+    for k in so.keys() {
+        if !vo.contains_key(k) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("post-write .skip_segments.json missing key {}", k),
+            ));
+        }
+    }
+
+    fs::remove_file(src_path)?;
+    Ok(())
+}
+
+/// Safely moves ALL files (including hidden directories such as `.oracle/`, `.thumbs/`, `.tokens/`,
+/// unrecognized files, and metadata) from `sec_dir` into `primary_dir` recursively.
+/// - Compares exact bytes before deduplicating; preserves collisions under exclusively created unique names.
+/// - Tracks every file in `manifest`, propagates all errors, and retains unresolved files at source.
+/// - Removes ONLY empty directories via `fs::remove_dir` (never `remove_dir_all`).
 fn safe_merge_dir_recursive(
     sec_name: &str,
     src_root: &Path,
     cur_src: &Path,
     primary_dir: &Path,
+    manifest: &mut MergeManifest,
 ) -> bool {
-    let mut all_clean = true;
-    let Ok(entries) = fs::read_dir(cur_src) else {
-        return false;
+    let mut dir_clean = true;
+    let entries = match fs::read_dir(cur_src) {
+        Ok(e) => e,
+        Err(e) => {
+            manifest
+                .errors
+                .push(format!("read_dir {} failed: {}", cur_src.display(), e));
+            return false;
+        }
     };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        let rel = p.strip_prefix(src_root).unwrap_or(&p);
-        if cur_src == src_root && fname == ".thumbs" && p.is_dir() {
-            let dst_thumbs = primary_dir.join(".thumbs");
-            let _ = fs::create_dir_all(&dst_thumbs);
-            if let Ok(te) = fs::read_dir(&p) {
-                for tf in te.flatten() {
-                    if let Some(tn) = tf.file_name().to_str() {
-                        let dest = dst_thumbs.join(tn);
-                        if !dest.exists() {
-                            let _ = fs::rename(tf.path(), dest);
-                        }
-                    }
-                }
-            }
-            continue;
-        }
-        if cur_src == src_root && fname == ".tokens" && p.is_dir() {
-            let dst_toks = primary_dir.join(".tokens");
-            let _ = fs::create_dir_all(&dst_toks);
-            if let Ok(te) = fs::read_dir(&p) {
-                for tf in te.flatten() {
-                    if let Some(tn) = tf.file_name().to_str() {
-                        let dest = dst_toks.join(tn);
-                        if !dest.exists() {
-                            let _ = fs::rename(tf.path(), dest);
-                        }
-                    }
-                }
-            }
-            continue;
-        }
-        if cur_src == src_root && fname == ".skip_segments.json" {
-            if let Ok(sec_sk) = fs::read_to_string(&p)
-                .ok()
-                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                .ok_or(())
-            {
-                let pri_sk_path = primary_dir.join(".skip_segments.json");
-                let mut pri_sk = fs::read_to_string(&pri_sk_path)
-                    .ok()
-                    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                    .filter(|v| v.is_object())
-                    .unwrap_or_else(|| serde_json::json!({}));
-                if let (Some(po), Some(so)) = (pri_sk.as_object_mut(), sec_sk.as_object()) {
-                    for (k, v) in so {
-                        po.entry(k.clone()).or_insert_with(|| v.clone());
-                    }
-                    if let Ok(out) = serde_json::to_string_pretty(&pri_sk) {
-                        let _ = fs::write(&pri_sk_path, out);
-                    }
-                }
-            }
-            continue;
-        }
-        if p.is_dir() {
-            if fname.starts_with('.') {
+
+    for entry_res in entries {
+        let entry = match entry_res {
+            Ok(e) => e,
+            Err(e) => {
+                manifest
+                    .errors
+                    .push(format!("dir entry in {} failed: {}", cur_src.display(), e));
+                dir_clean = false;
                 continue;
             }
-            if !safe_merge_dir_recursive(sec_name, src_root, &p, primary_dir) {
-                all_clean = false;
+        };
+        let p = entry.path();
+        let ft = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(e) => {
+                manifest
+                    .errors
+                    .push(format!("file_type {} failed: {}", p.display(), e));
+                dir_clean = false;
+                continue;
+            }
+        };
+        let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
+            manifest
+                .errors
+                .push(format!("non-UTF8 filename preserved: {}", p.display()));
+            dir_clean = false;
+            continue;
+        };
+        let Ok(rel) = p.strip_prefix(src_root) else {
+            manifest
+                .errors
+                .push(format!("strip_prefix failed for {}", p.display()));
+            dir_clean = false;
+            continue;
+        };
+
+        if ft.is_symlink() {
+            manifest
+                .errors
+                .push(format!("symlink preserved at source: {}", p.display()));
+            dir_clean = false;
+            continue;
+        }
+
+        if ft.is_dir() {
+            if !safe_merge_dir_recursive(sec_name, src_root, &p, primary_dir, manifest) {
+                dir_clean = false;
             }
             continue;
         }
-        if cur_src == src_root && (fname == "series_meta.json" || is_cover_file(&p)) {
-            let dest = primary_dir.join(fname);
-            if !dest.exists() {
-                let _ = fs::rename(&p, dest);
+
+        if !ft.is_file() {
+            manifest
+                .errors
+                .push(format!("special file preserved at source: {}", p.display()));
+            dir_clean = false;
+            continue;
+        }
+
+        if cur_src == src_root && fname == ".skip_segments.json" {
+            let pri_sk_path = primary_dir.join(".skip_segments.json");
+            match merge_skip_segments_json(&p, &pri_sk_path) {
+                Ok(()) => manifest.merged_json.push((p, pri_sk_path)),
+                Err(e) => {
+                    manifest.errors.push(format!(
+                        "merge .skip_segments.json {} failed: {}",
+                        p.display(),
+                        e
+                    ));
+                    dir_clean = false;
+                }
             }
             continue;
         }
-        if is_audio_file(&p) || is_subtitle_file(&p) {
-            let mut dest = primary_dir.join(rel);
-            if let Some(parent) = dest.parent() {
-                let _ = fs::create_dir_all(parent);
+
+        let dest = primary_dir.join(rel);
+        match transfer_file_verified(&p, &dest, sec_name, fname) {
+            Ok(TransferOutcome::Moved(final_dst)) => manifest.moved.push((p, final_dst)),
+            Ok(TransferOutcome::Deduplicated(final_dst)) => {
+                manifest.deduplicated.push((p, final_dst))
             }
-            if dest.exists() {
-                // Only skip if identical size; otherwise preserve colliding S2/different episode safely!
-                let src_sz = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-                let dst_sz = fs::metadata(&dest).map(|m| m.len()).unwrap_or(1);
-                if src_sz != dst_sz {
-                    let alt_name = format!("merged_{}_{}", sec_name, fname);
-                    dest = dest.with_file_name(alt_name);
-                } else {
-                    continue;
-                }
-            }
-            if fs::rename(&p, &dest).is_err() {
-                if fs::copy(&p, &dest).is_ok() {
-                    let _ = fs::remove_file(&p);
-                } else {
-                    all_clean = false;
-                }
+            Err(e) => {
+                manifest
+                    .errors
+                    .push(format!("transfer {} -> {} failed: {}", p.display(), dest.display(), e));
+                dir_clean = false;
             }
         }
     }
-    all_clean
+
+    if dir_clean {
+        if let Err(e) = fs::remove_dir(cur_src) {
+            manifest
+                .errors
+                .push(format!("remove_dir {} failed: {}", cur_src.display(), e));
+            dir_clean = false;
+        }
+    }
+    dir_clean
 }
 
 /// Automatically detects and merges duplicate anime folders (e.g. `jibaku-shounen-hanako-kun` +
@@ -955,13 +1232,29 @@ pub fn merge_duplicate_series_folders(
                 continue;
             }
             let sec_dir = media_root.join(&sec);
-            if sec_dir.is_dir() {
-                let relocated_ok = safe_merge_dir_recursive(&sec, &sec_dir, &sec_dir, &primary_dir);
-                if relocated_ok {
-                    let _ = fs::remove_dir_all(&sec_dir);
+            let move_ok = if sec_dir.is_dir() {
+                let mut manifest = MergeManifest::default();
+                let clean = safe_merge_dir_recursive(
+                    &sec,
+                    &sec_dir,
+                    &sec_dir,
+                    &primary_dir,
+                    &mut manifest,
+                );
+                if !clean || !manifest.errors.is_empty() {
+                    eprintln!(
+                        "[library] series merge '{}' -> '{}' retained unresolved entries ({} error(s)): {:?}",
+                        sec,
+                        primary,
+                        manifest.errors.len(),
+                        manifest.errors
+                    );
                 }
-            }
-            if aliases.get(&sec).map(|v| v.as_str()) != Some(primary.as_str()) {
+                clean && manifest.errors.is_empty() && !sec_dir.exists()
+            } else {
+                true
+            };
+            if move_ok && aliases.get(&sec).map(|v| v.as_str()) != Some(primary.as_str()) {
                 aliases.insert(sec.clone(), primary.clone());
                 aliases_dirty = true;
             }
@@ -1719,5 +2012,152 @@ pub fn merge_remote_media(
                     )
                 })
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    fn make_temp_media_root(tag: &str) -> PathBuf {
+        let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "sango_lib_test_{}_{}_{}",
+            tag,
+            std::process::id(),
+            seq
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn sg001_merge_preserves_equal_size_collisions_and_preexisting_merged_name() {
+        let root = make_temp_media_root("sg001");
+        let pri = root.join("alpha-show");
+        let sec = root.join("alpha-show-s02");
+        fs::create_dir_all(&pri).unwrap();
+        fs::create_dir_all(&sec).unwrap();
+
+        // Two different 3-byte files with the exact same name `01.srt`, plus a preexisting merged name!
+        fs::write(pri.join("01.srt"), b"AAA").unwrap();
+        fs::write(pri.join("merged_alpha-show-s02_01.srt"), b"CCC").unwrap();
+        fs::write(sec.join("01.srt"), b"BBB").unwrap();
+
+        // Also verify truly byte-identical files deduplicate cleanly without creating duplicates.
+        fs::write(pri.join("02.srt"), b"DDD").unwrap();
+        fs::write(sec.join("02.srt"), b"DDD").unwrap();
+
+        let aliases = merge_duplicate_series_folders(&root, &[], &HashSet::new());
+
+        // Both originals and the preexisting merged file must survive byte-for-byte!
+        assert_eq!(fs::read(pri.join("01.srt")).unwrap(), b"AAA");
+        assert_eq!(
+            fs::read(pri.join("merged_alpha-show-s02_01.srt")).unwrap(),
+            b"CCC"
+        );
+        assert_eq!(
+            fs::read(pri.join("merged_alpha-show-s02_2_01.srt")).unwrap(),
+            b"BBB"
+        );
+
+        // Byte-identical file deduplicated cleanly with no extra merged copy.
+        assert_eq!(fs::read(pri.join("02.srt")).unwrap(), b"DDD");
+        assert!(!pri.join("merged_alpha-show-s02_02.srt").exists());
+
+        // Secondary dir was cleanly emptied & removed, and alias committed.
+        assert!(!sec.exists());
+        assert_eq!(
+            aliases.get("alpha-show-s02").map(|s| s.as_str()),
+            Some("alpha-show")
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sg002_merge_preserves_oracle_overrides_unrecognized_files_and_failed_writes() {
+        let root = make_temp_media_root("sg002");
+
+        // Part A: Clean merge preserves `.oracle/` overrides and unrecognized files.
+        let pri_clean = root.join("beta-show");
+        let sec_clean = root.join("beta-show-s02");
+        fs::create_dir_all(&pri_clean).unwrap();
+        fs::create_dir_all(sec_clean.join(".oracle")).unwrap();
+        fs::write(
+            sec_clean.join(".oracle").join("ep1.json"),
+            br#"{"scene":1,"fix":"kanji"}"#,
+        )
+        .unwrap();
+        fs::write(sec_clean.join("custom_notes.txt"), b"keep me").unwrap();
+        fs::write(
+            sec_clean.join(".skip_segments.json"),
+            br#"{"ep2":{"op":[0,90]}}"#,
+        )
+        .unwrap();
+
+        // Part B: Injected failed write preserves `.oracle/` override, unrecognized file, AND failed file!
+        let pri_fail = root.join("gamma-show");
+        let sec_fail = root.join("gamma-show-s02");
+        fs::create_dir_all(&pri_fail).unwrap();
+        fs::create_dir_all(sec_fail.join(".oracle")).unwrap();
+        fs::write(
+            sec_fail.join(".oracle").join("ep1.json"),
+            br#"{"override":"keep"}"#,
+        )
+        .unwrap();
+        fs::write(sec_fail.join("unrecognized.nfo"), b"nfo metadata").unwrap();
+        fs::write(
+            sec_fail.join(".skip_segments.json"),
+            br#"{"ep9":{"ed":[1200,1290]}}"#,
+        )
+        .unwrap();
+        // Inject deterministic write failure on primary `.skip_segments.json` (directory blocks write/rename).
+        fs::create_dir_all(pri_fail.join(".skip_segments.json")).unwrap();
+
+        let aliases = merge_duplicate_series_folders(&root, &[], &HashSet::new());
+
+        // Part A assertions: everything relocated cleanly, empty sec dir removed, alias committed.
+        assert_eq!(
+            fs::read(pri_clean.join(".oracle").join("ep1.json")).unwrap(),
+            br#"{"scene":1,"fix":"kanji"}"#
+        );
+        assert_eq!(
+            fs::read(pri_clean.join("custom_notes.txt")).unwrap(),
+            b"keep me"
+        );
+        let merged_sk: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(pri_clean.join(".skip_segments.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(merged_sk.get("ep2").is_some());
+        assert!(!sec_clean.exists());
+        assert_eq!(
+            aliases.get("beta-show-s02").map(|s| s.as_str()),
+            Some("beta-show")
+        );
+
+        // Part B assertions: override & unrecognized file exist at verified destinations,
+        // failed write remains intact at source, non-empty source dir is NOT deleted, alias NOT committed.
+        assert_eq!(
+            fs::read(pri_fail.join(".oracle").join("ep1.json")).unwrap(),
+            br#"{"override":"keep"}"#
+        );
+        assert_eq!(
+            fs::read(pri_fail.join("unrecognized.nfo")).unwrap(),
+            b"nfo metadata"
+        );
+        assert_eq!(
+            fs::read(sec_fail.join(".skip_segments.json")).unwrap(),
+            br#"{"ep9":{"ed":[1200,1290]}}"#
+        );
+        assert!(sec_fail.is_dir());
+        assert!(!aliases.contains_key("gamma-show-s02"));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

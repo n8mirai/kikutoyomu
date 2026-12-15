@@ -10,8 +10,8 @@ export default {
     const cors = {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, HEAD, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range',
-      'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range, If-Match, X-Base-Revision',
+      'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, ETag, X-Cloud-Revision',
     };
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
 
@@ -27,25 +27,146 @@ export default {
 
     // 1. Persistent Cloud Profile (known words, listening history, progress, playlists)
     // Supports default account (/profile) and named accounts (/profile/<account_id>)
+    // SG-011: Optimistic concurrency via monotonic X-Cloud-Revision + ETag / If-Match / X-Base-Revision
     if (url.pathname === '/profile' || url.pathname.startsWith('/profile/')) {
       const sub = url.pathname === '/profile' ? '' : url.pathname.slice('/profile/'.length).replace(/[^a-zA-Z0-9_-]/g, '');
       const key = (!sub || sub === 'default') ? 'profile/profile.json' : `profile/accounts/${sub}.json`;
+      const normEtag = (v) => String(v || '').trim().replace(/^W\//i, '').replace(/^"|"$/g, '').trim();
+      const extractRev = (metaObj, parsedBody) => {
+        const metaRev = parseInt(metaObj?.customMetadata?.revision || '', 10);
+        if (Number.isFinite(metaRev) && metaRev >= 1) return metaRev;
+        const bodyRev = parseInt(parsedBody?.cloud_revision || '', 10);
+        if (Number.isFinite(bodyRev) && bodyRev >= 1) return bodyRev;
+        return metaObj ? 1 : 0;
+      };
+
       if (request.method === 'GET') {
         const obj = await env.KIKU_BUCKET.get(key);
-        if (!obj) return new Response('null', { status: 404, headers: { ...cors, 'Content-Type': 'application/json' } });
-        return new Response(obj.body, {
+        if (!obj) {
+          return new Response('null', {
+            status: 404,
+            headers: { ...cors, 'Content-Type': 'application/json', 'X-Cloud-Revision': '0' },
+          });
+        }
+        const rawText = typeof obj.text === 'function'
+          ? await obj.text()
+          : (typeof obj.body === 'string' ? obj.body : await new Response(obj.body).text());
+        let parsed = null;
+        try { parsed = JSON.parse(rawText); } catch (_) {}
+        const rev = extractRev(obj, parsed);
+        const etag = obj.httpEtag || obj.etag || `"rev-${rev}"`;
+        return new Response(rawText, {
           status: 200,
-          headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+          headers: {
+            ...cors,
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+            'ETag': etag,
+            'X-Cloud-Revision': String(rev),
+          },
         });
       }
       if (request.method === 'PUT') {
         const body = await request.text();
-        await env.KIKU_BUCKET.put(key, body, {
+        try {
+          JSON.parse(body);
+        } catch (_) {
+          return new Response(JSON.stringify({ error: 'Invalid JSON profile payload' }), {
+            status: 400,
+            headers: { ...cors, 'Content-Type': 'application/json' },
+          });
+        }
+
+        const existing = typeof env.KIKU_BUCKET.head === 'function'
+          ? await env.KIKU_BUCKET.head(key)
+          : await env.KIKU_BUCKET.get(key);
+        let existingParsed = null;
+        if (existing && !existing.customMetadata?.revision && typeof existing.text === 'function') {
+          try { existingParsed = JSON.parse(await existing.text()); } catch (_) {}
+        }
+        const currentRev = existing ? extractRev(existing, existingParsed) : 0;
+        const currentEtag = existing ? (existing.httpEtag || existing.etag || `"rev-${currentRev}"`) : null;
+
+        const ifMatch = (request.headers.get('If-Match') || '').trim();
+        const baseRevHdr = (request.headers.get('X-Base-Revision') || '').trim();
+
+        const conflictResp = (rev, etag, msg) => {
+          const hdrs = {
+            ...cors,
+            'Content-Type': 'application/json',
+            'X-Cloud-Revision': String(rev),
+          };
+          if (etag) hdrs['ETag'] = etag;
+          return new Response(JSON.stringify({
+            error: msg,
+            conflict: true,
+            revision: rev,
+            etag: etag || null,
+          }), { status: 409, headers: hdrs });
+        };
+
+        if (currentRev === 0) {
+          if (baseRevHdr && baseRevHdr !== '0') {
+            return conflictResp(0, null, 'Conflict: remote profile does not exist yet (expected base revision 0)');
+          }
+          if (ifMatch && ifMatch !== '*' && normEtag(ifMatch) !== '0' && normEtag(ifMatch) !== 'rev-0') {
+            return conflictResp(0, null, 'Conflict: If-Match does not match missing remote profile');
+          }
+        } else {
+          if (!baseRevHdr && !ifMatch) {
+            return conflictResp(
+              currentRev,
+              currentEtag,
+              'Conflict: conditional write required (If-Match or X-Base-Revision)',
+            );
+          }
+          if (baseRevHdr && baseRevHdr !== String(currentRev)) {
+            return conflictResp(
+              currentRev,
+              currentEtag,
+              `Conflict: stale base revision ${baseRevHdr} (current is ${currentRev})`,
+            );
+          }
+          if (ifMatch) {
+            if (ifMatch === '*') {
+              return conflictResp(currentRev, currentEtag, 'Conflict: wildcard If-Match is not allowed for profile updates');
+            }
+            const want = normEtag(ifMatch);
+            const curNorm = normEtag(currentEtag);
+            if (want !== curNorm && want !== `rev-${currentRev}` && want !== String(currentRev)) {
+              return conflictResp(currentRev, currentEtag, 'Conflict: stale If-Match ETag');
+            }
+          }
+        }
+
+        const nextRev = currentRev + 1;
+        const putOpts = {
           httpMetadata: { contentType: 'application/json' },
-        });
-        return new Response(JSON.stringify({ ok: true, key }), {
+          customMetadata: { revision: String(nextRev) },
+        };
+        if (existing && existing.etag) {
+          putOpts.onlyIf = { etagMatches: existing.etag };
+        } else if (!existing) {
+          putOpts.onlyIf = { etagDoesNotMatch: '*' };
+        }
+        const putRes = await env.KIKU_BUCKET.put(key, body, putOpts);
+        if (putRes === null) {
+          const latest = typeof env.KIKU_BUCKET.head === 'function'
+            ? await env.KIKU_BUCKET.head(key)
+            : await env.KIKU_BUCKET.get(key);
+          const latestRev = Math.max(currentRev + 1, latest ? extractRev(latest, null) : currentRev + 1);
+          const latestEtag = latest?.httpEtag || latest?.etag || `"rev-${latestRev}"`;
+          return conflictResp(latestRev, latestEtag, 'Conflict: concurrent remote write detected');
+        }
+        const outEtag = (putRes && (putRes.httpEtag || putRes.etag)) || `"rev-${nextRev}"`;
+        return new Response(JSON.stringify({ ok: true, key, revision: nextRev, etag: outEtag }), {
           status: 200,
-          headers: { ...cors, 'Content-Type': 'application/json' },
+          headers: {
+            ...cors,
+            'Content-Type': 'application/json',
+            'ETag': outEtag,
+            'X-Cloud-Revision': String(nextRev),
+          },
         });
       }
     }

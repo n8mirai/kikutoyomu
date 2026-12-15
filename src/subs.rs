@@ -625,22 +625,64 @@ fn is_likely_latin_or_cjk_only(seg: &str, all_segs: &[String]) -> bool {
     sibling_has_kana && !has_jp_kana(seg)
 }
 
+/// Parses raw subtitle bytes in memory with full encoding auto-detection (without touching disk).
+pub fn parse_raw_subtitles_bytes(bytes: &[u8], ext: &str) -> Result<Vec<SubtitleCue>, String> {
+    if bytes.is_empty() {
+        return Err("Subtitle file is empty".into());
+    }
+    let (raw, _enc) = decode_subtitle_bytes(bytes)?;
+    let ext_low = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+    let cues = if ext_low == "ass" || ext_low == "ssa" {
+        parse_ass(&raw, false)
+    } else if matches!(ext_low.as_str(), "srt" | "vtt") {
+        parse_srt_or_vtt(&raw, ext_low == "vtt")
+    } else {
+        return Err(format!("Unsupported subtitle format: .{}", ext_low));
+    };
+    Ok(cues)
+}
+
+/// Validates staged subtitle bytes BEFORE touching any existing track on disk (SG-016):
+/// parses cues, verifies at least one timed cue survives normalization, and checks Japanese dialogue.
+pub fn validate_japanese_subtitle_bytes(bytes: &[u8], ext: &str) -> Result<Vec<SubtitleCue>, String> {
+    let raw_cues = parse_raw_subtitles_bytes(bytes, ext)?;
+    if raw_cues.is_empty() {
+        return Err("Subtitle file contains no valid timed cues".into());
+    }
+    let total = raw_cues.len();
+    let jp_kana = raw_cues.iter().filter(|c| has_jp_kana(&c.text)).count();
+    let jp_any = raw_cues
+        .iter()
+        .filter(|c| has_jp_kana(&c.text) || has_kanji(&c.text))
+        .count();
+    let is_jp = if total >= 5 {
+        let ratio = jp_kana as f64 / total as f64;
+        jp_kana >= 5 && (ratio >= 0.18 || (jp_any * 100 / total) >= 25)
+    } else {
+        jp_kana >= 1 && (jp_any * 100 / total) >= 50
+    };
+    if !is_jp {
+        return Err(
+            "Subtitle file does not appear to contain Japanese dialogue (non-Japanese or invalid track rejected)."
+                .into(),
+        );
+    }
+    let normalized = normalize_japanese_cues(raw_cues);
+    if normalized.is_empty() {
+        return Err("Subtitle file contains no usable dialogue cues after normalization".into());
+    }
+    Ok(normalized)
+}
+
 /// Loads raw un-normalized cues with full encoding auto-detection (used by Auto-Sync so we never
 /// destructively bake cue-stitching or splitting into shifted `.srt` files!).
 pub fn load_raw_subtitles(path: &Path) -> Result<Vec<SubtitleCue>, String> {
     let bytes = fs::read(path).map_err(|e| format!("Failed reading subtitle file: {}", e))?;
-    let (raw, _enc) = decode_subtitle_bytes(&bytes)?;
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let cues = if ext == "ass" || ext == "ssa" {
-        parse_ass(&raw, false)
-    } else {
-        parse_srt_or_vtt(&raw, ext == "vtt")
-    };
-    Ok(cues)
+        .unwrap_or("srt");
+    parse_raw_subtitles_bytes(&bytes, ext)
 }
 
 pub fn load_subtitles(path: &Path) -> Result<Vec<SubtitleCue>, String> {

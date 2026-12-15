@@ -227,8 +227,9 @@ export function runCorpusEval() {
   };
 }
 
-async function runLiveGoldenChecks(baseUrl) {
-  const goldens = readJsonl(GOLDEN_PATH);
+export async function runLiveGoldenChecks(baseUrl, opts = {}) {
+  const goldenPath = opts.goldenPath || GOLDEN_PATH;
+  const goldens = readJsonl(goldenPath);
   if (!goldens.length) return { total: 0, passed: 0, failed: 0, failures: [] };
   let passed = 0;
   const failures = [];
@@ -242,28 +243,63 @@ async function runLiveGoldenChecks(baseUrl) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: g.sentence }),
         });
+        if (!res.ok) {
+          failures.push({ id: g.id, note: g.note, detail: `HTTP ${res.status}` });
+          continue;
+        }
         const j = await res.json();
-        const toks = j.tokens || [];
-        const hasExpected = g.expect_lemma
-          ? toks.some(t => t.lemma === g.expect_lemma || t.surface === g.expect_surface)
+        if (!j || typeof j !== 'object' || !Array.isArray(j.tokens)) {
+          failures.push({ id: g.id, note: g.note, detail: 'invalid tokenize response shape (missing tokens array)' });
+          continue;
+        }
+        const toks = j.tokens;
+        const hasValidTokens = toks.length > 0 && toks.every(
+          t => t && typeof t === 'object' && (typeof t.surface === 'string' || typeof t.lemma === 'string'),
+        );
+        const hasExpectLemma = typeof g.expect_lemma === 'string' && g.expect_lemma.length > 0;
+        const hasExpectSurface = typeof g.expect_surface === 'string' && g.expect_surface.length > 0;
+        const hasForbidLemma = typeof g.forbid_lemma === 'string' && g.forbid_lemma.length > 0;
+        const hasExpectation = hasExpectLemma || hasExpectSurface;
+        const hasExpected = hasExpectation
+          ? toks.some(t => t && typeof t === 'object' && (
+              (hasExpectLemma && typeof t.lemma === 'string' && t.lemma === g.expect_lemma) ||
+              (hasExpectSurface && typeof t.surface === 'string' && t.surface === g.expect_surface)
+            ))
+          : hasValidTokens;
+        const forbidsOk = hasForbidLemma
+          ? !toks.some(t => t && typeof t === 'object' && typeof t.lemma === 'string' && t.lemma === g.forbid_lemma)
           : true;
-        const forbidsOk = g.forbid_lemma
-          ? !toks.some(t => t.lemma === g.forbid_lemma)
-          : true;
-        ok = hasExpected && forbidsOk;
-        detail = toks.map(t => `${t.surface}->${t.lemma}`).join(' | ');
+        ok = hasValidTokens && hasExpected && forbidsOk;
+        detail = toks.length
+          ? toks.map(t => `${t?.surface ?? ''}->${t?.lemma ?? ''}`).join(' | ')
+          : '(empty tokens)';
       } else if (g.kind === 'dict') {
         const q = encodeURIComponent(g.query || g.surface || '');
         const ctx = g.sentence ? `&context=${encodeURIComponent(g.sentence)}` : '';
         const res = await fetch(`${baseUrl}/api/dict?q=${q}${ctx}`);
+        if (!res.ok) {
+          failures.push({ id: g.id, note: g.note, detail: `HTTP ${res.status}` });
+          continue;
+        }
         const j = await res.json();
-        const entries = j.entries || [];
-        const top = entries[0] || {};
-        const topWord = top.word || top.kanji || top.reading || '';
-        const hasWord = g.expect_word ? (topWord === g.expect_word) : true;
+        if (!j || typeof j !== 'object' || !Array.isArray(j.entries)) {
+          failures.push({ id: g.id, note: g.note, detail: 'invalid dict response shape (missing entries array)' });
+          continue;
+        }
+        const entries = j.entries;
+        const top = entries[0] && typeof entries[0] === 'object' ? entries[0] : null;
+        const topWord = top ? (top.word || top.kanji || top.reading || '') : '';
+        const hasExpectWord = typeof g.expect_word === 'string' && g.expect_word.length > 0;
+        const hasForbidWord = typeof g.forbid_word === 'string' && g.forbid_word.length > 0;
+        const hasEntries = entries.length > 0 && Boolean(topWord);
+        const hasWord = hasExpectWord ? (topWord === g.expect_word) : true;
+        const forbidWordOk = hasForbidWord ? (topWord !== g.forbid_word) : true;
         const hasComp = g.expect_components ? (Array.isArray(j.components) && j.components.length >= 2) : true;
-        ok = hasWord && hasComp;
-        detail = `top=${topWord} comps=${(j.components || []).map(c => c.lemma || c.word).join('+')}`;
+        ok = hasEntries && hasWord && forbidWordOk && hasComp;
+        detail = `top=${topWord || '(none)'} comps=${(Array.isArray(j.components) ? j.components : []).map(c => c?.lemma || c?.word || '').join('+')}`;
+      } else {
+        ok = false;
+        detail = `unknown golden kind: ${g.kind}`;
       }
       if (ok) passed++;
       else failures.push({ id: g.id, note: g.note, detail });
@@ -284,6 +320,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   if (runGolden) {
     report.golden = await runLiveGoldenChecks(liveUrl);
   }
+
+  const exitCode = (report.golden && (report.golden.failed > 0 || (report.golden.total > 0 && report.golden.passed < report.golden.total))) ? 1 : 0;
 
   if (asJson) {
     console.log(JSON.stringify(report, null, 2));
@@ -309,8 +347,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
       const g = report.golden;
       console.log(`\n  [GOLDEN] ${g.passed}/${g.total} passed (${g.failed} failed)`);
       for (const f of g.failures) console.log(`    [FAIL] ${f.id}: ${f.note} -> ${f.detail}`);
-      if (g.failed > 0) process.exit(1);
     }
     console.log('');
   }
+
+  if (exitCode !== 0) process.exit(exitCode);
 }

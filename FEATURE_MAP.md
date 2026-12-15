@@ -1,7 +1,7 @@
 # Sango Feature Map (Machine-Generated)
 
 > Auto-generated via `node scripts/sango-cli.mjs map --write`. Do not add prose speculation — keep facts verified from code.
-> Codebase snapshot: **72,374 LOC Rust** + **62,347 LOC UI** (`src/ui/manifest.txt`).
+> Codebase snapshot: **92,064 LOC Rust** + **81,082 LOC UI** (`src/ui/manifest.txt`).
 
 ## 1. Fast Inner Loop (Zero-Rebuild UI Iteration)
 - **Instant UI Hot-Reload (~3ms, no Cargo build):** Run server with `SANGO_DEV_UI=1 ./kiku --no-open`. Verify header `X-Sango-Ui: dev-hot`.
@@ -39,19 +39,19 @@
   - `larp_count` toggles `#arena-hero.is-circus-mode`.
 
 ## 4. Backend Domain Map (Top Rust Modules)
-- `src/morph.rs` (5,037 LOC)
-- `src/seeder.rs` (4,049 LOC)
+- `src/server/mod.rs` (6,161 LOC)
+- `src/seeder.rs` (5,370 LOC)
+- `src/morph.rs` (5,085 LOC)
+- `src/grammar.rs` (4,765 LOC)
 - `src/youtube.rs` (3,617 LOC)
-- `src/server/routes_social.rs` (3,084 LOC)
-- `src/server/mod.rs` (3,027 LOC)
+- `src/server/routes_social.rs` (3,575 LOC)
 - `src/kitsunekko.rs` (2,990 LOC)
-- `src/server/routes_dict_vocab.rs` (2,839 LOC)
-- `src/media_parser.rs` (2,786 LOC)
-- `src/subs.rs` (2,692 LOC)
-- `src/server/pipeline_runner.rs` (2,681 LOC)
-- `src/server/routes_library_session.rs` (2,167 LOC)
-- `src/dict/mod.rs` (1,953 LOC)
+- `src/server/routes_dict_vocab.rs` (2,941 LOC)
+- `src/media_parser.rs` (2,805 LOC)
+- `src/subs.rs` (2,734 LOC)
+- `src/server/pipeline_runner.rs` (2,728 LOC)
+- `src/server/routes_library_session.rs` (2,603 LOC)
 
 ## 5. UI Bundle Manifest Order (`src/ui/manifest.txt`)
-- **CSS:** `01_tokens_glass.css` (2070), `02_subtitles_dict.css` (5290), `03_dock_yt_apps.css` (3655), `04_player_responsive.css` (4561), `05_arena.css` (629), `06_anki_rep.css` (826)
-- **JS:** `core_vocab.js` (1850), `subtitles_dict.js` (3334), `anime_media.js` (2521), `nav_engine.js` (4270), `engine_atlas.js` (1496), `youtube_player.js` (3686), `dict_studio.js` (1269), `books_feedback.js` (1104), `accounts_onboarding.js` (1644), `fullscreen_cinema.js` (894), `cards_compare.js` (3756), `anki_sync.js` (1757), `profile_notifs.js` (1018), `dm_games.js` (2207), `dms_sharing.js` (1481), `watch_party.js` (1610), `arena3d.js` (7177), `anki_reviewer.js` (1127), `skip_boot.js` (874)
+- **CSS:** `01_tokens_glass.css` (2086), `02_subtitles_dict.css` (5956), `03_dock_yt_apps.css` (3710), `04_player_responsive.css` (4562), `05_arena.css` (629), `06_anki_rep.css` (779), `07_grammar_shizumu.css` (4416), `08_engine_forge.css` (1433), `09_sangos.css` (1084)
+- **JS:** `core_vocab.js` (2355), `subtitles_dict.js` (4169), `anime_media.js` (2627), `nav_engine.js` (4518), `engine_atlas.js` (1771), `engine_forge.js` (823), `youtube_player.js` (3780), `dict_studio.js` (2769), `grammar_book.js` (4647), `books_feedback.js` (1190), `accounts_onboarding.js` (1703), `fullscreen_cinema.js` (900), `cards_compare.js` (3756), `anki_sync.js` (1943), `profile_notifs.js` (1017), `dm_games.js` (2229), `dms_sharing.js` (1482), `watch_party.js` (1624), `arena3d.js` (7191), `anki_reviewer.js` (1321), `skip_boot.js` (874), `sangos_desk.js` (1311)

@@ -306,6 +306,9 @@ async function submitNetflixPin(pinVal) {
   }
   const acc = (state.accounts || []).find(a => a.id === pendingLoginAcctId);
   try {
+    if (pendingPinPurpose !== 'edit') {
+      await prepareOutgoingAccountSwitch();
+    }
     const res = await api('/api/accounts/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ account_id: pendingLoginAcctId, pin: pinVal })
@@ -468,7 +471,8 @@ $('#b-acct').onclick = () => {
 };
 $('#acct-close').onclick = () => { if (!acctWelcomeMode) closeAccountsGateAnimated(); };
 $('#cr-manage-btn').onclick = () => { crManageMode = !crManageMode; renderCrProfilesGrid(); };
-$('#cr-logout-btn').onclick = () => {
+$('#cr-logout-btn').onclick = async () => {
+  await prepareOutgoingAccountSwitch();
   clearLocalMedia();
   clearYtMedia();
   setClientAccountId('');
@@ -522,6 +526,7 @@ $('#acct-list').addEventListener('click', async e => {
     return;
   }
   try {
+    await prepareOutgoingAccountSwitch();
     const res = await api('/api/accounts/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ account_id: id })
@@ -1167,6 +1172,9 @@ $('#cr-ed-del').onclick = async () => {
   const acc = (state.accounts || []).find(a => a.id === crEditingAcctId);
   if (!confirm(`Delete profile "${acc?.display_name || crEditingAcctId}" and its saved progress?`)) return;
   try {
+    if (activeClientAccountId === crEditingAcctId) {
+      await prepareOutgoingAccountSwitch();
+    }
     const res = await api(`/api/accounts/${encodeURIComponent(crEditingAcctId)}`, { method: 'DELETE' });
     state.accounts = res.accounts || [];
     if (activeClientAccountId === crEditingAcctId) {
@@ -1179,8 +1187,29 @@ $('#cr-ed-del').onclick = async () => {
   } catch (err) { toast(err.message, true); }
 };
 
+// SG-006..SG-010: Flush outgoing account telemetry/session under its own identity, then synchronously
+// bump the account generation BEFORE the server switches session cookies so no queued writes or
+// in-flight fetches from the outgoing profile can ever land on the incoming profile.
+async function prepareOutgoingAccountSwitch() {
+  const outgoingAcct = (typeof SangoAcct !== 'undefined') ? SangoAcct.id() : (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '');
+  try {
+    if (outgoingAcct && typeof window !== 'undefined' && typeof window['__sangoFlushAttention'] === 'function') {
+      window['__sangoFlushAttention'](false, outgoingAcct);
+    }
+  } catch {}
+  try {
+    if (outgoingAcct && typeof sessionActive !== 'undefined' && sessionActive && typeof stopBackendSession === 'function') {
+      await stopBackendSession(true, false);
+    }
+  } catch {}
+  if (typeof SangoAcct !== 'undefined' && typeof SangoAcct.bump === 'function') {
+    SangoAcct.bump();
+  }
+}
+
 async function finishAccountSwitch(msg, newAcctId = null) {
   if (newAcctId !== null) setClientAccountId(newAcctId);
+  else if (typeof SangoAcct !== 'undefined' && typeof SangoAcct.bump === 'function') SangoAcct.bump();
   if (typeof resetAllPerAccountClientState === 'function') resetAllPerAccountClientState();
   else resetClientVocabSyncState();
   acctWelcomeMode = false;
@@ -1254,6 +1283,7 @@ $('#reg-go').onclick = async () => {
 
   const username = $('#reg-user').value.trim() || display_name.toLowerCase().replace(/[^a-z0-9_-]/g, '');
   try {
+    await prepareOutgoingAccountSwitch();
     const res = await api('/api/accounts/register', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

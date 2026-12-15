@@ -1,0 +1,1084 @@
+/* ==========================================================================
+   SangOS — Edge-to-Edge Sharp Hyprland Tiling + Left-Edge Liquid Glass Dock
+   - Standard Classic Rail is the default mode; toggle SangOS via Alt+O or rail icon.
+   - Pure snap tiling (1 Full, 2 Split, 3 Master+Stack):
+       * 0px outer margin (fills 100% viewport cleanly)
+       * 0px sharp corners (no rounded tile edges)
+       * Razor 1px hairline seams with invisible 10px fault-line drag zones
+   - Left-Edge default Liquid Glass Dock:
+       * Zero nested grey boxes — icons float directly on one unified specular pill
+       * Single gliding magnetic hover highlight capsule (never breaks container)
+       * Fixed-baseline damped-spring magnification strictly inside the glass capsule
+       * Zero overlap, zero box breakage, zero idle CPU
+   ========================================================================== */
+
+:root {
+  --sangos-split-x: 56%;
+  --sangos-split-y: 52%;
+  --sangos-drag-x: 56%;
+  --sangos-drag-y: 52%;
+  --sangos-bg-img: none;
+}
+
+@media (min-width: 901px) {
+  body.sangos-on {
+    overflow: hidden !important;
+    height: 100dvh !important;
+    width: 100vw !important;
+    padding-bottom: 0 !important;
+    background: #090a10 !important;
+  }
+
+  /* Reclaim the 68px classic left rail when SangOS tiling is active */
+  body.sangos-on #main-nav {
+    display: none !important;
+  }
+
+  body.sangos-on main {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 2 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    background: transparent !important;
+  }
+
+  /* ================= USER PROFILE WALLPAPER BACKDROP ================= */
+  #sangos-wallpaper {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    display: none;
+    background-color: #0b0c14;
+    background-image: var(--sangos-bg-img, none);
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    transition: background-image .4s ease;
+  }
+  body.sangos-on #sangos-wallpaper {
+    display: block;
+  }
+  #sangos-wallpaper::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(85% 75% at 50% 20%, rgba(10, 11, 18, .18), rgba(8, 9, 15, .54) 100%);
+  }
+  :root[data-theme="washi"] #sangos-wallpaper::after {
+    background:
+      radial-gradient(85% 75% at 50% 20%, rgba(250, 248, 245, .36), rgba(242, 239, 234, .68) 100%);
+  }
+
+  /* Clear legacy 68px left-rail offsets across every view */
+  body.sangos-on #v-yt-play:not(.bg-playing),
+  body.sangos-on #v-subs,
+  body.sangos-on #v-wordmap,
+  body.sangos-on #idle-veil {
+    left: 0 !important;
+  }
+  body.sangos-on #v-profile .prof-fold-bar {
+    position: sticky !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+  }
+  body.sangos-on #v-anki .anki-top-row,
+  body.sangos-on.anki-reviewing #v-anki .anki-top-row,
+  body.sangos-on #v-anki .anki-rev-stage,
+  body.sangos-on #v-anki .anki-rev-dock {
+    left: 0 !important;
+    inset-inline-start: 0 !important;
+  }
+  body.sangos-on.anki-locked main {
+    padding: 0 !important;
+  }
+  body.sangos-on.friends-mode #fr-main {
+    padding-left: 0 !important;
+    --fr-nav-inset: 0px;
+  }
+
+  /* OS wallpaper is the single source of truth behind translucent panes */
+  body.sangos-on #v-books::before,
+  body.sangos-on #v-cards::before,
+  body.sangos-on #v-books::after,
+  body.sangos-on #v-cards::after {
+    display: none !important;
+  }
+  body.sangos-on #v-books > .books-unified-shell,
+  body.sangos-on #v-books .ds-shell,
+  body.sangos-on #v-cards .cs-shell {
+    position: relative;
+    z-index: 1;
+    height: 100%;
+    min-height: 0;
+  }
+
+  /* Constrain browse hero banners & top bars strictly to their tile width */
+  body.sangos-on #v-anime.sangos-tile,
+  body.sangos-on #v-yt.sangos-tile {
+    padding: 0 22px 72px !important;
+  }
+  body.sangos-on #v-anime.sangos-tile #anime-hero.hero-carousel,
+  body.sangos-on #v-yt.sangos-tile #yt-hero.hero-carousel,
+  body.sangos-on .view-pane.sangos-tile .hero-carousel {
+    width: calc(100% + 44px) !important;
+    margin-left: -22px !important;
+    max-width: none !important;
+  }
+  body.sangos-on .view-pane.sangos-tile .hero-content,
+  body.sangos-on .view-pane.sangos-tile .hero-info {
+    padding-left: 24px !important;
+    padding-right: 24px !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+  body.sangos-on .view-pane.sangos-tile .watch-top-bar {
+    width: 100% !important;
+    margin-left: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+  }
+
+  /* ================= SHARP EDGE-TO-EDGE HYPRLAND TILES ================= */
+  body.sangos-on .view-pane.sangos-tile {
+    position: fixed !important;
+    display: flex !important;
+    flex-direction: column;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    z-index: 20;
+    border-radius: 0 !important;
+    border: 0 !important;
+    background: rgba(12, 13, 20, .82) !important;
+    backdrop-filter: blur(22px) saturate(165%) !important;
+    -webkit-backdrop-filter: blur(22px) saturate(165%) !important;
+    box-shadow: none !important;
+    container-type: inline-size;
+    container-name: sangos-tile;
+    animation: none !important;
+    transition:
+      left .20s cubic-bezier(.22, 1, .36, 1),
+      top .20s cubic-bezier(.22, 1, .36, 1),
+      width .20s cubic-bezier(.22, 1, .36, 1),
+      height .20s cubic-bezier(.22, 1, .36, 1),
+      box-shadow .16s ease,
+      opacity .20s ease,
+      transform .22s cubic-bezier(.22, 1, .36, 1);
+  }
+
+  :root[data-theme="washi"] body.sangos-on .view-pane.sangos-tile {
+    background: rgba(252, 250, 247, .88) !important;
+  }
+
+  :root[data-glass="off"] body.sangos-on .view-pane.sangos-tile {
+    background: var(--bg) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* Active video players stay deep & crisp (no backdrop blur overhead over live decoding <video>) */
+  body.sangos-on #v-subs.sangos-tile,
+  body.sangos-on #v-yt-play.sangos-tile:not(.bg-playing) {
+    background: #0a0b10 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    overflow: hidden !important;
+  }
+
+  /* Views with internal flex scroll layouts stay overflow:hidden */
+  body.sangos-on #v-books.sangos-tile,
+  body.sangos-on #v-cards.sangos-tile,
+  body.sangos-on #v-anki.sangos-tile,
+  body.sangos-on #v-seed.sangos-tile {
+    overflow: hidden !important;
+  }
+  body.sangos-on #v-books.sangos-tile,
+  body.sangos-on #v-cards.sangos-tile {
+    padding: 10px 14px 12px !important;
+  }
+  body.sangos-on #v-settings.sangos-tile {
+    padding: 16px 26px 84px !important;
+  }
+  body.sangos-on #v-profile.sangos-tile {
+    padding: 0 0 76px !important;
+  }
+
+  /* Zero-lag fault-line dragging: real DOM panes stay frozen underneath while 120fps frosted resize cards glide */
+  body.sangos-on.sangos-resizing .view-pane.sangos-tile {
+    transition: none !important;
+    pointer-events: none !important;
+  }
+
+  /* ================= 120FPS FROSTED ICON RESIZE VEIL (WINDOWS-STYLE) ================= */
+  #sangos-resize-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 61;
+    pointer-events: none;
+    opacity: 0;
+    background: rgba(8, 9, 15, .62);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    transition: opacity .16s ease;
+  }
+  #sangos-resize-layer.active {
+    opacity: 1;
+  }
+  :root[data-theme="washi"] #sangos-resize-layer {
+    background: rgba(242, 239, 234, .42);
+  }
+
+  .sangos-resize-card {
+    position: fixed;
+    box-sizing: border-box;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, .22);
+    background: rgba(14, 15, 24, .46);
+    backdrop-filter: blur(34px) saturate(160%);
+    -webkit-backdrop-filter: blur(34px) saturate(160%);
+    box-shadow:
+      0 18px 46px rgba(0, 0, 0, .44),
+      inset 0 1px 0 rgba(255, 255, 255, .26);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    will-change: left, top, width, height;
+    overflow: hidden;
+  }
+  :root[data-theme="washi"] .sangos-resize-card {
+    background: rgba(255, 255, 255, .58);
+    border-color: rgba(15, 23, 42, .16);
+    box-shadow:
+      0 16px 38px rgba(15, 23, 42, .14),
+      inset 0 1px 0 rgba(255, 255, 255, .92);
+  }
+  .sangos-resize-card[data-slot="left"] {
+    left: 6px;
+    top: 6px;
+    width: calc(var(--sangos-drag-x) - 10px);
+    height: calc(100dvh - 12px);
+  }
+  .sangos-resize-card[data-slot="right"] {
+    left: calc(var(--sangos-drag-x) + 4px);
+    top: 6px;
+    width: calc(100vw - var(--sangos-drag-x) - 10px);
+    height: calc(100dvh - 12px);
+  }
+  .sangos-resize-card[data-slot="right-top"] {
+    left: calc(var(--sangos-drag-x) + 4px);
+    top: 6px;
+    width: calc(100vw - var(--sangos-drag-x) - 10px);
+    height: calc(var(--sangos-drag-y) - 10px);
+  }
+  .sangos-resize-card[data-slot="right-bottom"] {
+    left: calc(var(--sangos-drag-x) + 4px);
+    top: calc(var(--sangos-drag-y) + 4px);
+    width: calc(100vw - var(--sangos-drag-x) - 10px);
+    height: calc(100dvh - var(--sangos-drag-y) - 10px);
+  }
+  .sangos-resize-icon {
+    width: 52px;
+    height: 52px;
+    border-radius: 15px;
+    background: rgba(255, 255, 255, .10);
+    border: 1px solid rgba(255, 255, 255, .20);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .28);
+    display: grid;
+    place-items: center;
+    color: rgba(255, 255, 255, .94);
+  }
+  :root[data-theme="washi"] .sangos-resize-icon {
+    background: rgba(15, 23, 42, .06);
+    border-color: rgba(15, 23, 42, .12);
+    color: #18131A;
+  }
+  .sangos-resize-icon svg {
+    width: 26px;
+    height: 26px;
+    display: block;
+  }
+  .sangos-resize-icon .sangos-dock-avatar {
+    width: 30px;
+    height: 30px;
+    font-size: 13px;
+  }
+  .sangos-resize-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: .02em;
+    color: rgba(248, 250, 252, .74);
+    text-shadow: 0 1px 6px rgba(0, 0, 0, .45);
+  }
+  :root[data-theme="washi"] .sangos-resize-label {
+    color: rgba(24, 19, 26, .72);
+    text-shadow: none;
+  }
+
+  /* Follow live --sangos-drag-x / --sangos-drag-y during active drag */
+  body.sangos-on.sangos-resizing #sangos-split-v {
+    left: calc(var(--sangos-drag-x) - 5px);
+  }
+  body.sangos-on.sangos-resizing #sangos-split-h {
+    left: var(--sangos-drag-x);
+    top: calc(var(--sangos-drag-y) - 5px);
+  }
+
+  /* Crisp 1px inset coral focus hairline when 2+ tiles are open */
+  body.sangos-on.sangos-multi .view-pane.sangos-tile.sangos-focused {
+    box-shadow: inset 0 0 0 1px rgba(244, 63, 94, .44) !important;
+    z-index: 22;
+  }
+
+  /* ================= FULL-MARGIN FLUSH HYPRLAND GEOMETRY ================= */
+  body.sangos-on .view-pane.sangos-tile[data-tile="full"] {
+    left: 0 !important;
+    top: 0 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    right: auto !important;
+    bottom: auto !important;
+  }
+
+  body.sangos-on .view-pane.sangos-tile[data-tile="left"] {
+    left: 0 !important;
+    top: 0 !important;
+    width: var(--sangos-split-x) !important;
+    height: 100dvh !important;
+    right: auto !important;
+    bottom: auto !important;
+  }
+
+  body.sangos-on .view-pane.sangos-tile[data-tile="right"] {
+    left: var(--sangos-split-x) !important;
+    top: 0 !important;
+    width: calc(100vw - var(--sangos-split-x)) !important;
+    height: 100dvh !important;
+    right: auto !important;
+    bottom: auto !important;
+    border-left: 1px solid rgba(255, 255, 255, .10) !important;
+  }
+
+  body.sangos-on .view-pane.sangos-tile[data-tile="right-top"] {
+    left: var(--sangos-split-x) !important;
+    top: 0 !important;
+    width: calc(100vw - var(--sangos-split-x)) !important;
+    height: var(--sangos-split-y) !important;
+    right: auto !important;
+    bottom: auto !important;
+    border-left: 1px solid rgba(255, 255, 255, .10) !important;
+  }
+
+  body.sangos-on .view-pane.sangos-tile[data-tile="right-bottom"] {
+    left: var(--sangos-split-x) !important;
+    top: var(--sangos-split-y) !important;
+    width: calc(100vw - var(--sangos-split-x)) !important;
+    height: calc(100dvh - var(--sangos-split-y)) !important;
+    right: auto !important;
+    bottom: auto !important;
+    border-left: 1px solid rgba(255, 255, 255, .10) !important;
+    border-top: 1px solid rgba(255, 255, 255, .10) !important;
+  }
+
+  :root[data-theme="washi"] body.sangos-on .view-pane.sangos-tile[data-tile="right"],
+  :root[data-theme="washi"] body.sangos-on .view-pane.sangos-tile[data-tile="right-top"],
+  :root[data-theme="washi"] body.sangos-on .view-pane.sangos-tile[data-tile="right-bottom"] {
+    border-left-color: rgba(15, 23, 42, .12) !important;
+  }
+  :root[data-theme="washi"] body.sangos-on .view-pane.sangos-tile[data-tile="right-bottom"] {
+    border-top-color: rgba(15, 23, 42, .12) !important;
+  }
+
+  /* ================= SHIZUMU / UKABU FOCUS MODE (Alt+F) ================= */
+  body.sangos-on.sangos-focus .view-pane.sangos-tile:not(.sangos-focused) {
+    opacity: 0 !important;
+    transform: scale(.97) !important;
+    pointer-events: none !important;
+  }
+  body.sangos-on.sangos-focus .view-pane.sangos-tile.sangos-focused {
+    left: 0 !important;
+    top: 0 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    z-index: 35 !important;
+  }
+
+  /* ================= HOVER-ONLY TILE HANDLE PILL ================= */
+  .sangos-tile-top-zone {
+    position: absolute;
+    top: 0;
+    left: 24%;
+    right: 24%;
+    height: 18px;
+    z-index: 64;
+    display: none;
+  }
+  body.sangos-on.sangos-multi .view-pane.sangos-tile > .sangos-tile-top-zone {
+    display: block;
+  }
+
+  .sangos-tile-chrome {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translate3d(-50%, -10px, 0);
+    z-index: 65;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 5px 0 10px;
+    border-radius: 999px;
+    background: rgba(15, 16, 26, .84);
+    border: 1px solid rgba(255, 255, 255, .18);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .20);
+    backdrop-filter: blur(18px) saturate(180%);
+    -webkit-backdrop-filter: blur(18px) saturate(180%);
+    color: rgba(255, 255, 255, .90);
+    font-size: 11px;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    cursor: grab;
+    user-select: none;
+    transition: opacity .16s ease, transform .20s cubic-bezier(.22, 1, .36, 1);
+  }
+  :root[data-theme="washi"] .sangos-tile-chrome {
+    background: rgba(255, 255, 255, .92);
+    border-color: rgba(15, 23, 42, .14);
+    color: #18131A;
+    box-shadow: 0 8px 20px rgba(15, 23, 42, .12);
+  }
+  body.sangos-on.sangos-multi .view-pane.sangos-tile.sangos-chrome-reveal > .sangos-tile-chrome,
+  .sangos-tile-chrome:hover {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate3d(-50%, 0, 0);
+  }
+  .sangos-tile-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding-right: 4px;
+    white-space: nowrap;
+  }
+  .sangos-tile-pipe {
+    font-family: var(--font-jp);
+    font-size: 10.5px;
+    color: #FF7A95;
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sangos-chrome-btn {
+    width: 19px;
+    height: 19px;
+    border-radius: 999px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    opacity: .72;
+    display: inline-grid;
+    place-items: center;
+    cursor: pointer;
+    padding: 0;
+    transition: opacity .14s, background .14s;
+  }
+  .sangos-chrome-btn:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, .14);
+  }
+  :root[data-theme="washi"] .sangos-chrome-btn:hover {
+    background: rgba(15, 23, 42, .08);
+  }
+  .sangos-chrome-btn.close-btn:hover {
+    background: rgba(244, 63, 94, .28);
+    color: #FDA4AF;
+  }
+
+  /* ================= INVISIBLE 10PX FAULT-LINE SPLITTERS ================= */
+  #sangos-split-v,
+  #sangos-split-h {
+    position: fixed;
+    z-index: 62;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+  }
+  #sangos-split-v {
+    top: 0;
+    bottom: 0;
+    left: calc(var(--sangos-split-x) - 5px);
+    width: 10px;
+    cursor: col-resize;
+  }
+  #sangos-split-h {
+    left: var(--sangos-split-x);
+    right: 0;
+    top: calc(var(--sangos-split-y) - 5px);
+    height: 10px;
+    cursor: row-resize;
+  }
+  body.sangos-on.sangos-split-v:not(.sangos-focus) #sangos-split-v { display: flex; }
+  body.sangos-on.sangos-split-h:not(.sangos-focus) #sangos-split-h { display: flex; }
+
+  #sangos-split-v::after,
+  #sangos-split-h::after {
+    content: '';
+    background: transparent;
+    transition: background .16s ease, box-shadow .16s ease;
+  }
+  #sangos-split-v::after { width: 2px; height: 100%; }
+  #sangos-split-h::after { height: 2px; width: 100%; }
+
+  #sangos-split-v:hover::after,
+  #sangos-split-v.dragging::after,
+  #sangos-split-h:hover::after,
+  #sangos-split-h.dragging::after {
+    background: rgba(244, 63, 94, .88);
+    box-shadow: 0 0 12px rgba(244, 63, 94, .55);
+  }
+
+  /* ================= SHARP FLUSH SNAP-DROP PREVIEW ================= */
+  #sangos-snap-ghost {
+    position: fixed;
+    z-index: 68;
+    pointer-events: none;
+    border-radius: 0;
+    border: 2px solid rgba(244, 63, 94, .78);
+    background: rgba(244, 63, 94, .12);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    box-shadow: inset 0 0 36px rgba(244, 63, 94, .18);
+    opacity: 0;
+    transition: opacity .12s ease, left .14s ease, top .14s ease, width .14s ease, height .14s ease;
+  }
+  #sangos-snap-ghost.show {
+    opacity: 1;
+  }
+
+  /* ================= CONTAINER-ADAPTIVE COMPACT TILES ================= */
+  @container sangos-tile (max-width: 760px) {
+    #v-books > .books-unified-shell > .books-left-rail,
+    #v-books #books-v-splitter {
+      display: none !important;
+    }
+    #v-books.sangos-show-rail > .books-unified-shell > .books-left-rail {
+      display: flex !important;
+      position: absolute !important;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: min(286px, 84%) !important;
+      flex: none !important;
+      z-index: 48;
+      padding: 14px 12px !important;
+      background: rgba(14, 15, 24, .95) !important;
+      backdrop-filter: blur(22px) saturate(180%) !important;
+      -webkit-backdrop-filter: blur(22px) saturate(180%) !important;
+      border-right: 1px solid rgba(255, 255, 255, .14) !important;
+      box-shadow: 18px 0 44px rgba(0, 0, 0, .52);
+    }
+    :root[data-theme="washi"] #v-books.sangos-show-rail > .books-unified-shell > .books-left-rail {
+      background: rgba(252, 250, 247, .97) !important;
+      border-right-color: rgba(15, 23, 42, .12) !important;
+    }
+    #v-books .ds-stage,
+    #v-books .dg-stage {
+      flex: 1 1 100% !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      padding-inline: 20px !important;
+    }
+    #v-cards .cs-shell {
+      grid-template-columns: minmax(0, 1fr) !important;
+    }
+    #v-cards .cs-rail,
+    #v-cards #cards-v-splitter {
+      display: none !important;
+    }
+    #v-subs .sub-side-rail,
+    #v-yt-play .yt-side-rail {
+      display: none !important;
+    }
+  }
+  @container sangos-tile (min-width: 761px) and (max-width: 960px) {
+    #v-books .books-left-rail { --books-rail-w: 244px; }
+    #v-cards .cs-shell { --cs-rail-w: 256px; }
+  }
+
+  /* =========================================================================
+     LIQUID GLASS DOCK (LEFT-EDGE DEFAULT, ZERO BOX BREAKAGE, ZERO OVERLAP)
+     - Icons float directly on one unified optical glass capsule (no nested grey boxes).
+     - Single gliding magnetic hover pill tracks pointer smoothly inside the capsule.
+     - Fixed-baseline spring magnification expands primary-axis slot cleanly in flow
+       while keeping cross-axis strictly contained inside the capsule rim.
+     ========================================================================= */
+  #sangos-dock-zone {
+    position: fixed;
+    z-index: 90;
+    pointer-events: none;
+    overflow: visible !important;
+    display: none;
+  }
+  body.sangos-on #sangos-dock-zone {
+    display: flex;
+  }
+
+  /* Left Edge (DEFAULT) */
+  #sangos-dock-zone[data-edge="left"] {
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 18px 0 18px 10px;
+    align-items: center;
+    justify-content: flex-start;
+  }
+  #sangos-dock-zone[data-edge="left"] .sangos-dock-sensor {
+    position: fixed;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 14px;
+    height: min(520px, 76dvh);
+    pointer-events: auto;
+  }
+  #sangos-dock-zone[data-edge="left"] .sangos-dock-hint {
+    position: fixed;
+    left: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 3px;
+    height: 44px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .30);
+    box-shadow: 0 0 10px rgba(0, 0, 0, .55);
+    transition: opacity .20s ease, background .18s ease, height .18s ease;
+    pointer-events: auto;
+    cursor: pointer;
+  }
+  #sangos-dock-zone[data-edge="left"] .sangos-dock-hint:hover {
+    background: rgba(255, 255, 255, .62);
+    height: 56px;
+  }
+
+  /* Bottom Edge (optional toggle) */
+  #sangos-dock-zone[data-edge="bottom"] {
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+    padding: 0 18px 10px;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-sensor {
+    position: fixed;
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+    width: min(560px, 74vw);
+    height: 14px;
+    pointer-events: auto;
+  }
+  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-hint {
+    position: fixed;
+    bottom: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 44px;
+    height: 3px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .30);
+    box-shadow: 0 0 10px rgba(0, 0, 0, .55);
+    transition: opacity .20s ease, background .18s ease, width .18s ease;
+    pointer-events: auto;
+    cursor: pointer;
+  }
+  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-hint:hover {
+    background: rgba(255, 255, 255, .62);
+    width: 56px;
+  }
+  :root[data-theme="washi"] #sangos-dock-zone .sangos-dock-hint {
+    background: rgba(15, 23, 42, .26);
+    box-shadow: none;
+  }
+
+  /* Unified Liquid Glass Capsule — specular multi-bevel rim, NEVER broken by child icons */
+  #sangos-dock {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    border-radius: 20px;
+    overflow: visible !important;
+    background: linear-gradient(
+      165deg,
+      rgba(255, 255, 255, .11) 0%,
+      rgba(16, 17, 27, .76) 36%,
+      rgba(10, 11, 18, .88) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, .17);
+    box-shadow:
+      0 24px 60px rgba(0, 0, 0, .58),
+      0 4px 16px rgba(0, 0, 0, .34),
+      inset 0 1px 0 rgba(255, 255, 255, .28),
+      inset 1px 0 0 rgba(255, 255, 255, .12),
+      inset 0 -1px 0 rgba(0, 0, 0, .38);
+    backdrop-filter: blur(28px) saturate(195%);
+    -webkit-backdrop-filter: blur(28px) saturate(195%);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .20s ease, transform .26s cubic-bezier(.22, 1, .36, 1);
+  }
+  :root[data-theme="washi"] #sangos-dock {
+    background: linear-gradient(
+      165deg,
+      rgba(255, 255, 255, .94) 0%,
+      rgba(246, 244, 240, .86) 100%
+    );
+    border-color: rgba(15, 23, 42, .14);
+    box-shadow:
+      0 20px 48px rgba(15, 23, 42, .16),
+      0 2px 10px rgba(15, 23, 42, .07),
+      inset 0 1px 0 rgba(255, 255, 255, .98);
+  }
+  :root[data-glass="off"] #sangos-dock {
+    background: var(--panel, #161722);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  #sangos-dock-zone[data-edge="left"] #sangos-dock {
+    flex-direction: column;
+    width: 56px;
+    padding: 8px 6px;
+    box-sizing: border-box;
+    transform: translate3d(-18px, 0, 0) scale(.97);
+  }
+  #sangos-dock-zone[data-edge="bottom"] #sangos-dock {
+    flex-direction: row;
+    height: 56px;
+    padding: 6px 8px;
+    box-sizing: border-box;
+    transform: translate3d(0, 18px, 0) scale(.97);
+  }
+
+  #sangos-dock-zone.dock-open #sangos-dock,
+  #sangos-dock-zone.dock-pinned #sangos-dock {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  #sangos-dock-zone.dock-open .sangos-dock-hint,
+  #sangos-dock-zone.dock-pinned .sangos-dock-hint {
+    opacity: 0;
+    pointer-events: none;
+  }
+  body.sangos-suppress-dock #sangos-dock-zone:not(.dock-pinned) #sangos-dock {
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+
+  /* Single Gliding Magnetic Hover Capsule (visionOS / macOS Tahoe liquid highlight) */
+  #sangos-dock-hover {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 44px;
+    height: 44px;
+    border-radius: 13px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, .17) 0%, rgba(255, 255, 255, .07) 100%);
+    border: 1px solid rgba(255, 255, 255, .20);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .28),
+      0 4px 14px rgba(0, 0, 0, .24);
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0;
+    box-sizing: border-box;
+    transition: opacity .15s ease;
+    will-change: transform, width, height, opacity;
+  }
+  :root[data-theme="washi"] #sangos-dock-hover {
+    background: linear-gradient(180deg, rgba(15, 23, 42, .08) 0%, rgba(15, 23, 42, .04) 100%);
+    border-color: rgba(15, 23, 42, .12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .85);
+  }
+  #sangos-dock-hover.show {
+    opacity: 1;
+  }
+
+  .sangos-dock-div {
+    position: relative;
+    z-index: 1;
+    width: 24px;
+    height: 1px;
+    margin: 5px auto;
+    background: rgba(255, 255, 255, .14);
+    flex: none;
+  }
+  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-div {
+    width: 1px;
+    height: 24px;
+    margin: auto 5px;
+  }
+  :root[data-theme="washi"] .sangos-dock-div {
+    background: rgba(15, 23, 42, .12);
+  }
+
+  /* Pure Icon Cells — ZERO individual background boxes! Strictly contained inside 56px glass capsule */
+  .sangos-dock-btn {
+    position: relative;
+    z-index: 1;
+    width: 44px;
+    height: var(--dock-main, 38px);
+    border-radius: 13px;
+    border: 0;
+    background: transparent;
+    color: rgba(241, 245, 249, .74);
+    display: inline-grid;
+    place-items: center;
+    cursor: pointer;
+    padding: 0;
+    flex: none;
+    user-select: none;
+    -webkit-user-drag: none;
+    transition: color .16s ease;
+  }
+  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-btn {
+    width: var(--dock-main, 38px);
+    height: 44px;
+  }
+  :root[data-theme="washi"] .sangos-dock-btn {
+    color: rgba(24, 19, 26, .68);
+  }
+  .sangos-dock-btn:hover {
+    color: #fff;
+  }
+  :root[data-theme="washi"] .sangos-dock-btn:hover {
+    color: #0F172A;
+  }
+  .sangos-dock-btn.is-open {
+    color: rgba(255, 255, 255, .92);
+  }
+  .sangos-dock-btn.is-focused {
+    color: #fff;
+  }
+  :root[data-theme="washi"] .sangos-dock-btn.is-open,
+  :root[data-theme="washi"] .sangos-dock-btn.is-focused {
+    color: #0F172A;
+  }
+  .sangos-dock-btn.is-on {
+    color: #FF7A95;
+  }
+  :root[data-theme="washi"] .sangos-dock-btn.is-on {
+    color: #E11D48;
+  }
+
+  /* Inner glyph scales smoothly via GPU transform strictly inside the 44px cell */
+  .sangos-dock-glyph {
+    display: inline-grid;
+    place-items: center;
+    transform: scale(var(--dock-scale, 1));
+    transform-origin: center center;
+    will-change: transform;
+    pointer-events: none;
+    transition: filter .16s ease;
+  }
+  .sangos-dock-btn:active .sangos-dock-glyph {
+    transform: scale(calc(var(--dock-scale, 1) * 0.90));
+  }
+  .sangos-dock-btn.is-focused .sangos-dock-glyph {
+    filter: drop-shadow(0 0 8px rgba(244, 63, 94, .42));
+  }
+  .sangos-dock-glyph svg {
+    width: 20px;
+    height: 20px;
+    display: block;
+    pointer-events: none;
+  }
+  .sangos-dock-avatar {
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+    font-size: 11px;
+    font-weight: 800;
+    color: #111;
+    background: #F59E0B;
+    overflow: hidden;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .35), inset 0 0 0 1px rgba(255, 255, 255, .28);
+    pointer-events: none;
+  }
+  .sangos-dock-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  /* Crisp Specular Active/Open Indicator Bar (left edge of pill on left dock, bottom on bottom dock) */
+  .sangos-dock-dot {
+    position: absolute;
+    left: -4px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 3px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .52);
+    opacity: 0;
+    transition: opacity .16s ease, height .20s cubic-bezier(.22, 1, .36, 1), width .20s cubic-bezier(.22, 1, .36, 1), background .16s ease;
+    pointer-events: none;
+  }
+  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-dot {
+    left: 50%;
+    top: auto;
+    bottom: -4px;
+    transform: translateX(-50%);
+    width: 4px;
+    height: 3px;
+  }
+  :root[data-theme="washi"] .sangos-dock-dot {
+    background: rgba(15, 23, 42, .42);
+  }
+  .sangos-dock-btn.is-open .sangos-dock-dot {
+    opacity: 1;
+  }
+  .sangos-dock-btn.is-focused .sangos-dock-dot {
+    opacity: 1;
+    height: 16px;
+    background: #F43F5E;
+    box-shadow: 0 0 10px rgba(244, 63, 94, .82);
+  }
+  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-btn.is-focused .sangos-dock-dot {
+    height: 3px;
+    width: 16px;
+  }
+
+  /* Crisp Notification Badge — tucked neatly inside top-right corner of cell */
+  .sangos-dock-badge {
+    position: absolute;
+    top: 2px;
+    right: 3px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #E11D48;
+    color: #fff;
+    font-size: 9px;
+    font-weight: 800;
+    line-height: 15px;
+    text-align: center;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .48), 0 0 0 1.5px rgba(12, 13, 20, .85);
+    pointer-events: none;
+    z-index: 2;
+  }
+  .sangos-dock-badge[hidden] { display: none !important; }
+
+  /* Floating Liquid Glass Tooltip — pops cleanly outside the capsule, NEVER clips */
+  .sangos-dock-tip {
+    position: absolute;
+    left: calc(100% + 14px);
+    top: 50%;
+    transform: translate3d(-4px, -50%, 0);
+    padding: 5px 10px;
+    border-radius: 8px;
+    background: rgba(14, 15, 24, .92);
+    border: 1px solid rgba(255, 255, 255, .16);
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    color: #F8FAFC;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .01em;
+    line-height: 1.2;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 99;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, .48), inset 0 1px 0 rgba(255, 255, 255, .18);
+    transition: opacity .12s ease, transform .14s cubic-bezier(.22, 1, .36, 1);
+  }
+  :root[data-theme="washi"] .sangos-dock-tip {
+    background: rgba(255, 255, 255, .95);
+    border-color: rgba(15, 23, 42, .12);
+    color: #18131A;
+    box-shadow: 0 8px 22px rgba(15, 23, 42, .14);
+  }
+  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-tip {
+    left: 50%;
+    top: auto;
+    bottom: calc(100% + 14px);
+    transform: translate3d(-50%, 4px, 0);
+  }
+  .sangos-dock-btn:hover .sangos-dock-tip {
+    opacity: 1;
+    transform: translate3d(0, -50%, 0);
+  }
+  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-btn:hover .sangos-dock-tip {
+    transform: translate3d(-50%, 0, 0);
+  }
+
+  #sangos-classic-toggle { margin-top: 2px; }
+
+  /* Subtle Ephemeral Toast */
+  #sangos-toast {
+    position: fixed;
+    top: 16px;
+    left: 50%;
+    transform: translate3d(-50%, -12px, 0);
+    z-index: 96;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(15, 16, 26, .88);
+    border: 1px solid rgba(255, 255, 255, .18);
+    color: #F8FAFC;
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .44);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .18s ease, transform .22s cubic-bezier(.22, 1, .36, 1);
+  }
+  :root[data-theme="washi"] #sangos-toast {
+    background: rgba(255, 255, 255, .94);
+    border-color: rgba(15, 23, 42, .14);
+    color: #18131A;
+  }
+  #sangos-toast.show {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+/* Mobile (<= 900px) stays 100% native */
+@media (max-width: 900px) {
+  #sangos-wallpaper,
+  #sangos-dock-zone,
+  #sangos-resize-layer,
+  #sangos-split-v,
+  #sangos-split-h,
+  #sangos-snap-ghost,
+  #sangos-toast,
+  .sangos-tile-chrome,
+  .sangos-tile-top-zone {
+    display: none !important;
+  }
+}

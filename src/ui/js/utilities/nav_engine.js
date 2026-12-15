@@ -123,8 +123,11 @@ function setTab(t) {
   } else if (t === 'anime' && activeMediaSource === 'yt' && !ytAudioOnly) {
     pauseYtMediaForSwitch();
   } else if (t === 'cards') {
-    if (activeMediaSource === 'local' && !localAudioOnly && currentTrack) pauseLocalMediaForSwitch();
-    if (activeMediaSource === 'yt' && !ytAudioOnly && ytCurrentVideo) pauseYtMediaForSwitch();
+    const keepLive = window.SangOS && typeof window.SangOS.shouldPreservePlayback === 'function' && window.SangOS.shouldPreservePlayback(t);
+    if (!keepLive) {
+      if (activeMediaSource === 'local' && !localAudioOnly && currentTrack) pauseLocalMediaForSwitch();
+      if (activeMediaSource === 'yt' && !ytAudioOnly && ytCurrentVideo) pauseYtMediaForSwitch();
+    }
   }
   if (typeof closeDmSharePop === 'function') closeDmSharePop(false);
   if (typeof closePartyPop === 'function') closePartyPop();
@@ -230,6 +233,9 @@ function setTab(t) {
       syncPeerSubtitleActivity(watchParty.peers, true);
     }
     renderAll();
+    if (window.SangOS && typeof window.SangOS.onTabActivated === 'function') {
+      window.SangOS.onTabActivated(t);
+    }
     if (typeof syncRouteUrl === 'function') syncRouteUrl('push');
   };
 
@@ -3426,7 +3432,7 @@ function renderEngineEpisodesTab(cliEl, selCore) {
             </td>
             <td>${subPill}</td>
             <td style="text-align:right;white-space:nowrap">
-              ${!ep.has_subtitles ? `<button type="button" class="seed-btn glass-accent xs" data-ep-up-sub="${esc(ep.id)}" title="Upload .srt/.ass/.vtt/.zip for this episode">+sub</button>` : ''}
+              ${!ep.has_subtitles ? `<button type="button" class="seed-btn glass-accent xs" data-ep-up-sub="${esc(ep.id)}" title="Upload a single .srt/.ass/.ssa/.vtt subtitle for this episode">+sub</button>` : ''}
               <button type="button" class="seed-btn sec xs" data-ep-retry="${esc(ep.id)}" data-ep-has-sub="${ep.has_subtitles ? '1' : '0'}" title="${ep.has_subtitles ? 'Re-process & verify episode' : 'Re-match JP subtitles'}">retry</button>
               ${ignBtn}
               ${ep.available ? `<button type="button" class="seed-btn danger xs" data-ep-del="${esc(ep.id)}">${armed ? 'confirm?' : 'del'}</button>` : ''}
@@ -4171,59 +4177,151 @@ $$('#engine-ide-bar [data-ide-view]').forEach(btn => {
   };
 });
 
+const ENGINE_SUB_SINGLE_EXT_RE = /\.(srt|ass|ssa|vtt)$/i;
+const ENGINE_SUB_BATCH_EXT_RE = /\.(srt|ass|ssa|vtt|zip)$/i;
 let engineSubUploadTarget = { seriesId: '', episodeId: '' };
+
+// SG-015: Restrict episode-specific subtitle upload to a single unambiguous non-archive file.
+function validateEngineSubUploadSelection(files, seriesId, episodeId = '') {
+  const list = Array.isArray(files) ? files.filter(Boolean) : [];
+  const sid = String(seriesId || '').trim();
+  const eid = String(episodeId || '').trim();
+  if (!list.length || !sid) {
+    return { ok: false, error: 'No subtitle file selected.' };
+  }
+  if (eid) {
+    if (list.length > 1) {
+      return {
+        ok: false,
+        error: 'Episode upload accepts only one subtitle file at a time. Select a single .srt/.ass/.ssa/.vtt file or use series-level upload for a batch.',
+      };
+    }
+    const fname = String(list[0].name || '').trim();
+    if (/\.zip$/i.test(fname)) {
+      return {
+        ok: false,
+        error: 'ZIP archives cannot be attached directly to a single episode. Extract the episode subtitle file or use series-level upload.',
+      };
+    }
+    if (!ENGINE_SUB_SINGLE_EXT_RE.test(fname)) {
+      return {
+        ok: false,
+        error: 'Episode upload requires a single .srt, .ass, .ssa, or .vtt subtitle file.',
+      };
+    }
+    return { ok: true, files: [list[0]] };
+  }
+  const seenNames = new Set();
+  for (const f of list) {
+    const fname = String(f.name || '').trim();
+    if (!ENGINE_SUB_BATCH_EXT_RE.test(fname)) {
+      return {
+        ok: false,
+        error: `Unsupported subtitle file "${fname}". Choose .srt, .ass, .ssa, .vtt, or .zip files.`,
+      };
+    }
+    const norm = fname.toLowerCase();
+    if (seenNames.has(norm)) {
+      return {
+        ok: false,
+        error: `Duplicate subtitle file "${fname}" in selection. Remove duplicate files before uploading.`,
+      };
+    }
+    seenNames.add(norm);
+  }
+  return { ok: true, files: list };
+}
+
 function triggerEngineSubUpload(seriesId, episodeId = '') {
   const inp = $('#engine-sub-file-inp');
-  if (!inp || !seriesId) return;
-  engineSubUploadTarget = { seriesId, episodeId };
+  const sid = String(seriesId || '').trim();
+  const eid = String(episodeId || '').trim();
+  if (!inp || !sid) return;
+  if (eid) {
+    inp.multiple = false;
+    inp.removeAttribute('multiple');
+    inp.accept = '.srt,.ass,.ssa,.vtt';
+  } else {
+    inp.multiple = true;
+    inp.setAttribute('multiple', '');
+    inp.accept = '.srt,.ass,.ssa,.vtt,.zip';
+  }
+  engineSubUploadTarget = { seriesId: sid, episodeId: eid };
   inp.value = '';
   inp.click();
 }
+
+async function handleEngineSubUploadFiles(files, seriesId, episodeId = '') {
+  const sid = String(seriesId || '').trim();
+  const eid = String(episodeId || '').trim();
+  const check = validateEngineSubUploadSelection(files, sid, eid);
+  if (!check.ok) {
+    toast(check.error, true);
+    return { ok: false, error: check.error, attached: 0, cues: 0 };
+  }
+  if (eid) {
+    const series = (state?.library || []).find(a => a && a.id === sid);
+    const ep = series && Array.isArray(series.episodes) ? series.episodes.find(x => x && x.id === eid) : null;
+    if (ep && ep.has_subtitles && typeof confirm === 'function') {
+      const label = ep.title || `Episode ${ep.number || eid}`;
+      if (!confirm(`Replace existing JP subtitles for ${label} with "${check.files[0].name}"?`)) {
+        return { ok: false, cancelled: true, attached: 0, cues: 0 };
+      }
+    }
+  }
+  let totalAttached = 0;
+  let totalCues = 0;
+  const acctHeaders = (typeof SangoAcct !== 'undefined' && typeof SangoAcct.headers === 'function')
+    ? SangoAcct.headers()
+    : {};
+  for (const f of check.files) {
+    const opKey = `upsub:${sid}:${f.name}`;
+    beginEnginePendingOp(opKey, {
+      title: sid,
+      stage: 'subtitles',
+      label: `Attaching ${f.name} → ${sid}…`,
+      item: sid,
+      switchToLogs: false,
+    });
+    try {
+      const qs = eid ? `?episode_id=${encodeURIComponent(eid)}` : '';
+      const resp = await fetch(`/api/anime/${encodeURIComponent(sid)}/upload-sub${qs}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: Object.assign({ 'X-Filename': encodeURIComponent(f.name) }, acctHeaders),
+        body: await f.arrayBuffer(),
+      });
+      const res = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(res.error || 'Subtitle attach failed');
+      if (res.library) state.library = res.library;
+      const att = Array.isArray(res.attached) ? res.attached : [];
+      const cues = att.reduce((a, x) => a + Number(x.cue_count || 0), 0);
+      totalAttached += att.length;
+      totalCues += cues;
+      endEnginePendingOp(opKey, true, `Attached ${att.length} JP sub(s) (${cues.toLocaleString()} cues) → ${sid}`, 'subtitles', sid);
+    } catch (err) {
+      endEnginePendingOp(opKey, false, err.message || 'Subtitle attach failed', 'subtitles', sid);
+      toast(err.message || 'Subtitle attach failed', true);
+    }
+  }
+  if (totalAttached > 0) {
+    toast(`Attached ${totalAttached} JP subtitle${totalAttached === 1 ? '' : 's'} (${totalCues.toLocaleString()} cues) ✓`);
+    if (currentTrack && currentTrack.anime.id === sid) {
+      loadSubtitlesForTrack(currentTrack.anime.id, currentTrack.ep.id);
+    }
+    renderAnimeView();
+    refreshSeedStatus();
+  }
+  return { ok: totalAttached > 0, attached: totalAttached, cues: totalCues };
+}
+
 if ($('#engine-sub-file-inp')) {
   $('#engine-sub-file-inp').addEventListener('change', async e => {
     const files = [...(e.target.files || [])];
     e.target.value = '';
     const { seriesId, episodeId } = engineSubUploadTarget;
     if (!files.length || !seriesId) return;
-    let totalAttached = 0;
-    let totalCues = 0;
-    for (const f of files) {
-      const opKey = `upsub:${seriesId}:${f.name}`;
-      beginEnginePendingOp(opKey, {
-        title: seriesId,
-        stage: 'subtitles',
-        label: `Attaching ${f.name} → ${seriesId}…`,
-        item: seriesId,
-        switchToLogs: false,
-      });
-      try {
-        const qs = episodeId ? `?episode_id=${encodeURIComponent(episodeId)}` : '';
-        const resp = await fetch(`/api/anime/${encodeURIComponent(seriesId)}/upload-sub${qs}`, {
-          method: 'POST',
-          headers: { 'X-Filename': encodeURIComponent(f.name) },
-          body: await f.arrayBuffer(),
-        });
-        const res = await resp.json().catch(() => ({}));
-        if (!resp.ok) throw new Error(res.error || 'Subtitle attach failed');
-        if (res.library) state.library = res.library;
-        const att = Array.isArray(res.attached) ? res.attached : [];
-        const cues = att.reduce((a, x) => a + Number(x.cue_count || 0), 0);
-        totalAttached += att.length;
-        totalCues += cues;
-        endEnginePendingOp(opKey, true, `Attached ${att.length} JP sub(s) (${cues.toLocaleString()} cues) → ${seriesId}`, 'subtitles', seriesId);
-      } catch (err) {
-        endEnginePendingOp(opKey, false, err.message || 'Subtitle attach failed', 'subtitles', seriesId);
-        toast(err.message || 'Subtitle attach failed', true);
-      }
-    }
-    if (totalAttached > 0) {
-      toast(`Attached ${totalAttached} JP subtitle${totalAttached === 1 ? '' : 's'} (${totalCues.toLocaleString()} cues) ✓`);
-      if (currentTrack && currentTrack.anime.id === seriesId) {
-        loadSubtitlesForTrack(currentTrack.anime.id, currentTrack.ep.id);
-      }
-      renderAnimeView();
-      refreshSeedStatus();
-    }
+    await handleEngineSubUploadFiles(files, seriesId, episodeId);
   });
 }
 

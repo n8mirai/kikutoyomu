@@ -15,6 +15,7 @@ export function httpRaw(fullUrl, opts = {}) {
     const u = new URL(fullUrl);
     const mod = u.protocol === 'https:' ? https : http;
     const method = (opts.method || 'GET').toUpperCase();
+    const timeoutMs = opts.timeoutMs || 15000;
     const headers = {
       'Accept-Encoding': 'gzip',
       ...(opts.headers || {}),
@@ -30,6 +31,23 @@ export function httpRaw(fullUrl, opts = {}) {
       headers['Content-Length'] = String(bodyBuf.length);
     }
 
+    let settled = false;
+    let gotResponse = false;
+    let deadlineTimer = null;
+
+    const finishResolve = (val) => {
+      if (settled) return;
+      settled = true;
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      resolve(val);
+    };
+    const finishReject = (err) => {
+      if (settled) return;
+      settled = true;
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+
     const t0 = performance.now();
     const req = mod.request(
       {
@@ -38,30 +56,105 @@ export function httpRaw(fullUrl, opts = {}) {
         path: u.pathname + u.search,
         method,
         headers,
-        timeout: opts.timeoutMs || 15000,
+        timeout: timeoutMs,
       },
       res => {
+        gotResponse = true;
+        let ended = false;
         const chunks = [];
         res.on('data', c => chunks.push(c));
+        res.on('error', err => finishReject(err));
+        res.on('aborted', () => {
+          const err = new Error(`HTTP response aborted for ${method} ${fullUrl}`);
+          err.code = 'ECONNRESET';
+          finishReject(err);
+        });
+        res.on('close', () => {
+          if (!ended && !res.complete) {
+            const err = new Error(`HTTP response closed prematurely for ${method} ${fullUrl}`);
+            err.code = 'ECONNRESET';
+            finishReject(err);
+          }
+        });
         res.on('end', () => {
+          ended = true;
+          if (!res.complete) {
+            const err = new Error(`HTTP response incomplete for ${method} ${fullUrl}`);
+            err.code = 'ECONNRESET';
+            return finishReject(err);
+          }
           const ms = performance.now() - t0;
+          const status = res.statusCode || 0;
           const wireBuf = Buffer.concat(chunks);
-          const enc = String(res.headers['content-encoding'] || 'none').toLowerCase();
+          const expectsBody = method !== 'HEAD' && status !== 204 && status !== 304;
+          const clHeader = res.headers['content-length'];
+          if (expectsBody && clHeader !== undefined) {
+            const expectedBytes = Number(clHeader);
+            if (Number.isFinite(expectedBytes) && expectedBytes >= 0 && wireBuf.length !== expectedBytes) {
+              const err = new Error(`HTTP truncated body (${wireBuf.length}/${expectedBytes} bytes) for ${method} ${fullUrl}`);
+              err.code = 'ETRUNCATED';
+              return finishReject(err);
+            }
+          }
+
+          const enc = String(res.headers['content-encoding'] || 'none').trim().toLowerCase() || 'none';
           let rawBuf = wireBuf;
-          if (enc === 'gzip' && wireBuf.length > 0) {
+          if (expectsBody && (enc === 'gzip' || enc === 'x-gzip')) {
+            if (wireBuf.length === 0) {
+              const err = new Error(`Gzip decode failed (empty body) for ${method} ${fullUrl}`);
+              err.code = 'EGZIP_DECODE';
+              return finishReject(err);
+            }
             try {
               rawBuf = zlib.gunzipSync(wireBuf);
-            } catch {}
+            } catch (e) {
+              const err = new Error(`Gzip decode failed (${e.message}) for ${method} ${fullUrl}`);
+              err.code = 'EGZIP_DECODE';
+              err.cause = e;
+              return finishReject(err);
+            }
+          } else if (expectsBody && enc === 'deflate') {
+            if (wireBuf.length === 0) {
+              const err = new Error(`Deflate decode failed (empty body) for ${method} ${fullUrl}`);
+              err.code = 'EDEFLATE_DECODE';
+              return finishReject(err);
+            }
+            try {
+              rawBuf = zlib.inflateSync(wireBuf);
+            } catch (e) {
+              const err = new Error(`Deflate decode failed (${e.message}) for ${method} ${fullUrl}`);
+              err.code = 'EDEFLATE_DECODE';
+              err.cause = e;
+              return finishReject(err);
+            }
+          } else if (expectsBody && enc === 'br') {
+            if (wireBuf.length === 0) {
+              const err = new Error(`Brotli decode failed (empty body) for ${method} ${fullUrl}`);
+              err.code = 'EBR_DECODE';
+              return finishReject(err);
+            }
+            try {
+              rawBuf = zlib.brotliDecompressSync(wireBuf);
+            } catch (e) {
+              const err = new Error(`Brotli decode failed (${e.message}) for ${method} ${fullUrl}`);
+              err.code = 'EBR_DECODE';
+              err.cause = e;
+              return finishReject(err);
+            }
           }
+
           let json = null;
+          let jsonError = null;
           const ct = String(res.headers['content-type'] || '');
           if (ct.includes('json') || (rawBuf.length > 0 && (rawBuf[0] === 0x7b || rawBuf[0] === 0x5b))) {
             try {
               json = JSON.parse(rawBuf.toString('utf8'));
-            } catch {}
+            } catch (e) {
+              jsonError = e.message;
+            }
           }
-          resolve({
-            status: res.statusCode || 0,
+          finishResolve({
+            status,
             headers: res.headers,
             enc,
             ms,
@@ -70,14 +163,34 @@ export function httpRaw(fullUrl, opts = {}) {
             text: rawBuf.toString('utf8'),
             rawBuf,
             json,
+            jsonError,
           });
         });
       },
     );
+
+    deadlineTimer = setTimeout(() => {
+      const err = new Error(`HTTP deadline exceeded (${timeoutMs}ms) for ${method} ${fullUrl}`);
+      err.code = 'ETIMEDOUT';
+      req.destroy(err);
+      finishReject(err);
+    }, timeoutMs);
+    deadlineTimer.unref?.();
+
     req.on('timeout', () => {
-      req.destroy(new Error(`HTTP timeout (${opts.timeoutMs || 15000}ms) for ${method} ${fullUrl}`));
+      const err = new Error(`HTTP timeout (${timeoutMs}ms) for ${method} ${fullUrl}`);
+      err.code = 'ETIMEDOUT';
+      req.destroy(err);
+      finishReject(err);
     });
-    req.on('error', reject);
+    req.on('error', err => finishReject(err));
+    req.on('close', () => {
+      if (!settled && !gotResponse) {
+        const err = new Error(`HTTP connection closed before response for ${method} ${fullUrl}`);
+        err.code = 'ECONNRESET';
+        finishReject(err);
+      }
+    });
     if (bodyBuf) req.write(bodyBuf);
     req.end();
   });
@@ -86,29 +199,141 @@ export function httpRaw(fullUrl, opts = {}) {
 export async function benchEndpoint(baseUrl, relPath, opts = {}) {
   const warmup = opts.warmup ?? 1;
   const runs = opts.runs ?? 5;
+  const expectedStatus = opts.expectedStatus ?? 200;
+  const requireGzip = !!opts.requireGzip;
+  const allowEmpty = !!opts.allowEmpty;
+  const maxWireBytes = typeof opts.maxWireBytes === 'number' ? opts.maxWireBytes : null;
+  const validate = typeof opts.validate === 'function' ? opts.validate : null;
   const url = `${baseUrl}${relPath}`;
+
+  const statusMatches = (status) => {
+    if (Array.isArray(expectedStatus)) return expectedStatus.includes(status);
+    if (typeof expectedStatus === 'function') return !!expectedStatus(status);
+    return status === expectedStatus;
+  };
+
+  const evaluateSample = (r) => {
+    const errors = [];
+    if (!statusMatches(r.status)) {
+      errors.push(`unexpected status ${r.status}`);
+    }
+    if (!allowEmpty && r.rawBytes <= 0) {
+      errors.push('empty body');
+    }
+    if (requireGzip && r.enc !== 'gzip' && !(r.rawBytes > 0 && r.rawBytes <= 1024)) {
+      errors.push(`expected gzip encoding, got ${r.enc}`);
+    }
+    if (maxWireBytes !== null && r.wireBytes > maxWireBytes) {
+      errors.push(`wireBytes ${r.wireBytes} > ${maxWireBytes}`);
+    }
+    if (validate && errors.length === 0) {
+      let valid = false;
+      let reason = '';
+      try {
+        const v = validate(r);
+        if (typeof v === 'string') {
+          valid = v.length === 0;
+          reason = v;
+        } else {
+          valid = !!v;
+          reason = valid ? '' : 'invalid response shape';
+        }
+      } catch (e) {
+        valid = false;
+        reason = e?.message || 'validator threw';
+      }
+      if (!valid) errors.push(reason || 'invalid response shape');
+    }
+    return errors;
+  };
+
+  const warmupErrors = [];
   for (let i = 0; i < warmup; i++) {
-    await httpRaw(url, opts);
+    try {
+      const wr = await httpRaw(url, opts);
+      const wErrs = evaluateSample(wr);
+      if (wErrs.length) warmupErrors.push({ run: i, status: wr.status, errors: wErrs });
+    } catch (e) {
+      warmupErrors.push({ run: i, status: 0, errors: [e?.message || String(e)] });
+    }
   }
+
   const samples = [];
-  let last = null;
+  const validTimings = [];
+  const failedTimings = [];
+  let lastValid = null;
+  let lastAny = null;
+  let maxWire = 0;
+  let maxRaw = 0;
+
   for (let i = 0; i < runs; i++) {
-    last = await httpRaw(url, opts);
-    samples.push(last.ms);
+    const t0 = performance.now();
+    try {
+      const res = await httpRaw(url, opts);
+      lastAny = res;
+      if (res.wireBytes > maxWire) maxWire = res.wireBytes;
+      if (res.rawBytes > maxRaw) maxRaw = res.rawBytes;
+      const errors = evaluateSample(res);
+      const ok = errors.length === 0;
+      samples.push({
+        run: i,
+        ok,
+        status: res.status,
+        enc: res.enc,
+        ms: +res.ms.toFixed(2),
+        wireBytes: res.wireBytes,
+        rawBytes: res.rawBytes,
+        errors,
+      });
+      if (ok) {
+        validTimings.push(res.ms);
+        lastValid = res;
+      } else {
+        failedTimings.push(res.ms);
+      }
+    } catch (e) {
+      const ms = performance.now() - t0;
+      samples.push({
+        run: i,
+        ok: false,
+        status: 0,
+        enc: 'error',
+        ms: +ms.toFixed(2),
+        wireBytes: 0,
+        rawBytes: 0,
+        errors: [e?.message || String(e)],
+      });
+      failedTimings.push(ms);
+    }
   }
-  samples.sort((a, b) => a - b);
-  const medMs = samples[Math.floor(samples.length / 2)];
-  const p95Ms = samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.95))];
+
+  const failedSamples = samples.filter(s => !s.ok);
+  const firstFailure = failedSamples[0] || null;
+  const firstEncFailure = samples.find(s => s.errors.some(e => e.includes('gzip') || e.includes('decode')));
+  const sortedValid = [...validTimings].sort((a, b) => a - b);
+  const hasValid = sortedValid.length > 0;
+  const medMs = hasValid ? sortedValid[Math.floor(sortedValid.length / 2)] : null;
+  const p95Ms = hasValid ? sortedValid[Math.min(sortedValid.length - 1, Math.floor(sortedValid.length * 0.95))] : null;
+
   return {
-    status: last.status,
-    enc: last.enc,
-    wireBytes: last.wireBytes,
-    rawBytes: last.rawBytes,
-    minMs: +samples[0].toFixed(2),
-    medMs: +medMs.toFixed(2),
-    p95Ms: +p95Ms.toFixed(2),
-    maxMs: +samples[samples.length - 1].toFixed(2),
-    json: last.json,
+    ok: failedSamples.length === 0 && validTimings.length === runs && runs > 0,
+    status: firstFailure ? firstFailure.status : (lastValid?.status ?? 0),
+    statuses: samples.map(s => s.status),
+    enc: firstEncFailure ? firstEncFailure.enc : (lastValid?.enc ?? lastAny?.enc ?? 'error'),
+    wireBytes: maxWire,
+    rawBytes: maxRaw,
+    minMs: hasValid ? +sortedValid[0].toFixed(2) : null,
+    medMs: hasValid ? +medMs.toFixed(2) : null,
+    p95Ms: hasValid ? +p95Ms.toFixed(2) : null,
+    maxMs: hasValid ? +sortedValid[sortedValid.length - 1].toFixed(2) : null,
+    validTimings: sortedValid.map(v => +v.toFixed(2)),
+    failedTimings: failedTimings.map(v => +v.toFixed(2)),
+    passedCount: validTimings.length,
+    failedCount: failedSamples.length,
+    samples,
+    warmupErrors,
+    errors: failedSamples.flatMap(s => s.errors.map(e => `run#${s.run}: ${e}`)),
+    json: lastValid?.json ?? null,
   };
 }
 

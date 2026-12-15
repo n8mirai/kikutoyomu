@@ -534,6 +534,9 @@ pub(super) struct PipelineRunOutcome {
     subs_ready: usize,
     subs_missing: usize,
     tokenized_ok: usize,
+    verified_media_files: HashSet<String>,
+    failed_media_files: HashSet<String>,
+    durable_media_files: HashSet<String>,
 }
 
 pub(super) fn find_or_insert_job_item<'a>(
@@ -796,6 +799,7 @@ pub(super) fn run_nine_stage_pipeline_inner(
             let rel_c = rel.clone();
             if probe.valid {
                 outcome.verified_ok += 1;
+                outcome.verified_media_files.insert(rel.clone());
                 crate::pipeline::record_media_probe_duration(&media_root, anime_id, rel, &probe);
                 let dur_min = (probe.duration_secs / 60.0).round() as u32;
                 let kind_lbl = if probe.has_video {
@@ -827,6 +831,7 @@ pub(super) fn run_nine_stage_pipeline_inner(
             } else {
                 outcome.verified_failed += 1;
                 corrupt_files.insert(rel.clone());
+                outcome.failed_media_files.insert(rel.clone());
                 let err_msg = probe
                     .error
                     .clone()
@@ -934,6 +939,7 @@ pub(super) fn run_nine_stage_pipeline_inner(
                         Ok(false) => {
                             outcome.verified_failed += 1;
                             corrupt_files.insert(fnm.clone());
+                            outcome.failed_media_files.insert(fnm.clone());
                             r2_bad.push(fnm.clone());
                             let mb = (sz as f64) / 1_048_576.0;
                             let fnm_c = fnm.clone();
@@ -2143,6 +2149,19 @@ pub(super) fn run_nine_stage_pipeline_inner(
                     }
                 }));
                 outcome.all_media_offloaded_ok = true;
+                for rel in &outcome.verified_media_files {
+                    if !corrupt_files.contains(rel) {
+                        outcome.durable_media_files.insert(rel.clone());
+                    }
+                }
+                for (orig, prepped) in &prepped_rel_renames {
+                    if !corrupt_files.contains(orig) && !corrupt_files.contains(prepped) {
+                        if series_dir.join(prepped).is_file() {
+                            outcome.durable_media_files.insert(orig.clone());
+                            outcome.durable_media_files.insert(prepped.clone());
+                        }
+                    }
+                }
             } else {
                 set_ingest_job(
                     state_arc,
@@ -2259,6 +2278,12 @@ pub(super) fn run_nine_stage_pipeline_inner(
                                     hdr_ok
                                 };
                                 if head_ok {
+                                    outcome.durable_media_files.insert(rel.clone());
+                                    for (orig, prepped) in &prepped_rel_renames {
+                                        if prepped == &rel {
+                                            outcome.durable_media_files.insert(orig.clone());
+                                        }
+                                    }
                                     // Record verified R2 header & clear any prior .r2_corrupt.json entry!
                                     let mut vmap = crate::pipeline::load_r2_verified_map(&media_root, anime_id);
                                     vmap.insert(rel.clone(), sz);
@@ -2349,7 +2374,7 @@ pub(super) fn run_nine_stage_pipeline_inner(
                     let mut st = state_arc.lock().unwrap();
                     st.r2_offload_status.clear();
                 }
-                if outcome.all_media_offloaded_ok && opts.is_final_window {
+                if outcome.all_media_offloaded_ok && outcome.verified_failed == 0 && opts.is_final_window {
                     let _ = crate::seeder::cleanup_offloaded_torrent(&app_root, anime_id);
                 }
             }
@@ -2574,24 +2599,46 @@ pub(super) fn spawn_background_r2_offloader(state_arc: &Arc<Mutex<SharedState>>)
             if !stream_ready.is_empty() {
                 st_clone.lock().unwrap().rescan();
                 for win in stream_ready {
-                    let only_set: HashSet<String> = win
-                        .placed_files
-                        .iter()
-                        .map(|(_, fname, _)| fname.clone())
-                        .collect();
-                    let opts = PipelineRunOpts {
-                        job_id: Some(win.job_id.clone()),
-                        only_filenames: if only_set.is_empty() {
-                            None
-                        } else {
-                            Some(only_set)
-                        },
-                        is_final_window: win.is_final_window,
-                        ..Default::default()
+                    let verified_indices: Vec<usize> = if win.placed_files.is_empty() {
+                        Vec::new()
+                    } else {
+                        let only_set: HashSet<String> = win
+                            .placed_files
+                            .iter()
+                            .map(|(_, fname, _)| fname.clone())
+                            .collect();
+                        let opts = PipelineRunOpts {
+                            job_id: Some(win.job_id.clone()),
+                            only_filenames: Some(only_set),
+                            is_final_window: win.is_final_window
+                                && win.place_errors.is_empty()
+                                && win.failed_place_indices.is_empty(),
+                            ..Default::default()
+                        };
+                        let outcome = run_nine_stage_pipeline_sync(&st_clone, &win.series_id, &opts);
+                        win.placed_files
+                            .iter()
+                            .filter_map(|(idx, fname, dst)| {
+                                if win.failed_place_indices.contains(idx) {
+                                    return None;
+                                }
+                                let is_media = crate::media_parser::is_media_path(Path::new(fname));
+                                let durable = if is_media {
+                                    !outcome.failed_media_files.contains(fname)
+                                        && outcome.durable_media_files.contains(fname)
+                                } else {
+                                    dst.is_file() && outcome.verified_failed == 0
+                                };
+                                durable.then_some(*idx)
+                            })
+                            .collect()
                     };
-                    let outcome = run_nine_stage_pipeline_sync(&st_clone, &win.series_id, &opts);
-                    let window_ok = outcome.all_media_offloaded_ok && outcome.verified_failed == 0;
-                    crate::seeder::finish_stream_window(&app_root, &win, window_ok, has_r2);
+                    crate::seeder::finish_stream_window_verified(
+                        &app_root,
+                        &win,
+                        &verified_indices,
+                        has_r2,
+                    );
                 }
             }
 

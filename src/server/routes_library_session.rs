@@ -1,4 +1,327 @@
 use super::*;
+use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static SUB_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Composes the full relative path for bulk folder uploads so `parse_media_path(None, &full_rel)`
+/// always inspects parent season directories like `QuasarTea/S02/01.mkv` or `Season 02/01.mkv` (SG-003).
+pub(super) fn compose_bulk_rel_path(rel_path: &str, filename: &str) -> String {
+    let norm = rel_path.replace('\\', "/");
+    let trimmed = norm.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        return filename.to_string();
+    }
+    let last = trimmed.rsplit('/').next().unwrap_or("");
+    if last.eq_ignore_ascii_case(filename) {
+        trimmed.to_string()
+    } else {
+        format!("{}/{}", trimmed, filename)
+    }
+}
+
+/// Resolves the canonical destination filename for a bulk upload inside `dir` (SG-003).
+/// Preserves season prefixes supplied by parent folders so `S01/01.mkv` and `S02/01.mkv`
+/// NEVER collide regardless of upload order, and refuses ambiguous replacements with HTTP 409.
+pub(super) fn resolve_bulk_upload_target(
+    rel_path: &str,
+    filename: &str,
+    dir: &Path,
+) -> Result<(crate::media_parser::ParsedMediaName, String), (u16, String)> {
+    let full_rel = compose_bulk_rel_path(rel_path, filename);
+    let parsed_up = crate::media_parser::parse_media_path(None, &full_rel);
+    let fname_parsed = crate::media_parser::parse_media_name(filename);
+
+    let final_fname = if let Some(s) = parsed_up.season {
+        if s >= 1 && fname_parsed.season.is_none() {
+            format!("S{:02} - {}", s, filename)
+        } else {
+            filename.to_string()
+        }
+    } else if fname_parsed.media_kind == crate::media_parser::MediaKind::Episode
+        && parsed_up.media_kind.is_special_season()
+    {
+        format!("S00 - {}", filename)
+    } else {
+        filename.to_string()
+    };
+
+    let target = dir.join(&final_fname);
+    if target.exists() {
+        let existing_parsed = crate::media_parser::parse_media_path(None, &final_fname);
+        if let (Some(in_s), Some(ex_s)) = (parsed_up.season, existing_parsed.season) {
+            if in_s != ex_s {
+                return Err((
+                    409,
+                    format!(
+                        "Ambiguous replacement refused: '{}' (S{:02}) conflicts with existing S{:02} file '{}'",
+                        full_rel, in_s, ex_s, final_fname
+                    ),
+                ));
+            }
+        }
+        if parsed_up.season.is_none() {
+            // If destination already exists and the series folder already spans multiple seasons,
+            // refuse a seasonless overwrite that could clobber the wrong season.
+            let mut seasons_present: BTreeSet<u32> = BTreeSet::new();
+            if let Ok(entries) = fs::read_dir(dir) {
+                for ent in entries.flatten() {
+                    if let Some(name) = ent.file_name().to_str() {
+                        let p = crate::media_parser::parse_media_path(None, name);
+                        if let Some(s) = p.season {
+                            seasons_present.insert(s);
+                        }
+                    }
+                }
+            }
+            if seasons_present.len() > 1 {
+                return Err((
+                    409,
+                    format!(
+                        "Ambiguous replacement refused: '{}' has no season tag while destination already contains multiple seasons",
+                        filename
+                    ),
+                ));
+            }
+        }
+    }
+
+    Ok((parsed_up, final_fname))
+}
+
+/// Strictly matches a subtitle relative path to a target episode (SG-017):
+/// - Never falls back across season boundaries when a season is supplied.
+/// - Treats multiple number-only matches across seasons as ambiguous (error).
+pub(super) fn match_subtitle_to_episode<'a>(
+    eps: &'a [crate::models::Episode],
+    orig_rel_path: &str,
+    explicit_ep_id: Option<&str>,
+) -> Result<&'a crate::models::Episode, String> {
+    if let Some(eid) = explicit_ep_id {
+        return eps
+            .iter()
+            .find(|e| e.id == eid)
+            .ok_or_else(|| format!("Target episode '{}' not found in series", eid));
+    }
+
+    let parsed_s = crate::media_parser::parse_media_path(None, orig_rel_path);
+    let explicit_season = if parsed_s.media_kind.is_special_season() {
+        Some(0u32)
+    } else {
+        parsed_s.season
+    };
+
+    if let Some(ep_n) = parsed_s.episode {
+        if let Some(sn) = explicit_season {
+            let matches: Vec<&crate::models::Episode> = eps
+                .iter()
+                .filter(|e| e.season == sn && e.number == ep_n)
+                .collect();
+            return match matches.len() {
+                1 => Ok(matches[0]),
+                0 => Err(format!(
+                    "No episode matching S{:02}E{:02} for '{}' (refusing cross-season fallback)",
+                    sn, ep_n, orig_rel_path
+                )),
+                _ => Err(format!(
+                    "Ambiguous episode match for S{:02}E{:02} ('{}')",
+                    sn, ep_n, orig_rel_path
+                )),
+            };
+        }
+
+        let matches: Vec<&crate::models::Episode> =
+            eps.iter().filter(|e| e.number == ep_n).collect();
+        return match matches.len() {
+            1 => Ok(matches[0]),
+            0 => Err(format!(
+                "No episode matching number {:02} for '{}'",
+                ep_n, orig_rel_path
+            )),
+            _ => Err(format!(
+                "Ambiguous subtitle '{}': episode {:02} exists in multiple seasons — include season folder or tag",
+                orig_rel_path, ep_n
+            )),
+        };
+    }
+
+    if eps.len() == 1 && explicit_season.map(|sn| eps[0].season == sn).unwrap_or(true) {
+        return Ok(&eps[0]);
+    }
+
+    Err(format!(
+        "Could not match uploaded subtitle '{}' to a unique episode",
+        orig_rel_path
+    ))
+}
+
+/// Validates, stages, and atomically commits subtitle uploads with rollback on I/O failure (SG-015/SG-016/SG-017).
+/// Rejects multi-file batches/archives on episode-specific uploads, duplicate destination collisions,
+/// invalid/empty/non-Japanese tracks BEFORE touching any existing subtitle or token cache on disk.
+pub(super) fn stage_and_commit_subtitles(
+    series_dir: &Path,
+    eps: &[crate::models::Episode],
+    extracted_subs: &[(String, String, Vec<u8>)],
+    explicit_ep_id: Option<&str>,
+    was_archive: bool,
+    batch_count: Option<usize>,
+) -> Result<Vec<serde_json::Value>, (u16, String)> {
+    // SG-015: episode-specific upload must ONLY accept 1 unambiguous non-archive file
+    if explicit_ep_id.is_some() {
+        if was_archive {
+            return Err((
+                400,
+                "Episode-specific subtitle upload requires a single subtitle file (.srt, .ass, .ssa, or .vtt); upload .zip archives at the series level.".into(),
+            ));
+        }
+        if batch_count.unwrap_or(1) > 1 || extracted_subs.len() != 1 {
+            return Err((
+                400,
+                "Episode-specific subtitle upload only allows one unambiguous subtitle file at a time.".into(),
+            ));
+        }
+    }
+
+    if extracted_subs.is_empty() {
+        return Err((400, "No subtitle files provided".into()));
+    }
+
+    struct PlannedSub<'a> {
+        ep: &'a crate::models::Episode,
+        orig_name: &'a str,
+        out_name: String,
+        out_path: PathBuf,
+        stem: String,
+        data: &'a [u8],
+        cue_count: usize,
+    }
+
+    let mut planned: Vec<PlannedSub<'_>> = Vec::new();
+    let mut seen_ep_ids: HashSet<String> = HashSet::new();
+    let mut match_errors: Vec<String> = Vec::new();
+
+    // Phase 1: Resolve targets & validate EVERY subtitle in memory BEFORE touching disk!
+    for (orig_name, ext, data) in extracted_subs {
+        let ep = match match_subtitle_to_episode(eps, orig_name, explicit_ep_id) {
+            Ok(ep) => ep,
+            Err(reason) => {
+                if explicit_ep_id.is_some() || extracted_subs.len() == 1 {
+                    return Err((400, reason));
+                }
+                match_errors.push(reason);
+                continue;
+            }
+        };
+
+        if !seen_ep_ids.insert(ep.id.clone()) {
+            return Err((
+                400,
+                format!(
+                    "Duplicate subtitle destination for episode '{}' (S{:02}E{:02}) — archive contains conflicting tracks",
+                    ep.id, ep.season, ep.number
+                ),
+            ));
+        }
+
+        // SG-016: parse & validate cues + Japanese language from bytes BEFORE writing or clearing caches
+        let cues = match crate::subs::validate_japanese_subtitle_bytes(data, ext) {
+            Ok(c) => c,
+            Err(e) => {
+                return Err((400, format!("Rejected subtitle '{}': {}", orig_name, e)));
+            }
+        };
+
+        let stem = ep
+            .filename
+            .as_deref()
+            .and_then(|f| Path::new(f).file_stem())
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&ep.id)
+            .to_string();
+        let out_name = format!("{}.{}", stem, ext);
+        let out_path = series_dir.join(&out_name);
+        planned.push(PlannedSub {
+            ep,
+            orig_name: orig_name.as_str(),
+            out_name,
+            out_path,
+            stem,
+            data: data.as_slice(),
+            cue_count: cues.len(),
+        });
+    }
+
+    if planned.is_empty() {
+        let detail = match_errors.first().cloned().unwrap_or_else(|| {
+            "Could not match uploaded subtitle filename to an episode — upload from the specific episode row in the Episodes tab.".into()
+        });
+        return Err((400, detail));
+    }
+
+    // Phase 2: Stage all files to unique temp paths first
+    let _ = fs::create_dir_all(series_dir);
+    let pid = std::process::id();
+    let mut staged_paths: Vec<PathBuf> = Vec::with_capacity(planned.len());
+    for item in &planned {
+        let seq = SUB_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = series_dir.join(format!(".sub_stage_{}_{}.tmp", pid, seq));
+        let write_res = fs::File::create(&tmp).and_then(|mut f| {
+            f.write_all(item.data)?;
+            f.sync_all()
+        });
+        if let Err(e) = write_res {
+            let _ = fs::remove_file(&tmp);
+            for p in &staged_paths {
+                let _ = fs::remove_file(p);
+            }
+            return Err((500, format!("Failed staging subtitle file: {}", e)));
+        }
+        staged_paths.push(tmp);
+    }
+
+    // Phase 3: Snapshot existing files for rollback & atomically rename staged files into place
+    let mut backups: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::with_capacity(planned.len());
+    for (idx, item) in planned.iter().enumerate() {
+        let prev = fs::read(&item.out_path).ok();
+        if let Err(e) = fs::rename(&staged_paths[idx], &item.out_path) {
+            // Rollback any already-committed files
+            for p in staged_paths.iter().skip(idx) {
+                let _ = fs::remove_file(p);
+            }
+            for (dest, old_opt) in backups.into_iter().rev() {
+                match old_opt {
+                    Some(old_bytes) => {
+                        let _ = fs::write(&dest, old_bytes);
+                    }
+                    None => {
+                        let _ = fs::remove_file(&dest);
+                    }
+                }
+            }
+            return Err((500, format!("Failed committing subtitle '{}': {}", item.out_name, e)));
+        }
+        backups.push((item.out_path.clone(), prev));
+    }
+
+    // Phase 4: Clear stale cached tokens ONLY for episodes that actually succeeded
+    let tok_dir = series_dir.join(".tokens");
+    let mut attached_list: Vec<serde_json::Value> = Vec::with_capacity(planned.len());
+    for item in &planned {
+        let _ = fs::remove_file(tok_dir.join(format!("{}.json", item.ep.id)));
+        let _ = fs::remove_file(tok_dir.join(format!("{}.json", item.stem)));
+        attached_list.push(serde_json::json!({
+            "episode_id": item.ep.id,
+            "season": item.ep.season,
+            "number": item.ep.number,
+            "saved": item.out_name,
+            "source_file": item.orig_name,
+            "cue_count": item.cue_count,
+        }));
+    }
+
+    Ok(attached_list)
+}
 
 pub(super) fn matches(path_only: &str) -> bool {
     path_only.starts_with("/api/subtitles/")
@@ -366,31 +689,31 @@ pub(super) fn handle(
         let key = format!("{}/{}", parsed.anime_id, parsed.episode_id);
         let entry = {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&caller_acct_id);
-            let p = st
-                .user_mut(&caller_acct_id)
-                .data
-                .progress
-                .entry(key.clone())
-                .or_insert_with(EpisodeProgress::default);
-            if parsed.duration_secs > 0.0 {
-                p.duration_secs = parsed.duration_secs;
+            match st.mutate_account_data(&caller_acct_id, |data| {
+                let p = data
+                    .progress
+                    .entry(key.clone())
+                    .or_insert_with(EpisodeProgress::default);
+                if parsed.duration_secs > 0.0 {
+                    p.duration_secs = parsed.duration_secs;
+                }
+                let near_end = p.duration_secs > 15.0
+                    && (parsed.position_secs >= (p.duration_secs - 10.0)
+                        || (parsed.position_secs / p.duration_secs) >= 0.95);
+                if parsed.completed {
+                    p.completions = p.completions.saturating_add(1);
+                    p.position_secs = 0.0;
+                } else if near_end {
+                    p.position_secs = 0.0;
+                } else {
+                    p.position_secs = parsed.position_secs.max(0.0);
+                }
+                p.last_played_at = timeutil::now_utc_rfc3339();
+                p.clone()
+            }) {
+                Ok(cloned) => cloned,
+                Err(e) => return respond_err(req, 500, &format!("Failed saving progress: {}", e)),
             }
-            let near_end = p.duration_secs > 15.0
-                && (parsed.position_secs >= (p.duration_secs - 10.0)
-                    || (parsed.position_secs / p.duration_secs) >= 0.95);
-            if parsed.completed {
-                p.completions = p.completions.saturating_add(1);
-                p.position_secs = 0.0;
-            } else if near_end {
-                p.position_secs = 0.0;
-            } else {
-                p.position_secs = parsed.position_secs.max(0.0);
-            }
-            p.last_played_at = timeutil::now_utc_rfc3339();
-            let cloned = p.clone();
-            st.save_account(&caller_acct_id);
-            cloned
         };
         respond_json(
             req,
@@ -926,7 +1249,7 @@ pub(super) fn handle(
                 let _ = fs::write(&meta_path, s);
             }
             if !st.user_ref(&caller_acct_id).data.custom_anime.iter().any(|a| a.id == id) {
-                st.user_mut(&caller_acct_id).data.custom_anime.push(CustomAnimeMeta {
+                let meta_entry = CustomAnimeMeta {
                     id: id.clone(),
                     title: parsed.title.trim().to_string(),
                     jp_title: parsed.jp_title.trim().to_string(),
@@ -941,8 +1264,12 @@ pub(super) fn handle(
                         parsed.accent.trim().to_string()
                     },
                     media_type: norm_mt.clone(),
-                });
-                st.save_account(&caller_acct_id);
+                };
+                if let Err(e) = st.mutate_account_data(&caller_acct_id, |data| {
+                    data.custom_anime.push(meta_entry);
+                }) {
+                    return respond_err(req, 500, &format!("Failed saving profile: {}", e));
+                }
             }
             st.rescan();
             st.library.clone()
@@ -1014,22 +1341,27 @@ pub(super) fn handle(
         {
             let mut st = state_arc.lock().unwrap();
             let _ = st.ensure_loaded_account(&caller_acct_id);
-            if let Some(ca) = st
-                .user_mut(&caller_acct_id)
+            let has_ca = st
+                .user_ref(&caller_acct_id)
                 .data
                 .custom_anime
-                .iter_mut()
-                .find(|a| a.id == aid)
-            {
-                if !meta.title.is_empty() {
-                    ca.title = meta.title.clone();
+                .iter()
+                .any(|a| a.id == aid);
+            if has_ca {
+                if let Err(e) = st.mutate_account_data(&caller_acct_id, |data| {
+                    if let Some(ca) = data.custom_anime.iter_mut().find(|a| a.id == aid) {
+                        if !meta.title.is_empty() {
+                            ca.title = meta.title.clone();
+                        }
+                        ca.jp_title = meta.jp_title.clone();
+                        if !meta.media_type.is_empty() {
+                            ca.media_type = meta.media_type.clone();
+                            ca.subtitle = crate::media_db::default_subtitle_for_type(&meta.media_type).into();
+                        }
+                    }
+                }) {
+                    return respond_err(req, 500, &format!("Failed saving profile: {}", e));
                 }
-                ca.jp_title = meta.jp_title.clone();
-                if !meta.media_type.is_empty() {
-                    ca.media_type = meta.media_type.clone();
-                    ca.subtitle = crate::media_db::default_subtitle_for_type(&meta.media_type).into();
-                }
-                st.save_account(&caller_acct_id);
             }
             st.rescan();
         }
@@ -1147,12 +1479,21 @@ pub(super) fn handle(
                     }
                 }
                 let pkey = format!("{}::{}", anime_id, ep_id);
-                st.user_mut(&caller_acct_id).data.progress.remove(&pkey);
-                for pl in &mut st.user_mut(&caller_acct_id).data.playlists {
-                    pl.items
-                        .retain(|it| !(it.anime_id == anime_id && it.episode_id == ep_id));
+                if let Err(e) = st.mutate_account_data(&caller_acct_id, |data| {
+                    data.progress.remove(&pkey);
+                    let now_ms = timeutil::now_unix_millis().max(0) as u64;
+                    for pl in &mut data.playlists {
+                        let before = pl.items.len();
+                        pl.items
+                            .retain(|it| !(it.anime_id == anime_id && it.episode_id == ep_id));
+                        if pl.items.len() != before {
+                            let prev = data.playlist_updated_at.get(&pl.id).copied().unwrap_or(0);
+                            data.playlist_updated_at.insert(pl.id.clone(), now_ms.max(prev.saturating_add(1)));
+                        }
+                    }
+                }) {
+                    return respond_err(req, 500, &format!("Failed saving profile: {}", e));
                 }
-                st.save_account(&caller_acct_id);
                 st.rescan();
                 (st.library.clone(), st.user_ref(&caller_acct_id).data.progress.clone())
             };
@@ -1180,13 +1521,22 @@ pub(super) fn handle(
                 let _ = fs::remove_dir_all(&folder);
             }
             crate::library::mark_anime_deleted(&st.media_root, &anime_id);
-            st.user_mut(&caller_acct_id).data.custom_anime.retain(|a| a.id != anime_id);
             let prefix = format!("{}::", anime_id);
-            st.user_mut(&caller_acct_id).data.progress.retain(|k, _| !k.starts_with(&prefix));
-            for pl in &mut st.user_mut(&caller_acct_id).data.playlists {
-                pl.items.retain(|it| it.anime_id != anime_id);
+            if let Err(e) = st.mutate_account_data(&caller_acct_id, |data| {
+                data.custom_anime.retain(|a| a.id != anime_id);
+                data.progress.retain(|k, _| !k.starts_with(&prefix));
+                let now_ms = timeutil::now_unix_millis().max(0) as u64;
+                for pl in &mut data.playlists {
+                    let before = pl.items.len();
+                    pl.items.retain(|it| it.anime_id != anime_id);
+                    if pl.items.len() != before {
+                        let prev = data.playlist_updated_at.get(&pl.id).copied().unwrap_or(0);
+                        data.playlist_updated_at.insert(pl.id.clone(), now_ms.max(prev.saturating_add(1)));
+                    }
+                }
+            }) {
+                return respond_err(req, 500, &format!("Failed saving profile: {}", e));
             }
-            st.save_account(&caller_acct_id);
             st.rescan();
             (
                 app_root,
@@ -1254,10 +1604,20 @@ pub(super) fn handle(
             );
         }
         let is_sub_upload = crate::media_parser::is_subtitle_path(Path::new(&filename));
+        if is_sub_upload {
+            let sub_ext = Path::new(&filename)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("srt");
+            if let Err(e) = crate::subs::validate_japanese_subtitle_bytes(&bytes, sub_ext) {
+                return respond_err(req, 400, &format!("Rejected subtitle '{}': {}", filename, e));
+            }
+        }
 
+        let full_rel_path = compose_bulk_rel_path(&rel_path, &filename);
         let (app_root_up, resolved_anime_id, saved_name, anime_title, library_opt, is_media_file) = {
             let mut st = state_arc.lock().unwrap();
-            let parsed_up = crate::media_parser::parse_media_path(Some(&rel_path), &filename);
+            let parsed_up = crate::media_parser::parse_media_path(None, &full_rel_path);
             let anime_id = if !target_hdr.is_empty() && target_hdr != "auto" {
                 safe_segment(&target_hdr).unwrap_or_else(|| "imported-media".into())
             } else if let Some(detected) =
@@ -1280,15 +1640,19 @@ pub(super) fn handle(
                     && !st.user_ref(&caller_acct_id).data.custom_anime.iter().any(|a| a.id == slug)
                 {
                     let clean_title = crate::media_parser::parse_media_name(first_dir).title;
-                    st.user_mut(&caller_acct_id).data.custom_anime.push(CustomAnimeMeta {
+                    let ca = CustomAnimeMeta {
                         id: slug.clone(),
                         title: if clean_title.is_empty() { first_dir.trim().to_string() } else { clean_title },
                         jp_title: String::new(),
                         subtitle: "Imported Folder".into(),
                         accent: "#B49DE0".into(),
                         media_type: String::new(),
-                    });
-                    st.save_account(&caller_acct_id);
+                    };
+                    if let Err(e) = st.mutate_account_data(&caller_acct_id, |data| {
+                        data.custom_anime.push(ca);
+                    }) {
+                        return respond_err(req, 500, &format!("Failed saving profile: {}", e));
+                    }
                 }
                 slug
             } else {
@@ -1301,32 +1665,29 @@ pub(super) fn handle(
                 if !st.library.iter().any(|a| a.id == slug)
                     && !st.user_ref(&caller_acct_id).data.custom_anime.iter().any(|a| a.id == slug)
                 {
-                    st.user_mut(&caller_acct_id).data.custom_anime.push(CustomAnimeMeta {
+                    let ca = CustomAnimeMeta {
                         id: slug.clone(),
                         title: if parsed_up.title.is_empty() { slug.replace('-', " ") } else { parsed_up.title.clone() },
                         jp_title: String::new(),
                         subtitle: "Imported Media".into(),
                         accent: "#B49DE0".into(),
                         media_type: String::new(),
-                    });
-                    st.save_account(&caller_acct_id);
+                    };
+                    if let Err(e) = st.mutate_account_data(&caller_acct_id, |data| {
+                        data.custom_anime.push(ca);
+                    }) {
+                        return respond_err(req, 500, &format!("Failed saving profile: {}", e));
+                    }
                 }
                 slug
             };
 
             let dir = st.media_root.join(&anime_id);
             let _ = fs::create_dir_all(&dir);
-            // Prevent S1/01.mkv & S2/01.mkv collisions by prefixing season tag when parent dir supplies season > 1
-            let final_fname = if let Some(s) = parsed_up.season {
-                if s >= 2 && !filename.to_ascii_lowercase().contains(&format!("s{:02}", s))
-                    && !filename.to_ascii_lowercase().contains(&format!("s{}", s))
-                {
-                    format!("S{:02} - {}", s, filename)
-                } else {
-                    filename.clone()
-                }
-            } else {
-                filename.clone()
+            // SG-003: Pass full relative path, preserve parent season prefixes, and refuse ambiguous overwrites
+            let (_parsed_final, final_fname) = match resolve_bulk_upload_target(&rel_path, &filename, &dir) {
+                Ok(v) => v,
+                Err((code, msg)) => return respond_err(req, code, &msg),
             };
             let target = dir.join(&final_fname);
             if let Err(e) = fs::write(&target, &bytes) {
@@ -1482,6 +1843,16 @@ pub(super) fn handle(
             })
             .filter(|s| !s.is_empty());
 
+        let sub_rel_path = percent_decode_str(&header_val("X-RelPath"))
+            .decode_utf8()
+            .map(|c| c.into_owned())
+            .unwrap_or_default();
+        let batch_count: Option<usize> = header_val("X-Batch-Count")
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .or_else(|| header_val("X-File-Count").trim().parse::<usize>().ok());
+
         let mut bytes = Vec::new();
         if let Err(e) = req.as_reader().read_to_end(&mut bytes) {
             return respond_err(req, 400, &format!("Subtitle upload read failed: {}", e));
@@ -1499,9 +1870,26 @@ pub(super) fn handle(
                 "Bitmap image subtitles (.sup/.sub/.idx) cannot be tokenized — upload text Japanese subtitles (.srt, .ass, or .vtt).",
             );
         }
-        let mut extracted_subs: Vec<(String, String, Vec<u8>)> = Vec::new(); // (orig_name, ext, data)
+        let is_zip = lower_fn.ends_with(".zip");
+        // SG-015: episode-specific upload must reject archives and multi-file batches immediately!
+        if explicit_ep_id.is_some() && is_zip {
+            return respond_err(
+                req,
+                400,
+                "Episode-specific subtitle upload requires a single subtitle file (.srt, .ass, .ssa, or .vtt); upload .zip archives at the series level.",
+            );
+        }
+        if explicit_ep_id.is_some() && batch_count.unwrap_or(1) > 1 {
+            return respond_err(
+                req,
+                400,
+                "Episode-specific subtitle upload only allows one unambiguous subtitle file at a time.",
+            );
+        }
+
+        let mut extracted_subs: Vec<(String, String, Vec<u8>)> = Vec::new(); // (rel_path, ext, data)
         let mut saw_bitmap_in_zip = false;
-        if lower_fn.ends_with(".zip") {
+        if is_zip {
             let cursor = std::io::Cursor::new(&bytes);
             let mut archive = match zip::ZipArchive::new(cursor) {
                 Ok(a) => a,
@@ -1510,8 +1898,12 @@ pub(super) fn handle(
             for i in 0..archive.len() {
                 if let Ok(mut entry) = archive.by_index(i) {
                     if entry.is_dir() { continue; }
-                    let ename = entry.name().to_string();
-                    if ename.contains("__MACOSX") || ename.starts_with('.') { continue; }
+                    let ename = entry.name().replace('\\', "/");
+                    if ename.contains("__MACOSX")
+                        || ename.split('/').any(|seg| seg.starts_with('.') || seg == "..")
+                    {
+                        continue;
+                    }
                     let elow = ename.to_ascii_lowercase();
                     if elow.ends_with(".sup") || elow.ends_with(".sub") || elow.ends_with(".idx") {
                         saw_bitmap_in_zip = true;
@@ -1530,12 +1922,8 @@ pub(super) fn handle(
                     };
                     let mut buf = Vec::new();
                     if entry.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
-                        let leaf = Path::new(&ename)
-                            .file_name()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or(&ename)
-                            .to_string();
-                        extracted_subs.push((leaf, ext.to_string(), buf));
+                        // SG-017: preserve full relative path inside ZIP so `Season 1/01.srt` & `Season 2/01.srt` stay distinct!
+                        extracted_subs.push((ename, ext.to_string(), buf));
                     }
                 }
             }
@@ -1563,89 +1951,62 @@ pub(super) fn handle(
                     "Unsupported subtitle format — upload .srt, .ass, .ssa, .vtt, or a .zip containing text subtitles.",
                 );
             };
-            extracted_subs.push((filename.clone(), ext.to_string(), bytes));
+            let full_sub_rel = compose_bulk_rel_path(&sub_rel_path, &filename);
+            extracted_subs.push((full_sub_rel, ext.to_string(), bytes));
         }
 
-        let (attached, library, app_root_sub) = {
+        let (attached, library, app_root_sub, all_subs_present) = {
             let mut st = state_arc.lock().unwrap();
             let Some(series) = st.library.iter().find(|a| a.id == anime_id).cloned() else {
                 return respond_err(req, 404, "Series not found in library");
             };
             let series_dir = st.media_root.join(&anime_id);
-            let _ = fs::create_dir_all(&series_dir);
-            let tok_dir = series_dir.join(".tokens");
-            let mut attached_list: Vec<serde_json::Value> = Vec::new();
-            let eps = &series.episodes;
-
-            for (orig_name, ext, data) in &extracted_subs {
-                let target_ep = if let Some(ref eid) = explicit_ep_id {
-                    eps.iter().find(|e| &e.id == eid)
-                } else if eps.len() == 1 {
-                    eps.first()
-                } else {
-                    let parsed_s = crate::media_parser::parse_media_name(orig_name);
-                    if let Some(ep_n) = parsed_s.episode {
-                        let s_n = parsed_s.season;
-                        eps.iter()
-                            .find(|e| e.number == ep_n && s_n.map(|sn| e.season == sn).unwrap_or(true))
-                            .or_else(|| eps.iter().find(|e| e.number == ep_n))
-                    } else {
-                        None
-                    }
-                };
-                let Some(ep) = target_ep else {
-                    continue;
-                };
-                let stem = ep
-                    .filename
-                    .as_deref()
-                    .and_then(|f| Path::new(f).file_stem())
-                    .and_then(|s| s.to_str())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(&ep.id);
-                let out_name = format!("{}.{}", stem, ext);
-                let out_path = series_dir.join(&out_name);
-                if fs::write(&out_path, data).is_err() {
-                    continue;
-                }
-                // Clear stale cached tokens for this episode so Sudachi re-tokenizes immediately
-                let _ = fs::remove_file(tok_dir.join(format!("{}.json", ep.id)));
-                let _ = fs::remove_file(tok_dir.join(format!("{}.json", stem)));
-                let cues_n = crate::subs::load_subtitles(&out_path)
-                    .map(|c| c.len())
-                    .unwrap_or(0);
-                attached_list.push(serde_json::json!({
-                    "episode_id": ep.id,
-                    "season": ep.season,
-                    "number": ep.number,
-                    "saved": out_name,
-                    "source_file": orig_name,
-                    "cue_count": cues_n,
-                }));
-                if explicit_ep_id.is_some() {
-                    break;
-                }
-            }
-
-            if attached_list.is_empty() {
-                return respond_err(
-                    req,
-                    400,
-                    "Could not match uploaded subtitle filename to an episode — upload from the specific episode row in the Episodes tab.",
-                );
-            }
+            let attached_list = match stage_and_commit_subtitles(
+                &series_dir,
+                &series.episodes,
+                &extracted_subs,
+                explicit_ep_id.as_deref(),
+                is_zip,
+                batch_count,
+            ) {
+                Ok(list) => list,
+                Err((code, msg)) => return respond_err(req, code, &msg),
+            };
 
             st.rescan();
-            (attached_list, st.library.clone(), st.app_root.clone())
+            let all_present = st
+                .library
+                .iter()
+                .find(|a| a.id == anime_id)
+                .map(|s| !s.episodes.iter().any(|e| e.available && !e.has_subtitles))
+                .unwrap_or(false);
+            (attached_list, st.library.clone(), st.app_root.clone(), all_present)
         };
 
-        // Clear any stale SUB_MISSING diagnostics on existing jobs for this series (never creating a fake anime job!)
+        // Clear SUB_MISSING diagnostics ONLY when repaired episodes eliminate the missing-subtitle state (SG-016)
         for job in crate::pipeline::load_jobs(&app_root_sub) {
             if job.resolved_series_id == anime_id {
                 let jid = job.id.clone();
                 let att_cnt = attached.len();
+                let repaired_eps: HashSet<String> = attached
+                    .iter()
+                    .filter_map(|v| v["episode_id"].as_str().map(|s| s.to_string()))
+                    .collect();
                 crate::pipeline::update_job(&app_root_sub, &jid, |j| {
-                    j.diagnostics.retain(|d| d.code != "SUB_MISSING");
+                    if all_subs_present {
+                        j.diagnostics.retain(|d| d.code != "SUB_MISSING");
+                    } else {
+                        for d in &mut j.diagnostics {
+                            if d.code == "SUB_MISSING" {
+                                d.affected_items.retain(|name| {
+                                    !repaired_eps.iter().any(|eid| name.contains(eid))
+                                });
+                            }
+                        }
+                        j.diagnostics.retain(|d| {
+                            d.code != "SUB_MISSING" || !d.affected_items.is_empty()
+                        });
+                    }
                     j.push_event("info", "subtitles", Some(anime_id.clone()), format!("Manually attached {} JP subtitle file(s)", att_cnt));
                 });
             }
@@ -1778,19 +2139,26 @@ pub(super) fn handle(
         if parsed.name.trim().is_empty() {
             return respond_err(req, 400, "Playlist name is required");
         }
+        let now_ms = timeutil::now_unix_millis().max(0) as u64;
         let pl = Playlist {
-            id: format!("pl-{}", timeutil::now_unix_millis()),
+            id: format!("pl-{}", now_ms),
             name: parsed.name.trim().to_string(),
             description: parsed.description.trim().to_string(),
             items: parsed.items,
         };
         let playlists = {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&caller_acct_id);
-            st.user_mut(&caller_acct_id).data.playlists.push(pl.clone());
-            st.save_account(&caller_acct_id);
-            st.user_ref(&caller_acct_id).data.playlists.clone()
+            match st.mutate_account_data(&caller_acct_id, |data| {
+                data.playlists.push(pl.clone());
+                data.playlist_updated_at.insert(pl.id.clone(), now_ms);
+                data.deleted_playlist_ids.remove(&pl.id);
+                data.playlists.clone()
+            }) {
+                Ok(pls) => pls,
+                Err(e) => return respond_err(req, 500, &format!("Failed saving playlist: {}", e)),
+            }
         };
+        trigger_cloud_sync_async(&state_arc, &caller_acct_id);
         respond_json(
             req,
             200,
@@ -1813,17 +2181,28 @@ pub(super) fn handle(
         let playlists = {
             let mut st = state_arc.lock().unwrap();
             let _ = st.ensure_loaded_account(&caller_acct_id);
-            let Some(pl) = st.user_mut(&caller_acct_id).data.playlists.iter_mut().find(|p| p.id == id) else {
+            if !st.user_ref(&caller_acct_id).data.playlists.iter().any(|p| p.id == id) {
                 return respond_err(req, 404, "Playlist not found");
-            };
-            if !parsed.name.trim().is_empty() {
-                pl.name = parsed.name.trim().to_string();
             }
-            pl.description = parsed.description.trim().to_string();
-            pl.items = parsed.items;
-            st.save_account(&caller_acct_id);
-            st.user_ref(&caller_acct_id).data.playlists.clone()
+            let now_ms = timeutil::now_unix_millis().max(0) as u64;
+            match st.mutate_account_data(&caller_acct_id, |data| {
+                if let Some(pl) = data.playlists.iter_mut().find(|p| p.id == id) {
+                    if !parsed.name.trim().is_empty() {
+                        pl.name = parsed.name.trim().to_string();
+                    }
+                    pl.description = parsed.description.trim().to_string();
+                    pl.items = parsed.items;
+                    let prev = data.playlist_updated_at.get(id).copied().unwrap_or(0);
+                    data.playlist_updated_at
+                        .insert(id.to_string(), now_ms.max(prev.saturating_add(1)));
+                }
+                data.playlists.clone()
+            }) {
+                Ok(pls) => pls,
+                Err(e) => return respond_err(req, 500, &format!("Failed saving playlist: {}", e)),
+            }
         };
+        trigger_cloud_sync_async(&state_arc, &caller_acct_id);
         respond_json(req, 200, &serde_json::json!({ "playlists": playlists }));
         return;
     }
@@ -1833,11 +2212,20 @@ pub(super) fn handle(
         let id = path_only.trim_start_matches("/api/playlists/");
         let playlists = {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&caller_acct_id);
-            st.user_mut(&caller_acct_id).data.playlists.retain(|p| p.id != id);
-            st.save_account(&caller_acct_id);
-            st.user_ref(&caller_acct_id).data.playlists.clone()
+            let now_ms = timeutil::now_unix_millis().max(0) as u64;
+            match st.mutate_account_data(&caller_acct_id, |data| {
+                data.playlists.retain(|p| p.id != id);
+                let prev_upd = data.playlist_updated_at.get(id).copied().unwrap_or(0);
+                let prev_del = data.deleted_playlist_ids.get(id).copied().unwrap_or(0);
+                let del_ts = now_ms.max(prev_upd.max(prev_del).saturating_add(1));
+                data.deleted_playlist_ids.insert(id.to_string(), del_ts);
+                data.playlists.clone()
+            }) {
+                Ok(pls) => pls,
+                Err(e) => return respond_err(req, 500, &format!("Failed deleting playlist: {}", e)),
+            }
         };
+        trigger_cloud_sync_async(&state_arc, &caller_acct_id);
         respond_json(req, 200, &serde_json::json!({ "playlists": playlists }));
         return;
     }
@@ -1925,6 +2313,11 @@ pub(super) fn handle(
             looked_up_words: Vec::new(),
             learning_words: Vec::new(),
             known_words: Vec::new(),
+            pending_secs: 0,
+            pending_started_at: None,
+            committed_secs: 0,
+            chunk_seq: 0,
+            last_checkpoint_seq: None,
         };
 
         let (history, stats) = {
@@ -1980,6 +2373,10 @@ pub(super) fn handle(
         let (entry_opt, cfg) = {
             let mut st = state_arc.lock().unwrap();
             let _ = st.ensure_loaded_account(&caller_acct_id);
+            let u = st.user_mut(&caller_acct_id);
+            if crate::cloud_sync::migrate_duplicate_history_ids(&mut u.data.history, &u.data.deleted_history_ids) {
+                let _ = st.try_save_account(&caller_acct_id);
+            }
             let e = st.user_ref(&caller_acct_id).data.history.iter().find(|h| h.id == id).cloned();
             (e, st.user_ref(&caller_acct_id).data.config.clone())
         };
@@ -2008,14 +2405,17 @@ pub(super) fn handle(
             Ok(eid) => {
                 let history = {
                     let mut st = state_arc.lock().unwrap();
-                    let _ = st.ensure_loaded_account(&caller_acct_id);
-                    if let Some(h) = st.user_mut(&caller_acct_id).data.history.iter_mut().find(|h| h.id == id) {
-                        h.toggl_entry_id = Some(eid);
-                        h.toggl_synced = true;
-                        h.toggl_error = None;
+                    match st.mutate_account_data(&caller_acct_id, |data| {
+                        if let Some(h) = data.history.iter_mut().find(|h| h.id == id) {
+                            h.toggl_entry_id = Some(eid);
+                            h.toggl_synced = true;
+                            h.toggl_error = None;
+                        }
+                        data.history.clone()
+                    }) {
+                        Ok(h) => h,
+                        Err(e) => return respond_err(req, 500, &format!("Failed saving history sync state: {}", e)),
                     }
-                    st.save_account(&caller_acct_id);
-                    st.user_ref(&caller_acct_id).data.history.clone()
                 };
                 respond_json(
                     req,
@@ -2026,11 +2426,11 @@ pub(super) fn handle(
             Err(e) => {
                 {
                     let mut st = state_arc.lock().unwrap();
-                    let _ = st.ensure_loaded_account(&caller_acct_id);
-                    if let Some(h) = st.user_mut(&caller_acct_id).data.history.iter_mut().find(|h| h.id == id) {
-                        h.toggl_error = Some(e.clone());
-                    }
-                    st.save_account(&caller_acct_id);
+                    let _ = st.mutate_account_data(&caller_acct_id, |data| {
+                        if let Some(h) = data.history.iter_mut().find(|h| h.id == id) {
+                            h.toggl_error = Some(e.clone());
+                        }
+                    });
                 }
                 respond_err(req, 502, &e);
             }
@@ -2043,13 +2443,18 @@ pub(super) fn handle(
         let id = path_only.trim_start_matches("/api/history/");
         let (history, stats) = {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&caller_acct_id);
-            let u = st.user_mut(&caller_acct_id);
-            u.data.history.retain(|h| h.id != id);
-            u.data.deleted_history_ids.insert(id.to_string());
-            st.save_account(&caller_acct_id);
-            (st.user_ref(&caller_acct_id).data.history.clone(), st.compute_stats_for(&caller_acct_id))
+            match st.mutate_account_data(&caller_acct_id, |data| {
+                // SG-021: ensure any legacy colliding IDs are migrated before deleting by unique row id
+                crate::cloud_sync::migrate_duplicate_history_ids(&mut data.history, &data.deleted_history_ids);
+                data.history.retain(|h| h.id != id);
+                data.deleted_history_ids.insert(id.to_string());
+                data.history.clone()
+            }) {
+                Ok(h) => (h, st.compute_stats_for(&caller_acct_id)),
+                Err(e) => return respond_err(req, 500, &format!("Failed deleting history entry: {}", e)),
+            }
         };
+        trigger_cloud_sync_async(&state_arc, &caller_acct_id);
         respond_json(
             req,
             200,
@@ -2071,6 +2476,11 @@ pub(super) fn handle(
         let pub_cfg = {
             let mut st = state_arc.lock().unwrap();
             let _ = st.ensure_loaded_account(&caller_acct_id);
+            let prev_data = st.user_ref(&caller_acct_id).data.clone();
+            let prev_host_gem = st.host_gemini_api_key.clone();
+            let prev_host_cloud = st.host_cloud_sync_url.clone();
+            let prev_cloud_sec = st.cloud_sync_secret.clone();
+            let prev_jimaku = st.jimaku_api_key.clone();
             let mut new_host_gem: Option<String> = None;
             {
                 let c = &mut st.user_mut(&caller_acct_id).data.config;
@@ -2176,7 +2586,14 @@ pub(super) fn handle(
                 }
                 st.user_mut(&caller_acct_id).data.config.anki = anki_cfg;
             }
-            st.save_account(&caller_acct_id);
+            if let Err(e) = st.try_save_account(&caller_acct_id) {
+                st.user_mut(&caller_acct_id).data = prev_data;
+                st.host_gemini_api_key = prev_host_gem;
+                st.host_cloud_sync_url = prev_host_cloud;
+                st.cloud_sync_secret = prev_cloud_sec;
+                st.jimaku_api_key = prev_jimaku;
+                return respond_err(req, 500, &format!("Failed saving config: {}", e));
+            }
             st.public_config_for(&caller_acct_id)
         };
         respond_json(req, 200, &serde_json::json!({ "config": pub_cfg }));

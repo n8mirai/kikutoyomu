@@ -964,6 +964,9 @@ pub struct HistoryEntry {
     pub learning_words: Vec<String>,
     #[serde(default)]
     pub known_words: Vec<String>,
+    /// Stable logical session ID shared across chunks split by Toggl sync or midnight (SG-021).
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -990,6 +993,21 @@ pub struct ActiveSession {
     pub learning_words: Vec<String>,
     #[serde(default)]
     pub known_words: Vec<String>,
+    /// Uncommitted seconds accumulated across sub-minimum checkpoints for this logical session (SG-020).
+    #[serde(default)]
+    pub pending_secs: u64,
+    /// Earliest start timestamp of the currently uncommitted pending tail (SG-020).
+    #[serde(default)]
+    pub pending_started_at: Option<String>,
+    /// Total seconds already committed to history rows for this logical session (SG-020).
+    #[serde(default)]
+    pub committed_secs: u64,
+    /// Monotonic chunk counter for allocating unique history row IDs on sync/midnight splits (SG-021).
+    #[serde(default)]
+    pub chunk_seq: u32,
+    /// Highest committed `checkpoint_seq` processed for this logical session (SG-022).
+    #[serde(default)]
+    pub last_checkpoint_seq: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1018,6 +1036,18 @@ pub struct PersistedData {
     pub autopilot_accepted_today: (String, u32),
     #[serde(default)]
     pub continuum_overrides: HashMap<String, f64>,
+    /// Per-playlist last-edit timestamp in Unix ms (SG-013).
+    #[serde(default)]
+    pub playlist_updated_at: BTreeMap<String, u64>,
+    /// Playlist deletion tombstones mapping playlist_id -> deleted_at_ms (SG-013).
+    #[serde(default)]
+    pub deleted_playlist_ids: BTreeMap<String, u64>,
+    /// Last synced remote cloud profile revision for optimistic concurrency (SG-011).
+    #[serde(default)]
+    pub cloud_revision: u64,
+    /// Last synced remote cloud profile ETag for conditional If-Match writes (SG-011).
+    #[serde(default)]
+    pub cloud_etag: Option<String>,
 }
 
 /// Clean portable user profile stored in `profile/profile.json` (safe to commit & sync via git — zero secrets!).
@@ -1047,6 +1077,14 @@ pub struct UserProfile {
     pub autopilot_accepted_today: (String, u32),
     #[serde(default)]
     pub continuum_overrides: HashMap<String, f64>,
+    #[serde(default)]
+    pub playlist_updated_at: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub deleted_playlist_ids: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub cloud_revision: u64,
+    #[serde(default)]
+    pub cloud_etag: Option<String>,
 }
 
 fn default_profile_name() -> String {

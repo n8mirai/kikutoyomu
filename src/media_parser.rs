@@ -2296,9 +2296,28 @@ pub fn parse_media_path(torrent_root: Option<&str>, rel_path: &str) -> ParsedMed
             parents.push(p);
         }
     }
-    if let Some(root) = torrent_root.map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        if parents.last().copied() != Some(root) && root != filename {
-            parents.push(root);
+    let norm_root_owned = torrent_root.map(|s| s.trim().replace('\\', "/"));
+    if let Some(ref norm_root) = norm_root_owned {
+        if !norm_root.is_empty() {
+            let root_parts: Vec<&str> = norm_root
+                .split('/')
+                .filter(|s| !s.is_empty() && *s != ".")
+                .collect();
+            let trimmed_root = if root_parts.len() > 1
+                && root_parts
+                    .last()
+                    .map(|last| last.eq_ignore_ascii_case(filename))
+                    .unwrap_or(false)
+            {
+                &root_parts[..root_parts.len() - 1]
+            } else {
+                &root_parts[..]
+            };
+            for rp in trimmed_root.iter().rev() {
+                if !parents.contains(rp) && !rp.eq_ignore_ascii_case(filename) {
+                    parents.push(rp);
+                }
+            }
         }
     }
 

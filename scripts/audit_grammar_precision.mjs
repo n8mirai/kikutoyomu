@@ -14,7 +14,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "..");
 const CORPUS_PATH = path.join(ROOT, "data", "grammar_corpus.json");
 const SECRETS_PATH = path.join(ROOT, "data", "secrets.json");
@@ -48,7 +49,154 @@ Return STRICT JSON:
 }
 Be strict on genuine false positives, but do NOT reject valid casual/spoken anime uses of the grammar point.`;
 
-async function auditBatch(items, apiKey) {
+export function parseBatchVerdicts(rawResults, expectedIds) {
+  const expectedSet = new Set(expectedIds);
+  const validVerdicts = new Map();
+  const missingIds = [];
+  const duplicateIds = [];
+  const malformedIds = [];
+  const unexpectedIds = [];
+  const unresolvedReasons = new Map();
+  let malformedEntries = 0;
+
+  if (!Array.isArray(rawResults)) {
+    malformedEntries = 1;
+    for (const id of expectedIds) {
+      malformedIds.push(id);
+      unresolvedReasons.set(id, "malformed results (expected array)");
+    }
+    return {
+      validVerdicts,
+      missingIds,
+      duplicateIds,
+      malformedIds,
+      unexpectedIds,
+      malformedEntries,
+      unresolvedIds: [...expectedIds],
+      unresolvedReasons,
+      complete: false,
+    };
+  }
+
+  const entriesById = new Map();
+  for (const entry of rawResults) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) || typeof entry.id !== "string" || !entry.id.trim()) {
+      malformedEntries++;
+      continue;
+    }
+    const id = entry.id.trim();
+    if (!expectedSet.has(id)) {
+      unexpectedIds.push(id);
+      continue;
+    }
+    if (!entriesById.has(id)) entriesById.set(id, []);
+    entriesById.get(id).push(entry);
+  }
+
+  for (const id of expectedIds) {
+    const list = entriesById.get(id) || [];
+    if (list.length === 0) {
+      missingIds.push(id);
+      unresolvedReasons.set(id, "missing verdict");
+      continue;
+    }
+    if (list.length > 1) {
+      duplicateIds.push(id);
+      unresolvedReasons.set(id, `duplicate verdict (${list.length}x)`);
+      continue;
+    }
+    const v = list[0];
+    if (typeof v.ok !== "boolean") {
+      malformedIds.push(id);
+      unresolvedReasons.set(id, `malformed ok (${v.ok === null ? "null" : typeof v.ok})`);
+      continue;
+    }
+    validVerdicts.set(id, {
+      id,
+      ok: v.ok,
+      bad_phrase: typeof v.bad_phrase === "string" ? v.bad_phrase : "",
+      bad_pattern: typeof v.bad_pattern === "string" ? v.bad_pattern : "",
+    });
+  }
+
+  const unresolvedIds = [...missingIds, ...duplicateIds, ...malformedIds];
+  return {
+    validVerdicts,
+    missingIds,
+    duplicateIds,
+    malformedIds,
+    unexpectedIds,
+    malformedEntries,
+    unresolvedIds,
+    unresolvedReasons,
+    complete: unresolvedIds.length === 0 && validVerdicts.size === expectedIds.length,
+  };
+}
+
+export async function auditBatchWithRetries(items, invokeModel, opts = {}) {
+  const maxOmissionRetries = opts.maxOmissionRetries ?? 2;
+  let pending = items.map((item, origIndex) => ({ origIndex, item }));
+  const verdictsByIndex = new Map();
+  const unresolvedReasonsByIndex = new Map();
+  const batchErrors = [];
+  const stats = {
+    attempts: 0,
+    missingCount: 0,
+    duplicateCount: 0,
+    malformedCount: 0,
+    unexpectedCount: 0,
+  };
+
+  for (let round = 0; round <= maxOmissionRetries && pending.length > 0; round++) {
+    stats.attempts++;
+    const roundItems = pending.map((p) => p.item);
+    const expectedIds = pending.map((_, idx) => `c${idx}`);
+    try {
+      const rawResults = await invokeModel(roundItems);
+      const parsed = parseBatchVerdicts(rawResults, expectedIds);
+      stats.missingCount += parsed.missingIds.length;
+      stats.duplicateCount += parsed.duplicateIds.length;
+      stats.malformedCount += parsed.malformedIds.length + parsed.malformedEntries;
+      stats.unexpectedCount += parsed.unexpectedIds.length;
+
+      const nextPending = [];
+      for (let idx = 0; idx < pending.length; idx++) {
+        const id = `c${idx}`;
+        const v = parsed.validVerdicts.get(id);
+        if (v) {
+          verdictsByIndex.set(pending[idx].origIndex, v);
+          unresolvedReasonsByIndex.delete(pending[idx].origIndex);
+        } else {
+          unresolvedReasonsByIndex.set(pending[idx].origIndex, parsed.unresolvedReasons.get(id) || "unresolved");
+          nextPending.push(pending[idx]);
+        }
+      }
+      pending = nextPending;
+    } catch (err) {
+      const msg = err?.message || String(err);
+      batchErrors.push(msg);
+      for (const p of pending) {
+        unresolvedReasonsByIndex.set(p.origIndex, `batch error: ${msg}`);
+      }
+    }
+  }
+
+  const unresolved = pending.map((p) => ({
+    index: p.origIndex,
+    item: p.item,
+    reason: unresolvedReasonsByIndex.get(p.origIndex) || "unresolved",
+  }));
+
+  return {
+    verdictsByIndex,
+    unresolved,
+    complete: unresolved.length === 0 && verdictsByIndex.size === items.length,
+    stats,
+    batchErrors,
+  };
+}
+
+export async function auditBatch(items, apiKey, opts = {}) {
   const payload = items.map((it, i) => ({
     id: `c${i}`,
     grammar_id: it.grammar_id,
@@ -58,13 +206,15 @@ async function auditBatch(items, apiKey) {
     jp: it.jp,
     en: it.en || "",
   }));
+  const fetchFn = opts.fetchImpl || fetch;
+  const retryDelayMs = opts.retryDelayMs ?? 1200;
   let lastErr = null;
   for (const model of MODELS) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
         const genCfg = { temperature: 0.1, maxOutputTokens: 16384, responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "LOW" } };
-        const res = await fetch(url, {
+        const res = await fetchFn(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -77,19 +227,31 @@ async function auditBatch(items, apiKey) {
         const data = await res.json();
         const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
         const parsed = JSON.parse(raw.replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim());
-        return parsed.results || [];
+        if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.results)) {
+          throw new Error("Model response missing results array");
+        }
+        return parsed.results;
       } catch (e) {
         lastErr = e;
-        await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+        if (retryDelayMs > 0) {
+          await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
+        }
       }
     }
   }
   throw lastErr;
 }
 
-async function main() {
-  const apiKey = loadApiKey();
-  const corpus = JSON.parse(fs.readFileSync(CORPUS_PATH, "utf8"));
+export async function runPrecisionAudit(opts = {}) {
+  const corpusPath = opts.corpusPath || CORPUS_PATH;
+  const outGuardsPath = opts.outGuardsPath || OUT_GUARDS;
+  const batchSize = opts.batchSize || BATCH_SIZE;
+  const concurrency = opts.concurrency || CONCURRENCY;
+  const maxOmissionRetries = opts.maxOmissionRetries ?? 2;
+  const quiet = !!opts.quiet;
+
+  const invokeModel = opts.invokeModel || ((items) => auditBatch(items, opts.apiKey || loadApiKey()));
+  const corpus = opts.corpus || JSON.parse(fs.readFileSync(corpusPath, "utf8"));
   const entries = corpus.entries || [];
 
   // Sample up to 2 top sample_cues per grammar point across all entries
@@ -108,16 +270,20 @@ async function main() {
       });
     }
   }
-  console.log(`[precision-audit] Auditing ${checks.length} harvested cues across ${entries.length} grammar points...`);
+  if (!quiet) {
+    console.log(`[precision-audit] Auditing ${checks.length} harvested cues across ${entries.length} grammar points...`);
+  }
 
   const batches = [];
-  for (let i = 0; i < checks.length; i += BATCH_SIZE) {
-    batches.push(checks.slice(i, i + BATCH_SIZE));
+  for (let i = 0; i < checks.length; i += batchSize) {
+    batches.push(checks.slice(i, i + batchSize));
   }
 
   let cursor = 0;
   let totalOk = 0;
   let totalBad = 0;
+  const unresolvedChecks = [];
+  const batchErrors = [];
   const guardsByGid = new Map();
   const badPatsByGid = new Map();
 
@@ -125,16 +291,22 @@ async function main() {
     while (cursor < batches.length) {
       const bi = cursor++;
       const batch = batches[bi];
-      try {
-        const res = await auditBatch(batch, apiKey);
-        const byId = new Map(res.map((r) => [String(r.id), r]));
-        for (let i = 0; i < batch.length; i++) {
-          const item = batch[i];
-          const verdict = byId.get(`c${i}`);
-          if (!verdict || verdict.ok !== false) {
-            totalOk++;
-            continue;
-          }
+      const batchRes = await auditBatchWithRetries(batch, invokeModel, { maxOmissionRetries });
+      if (batchRes.batchErrors.length) {
+        for (const msg of batchRes.batchErrors) {
+          batchErrors.push(`batch ${bi + 1}: ${msg}`);
+          if (!quiet) console.warn(`[precision-audit] Batch ${bi + 1} error: ${msg}`);
+        }
+      }
+      for (let i = 0; i < batch.length; i++) {
+        const item = batch[i];
+        const verdict = batchRes.verdictsByIndex.get(i);
+        if (!verdict) continue;
+        if (verdict.ok === true) {
+          totalOk++;
+          continue;
+        }
+        if (verdict.ok === false) {
           totalBad++;
           const bp = String(verdict.bad_phrase || "").trim();
           const bpat = String(verdict.bad_pattern || "").trim();
@@ -147,21 +319,33 @@ async function main() {
             badPatsByGid.get(item.grammar_id).add(bpat);
           }
         }
-        if ((bi + 1) % 10 === 0 || bi + 1 === batches.length) {
-          console.log(`[precision-audit] Batch ${bi + 1}/${batches.length} (ok=${totalOk}, flagged=${totalBad})`);
-        }
-      } catch (err) {
-        console.warn(`[precision-audit] Batch ${bi + 1} error: ${err.message}`);
+      }
+      for (const u of batchRes.unresolved) {
+        unresolvedChecks.push({
+          batch: bi + 1,
+          grammar_id: u.item.grammar_id,
+          pattern: u.item.pattern,
+          jp: u.item.jp,
+          reason: u.reason,
+        });
+      }
+      if (!quiet && ((bi + 1) % 10 === 0 || bi + 1 === batches.length)) {
+        console.log(
+          `[precision-audit] Batch ${bi + 1}/${batches.length} (ok=${totalOk}, flagged=${totalBad}, unresolved=${unresolvedChecks.length})`,
+        );
       }
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, batches.length) }, () => worker()));
+  await Promise.all(Array.from({ length: Math.min(concurrency, batches.length) }, () => worker()));
+
+  const totalUnresolved = unresolvedChecks.length;
+  const complete = totalUnresolved === 0 && (totalOk + totalBad) === checks.length;
 
   const existingOverridesById = new Map();
-  if (fs.existsSync(OUT_GUARDS)) {
+  if (fs.existsSync(outGuardsPath)) {
     try {
-      const prev = JSON.parse(fs.readFileSync(OUT_GUARDS, "utf8"));
+      const prev = JSON.parse(fs.readFileSync(outGuardsPath, "utf8"));
       for (const pe of prev.entries || []) {
         if (pe && pe.id) existingOverridesById.set(pe.id, pe);
       }
@@ -198,16 +382,63 @@ async function main() {
   }
   const overrides = [...overridesById.values()];
 
-  fs.mkdirSync(path.dirname(OUT_GUARDS), { recursive: true });
-  fs.writeFileSync(
-    OUT_GUARDS,
-    JSON.stringify({ schema_version: 1, audited_cues: checks.length, ok: totalOk, flagged: totalBad, entries: overrides }, null, 2) + "\n",
-    "utf8",
-  );
-  console.log(`[precision-audit] DONE! ok=${totalOk}/${checks.length} (${((totalOk / Math.max(1, checks.length)) * 100).toFixed(1)}%), total hardened rules=${overrides.length} (+${touchedIds.size} updated) -> ${OUT_GUARDS}`);
+  let published = false;
+  if (complete && opts.writeOutput !== false) {
+    fs.mkdirSync(path.dirname(outGuardsPath), { recursive: true });
+    fs.writeFileSync(
+      outGuardsPath,
+      JSON.stringify(
+        {
+          schema_version: 1,
+          complete: true,
+          audited_cues: checks.length,
+          ok: totalOk,
+          flagged: totalBad,
+          unresolved: 0,
+          entries: overrides,
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+    published = true;
+    if (!quiet) {
+      console.log(
+        `[precision-audit] DONE! ok=${totalOk}/${checks.length} (${((totalOk / Math.max(1, checks.length)) * 100).toFixed(1)}%), flagged=${totalBad}, unresolved=0, total hardened rules=${overrides.length} (+${touchedIds.size} updated) -> ${outGuardsPath}`,
+      );
+    }
+  } else if (!complete && !quiet) {
+    console.error(
+      `[precision-audit] INCOMPLETE! ok=${totalOk}, flagged=${totalBad}, unresolved=${totalUnresolved}/${checks.length} — refusing to publish ${outGuardsPath}`,
+    );
+  }
+
+  return {
+    totalChecks: checks.length,
+    ok: totalOk,
+    flagged: totalBad,
+    unresolved: totalUnresolved,
+    unresolvedChecks,
+    complete,
+    published,
+    outGuardsPath,
+    overridesCount: overrides.length,
+    updatedCount: touchedIds.size,
+    batchErrors,
+  };
 }
 
-main().catch((err) => {
-  console.error("[precision-audit] FATAL:", err);
-  process.exit(1);
-});
+async function main() {
+  const result = await runPrecisionAudit();
+  if (!result.complete) {
+    process.exit(1);
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main().catch((err) => {
+    console.error("[precision-audit] FATAL:", err);
+    process.exit(1);
+  });
+}

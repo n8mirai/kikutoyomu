@@ -1691,9 +1691,11 @@ function syncMiniPip() {
   const localIsVid = !!(activeMediaSource === 'local' && currentTrack && isVideoFilename(currentTrack.ep?.filename) && !localAudioOnly);
   const ytIsVid = !!(activeMediaSource === 'yt' && ytCurrentVideo && !ytAudioOnly);
   const inFsNow = typeof getActiveFsEl === 'function' && !!getActiveFsEl();
-  // Show floating mini-player cleanly across non-player views, NEVER obstructing Card Creator!
-  const wantYtPip = !inFsNow && ytIsVid && curTab !== 'yt-play' && curTab !== 'subs' && curTab !== 'cards';
-  const wantLocalPip = !inFsNow && localIsVid && curTab !== 'subs' && curTab !== 'yt-play' && curTab !== 'cards';
+  // Show floating mini-player cleanly across non-player views, NEVER obstructing Card Creator or an open SangOS player sheet!
+  const sangosSubsOpen = !!(window.SangOS && window.SangOS.isOn() && window.SangOS.isTabVisible && window.SangOS.isTabVisible('subs'));
+  const sangosYtOpen = !!(window.SangOS && window.SangOS.isOn() && window.SangOS.isTabVisible && window.SangOS.isTabVisible('yt-play'));
+  const wantYtPip = !inFsNow && ytIsVid && curTab !== 'yt-play' && curTab !== 'subs' && curTab !== 'cards' && !sangosYtOpen && !sangosSubsOpen;
+  const wantLocalPip = !inFsNow && localIsVid && curTab !== 'subs' && curTab !== 'yt-play' && curTab !== 'cards' && !sangosSubsOpen && !sangosYtOpen;
 
   const curKey = wantYtPip ? ('yt:' + ytCurrentVideo.id) : (wantLocalPip ? ('loc:' + currentTrack.anime.id + ':' + currentTrack.ep.id) : '');
   if (!curKey || curKey === pipDismissedKey) {
@@ -1704,8 +1706,8 @@ function syncMiniPip() {
     const subTab = $('#pip-sub-tab');
     if (subTab) subTab.hidden = true;
     pipSubRenderKey = '';
-    // Return local <video> back to #local-vid-wrap when back on #v-subs
-    if (curTab === 'subs' && localIsVid) {
+    // Return local <video> back to #local-vid-wrap when back on #v-subs (or when #v-subs stays open in SangOS)
+    if ((curTab === 'subs' || sangosSubsOpen) && localIsVid) {
       const wrap = $('#local-vid-wrap');
       if (wrap && audio.parentElement !== wrap) {
         wrap.insertBefore(audio, wrap.firstChild);

@@ -1140,22 +1140,40 @@ ruby rt{white-space:nowrap}
 }
 .sango-tok.st-learning:not(.has-pill){color:#FDE68A}
 .sango-tok.st-priority:not(.has-pill){color:#D8B4FE}
-/* Base-only highlight pills painted strictly on ::before behind the kanji/kana row — NEVER wraps <rt>! */
-.sango-tok.has-pill{
+/* Base-only highlight pills painted strictly on ::before behind the kanji/kana row — NEVER wraps <rt>!
+   Uses modular --sango-hl-* variables so top == bottom and left == right are 100% symmetrical everywhere. */
+.sango-tok.has-pill,
+.ds-ex-hl{
+  display:inline-block;white-space:nowrap;vertical-align:baseline;line-height:1.28;
   position:relative;isolation:isolate;
   background:transparent!important;border:0!important;box-shadow:none!important;
-  padding:0 5px!important;margin:0 1.5px!important;
+  padding:0 var(--sango-hl-px)!important;margin:0 var(--sango-hl-mx)!important;
 }
-.sango-tok.has-pill::before{
-  content:'';position:absolute;left:0;right:0;bottom:-0.15em;height:1.38em;border-radius:7px;
+.sango-tok.has-pill::before,
+.ds-ex-hl::before{
+  content:'';position:absolute;left:0;right:0;
+  bottom:var(--sango-hl-bottom);height:var(--sango-hl-height);
+  border-radius:var(--sango-hl-radius);
   z-index:-1;pointer-events:none;
 }
-.sango-tok.has-pill rt{transform:translateY(-2.5px)}
-.sango-tok.hl-target{color:#FEF3C7;font-weight:800}
-.sango-tok.hl-target::before{
+.sango-tok.has-pill rt,
+.ds-ex-hl rt{position:relative;top:var(--sango-hl-rt-lift);padding-bottom:var(--sango-hl-rt-gap)}
+.sango-tok.hl-target,
+.ds-ex-hl{color:#FEF3C7;font-weight:800}
+.sango-tok.hl-target::before,
+.ds-ex-hl::before{
   background:rgba(245,158,11,.24);
   box-shadow:inset 0 0 0 1px rgba(251,191,36,.58),0 0 12px rgba(245,158,11,.20);
 }
+:root[data-theme="washi"] .sango-tok.hl-target,
+:root[data-theme="washi"] .ds-ex-hl{color:#92400E}
+:root[data-theme="washi"] .sango-tok.hl-target::before,
+:root[data-theme="washi"] .ds-ex-hl::before{
+  background:rgba(217,119,6,.16);
+  box-shadow:inset 0 0 0 1px rgba(217,119,6,.48),0 0 8px rgba(217,119,6,.10);
+}
+:root[data-corners="sharp"] .sango-tok.has-pill::before,
+:root[data-corners="sharp"] .ds-ex-hl::before{border-radius:2px}
 .sango-tok.hl-t1::before{
   background:rgba(34,197,94,.24);
   box-shadow:inset 0 0 0 1px rgba(134,239,172,.56);
@@ -1473,7 +1491,7 @@ ruby rt{white-space:nowrap}
   padding:8px 10px;border-radius:11px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);
 }
 .ds-mono-tok{
-  display:inline;border-radius:5px;padding:1px 1px;cursor:pointer;
+  display:inline;border-radius:calc(var(--sango-hl-radius) - 2px);padding:0.08em 0.14em;cursor:pointer;
   transition:background .12s,color .12s;
 }
 .ds-mono-tok:hover{background:rgba(255,255,255,.16);color:#fff}
@@ -3065,7 +3083,7 @@ ruby rt{white-space:nowrap}
   word-break:break-word;padding:2px 0;
 }
 .dict-mono-def-line .tok{
-  display:inline;padding:1px 2px;border-radius:5px;cursor:pointer;
+  display:inline;padding:0.08em 0.14em;border-radius:calc(var(--sango-hl-radius) - 2px);cursor:pointer;
   transition:background .12s,color .12s;
 }
 .dict-mono-def-line .tok:hover,
@@ -3073,13 +3091,13 @@ ruby rt{white-space:nowrap}
   background:rgba(192,132,252,.28)!important;color:#fff!important;
 }
 .dict-mono-def-line .tok.st-unknown:not(.ign){
-  border-bottom:1.5px solid rgba(251,113,133,.78);
+  box-shadow:inset 0 -1.5px 0 rgba(251,113,133,.78);
 }
 .dict-mono-def-line .tok.st-unknown.likely:not(.ign){
-  border-bottom:1.5px solid rgba(192,132,252,.85);
+  box-shadow:inset 0 -1.5px 0 rgba(192,132,252,.85);
 }
 .dict-mono-def-line .tok.st-learning:not(.ign){
-  border-bottom:1.5px solid rgba(251,191,36,.78);
+  box-shadow:inset 0 -1.5px 0 rgba(251,191,36,.78);
 }
 .dict-mono-def-line .tok ruby rt{
   font-size:9px;color:rgba(255,255,255,.60);font-weight:500;

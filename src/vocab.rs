@@ -47,6 +47,9 @@ pub struct VocabStore {
     pub updated_at: String,
     #[serde(default)]
     pub daily_known: BTreeMap<String, usize>,
+    /// Monotonic per-word last-edit timestamp in Unix ms for LWW cloud merge (SG-013).
+    #[serde(default)]
+    pub word_edited_at: BTreeMap<String, u64>,
 }
 
 pub fn has_jp_char(s: &str) -> bool {
@@ -416,6 +419,70 @@ impl VocabStore {
         save_json_with_backup(path, self)
     }
 
+    pub fn status_of(&self, word: &str) -> WordStatus {
+        if self.known.contains(word) {
+            WordStatus::Known
+        } else if self.ignored.contains(word) {
+            WordStatus::Ignored
+        } else if self.priority.contains(word) {
+            WordStatus::Priority
+        } else if self.learning.contains(word) {
+            WordStatus::Learning
+        } else {
+            WordStatus::Unknown
+        }
+    }
+
+    fn bump_word_edited_at(&mut self, word: &str) {
+        let now_ms = timeutil::now_unix_millis().max(0) as u64;
+        let prev = self.word_edited_at.get(word).copied().unwrap_or(0);
+        self.word_edited_at
+            .insert(word.to_string(), now_ms.max(prev.saturating_add(1)));
+    }
+
+    /// Directly applies a merged word state and timestamp without minting a fresh wall-clock edit time.
+    pub fn apply_merged_word_state(
+        &mut self,
+        word: &str,
+        status: WordStatus,
+        unignored: bool,
+        edited_at_ms: u64,
+    ) {
+        let w = word.trim().to_string();
+        if w.is_empty() {
+            return;
+        }
+        self.known.remove(&w);
+        self.learning.remove(&w);
+        self.ignored.remove(&w);
+        self.priority.remove(&w);
+        self.unignored.remove(&w);
+        match status {
+            WordStatus::Known => {
+                self.known.insert(w.clone());
+            }
+            WordStatus::Learning => {
+                self.learning.insert(w.clone());
+            }
+            WordStatus::Priority => {
+                self.priority.insert(w.clone());
+            }
+            WordStatus::Ignored => {
+                self.ignored.insert(w.clone());
+            }
+            WordStatus::Unknown => {
+                if unignored {
+                    self.unignored.insert(w.clone());
+                }
+            }
+        }
+        if edited_at_ms > 0 {
+            self.word_edited_at.insert(w, edited_at_ms);
+        } else {
+            self.word_edited_at.remove(&w);
+        }
+    }
+
     pub fn set_status(&mut self, word: &str, status: &str) {
         self.set_status_with_override(word, status, false);
     }
@@ -437,24 +504,25 @@ impl VocabStore {
         self.unignored.remove(&w);
         match status {
             "known" => {
-                self.known.insert(w);
+                self.known.insert(w.clone());
             }
             "learning" => {
-                self.learning.insert(w);
+                self.learning.insert(w.clone());
             }
             "ignore" | "ignored" => {
-                self.ignored.insert(w);
+                self.ignored.insert(w.clone());
             }
             "priority" => {
-                self.priority.insert(w);
+                self.priority.insert(w.clone());
             }
             _ => {
                 // "unknown" is default; persist explicit un-ignore override so auto-ignore only fires ONCE
                 if mark_unignored || was_ignored {
-                    self.unignored.insert(w);
+                    self.unignored.insert(w.clone());
                 }
             }
         }
+        self.bump_word_edited_at(&w);
     }
 
     /// Applies an automatic continuum transition (`Unknown`/`Learning` -> `Known`,
@@ -474,6 +542,7 @@ impl VocabStore {
                 self.learning.remove(w);
                 self.unignored.remove(w);
                 self.known.insert(w.to_string());
+                self.bump_word_edited_at(w);
                 true
             }
             WordStatus::Learning => {
@@ -483,6 +552,7 @@ impl VocabStore {
                 self.known.remove(w);
                 self.unignored.remove(w);
                 self.learning.insert(w.to_string());
+                self.bump_word_edited_at(w);
                 true
             }
             _ => false,
@@ -731,6 +801,18 @@ impl VocabStore {
         self.priority = new_priority;
         self.ignored = new_ignored;
         self.unignored = new_unignored;
+        if !self.word_edited_at.is_empty() {
+            let mut new_edited: BTreeMap<String, u64> = BTreeMap::new();
+            for (w, ts) in &self.word_edited_at {
+                let c = canonicalize_word_safe(Some(dict), w);
+                let key = if c.is_empty() { w.clone() } else { c };
+                let entry = new_edited.entry(key).or_insert(0);
+                if *ts > *entry {
+                    *entry = *ts;
+                }
+            }
+            self.word_edited_at = new_edited;
+        }
         let after = self.known.len()
             + self.learning.len()
             + self.priority.len()
