@@ -27,19 +27,33 @@
   'use strict';
 
   const MIN_DESKTOP_W = 901;
-  const STORAGE_PREFIX = 'sango.land.v2.';
-  const LEGACY_STORAGE_PREFIX = 'sango.land.v1.';
+  const STORAGE_PREFIX = 'sango.land.v3.';
+  const LEGACY_STORAGE_PREFIX = 'sango.land.v2.';
 
   // All composable atomic tiles in Sangoland (plus dynamic `launcher:<n>` empty-tab slots!)
+  // Unified Option 1 architecture:
+  //   - `stage`     = Watch (Media Catalog + Live Video Stage; Waterfall tears off from the player bar!)
+  //   - `waterfall` = Separable Subtitle Waterfall (torn off from Watch or summoned via preset)
+  //   - `books`     = Dictionary & Grammar
+  //   - `cards`     = Unified Cards & Anki (Studio | Review switcher inside one tile!)
+  //   - `profile`   = Profile · DMs · Arena · Stats
+  //   - `seed`      = Engine · Seeder · Atlas (quietly accessed from Settings, evicted from Dock)
+  //   - `settings`  = Settings & Workspace
   const VALID_ATOMS = new Set([
-    'catalog', 'stage', 'waterfall', 'yt', 'anki', 'books', 'cards', 'profile', 'seed', 'settings'
+    'stage', 'waterfall', 'books', 'cards', 'profile', 'seed', 'settings'
   ]);
 
+  function normalizeAtomId(atom) {
+    if (atom === 'catalog' || atom === 'yt') return 'stage';
+    if (atom === 'anki') return 'cards';
+    return atom;
+  }
   function isLauncherAtom(atom) {
     return typeof atom === 'string' && atom.startsWith('launcher:');
   }
   function isValidAtom(atom) {
-    return VALID_ATOMS.has(atom) || isLauncherAtom(atom);
+    const a = normalizeAtomId(atom);
+    return VALID_ATOMS.has(a) || isLauncherAtom(a);
   }
   let _launcherSeq = 1;
   function nextLauncherAtom() {
@@ -47,40 +61,28 @@
   }
 
   const ATOM_META = {
-    catalog:   { label: 'Catalog',    viewId: 'v-anime' },
-    stage:     { label: 'Stage',      viewId: 'sangos-atom-stage',     isVirtual: true },
-    waterfall: { label: 'Waterfall',  viewId: 'sangos-atom-waterfall', isVirtual: true },
-    yt:        { label: 'Tube',       viewId: 'v-yt' },
-    anki:      { label: 'Anki',       viewId: 'v-anki' },
-    books:     { label: 'Dictionary', viewId: 'v-books' },
-    cards:     { label: 'Cards',      viewId: 'v-cards' },
-    profile:   { label: 'Profile',    viewId: 'v-profile' },
-    seed:      { label: 'Engine',     viewId: 'v-seed' },
-    settings:  { label: 'Settings',   viewId: 'v-settings' }
+    stage:     { label: 'Watch',       viewId: 'sangos-atom-stage',     isVirtual: true },
+    waterfall: { label: 'Waterfall',   viewId: 'sangos-atom-waterfall', isVirtual: true },
+    books:     { label: 'Dictionary',  viewId: 'v-books' },
+    cards:     { label: 'Cards',       viewId: 'sangos-atom-cards',     isVirtual: true },
+    profile:   { label: 'Profile',     viewId: 'v-profile' },
+    seed:      { label: 'Engine',      viewId: 'v-seed' },
+    settings:  { label: 'Settings',    viewId: 'v-settings' }
   };
 
   function getAtomLabel(atom) {
     if (isLauncherAtom(atom)) return 'New Tab';
-    return ATOM_META[atom]?.label || atom;
+    const a = normalizeAtomId(atom);
+    return ATOM_META[a]?.label || a;
   }
 
-  // Consolidated core Dock apps (Media merges Anime + ImmersionTube; Dictionary merges Words + Grammar;
-  // Profile merges Stats + DMs + Arena; Utility section on the other side of the divider holds Engine/Settings/Classic)
+  // Ultra-focused 6-icon Bottom Dock: 4 Core Daily Immersion Apps | Presets | Settings
+  // (Waterfall tears straight off the Watch player bar; Cards merges Studio + Anki Reps; Engine lives quietly in Settings!)
   const DOCK_ATOMS = [
     {
-      atom: 'catalog',
-      title: 'Media · Anime & ImmersionTube',
-      svg: `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M11 49.5 C21 57.5 43 57.5 53 49.5" stroke="#F43F5E" stroke-width="5.2" stroke-linecap="round"/><path d="M32 54 C32 45 31.5 39 26.5 32.5 C21.5 26 20 20 23.5 11.5" stroke="#FF6B6B" stroke-width="5.2" stroke-linecap="round"/><path d="M24 27.5 C19.5 24 16 21.5 13 19.5" stroke="#FF8559" stroke-width="4.9" stroke-linecap="round"/><path d="M27.5 33.5 C30 27 31.5 22 30.5 16" stroke="#FF6B6B" stroke-width="4.9" stroke-linecap="round"/><path d="M32 51 C33.5 42 36.5 36.5 41.5 31.5 C46 27 49 23.5 49.5 18.5" stroke="#F43F5E" stroke-width="5.2" stroke-linecap="round"/><path d="M39 33 C39 25 38.5 19.5 39.5 12" stroke="#FB7185" stroke-width="5.0" stroke-linecap="round"/></svg>`
-    },
-    {
       atom: 'stage',
-      title: 'Video Stage',
-      svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><polygon points="10 9 15.5 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>`
-    },
-    {
-      atom: 'waterfall',
-      title: 'Subtitle Waterfall',
-      svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="11" x2="16" y2="11"/><line x1="4" y1="16" x2="20" y2="16"/><line x1="4" y1="20" x2="12" y2="20"/></svg>`
+      title: 'Watch · Media & Player',
+      svg: `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M11 49.5 C21 57.5 43 57.5 53 49.5" stroke="#F43F5E" stroke-width="5.2" stroke-linecap="round"/><path d="M32 54 C32 45 31.5 39 26.5 32.5 C21.5 26 20 20 23.5 11.5" stroke="#FF6B6B" stroke-width="5.2" stroke-linecap="round"/><path d="M24 27.5 C19.5 24 16 21.5 13 19.5" stroke="#FF8559" stroke-width="4.9" stroke-linecap="round"/><path d="M27.5 33.5 C30 27 31.5 22 30.5 16" stroke="#FF6B6B" stroke-width="4.9" stroke-linecap="round"/><path d="M32 51 C33.5 42 36.5 36.5 41.5 31.5 C46 27 49 23.5 49.5 18.5" stroke="#F43F5E" stroke-width="5.2" stroke-linecap="round"/><path d="M39 33 C39 25 38.5 19.5 39.5 12" stroke="#FB7185" stroke-width="5.0" stroke-linecap="round"/></svg>`
     },
     {
       atom: 'books',
@@ -89,14 +91,9 @@
     },
     {
       atom: 'cards',
-      title: 'Card Studio',
+      title: 'Cards & Anki',
       badgeSrc: '#cs-nav-badge',
       svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="14" height="14" rx="2.5"/><path d="M7 6V4.5A1.5 1.5 0 0 1 8.5 3H19.5A1.5 1.5 0 0 1 21 4.5V15.5A1.5 1.5 0 0 1 19.5 17H17"/><line x1="10" y1="10" x2="10" y2="16"/><line x1="7" y1="13" x2="13" y2="13"/></svg>`
-    },
-    {
-      atom: 'anki',
-      title: 'Anki Reps',
-      svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2.5 14.9 8.7 21.6 9.6 16.7 14.2 17.9 20.9 12 17.6 6.1 20.9 7.3 14.2 2.4 9.6 9.1 8.7 12 2.5"/></svg>`
     },
     {
       atom: 'profile',
@@ -105,18 +102,18 @@
       isAvatar: true
     },
     {
-      atom: 'seed',
-      title: 'Engine · Atlas · Forge',
-      isUtility: true,
-      svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`
-    },
-    {
       atom: 'settings',
-      title: 'Settings',
+      title: 'Settings & Engine',
       isUtility: true,
       svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`
     }
   ];
+
+  // Extra icons for non-dock atoms (Waterfall & Engine) used in Empty Launcher & Resize Veil
+  const EXTRA_ATOM_SVGS = {
+    waterfall: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="11" x2="16" y2="11"/><line x1="4" y1="16" x2="20" y2="16"/><line x1="4" y1="20" x2="12" y2="20"/></svg>`,
+    seed: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`
+  };
 
   /* ================= PURE HYPRLAND DWINDLE BSP TREE ENGINE ================= */
   let _nodeSeq = 1;
@@ -137,32 +134,32 @@
     };
   }
 
-  // Factory workspace presets (4 distinct Sangoland layouts)
+  // Factory workspace presets (4 clean Sangoland layouts — cycled via 1 single Presets button!)
   const PRESET_DEFS = [
     {
       id: 1,
-      name: 'Studio · Hub + Live Player',
-      build: () => split('v', 0.36, leaf('catalog'), split('h', 0.62, leaf('stage'), leaf('waterfall')))
+      name: 'Watch · Video + Vertical Subs',
+      build: () => split('v', 0.64, leaf('stage'), leaf('waterfall'))
     },
     {
       id: 2,
-      name: 'Immerse · Stage + Waterfall + Dict',
-      build: () => split('v', 0.62, split('h', 0.66, leaf('stage'), leaf('waterfall')), leaf('books'))
+      name: 'Immerse · Watch + Subs + Dict',
+      build: () => split('v', 0.60, split('h', 0.62, leaf('stage'), leaf('waterfall')), leaf('books'))
     },
     {
       id: 3,
-      name: 'Mine · Stage + Subs + Dict + Cards',
+      name: 'Mine · Watch + Subs + Dict + Cards',
       build: () => split(
         'v',
-        0.58,
+        0.56,
         split('h', 0.60, leaf('stage'), leaf('waterfall')),
-        split('h', 0.54, leaf('books'), leaf('cards'))
+        split('h', 0.52, leaf('books'), leaf('cards'))
       )
     },
     {
       id: 4,
-      name: 'Study · Anki + Dictionary',
-      build: () => split('v', 0.52, leaf('anki'), leaf('books'))
+      name: 'Study · Cards/Anki + Dictionary',
+      build: () => split('v', 0.52, leaf('cards'), leaf('books'))
     }
   ];
 
@@ -175,9 +172,10 @@
   function sanitizeTree(node, seen = new Set()) {
     if (!node || typeof node !== 'object') return null;
     if (node.type === 'leaf') {
-      if (!VALID_ATOMS.has(node.atom) || seen.has(node.atom)) return null;
-      seen.add(node.atom);
-      return leaf(node.atom);
+      const atom = normalizeAtomId(node.atom);
+      if (!VALID_ATOMS.has(atom) || seen.has(atom)) return null;
+      seen.add(atom);
+      return leaf(atom);
     }
     if (node.type === 'split') {
       const a = sanitizeTree(node.a, seen);
@@ -332,11 +330,14 @@
 
   /* ================= STATE ================= */
   const os = {
-    enabled: false,       // Default: Standard Classic Rail (Alt+O enters Sangoland)
-    dockEdge: 'left',     // Default: Left-edge Liquid Glass Dock
+    enabled: false,         // Default: Standard Classic Rail (Alt+O enters Sangoland)
+    dockEdge: 'bottom',     // Default: Bottom macOS Liquid Glass Dock
     dockPinned: false,
     focusMode: false,
     activePreset: 1,
+    watchViewMode: 'browse', // 'browse' (Anime/Tube catalog) | 'playing' (active video stage)
+    watchBrowseKind: 'anime', // 'anime' | 'yt'
+    cardsMode: 'cards',      // 'cards' (Card Studio) | 'anki' (Anki Reps)
     workspaces: {
       1: null,
       2: null,
@@ -356,23 +357,30 @@
 
   let wallEl = null;
   let stageAtomEl = null;
+  let stageBrowseEl = null;
   let waterfallAtomEl = null;
   let stageMountEl = null;
   let stageIdleEl = null;
   let wfMountEl = null;
   let wfIdleEl = null;
+  let cardsAtomEl = null;
+  let cardsMountEl = null;
   let seamsLayerEl = null;
   let chromeLayerEl = null;
   let resizeLayerEl = null;
   const chromeSlots = new Map();
   let resizeHideTimer = null;
   let dockZoneEl = null;
-  let presetsEl = null;
   let dockEl = null;
+  let dockPresetBtn = null;
+  let presetMenuEl = null;
   let dockAutopilotBtn = null;
   let dockFocusBtn = null;
-  let dockEdgeBtn = null;
   let snapGhostEl = null;
+  let snapBarEl = null;
+  let snapFlyoutTimer = 0;
+  let snapFlyoutHideTimer = 0;
+  let snapFlyoutAtom = null;
   let dragChipEl = null;
   let emptyDesktopEl = null;
   let toastEl = null;
@@ -443,13 +451,15 @@
       el.appendChild(inner);
     }
 
-    // Update live open-state badges & profile avatar in-place without replacing buttons
+    // Hide already-open atoms so the launcher shows only remaining tiles cleanly (e.g. a symmetric 4-tile row)
+    let visibleCount = 0;
     inner.querySelectorAll('[data-launch-atom]').forEach(btn => {
       const a = btn.dataset.launchAtom;
       const isOpen = openSet.has(a);
-      btn.classList.toggle('is-already-open', isOpen);
+      btn.hidden = isOpen;
+      if (!isOpen) visibleCount++;
       const label = ATOM_META[a]?.label || a;
-      btn.title = `${isOpen ? 'Move or focus ' : 'Launch '}${label}`;
+      btn.title = `Launch ${label}`;
       if (a === 'profile') {
         const av = btn.querySelector('.sangos-dock-avatar');
         const srcPill = document.getElementById('b-acct');
@@ -460,6 +470,12 @@
         }
       }
     });
+    const grid = inner.querySelector('.sangos-launcher-grid');
+    if (grid) {
+      grid.hidden = visibleCount === 0;
+      const cols = Math.max(1, Math.min(4, visibleCount));
+      grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+    }
   }
 
   function launchAtomIntoSlot(launcherAtom, chosenAtom) {
@@ -508,14 +524,16 @@
     try {
       const raw = localStorage.getItem(storageKey());
       if (!raw) {
-        // One-time lightweight migration of dock Edge/Order from v1 while keeping bare desktop default
+        // One-time lightweight migration of core dockOrder from v2 while defaulting dockEdge='bottom' & bare desktop
         const acct = (window.SangoAcct && typeof window.SangoAcct.id === 'function' && window.SangoAcct.id()) || 'default';
         const legacyRaw = localStorage.getItem(LEGACY_STORAGE_PREFIX + acct);
         if (legacyRaw) {
           const ld = JSON.parse(legacyRaw);
-          if (ld.dockEdge === 'left' || ld.dockEdge === 'bottom') os.dockEdge = ld.dockEdge;
           if (Array.isArray(ld.dockOrder) && ld.dockOrder.length) {
-            os.dockOrder = ld.dockOrder.filter(a => typeof a === 'string');
+            const seen = new Set();
+            os.dockOrder = ld.dockOrder
+              .map(normalizeAtomId)
+              .filter(a => typeof a === 'string' && VALID_ATOMS.has(a) && !seen.has(a) && seen.add(a));
           }
         }
         return;
@@ -524,8 +542,12 @@
       if (typeof d.enabled === 'boolean') os.enabled = d.enabled;
       if (d.dockEdge === 'left' || d.dockEdge === 'bottom') os.dockEdge = d.dockEdge;
       if (typeof d.dockPinned === 'boolean') os.dockPinned = d.dockPinned;
+      if (d.cardsMode === 'cards' || d.cardsMode === 'anki') os.cardsMode = d.cardsMode;
       if (Array.isArray(d.dockOrder) && d.dockOrder.length) {
-        os.dockOrder = d.dockOrder.filter(a => typeof a === 'string');
+        const seen = new Set();
+        os.dockOrder = d.dockOrder
+          .map(normalizeAtomId)
+          .filter(a => typeof a === 'string' && VALID_ATOMS.has(a) && !seen.has(a) && seen.add(a));
       }
       if (typeof d.activePreset === 'number' && d.activePreset >= 1 && d.activePreset <= 4) {
         os.activePreset = d.activePreset;
@@ -554,6 +576,7 @@
         enabled: os.enabled,
         dockEdge: os.dockEdge,
         dockPinned: os.dockPinned,
+        cardsMode: os.cardsMode,
         dockOrder: os.dockOrder,
         activePreset: os.activePreset,
         workspaces: ws
@@ -633,6 +656,10 @@
   }
 
   function syncAtomicMediaMounts(openSet) {
+    const vAnime = document.getElementById('v-anime');
+    const vYt = document.getElementById('v-yt');
+    const vCards = document.getElementById('v-cards');
+    const vAnki = document.getElementById('v-anki');
     const localVid = document.getElementById('local-vid-wrap');
     const localScroll = document.getElementById('sub-scroll');
     const localBottom = document.getElementById('local-bottom-bar');
@@ -643,37 +670,86 @@
     const kind = detectActiveMediaKind();
     const stageOpen = openSet.has('stage');
     const wfOpen = openSet.has('waterfall');
+    const cardsOpen = openSet.has('cards');
     const vSubsForCc = document.getElementById('v-subs');
     const vYtForCc = document.getElementById('v-yt-play');
+
+    if (kind === 'none' && os.watchViewMode === 'playing') {
+      os.watchViewMode = 'browse';
+    }
+
     if (stageAtomEl) {
       const subsOff = (kind === 'yt')
         ? !!(vYtForCc && vYtForCc.classList.contains('subs-off'))
         : !!(vSubsForCc && vSubsForCc.classList.contains('subs-off'));
       stageAtomEl.classList.toggle('subs-off', subsOff);
+      stageAtomEl.classList.toggle('is-browsing', os.watchViewMode !== 'playing' || kind === 'none');
     }
 
-    // Stage atom
-    if (stageOpen && stageMountEl) {
-      if (kind === 'local' && localVid) {
-        if (ytStageWrap) restoreNode(ytStageWrap);
-        moveToHost(localVid, stageMountEl);
-        localVid.hidden = false;
-        if (stageIdleEl) stageIdleEl.hidden = true;
-      } else if (kind === 'yt' && ytStageWrap) {
-        if (localVid) restoreNode(localVid);
-        moveToHost(ytStageWrap, stageMountEl);
+    // Unified Watch atom (#sangos-atom-stage): hosts Catalog (Anime/Tube) OR Live Video Stage!
+    if (stageOpen && stageMountEl && stageBrowseEl) {
+      const showPlayer = os.watchViewMode === 'playing' && kind !== 'none';
+      if (showPlayer) {
+        if (vAnime) { restoreNode(vAnime); vAnime.hidden = true; }
+        if (vYt) { restoreNode(vYt); vYt.hidden = true; }
+        stageBrowseEl.hidden = true;
+        stageMountEl.hidden = false;
+        if (kind === 'local' && localVid) {
+          if (ytStageWrap) restoreNode(ytStageWrap);
+          moveToHost(localVid, stageMountEl);
+          localVid.hidden = false;
+        } else if (kind === 'yt' && ytStageWrap) {
+          if (localVid) restoreNode(localVid);
+          moveToHost(ytStageWrap, stageMountEl);
+        }
         if (stageIdleEl) stageIdleEl.hidden = true;
       } else {
         if (localVid) restoreNode(localVid);
         if (ytStageWrap) restoreNode(ytStageWrap);
-        if (stageIdleEl) stageIdleEl.hidden = false;
+        stageMountEl.hidden = true;
+        stageBrowseEl.hidden = false;
+        if (stageIdleEl) stageIdleEl.hidden = true;
+        if (os.watchBrowseKind === 'yt' && vYt) {
+          if (vAnime) { restoreNode(vAnime); vAnime.hidden = true; }
+          moveToHost(vYt, stageBrowseEl);
+          vYt.hidden = false;
+        } else if (vAnime) {
+          if (vYt) { restoreNode(vYt); vYt.hidden = true; }
+          moveToHost(vAnime, stageBrowseEl);
+          vAnime.hidden = false;
+        }
       }
     } else {
       if (localVid) restoreNode(localVid);
       if (ytStageWrap) restoreNode(ytStageWrap);
+      if (vAnime) { restoreNode(vAnime); vAnime.hidden = true; }
+      if (vYt) { restoreNode(vYt); vYt.hidden = true; }
     }
 
-    // Waterfall atom (100% separable!)
+    // Unified Cards & Anki atom (#sangos-atom-cards): clean Studio | Review switcher!
+    if (cardsOpen && cardsMountEl) {
+      if (os.cardsMode === 'anki' && vAnki) {
+        if (vCards) { restoreNode(vCards); vCards.hidden = true; }
+        moveToHost(vAnki, cardsMountEl);
+        vAnki.hidden = false;
+      } else if (vCards) {
+        if (vAnki) { restoreNode(vAnki); vAnki.hidden = true; }
+        moveToHost(vCards, cardsMountEl);
+        vCards.hidden = false;
+      }
+      if (cardsAtomEl) {
+        cardsAtomEl.querySelectorAll('[data-srs-mode]').forEach(btn => {
+          const on = btn.dataset.srsMode === os.cardsMode;
+          btn.classList.toggle('on', on);
+          btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+      }
+    } else {
+      if (vCards) { restoreNode(vCards); vCards.hidden = true; }
+      if (vAnki) { restoreNode(vAnki); vAnki.hidden = true; }
+    }
+
+    // Waterfall atom (100% separable via player tear-off handle!)
     const vSubsEl = document.getElementById('v-subs');
     const isLocalVidMode = !!(vSubsEl && vSubsEl.classList.contains('vid-mode') && !vSubsEl.classList.contains('audio-only'));
     if (waterfallAtomEl) {
@@ -746,23 +822,13 @@
     stageAtomEl.className = 'sangos-atom-host';
     stageAtomEl.hidden = true;
     stageAtomEl.innerHTML = `
-      <div class="sangos-stage-mount"></div>
-      <div class="sangos-atom-idle">
-        <div class="sangos-idle-orb">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><polygon points="10 9 15.5 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
-        </div>
-        <div class="sangos-idle-title">Video Stage</div>
-        <div class="sangos-idle-sub">Click any show or video in Catalog or ImmersionTube — it plays live right here without leaving your layout.</div>
-        <div class="sangos-idle-acts">
-          <button type="button" class="sangos-idle-btn primary" data-idle-act="resume">Resume Last Episode</button>
-          <button type="button" class="sangos-idle-btn" data-idle-act="catalog">Open Catalog</button>
-        </div>
-      </div>
+      <div class="sangos-browse-mount"></div>
+      <div class="sangos-stage-mount" hidden></div>
+      <div class="sangos-atom-idle" hidden></div>
     `;
+    stageBrowseEl = stageAtomEl.querySelector('.sangos-browse-mount');
     stageMountEl = stageAtomEl.querySelector('.sangos-stage-mount');
     stageIdleEl = stageAtomEl.querySelector('.sangos-atom-idle');
-    stageAtomEl.querySelector('[data-idle-act="resume"]').addEventListener('click', resumeLastMediaFromIdle);
-    stageAtomEl.querySelector('[data-idle-act="catalog"]').addEventListener('click', () => openAtomSplit('catalog'));
     mainEl.appendChild(stageAtomEl);
 
     waterfallAtomEl = document.createElement('section');
@@ -776,34 +842,73 @@
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="11" x2="16" y2="11"/><line x1="4" y1="16" x2="20" y2="16"/><line x1="4" y1="20" x2="12" y2="20"/></svg>
         </div>
         <div class="sangos-idle-title">Subtitle Waterfall</div>
-        <div class="sangos-idle-sub">Live Japanese transcript streams here once playback starts. Drag this tile anywhere or close it for pure cinema.</div>
+        <div class="sangos-idle-sub">Start any show or video in Watch — live Japanese subtitles stream right here. Drag this tile to any side for vertical tategaki.</div>
       </div>
     `;
     wfMountEl = waterfallAtomEl.querySelector('.sangos-wf-mount');
     wfIdleEl = waterfallAtomEl.querySelector('.sangos-atom-idle');
     mainEl.appendChild(waterfallAtomEl);
+
+    // Unified Cards & Anki virtual tile (Studio | Review segmented switcher!)
+    cardsAtomEl = document.createElement('section');
+    cardsAtomEl.id = 'sangos-atom-cards';
+    cardsAtomEl.className = 'sangos-atom-host';
+    cardsAtomEl.hidden = true;
+    cardsAtomEl.innerHTML = `
+      <div class="sangos-srs-bar">
+        <div class="sangos-srs-pills" role="tablist" aria-label="Cards mode">
+          <button type="button" class="sangos-srs-btn on" data-srs-mode="cards" role="tab" aria-selected="true">Studio <span class="sangos-srs-cnt" id="sangos-srs-q-cnt" hidden>0</span></button>
+          <button type="button" class="sangos-srs-btn" data-srs-mode="anki" role="tab" aria-selected="false">Anki Reps</button>
+        </div>
+      </div>
+      <div class="sangos-cards-mount"></div>
+    `;
+    cardsMountEl = cardsAtomEl.querySelector('.sangos-cards-mount');
+    cardsAtomEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-srs-mode]');
+      if (!btn) return;
+      setCardsMode(btn.dataset.srsMode);
+    });
+    mainEl.appendChild(cardsAtomEl);
+  }
+
+  function setCardsMode(mode) {
+    if (mode !== 'cards' && mode !== 'anki') return;
+    os.cardsMode = mode;
+    savePrefs();
+    activateAtomData('cards');
+    applyLayout();
   }
 
   /* ================= TAB <-> ATOM BRIDGE ================= */
   function atomToUnderlyingTab(atom) {
-    if (atom === 'catalog') return 'anime';
-    if (atom === 'stage' || atom === 'waterfall') {
-      const k = detectActiveMediaKind();
-      return k === 'yt' ? 'yt-play' : 'subs';
+    const a = normalizeAtomId(atom);
+    if (a === 'stage') {
+      if (os.watchViewMode === 'playing' && detectActiveMediaKind() !== 'none') {
+        return detectActiveMediaKind() === 'yt' ? 'yt-play' : 'subs';
+      }
+      return os.watchBrowseKind === 'yt' ? 'yt' : 'anime';
     }
-    return atom;
+    if (a === 'waterfall') {
+      return detectActiveMediaKind() === 'yt' ? 'yt-play' : 'subs';
+    }
+    if (a === 'cards') {
+      return os.cardsMode === 'anki' ? 'anki' : 'cards';
+    }
+    return a;
   }
 
   function getAtomElement(atom) {
     if (isLauncherAtom(atom)) return ensureLauncherHost(atom);
-    const meta = ATOM_META[atom];
+    const meta = ATOM_META[normalizeAtomId(atom)];
     return meta ? document.getElementById(meta.viewId) : null;
   }
 
   function activateAtomData(atom) {
-    if (atom === 'stage' || atom === 'waterfall' || isLauncherAtom(atom)) return;
+    const a = normalizeAtomId(atom);
+    if (a === 'waterfall' || isLauncherAtom(a)) return;
     if (typeof setTab !== 'function') return;
-    const tab = atomToUnderlyingTab(atom);
+    const tab = atomToUnderlyingTab(a);
     os.suppressSetTabSync = true;
     try {
       setTab(tab);
@@ -836,8 +941,13 @@
   }
 
   // Hyprland Dwindle insert: opens full screen on empty desktop, or splits focused tile along longer axis
-  function openAtomSplit(atom, targetAtom = null) {
+  function openAtomSplit(rawAtom, targetAtom = null) {
+    const atom = normalizeAtomId(rawAtom);
     if (!isValidAtom(atom)) return;
+    if (rawAtom === 'anki') os.cardsMode = 'anki';
+    else if (rawAtom === 'cards') os.cardsMode = 'cards';
+    if (rawAtom === 'catalog') { os.watchBrowseKind = 'anime'; os.watchViewMode = 'browse'; }
+    else if (rawAtom === 'yt') { os.watchBrowseKind = 'yt'; os.watchViewMode = 'browse'; }
     let tree = activeTree();
     if (!tree) {
       setActiveTree(leaf(atom));
@@ -850,6 +960,8 @@
     }
     if (hasAtom(tree, atom)) {
       focusAtom(atom);
+      activateAtomData(atom);
+      applyLayout();
       return;
     }
     const anchor = (targetAtom && hasAtom(tree, targetAtom))
@@ -875,7 +987,8 @@
   // 2. Already open -> focuses it
   // 3. Focused Empty (+) tile -> pours into that empty slot
   // 4. Otherwise -> Dwindle-splits cleanly alongside
-  function openAtomFromDock(atom, forceSplit = false) {
+  function openAtomFromDock(rawAtom, forceSplit = false) {
+    const atom = normalizeAtomId(rawAtom);
     if (!isValidAtom(atom)) return;
     let tree = activeTree();
     if (!tree) {
@@ -957,6 +1070,17 @@
   }
 
   function switchPreset(presetId, resetFactory = false) {
+    if (typeof presetId !== 'number' || !Number.isInteger(presetId)) return;
+    if (presetId === 0) {
+      // Bare Desktop Wallpaper (0 windows)
+      os.workspaces[os.activePreset] = null;
+      os.focusedAtom = null;
+      os.focusMode = false;
+      savePrefs();
+      applyLayout();
+      showToast('Bare Desktop');
+      return;
+    }
     if (presetId < 1 || presetId > 4) return;
     if (resetFactory || !os.workspaces[presetId]) {
       const def = PRESET_DEFS.find(p => p.id === presetId) || PRESET_DEFS[0];
@@ -965,15 +1089,28 @@
     os.activePreset = presetId;
     os.focusMode = false;
     const atoms = collectAtoms(activeTree());
-    if (!atoms.includes(os.focusedAtom)) os.focusedAtom = atoms[0] || 'catalog';
+    if (!atoms.includes(os.focusedAtom)) os.focusedAtom = atoms[0] || 'stage';
     // Hydrate views present in the preset
     for (const a of atoms) {
-      if (a !== 'stage' && a !== 'waterfall') activateAtomData(a);
+      if (a !== 'waterfall') activateAtomData(a);
     }
     savePrefs();
     applyLayout();
     const def = PRESET_DEFS.find(p => p.id === presetId);
-    showToast(resetFactory ? `Reset Preset ${presetId}` : `Workspace ${presetId} · ${def ? def.name : ''}`);
+    showToast(resetFactory ? `Reset · ${def ? def.name : 'Preset ' + presetId}` : `Preset ${presetId} · ${def ? def.name : ''}`);
+  }
+
+  function cyclePreset() {
+    const isEmpty = !activeTree();
+    if (isEmpty) {
+      switchPreset(1, false);
+      return;
+    }
+    if (os.activePreset >= 4) {
+      switchPreset(0, false);
+      return;
+    }
+    switchPreset(os.activePreset + 1, false);
   }
 
   // Hyprland directional focus (Alt+H/J/K/L or Alt+Arrows)
@@ -1007,7 +1144,7 @@
     if (bestAtom) focusAtom(bestAtom);
   }
 
-  /* ================= UNIFIED HUB + MEDIA PLAYER ACTIVATION BRIDGE ================= */
+  /* ================= UNIFIED WATCH + CARDS ACTIVATION BRIDGE ================= */
   function onTabActivated(t) {
     if (!isOn()) return;
     if (os.suppressSetTabSync) {
@@ -1015,24 +1152,14 @@
       return;
     }
 
-    // CORE SANGOLAND MAGIC:
-    // Clicking an anime episode ('subs') or YouTube video ('yt-play') NEVER hijacks
-    // or replaces your Catalog tile! It plays live right into the Stage + Waterfall atoms!
+    // Unified Watch tile:
+    // - Clicking an episode ('subs') or YouTube video ('yt-play') plays straight inside Watch!
+    // - Clicking Back (<) or Anime/Tube switcher flips Watch seamlessly to Browse mode!
     if (t === 'subs' || t === 'yt-play') {
-      let tree = activeTree();
-      if (!hasAtom(tree, 'stage')) {
-        const anchor = hasAtom(tree, os.focusedAtom) ? os.focusedAtom : collectAtoms(tree)[0];
-        const rect = os.lastRects.get(anchor) || { w: window.innerWidth, h: window.innerHeight };
-        const dir = rect.w >= rect.h ? 'v' : 'h';
-        // Spawn Stage (and Waterfall below it if only 1 tile was open!)
-        const openCount = collectAtoms(tree).length;
-        if (openCount === 1 && !hasAtom(tree, 'waterfall')) {
-          tree = split('v', 0.36, tree, split('h', 0.62, leaf('stage'), leaf('waterfall')));
-        } else {
-          tree = splitLeafInTree(tree, anchor, 'stage', dir, false, 0.45);
-        }
-        setActiveTree(tree);
-        savePrefs();
+      os.watchViewMode = 'playing';
+      if (!hasAtom(activeTree(), 'stage')) {
+        openAtomSplit('stage');
+        return;
       }
       os.focusedAtom = 'stage';
       os.focusMode = false;
@@ -1040,36 +1167,48 @@
       return;
     }
 
-    const mappedAtom = t === 'anime' ? 'catalog' : t;
+    if (t === 'anime' || t === 'yt') {
+      os.watchBrowseKind = t === 'yt' ? 'yt' : 'anime';
+      os.watchViewMode = 'browse';
+      if (!hasAtom(activeTree(), 'stage')) {
+        openAtomSplit('stage');
+        return;
+      }
+      os.focusedAtom = 'stage';
+      applyLayout();
+      return;
+    }
+
+    if (t === 'anki' || t === 'cards') {
+      os.cardsMode = t === 'anki' ? 'anki' : 'cards';
+      if (!hasAtom(activeTree(), 'cards')) {
+        openAtomSplit('cards');
+        return;
+      }
+      os.focusedAtom = 'cards';
+      applyLayout();
+      return;
+    }
+
+    const mappedAtom = normalizeAtomId(t);
     if (!VALID_ATOMS.has(mappedAtom)) {
       applyLayout();
       return;
     }
 
-    let tree = activeTree();
-    if (hasAtom(tree, mappedAtom)) {
+    if (hasAtom(activeTree(), mappedAtom)) {
       os.focusedAtom = mappedAtom;
+      applyLayout();
     } else {
-      const target = hasAtom(tree, os.focusedAtom) ? os.focusedAtom : collectAtoms(tree)[0];
-      // Never silently clobber a playing Stage tile when navigating to Catalog/Dict/etc.
-      if (target === 'stage' && detectActiveMediaKind() !== 'none') {
-        openAtomSplit(mappedAtom, 'stage');
-        return;
-      }
-      replaceAtomInTree(tree, target, mappedAtom);
-      setActiveTree(tree);
-      os.focusedAtom = mappedAtom;
-      savePrefs();
+      openAtomSplit(mappedAtom);
     }
-    applyLayout();
   }
 
   function shouldPreservePlayback(nextTab) {
     if (!isOn()) return false;
     if (!hasAtom(activeTree(), 'stage')) return false;
-    return nextTab === 'anime' || nextTab === 'yt' || nextTab === 'books' ||
-      nextTab === 'cards' || nextTab === 'profile' || nextTab === 'settings' ||
-      nextTab === 'seed' || nextTab === 'anki';
+    return nextTab === 'books' || nextTab === 'cards' || nextTab === 'profile' ||
+      nextTab === 'settings' || nextTab === 'seed' || nextTab === 'anki';
   }
 
   /* ================= MACOS TRAFFIC-LIGHT TILE CONTROL BAR ================= */
@@ -1157,10 +1296,27 @@
         slot.classList.remove('sangos-chrome-reveal');
         minimizeAtom(atom);
       });
-      chrome.querySelector('.light-full').addEventListener('click', (e) => {
+      const fullBtn = chrome.querySelector('.light-full');
+      fullBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        closeSnapBar();
         os.focusedAtom = atom;
         toggleFocusMode();
+      });
+      // Windows 11 Maximize-button hover -> compact Snap Layouts flyout!
+      fullBtn.addEventListener('pointerenter', () => {
+        if (!isOn()) return;
+        clearTimeout(snapFlyoutHideTimer);
+        clearTimeout(snapFlyoutTimer);
+        snapFlyoutTimer = setTimeout(() => {
+          if (fullBtn.matches(':hover')) {
+            openSnapBarFlyout(atom, fullBtn.getBoundingClientRect());
+          }
+        }, 250);
+      });
+      fullBtn.addEventListener('pointerleave', () => {
+        clearTimeout(snapFlyoutTimer);
+        scheduleCloseSnapFlyout();
       });
 
       const railBtn = chrome.querySelector('.rail-btn');
@@ -1211,8 +1367,9 @@
     if (isLauncherAtom(atom)) {
       return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
     }
-    const app = DOCK_ATOMS.find(a => a.atom === atom);
-    if (!app) return '';
+    const a = normalizeAtomId(atom);
+    const app = DOCK_ATOMS.find(x => x.atom === a);
+    if (!app) return EXTRA_ATOM_SVGS[a] || '';
     if (app.isAvatar) {
       const srcPill = document.getElementById('b-acct');
       const srcFace = document.getElementById('b-acct-face');
@@ -1235,8 +1392,6 @@
       card.style.height = `${Math.max(40, r.h - gap * 2)}px`;
       const isClosing = !!(closingAtoms && closingAtoms.has(atom));
       card.classList.toggle('is-closing', isClosing);
-      const lbl = card.querySelector('.sangos-resize-label');
-      if (lbl) lbl.textContent = isClosing ? 'Release to close' : getAtomLabel(atom);
     }
   }
 
@@ -1245,11 +1400,14 @@
     clearTimeout(resizeHideTimer);
     const html = [];
     for (const atom of rectMap.keys()) {
-      const label = getAtomLabel(atom);
       html.push(`
         <div class="sangos-resize-card" data-veil-atom="${atom}">
-          <div class="sangos-resize-icon">${getAtomIconHtml(atom)}</div>
-          <div class="sangos-resize-label">${label}</div>
+          <div class="sangos-resize-icon">
+            <span class="sangos-resize-glyph">${getAtomIconHtml(atom)}</span>
+            <span class="sangos-resize-close-x" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+            </span>
+          </div>
         </div>
       `);
     }
@@ -1516,6 +1674,10 @@
         delete waterfallAtomEl.dataset.wfSide;
         waterfallAtomEl.classList.remove('sangos-tile', 'sangos-focused', 'sangos-chrome-reveal');
       }
+      if (cardsAtomEl) {
+        cardsAtomEl.hidden = true;
+        cardsAtomEl.classList.remove('sangos-tile', 'sangos-focused', 'sangos-chrome-reveal');
+      }
       for (const lEl of launcherHosts.values()) {
         lEl.hidden = true;
         lEl.classList.remove('sangos-tile', 'sangos-focused', 'sangos-chrome-reveal');
@@ -1642,32 +1804,288 @@
     if (typeof syncMiniPip === 'function') syncMiniPip();
   }
 
-  /* ================= 4-EDGE SMART-SPLIT + CENTER SWAP DRAG & DROP ================= */
+  /* ================= WINDOWS 11 SNAP LAYOUTS BAR + CALM SWAP / AERO SNAP ================= */
+  const SNAP_TEMPLATES = [
+    {
+      id: 'halves',
+      zones: [
+        { x: 0, y: 0, w: 0.5, h: 1, r: '6px 2px 2px 6px' },
+        { x: 0.5, y: 0, w: 0.5, h: 1, r: '2px 6px 6px 2px' }
+      ],
+      build: (s) => split('v', 0.5, leaf(s[0]), leaf(s[1]))
+    },
+    {
+      id: 'wide-left',
+      zones: [
+        { x: 0, y: 0, w: 0.67, h: 1, r: '6px 2px 2px 6px' },
+        { x: 0.67, y: 0, w: 0.33, h: 1, r: '2px 6px 6px 2px' }
+      ],
+      build: (s) => split('v', 0.67, leaf(s[0]), leaf(s[1]))
+    },
+    {
+      id: 'left-2right',
+      zones: [
+        { x: 0, y: 0, w: 0.5, h: 1, r: '6px 2px 2px 6px' },
+        { x: 0.5, y: 0, w: 0.5, h: 0.5, r: '2px 6px 2px 2px' },
+        { x: 0.5, y: 0.5, w: 0.5, h: 0.5, r: '2px 2px 6px 2px' }
+      ],
+      build: (s) => split('v', 0.5, leaf(s[0]), split('h', 0.5, leaf(s[1]), leaf(s[2])))
+    },
+    {
+      id: 'quad',
+      zones: [
+        { x: 0, y: 0, w: 0.5, h: 0.5, r: '6px 2px 2px 2px' },
+        { x: 0.5, y: 0, w: 0.5, h: 0.5, r: '2px 6px 2px 2px' },
+        { x: 0, y: 0.5, w: 0.5, h: 0.5, r: '2px 2px 2px 6px' },
+        { x: 0.5, y: 0.5, w: 0.5, h: 0.5, r: '2px 2px 6px 2px' }
+      ],
+      build: (s) => split('h', 0.5, split('v', 0.5, leaf(s[0]), leaf(s[1])), split('v', 0.5, leaf(s[2]), leaf(s[3])))
+    },
+    {
+      id: 'cols-3',
+      zones: [
+        { x: 0, y: 0, w: 1 / 3, h: 1, r: '6px 2px 2px 6px' },
+        { x: 1 / 3, y: 0, w: 1 / 3, h: 1, r: '2px' },
+        { x: 2 / 3, y: 0, w: 1 / 3, h: 1, r: '2px 6px 6px 2px' }
+      ],
+      build: (s) => split('v', 1 / 3, leaf(s[0]), split('v', 0.5, leaf(s[1]), leaf(s[2])))
+    },
+    {
+      id: 'focus-center',
+      zones: [
+        { x: 0, y: 0, w: 0.25, h: 1, r: '6px 2px 2px 6px' },
+        { x: 0.25, y: 0, w: 0.5, h: 1, r: '2px' },
+        { x: 0.75, y: 0, w: 0.25, h: 1, r: '2px 6px 6px 2px' }
+      ],
+      build: (s) => split('v', 0.25, leaf(s[0]), split('v', 2 / 3, leaf(s[1]), leaf(s[2])))
+    }
+  ];
+
+  function applySnapTemplate(templateId, zoneIdx, targetAtom) {
+    const tpl = SNAP_TEMPLATES.find(t => t.id === templateId);
+    if (!tpl || zoneIdx < 0 || zoneIdx >= tpl.zones.length) return;
+    const atom = normalizeAtomId(targetAtom);
+    if (!isValidAtom(atom)) return;
+
+    const existing = collectAtoms(activeTree()).filter(a => a !== atom && !isLauncherAtom(a));
+    const slots = new Array(tpl.zones.length);
+    slots[zoneIdx] = atom;
+    let ei = 0;
+    for (let i = 0; i < slots.length; i++) {
+      if (slots[i]) continue;
+      if (ei < existing.length) {
+        slots[i] = existing[ei++];
+      } else {
+        slots[i] = nextLauncherAtom();
+      }
+    }
+
+    const nextTree = tpl.build(slots);
+    setActiveTree(nextTree);
+    os.focusedAtom = atom;
+    os.focusMode = false;
+    activateAtomData(atom);
+    savePrefs();
+    applyLayout();
+  }
+
+  function populateSnapBarIcons(activeAtom) {
+    if (!snapBarEl) return;
+    const others = collectAtoms(activeTree()).filter(a => a !== activeAtom && !isLauncherAtom(a));
+    snapBarEl.querySelectorAll('.sangos-snap-tpl').forEach(tplEl => {
+      const zones = tplEl.querySelectorAll('.sangos-snap-zone');
+      zones.forEach((zEl, idx) => {
+        zEl.classList.remove('is-hot');
+        const ic = zEl.querySelector('.sangos-snap-zone-ic');
+        if (!ic) return;
+        // Show existing companion tile icons gently inside open slots (like Windows 11 Snap Bar!)
+        if (others.length > 0 && idx > 0 && idx - 1 < others.length) {
+          ic.innerHTML = getAtomIconHtml(others[idx - 1]);
+          ic.hidden = false;
+        } else {
+          ic.innerHTML = '';
+          ic.hidden = true;
+        }
+      });
+    });
+  }
+
+  function mountSnapBar() {
+    if (snapBarEl) return;
+    snapBarEl = document.createElement('div');
+    snapBarEl.id = 'sangos-snap-bar';
+    snapBarEl.setAttribute('aria-label', 'Snap Layouts');
+    snapBarEl.innerHTML = SNAP_TEMPLATES.map(tpl => {
+      const zHtml = tpl.zones.map((z, idx) => {
+        const l = (z.x * 100).toFixed(3);
+        const t = (z.y * 100).toFixed(3);
+        const w = (z.w * 100).toFixed(3);
+        const h = (z.h * 100).toFixed(3);
+        return `
+          <button type="button" class="sangos-snap-zone" data-tpl="${tpl.id}" data-zone="${idx}"
+            style="left:calc(${l}% + 1.5px);top:calc(${t}% + 1.5px);width:calc(${w}% - 3px);height:calc(${h}% - 3px);border-radius:${z.r};"
+            tabindex="-1">
+            <span class="sangos-snap-zone-ic" hidden></span>
+          </button>
+        `;
+      }).join('');
+      return `<div class="sangos-snap-tpl" data-tpl="${tpl.id}">${zHtml}</div>`;
+    }).join('');
+
+    // Interactive hover + click when opened as Maximize-button flyout
+    snapBarEl.addEventListener('pointerenter', () => {
+      clearTimeout(snapFlyoutHideTimer);
+    });
+    snapBarEl.addEventListener('pointerleave', () => {
+      if (snapBarEl.classList.contains('is-flyout')) {
+        showSmartGhost(null);
+        scheduleCloseSnapFlyout();
+      }
+    });
+    snapBarEl.addEventListener('pointerover', (e) => {
+      if (!snapBarEl.classList.contains('is-flyout') || !snapFlyoutAtom) return;
+      const zBtn = e.target.closest('.sangos-snap-zone');
+      snapBarEl.querySelectorAll('.sangos-snap-zone.is-hot').forEach(z => z.classList.remove('is-hot'));
+      if (!zBtn) {
+        showSmartGhost(null);
+        return;
+      }
+      zBtn.classList.add('is-hot');
+      const tpl = SNAP_TEMPLATES.find(t => t.id === zBtn.dataset.tpl);
+      const zIdx = Number(zBtn.dataset.zone);
+      if (tpl && tpl.zones[zIdx]) {
+        showGhostRect(zoneToScreenRect(tpl.zones[zIdx]));
+      }
+    });
+    snapBarEl.addEventListener('click', (e) => {
+      const zBtn = e.target.closest('.sangos-snap-zone');
+      if (!zBtn || !snapFlyoutAtom) return;
+      e.stopPropagation();
+      const target = snapFlyoutAtom;
+      const tplId = zBtn.dataset.tpl;
+      const zIdx = Number(zBtn.dataset.zone);
+      closeSnapBar();
+      applySnapTemplate(tplId, zIdx, target);
+    });
+
+    document.body.appendChild(snapBarEl);
+  }
+
+  function zoneToScreenRect(z) {
+    const pad = 8;
+    const x = Math.round(z.x * window.innerWidth) + pad;
+    const y = Math.round(z.y * window.innerHeight) + pad;
+    const w = Math.max(40, Math.round(z.w * window.innerWidth) - pad * 2);
+    const h = Math.max(40, Math.round(z.h * window.innerHeight) - pad * 2);
+    return { x, y, w, h };
+  }
+
+  function openSnapBarFlyout(atom, anchorRect) {
+    if (!snapBarEl) return;
+    snapFlyoutAtom = atom;
+    populateSnapBarIcons(atom);
+    snapBarEl.classList.remove('is-peek', 'is-open');
+    snapBarEl.classList.add('is-flyout');
+    const barW = Math.min(window.innerWidth - 24, 540);
+    const cx = anchorRect ? (anchorRect.left + anchorRect.width / 2) : (window.innerWidth / 2);
+    const left = Math.max(barW / 2 + 12, Math.min(window.innerWidth - barW / 2 - 12, cx));
+    const top = anchorRect ? Math.min(window.innerHeight - 92, anchorRect.bottom + 10) : 48;
+    snapBarEl.style.left = `${Math.round(left)}px`;
+    snapBarEl.style.top = `${Math.round(top)}px`;
+  }
+
+  function scheduleCloseSnapFlyout() {
+    clearTimeout(snapFlyoutHideTimer);
+    snapFlyoutHideTimer = setTimeout(() => {
+      if (snapBarEl && snapBarEl.classList.contains('is-flyout') && !snapBarEl.matches(':hover')) {
+        closeSnapBar();
+      }
+    }, 180);
+  }
+
+  function closeSnapBar() {
+    clearTimeout(snapFlyoutTimer);
+    clearTimeout(snapFlyoutHideTimer);
+    snapFlyoutAtom = null;
+    if (!snapBarEl) return;
+    snapBarEl.classList.remove('is-peek', 'is-open', 'is-flyout');
+    snapBarEl.style.left = '';
+    snapBarEl.style.top = '';
+    snapBarEl.querySelectorAll('.sangos-snap-zone.is-hot').forEach(z => z.classList.remove('is-hot'));
+    showSmartGhost(null);
+  }
+
+  function hitTestSnapBar(clientX, clientY) {
+    if (!snapBarEl || !snapBarEl.classList.contains('is-open')) return null;
+    const zones = snapBarEl.querySelectorAll('.sangos-snap-zone');
+    let hit = null;
+    for (const zEl of zones) {
+      const r = zEl.getBoundingClientRect();
+      const inside = clientX >= r.left - 2 && clientX <= r.right + 2 && clientY >= r.top - 2 && clientY <= r.bottom + 2;
+      zEl.classList.toggle('is-hot', inside);
+      if (inside) {
+        const tpl = SNAP_TEMPLATES.find(t => t.id === zEl.dataset.tpl);
+        const zoneIdx = Number(zEl.dataset.zone);
+        if (tpl && tpl.zones[zoneIdx]) {
+          hit = { kind: 'template', templateId: tpl.id, zoneIdx, screenRect: zoneToScreenRect(tpl.zones[zoneIdx]) };
+        }
+      }
+    }
+    return hit;
+  }
+
   function detectSmartDrop(clientX, clientY, dragAtom) {
+    // 1. Top Windows 11 Snap Bar zone hit takes top priority
+    const barHit = hitTestSnapBar(clientX, clientY);
+    if (barHit) return barHit;
+
+    // 2. Outer monitor edge Windows Aero Half-Snap (Left 50% / Right 50%)
+    if (clientX <= 22) {
+      return { kind: 'template', templateId: 'halves', zoneIdx: 0, screenRect: zoneToScreenRect(SNAP_TEMPLATES[0].zones[0]) };
+    }
+    if (clientX >= window.innerWidth - 22) {
+      return { kind: 'template', templateId: 'halves', zoneIdx: 1, screenRect: zoneToScreenRect(SNAP_TEMPLATES[0].zones[1]) };
+    }
+
+    // 3. Calm canvas interaction:
+    //    - Already-open tile over another open tile -> clean whole-tile Swap (ZERO twitchy vertical edge slicing!)
+    //    - Brand-new torn-off tile (e.g. Waterfall) -> clean directional split on target tile
+    const alreadyOpen = hasAtom(activeTree(), dragAtom);
     for (const [atom, r] of os.lastRects.entries()) {
       if (clientX >= r.x && clientX <= r.x + r.w && clientY >= r.y && clientY <= r.y + r.h) {
         if (atom === dragAtom) return null;
+        if (alreadyOpen) {
+          return { kind: 'tile', targetAtom: atom, rect: r, edge: 'center' };
+        }
         const rx = (clientX - r.x) / Math.max(1, r.w);
         const ry = (clientY - r.y) / Math.max(1, r.h);
-
-        // Edge margins (28%) split directionally; center swaps!
         const dLeft = rx;
         const dRight = 1 - rx;
         const dTop = ry;
         const dBottom = 1 - ry;
         const minEdge = Math.min(dLeft, dRight, dTop, dBottom);
-
-        let edge = 'center';
-        if (minEdge < 0.28) {
-          if (minEdge === dLeft) edge = 'left';
-          else if (minEdge === dRight) edge = 'right';
-          else if (minEdge === dTop) edge = 'top';
-          else edge = 'bottom';
-        }
-        return { targetAtom: atom, rect: r, edge };
+        let edge = 'right';
+        if (minEdge === dLeft) edge = 'left';
+        else if (minEdge === dRight) edge = 'right';
+        else if (minEdge === dTop) edge = 'top';
+        else edge = 'bottom';
+        return { kind: 'tile', targetAtom: atom, rect: r, edge };
       }
     }
     return null;
+  }
+
+  function showGhostRect(gr) {
+    if (!snapGhostEl) return;
+    if (!gr) {
+      snapGhostEl.classList.remove('show');
+      return;
+    }
+    snapGhostEl.style.left = `${gr.x}px`;
+    snapGhostEl.style.top = `${gr.y}px`;
+    snapGhostEl.style.width = `${gr.w}px`;
+    snapGhostEl.style.height = `${gr.h}px`;
+    snapGhostEl.classList.add('show');
   }
 
   function showSmartGhost(drop, dragAtom) {
@@ -1676,8 +2094,11 @@
       snapGhostEl.classList.remove('show');
       return;
     }
+    if (drop.kind === 'template' && drop.screenRect) {
+      showGhostRect(drop.screenRect);
+      return;
+    }
     const { edge, targetAtom } = drop;
-    // Simulate exact post-drop BSP tree so preview rect matches final layout pixel-for-pixel
     const previewTree = computeTreeAfterDrop(activeTree(), dragAtom, targetAtom, edge);
     const solved = solveBspLayout(previewTree, { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight });
     const gr = solved.leafRects.get(dragAtom);
@@ -1685,29 +2106,20 @@
       snapGhostEl.classList.remove('show');
       return;
     }
-
-    snapGhostEl.style.left = `${gr.x}px`;
-    snapGhostEl.style.top = `${gr.y}px`;
-    snapGhostEl.style.width = `${gr.w}px`;
-    snapGhostEl.style.height = `${gr.h}px`;
-    const dragLabel = getAtomLabel(dragAtom);
-    const tgtLabel = getAtomLabel(targetAtom);
-    snapGhostEl.setAttribute('data-hint', edge === 'center' ? `Swap ${dragLabel} ↔ ${tgtLabel}` : `Split ${edge} · ${dragLabel}`);
-    snapGhostEl.classList.add('show');
+    const pad = 8;
+    showGhostRect({
+      x: gr.x + pad,
+      y: gr.y + pad,
+      w: Math.max(40, gr.w - pad * 2),
+      h: Math.max(40, gr.h - pad * 2)
+    });
   }
 
   function updateDragChip(clientX, clientY, dragAtom, drop) {
     if (!dragChipEl) return;
     const label = getAtomLabel(dragAtom);
-    let sub = 'Drop on any tile edge to split · center to swap';
-    if (!activeTree()) {
-      sub = 'Release to open tile on desktop';
-    } else if (drop) {
-      const tgt = getAtomLabel(drop.targetAtom);
-      sub = drop.edge === 'center' ? `Swap with ${tgt}` : `Split ${drop.edge} of ${tgt}`;
-    }
-    dragChipEl.innerHTML = `${getAtomIconHtml(dragAtom)}<span>${label}</span><span class="sangos-chip-sub">· ${sub}</span>`;
-    const cx = Math.min(window.innerWidth - 240, Math.max(12, clientX + 16));
+    dragChipEl.innerHTML = `${getAtomIconHtml(dragAtom)}<span>${label}</span>`;
+    const cx = Math.min(window.innerWidth - 180, Math.max(12, clientX + 16));
     const cy = Math.min(window.innerHeight - 48, Math.max(12, clientY + 14));
     dragChipEl.style.transform = `translate3d(${Math.round(cx)}px, ${Math.round(cy)}px, 0) scale(1)`;
     dragChipEl.classList.add('show');
@@ -1720,10 +2132,12 @@
   }
 
   function startSmartSnapDrag(atom, startEv, sourcePane = null, sourceChrome = null) {
+    closeSnapBar();
     const sx = startEv.clientX;
     const sy = startEv.clientY;
     const sourceSlot = sourceChrome ? sourceChrome.closest('.sangos-chrome-slot') : chromeSlots.get(atom);
     let dragging = false;
+    let snapBarExpanded = false;
     let currentDrop = null;
     let finished = false;
 
@@ -1746,6 +2160,13 @@
         document.body.classList.add('sangos-suppress-dock');
         if (sourcePane) sourcePane.classList.add('sangos-tile-moving');
         if (sourceSlot) sourceSlot.classList.add('sangos-slot-moving');
+        if (snapBarEl) {
+          populateSnapBarIcons(atom);
+          snapBarEl.style.left = '';
+          snapBarEl.style.top = '';
+          snapBarEl.classList.remove('is-flyout', 'is-open');
+          snapBarEl.classList.add('is-peek');
+        }
       }
       if (sourcePane) {
         sourcePane.style.transform = `translate3d(${Math.round(dx)}px, ${Math.round(dy)}px, 0) scale(0.92)`;
@@ -1755,6 +2176,21 @@
       } else {
         updateDragChip(ev.clientX, ev.clientY, atom, currentDrop);
       }
+
+      // Windows 11 top-center Snap Bar choreography with smooth hysteresis
+      if (snapBarEl) {
+        if (!snapBarExpanded && ev.clientY <= 66) {
+          snapBarExpanded = true;
+          snapBarEl.classList.remove('is-peek');
+          snapBarEl.classList.add('is-open');
+        } else if (snapBarExpanded && ev.clientY > 142) {
+          snapBarExpanded = false;
+          snapBarEl.classList.remove('is-open');
+          snapBarEl.classList.add('is-peek');
+          snapBarEl.querySelectorAll('.sangos-snap-zone.is-hot').forEach(z => z.classList.remove('is-hot'));
+        }
+      }
+
       currentDrop = detectSmartDrop(ev.clientX, ev.clientY, atom);
       showSmartGhost(currentDrop, atom);
     };
@@ -1778,15 +2214,14 @@
         sourceSlot.style.transform = '';
       }
       hideDragChip();
-      showSmartGhost(null);
+      closeSnapBar();
       if (commit && dragging) {
         if (!activeTree()) {
           openAtomSplit(atom);
-        } else if (currentDrop) {
+        } else if (currentDrop && currentDrop.kind === 'template') {
+          applySnapTemplate(currentDrop.templateId, currentDrop.zoneIdx, atom);
+        } else if (currentDrop && currentDrop.kind === 'tile') {
           dropAtomOnTarget(atom, currentDrop.targetAtom, currentDrop.edge);
-          showToast(currentDrop.edge === 'center'
-            ? `Swapped ${getAtomLabel(atom)}`
-            : `Tiled ${getAtomLabel(atom)}`);
         }
       }
     };
@@ -1924,7 +2359,8 @@
     clearTimeout(os.dockHideTimer);
     os.dockHideTimer = setTimeout(() => {
       if (dockEl?.classList.contains('is-reordering')) return;
-      if (dockZoneEl && !os.dockPinned && !dockEl?.matches(':hover') && !presetsEl?.matches(':hover')) {
+      if (presetMenuEl && !presetMenuEl.hidden) return;
+      if (dockZoneEl && !os.dockPinned && !dockEl?.matches(':hover')) {
         dockZoneEl.classList.remove('dock-open');
         resetDockSizes();
       }
@@ -1952,6 +2388,21 @@
     kickDockSpring();
   }
 
+  function closePresetMenu() {
+    if (presetMenuEl) presetMenuEl.hidden = true;
+  }
+
+  function setDockEdge(edge) {
+    if (edge !== 'bottom' && edge !== 'left') return;
+    if (os.dockEdge === edge) return;
+    os.dockEdge = edge;
+    resetDockSizes();
+    dockSpring.baseOffsets = [];
+    savePrefs();
+    syncDockUI();
+    showToast(edge === 'bottom' ? 'Dock moved to Bottom' : 'Dock moved to Left');
+  }
+
   function mountDock() {
     dockZoneEl = document.createElement('div');
     dockZoneEl.id = 'sangos-dock-zone';
@@ -1959,17 +2410,17 @@
     dockZoneEl.innerHTML = `
       <div class="sangos-dock-sensor" aria-hidden="true"></div>
       <div class="sangos-dock-hint" title="Hover for Sangoland Dock"></div>
-      <div id="sangos-presets" role="group" aria-label="Workspace Presets"></div>
+      <div id="sangos-preset-menu" role="menu" aria-label="Workspace Presets" hidden></div>
       <div id="sangos-dock" role="toolbar" aria-label="Sangoland Dock"></div>
     `;
     document.body.appendChild(dockZoneEl);
-    presetsEl = dockZoneEl.querySelector('#sangos-presets');
+    presetMenuEl = dockZoneEl.querySelector('#sangos-preset-menu');
     dockEl = dockZoneEl.querySelector('#sangos-dock');
 
     const sensor = dockZoneEl.querySelector('.sangos-dock-sensor');
     const hint = dockZoneEl.querySelector('.sangos-dock-hint');
 
-    [sensor, hint, presetsEl, dockEl].forEach(el => {
+    [sensor, hint, dockEl, presetMenuEl].forEach(el => {
       el.addEventListener('pointerenter', openDock);
       el.addEventListener('pointerleave', () => scheduleCloseDock(280));
     });
@@ -1978,19 +2429,63 @@
     dockEl.addEventListener('pointermove', handleDockMagnify);
     dockEl.addEventListener('pointerleave', resetDockSizes);
 
-    // 4 Workspace Preset Buttons (click switches, double-click resets factory preset)
-    for (const p of PRESET_DEFS) {
-      const pb = document.createElement('button');
-      pb.type = 'button';
-      pb.className = 'sangos-preset-btn';
-      pb.dataset.preset = String(p.id);
-      pb.innerHTML = `${p.id}<span class="sangos-dock-tip">${p.name} (Alt+${p.id} · Dbl-click reset)</span>`;
-      pb.addEventListener('click', () => switchPreset(p.id, false));
-      pb.addEventListener('dblclick', () => switchPreset(p.id, true));
-      presetsEl.appendChild(pb);
-    }
+    // Populate sleek right-click Preset & Dock Quick Menu
+    const renderPresetMenu = () => {
+      if (!presetMenuEl) return;
+      const isEmpty = !activeTree();
+      const rows = PRESET_DEFS.map(p => {
+        const isAct = !isEmpty && os.activePreset === p.id;
+        return `<button type="button" class="sangos-pm-item${isAct ? ' is-active' : ''}" data-pm-preset="${p.id}">
+          <span class="sangos-pm-num">${p.id}</span>
+          <span class="sangos-pm-name">${p.name}</span>
+        </button>`;
+      }).join('');
+      presetMenuEl.innerHTML = `
+        <div class="sangos-pm-head">Workspaces</div>
+        ${rows}
+        <div class="sangos-pm-sep"></div>
+        <button type="button" class="sangos-pm-item${isEmpty ? ' is-active' : ''}" data-pm-preset="0">
+          <span class="sangos-pm-num">○</span>
+          <span class="sangos-pm-name">Bare Wallpaper</span>
+        </button>
+        <button type="button" class="sangos-pm-item" data-pm-act="edge">
+          <span class="sangos-pm-num">⇄</span>
+          <span class="sangos-pm-name">Move Dock to ${os.dockEdge === 'bottom' ? 'Left' : 'Bottom'}</span>
+        </button>
+        <button type="button" class="sangos-pm-item" data-pm-act="classic">
+          <span class="sangos-pm-num">◧</span>
+          <span class="sangos-pm-name">Classic Rail (Alt+O)</span>
+        </button>
+      `;
+    };
+    presetMenuEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      e.stopPropagation();
+      closePresetMenu();
+      if (btn.dataset.pmPreset !== undefined) {
+        switchPreset(Number(btn.dataset.pmPreset), false);
+      } else if (btn.dataset.pmAct === 'edge') {
+        setDockEdge(os.dockEdge === 'bottom' ? 'left' : 'bottom');
+      } else if (btn.dataset.pmAct === 'classic') {
+        toggleEnabled();
+      }
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (presetMenuEl && !presetMenuEl.hidden && !presetMenuEl.contains(e.target) && !dockPresetBtn?.contains(e.target)) {
+        closePresetMenu();
+      }
+    });
 
-    // Reorderable Core App Icons (Click to open/focus, Drag inside Dock to rearrange like macOS Dock!)
+    // Right-clicking empty dock shell opens the quick preset/dock menu
+    dockEl.addEventListener('contextmenu', (e) => {
+      if (e.target.closest('.sangos-dock-btn[data-dock-atom]')) return;
+      e.preventDefault();
+      renderPresetMenu();
+      presetMenuEl.hidden = !presetMenuEl.hidden;
+    });
+
+    // Reorderable Core App Icons (4 Daily Immersion Apps: Watch, Dictionary, Cards, Profile)
     const coreApps = DOCK_ATOMS.filter(a => !a.isUtility);
     const utilApps = DOCK_ATOMS.filter(a => a.isUtility);
     const orderedCore = (() => {
@@ -2206,34 +2701,43 @@
     div.className = 'sangos-dock-div';
     dockEl.appendChild(div);
 
+    // 1 Single Numeric Presets Cycle Button (Glyph IS the preset number: 0 = Bare, 1-4 = Presets)
+    dockPresetBtn = document.createElement('button');
+    dockPresetBtn.type = 'button';
+    dockPresetBtn.className = 'sangos-dock-btn';
+    dockPresetBtn.id = 'sangos-dock-presets';
+    dockPresetBtn.innerHTML = `
+      <span class="sangos-dock-glyph">
+        <span class="sangos-preset-num" aria-hidden="true">0</span>
+      </span>
+      <span class="sangos-dock-tip">Presets · Click to cycle · Right-click menu</span>
+    `;
+    dockPresetBtn.addEventListener('click', () => {
+      closePresetMenu();
+      cyclePreset();
+    });
+    dockPresetBtn.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      renderPresetMenu();
+      presetMenuEl.hidden = !presetMenuEl.hidden;
+    });
+    dockEl.appendChild(dockPresetBtn);
+
     for (const app of utilApps) {
       dockEl.appendChild(makeAtomDockBtn(app, false));
     }
+  }
 
-    const addUtilBtn = (id, title, svg, onClick) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'sangos-dock-btn';
-      b.id = id;
-      b.innerHTML = `<span class="sangos-dock-glyph">${svg}</span><span class="sangos-dock-tip">${title}</span>`;
-      b.addEventListener('click', onClick);
-      dockEl.appendChild(b);
-      return b;
-    };
-
-    dockEdgeBtn = addUtilBtn(
-      'sangos-dock-edge',
-      'Move Dock to Bottom Edge',
-      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="7" y1="16" x2="17" y2="16"/></svg>`,
-      toggleDockEdge
-    );
-
-    addUtilBtn(
-      'sangos-dock-classic',
-      'Classic Rail (Alt+O)',
-      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="9" y1="4" x2="9" y2="20"/></svg>`,
-      toggleEnabled
-    );
+  function syncSettingsWorkspaceControls() {
+    const bBot = document.getElementById('s-sangos-edge-bottom');
+    const bLeft = document.getElementById('s-sangos-edge-left');
+    if (bBot) bBot.classList.toggle('on', os.dockEdge === 'bottom');
+    if (bLeft) bLeft.classList.toggle('on', os.dockEdge === 'left');
+    const modeBtn = document.getElementById('s-sangos-mode-btn');
+    if (modeBtn) {
+      modeBtn.textContent = isOn() ? 'Switch to Classic Rail' : 'Enter Sangoland';
+    }
   }
 
   function syncDockUI() {
@@ -2241,13 +2745,30 @@
     dockZoneEl.setAttribute('data-edge', os.dockEdge);
     dockZoneEl.classList.toggle('dock-pinned', os.dockPinned);
 
-    if (presetsEl) {
-      presetsEl.querySelectorAll('.sangos-preset-btn').forEach(pb => {
-        pb.classList.toggle('is-active', Number(pb.dataset.preset) === os.activePreset);
-      });
+    const tree = activeTree();
+    const openSet = new Set(collectAtoms(tree));
+
+    if (dockPresetBtn) {
+      const numEl = dockPresetBtn.querySelector('.sangos-preset-num');
+      const tip = dockPresetBtn.querySelector('.sangos-dock-tip');
+      const nextText = tree ? String(os.activePreset) : '0';
+      if (numEl) {
+        if (numEl.textContent !== nextText) {
+          numEl.textContent = nextText;
+          numEl.classList.remove('is-pop');
+          void numEl.offsetWidth;
+          numEl.classList.add('is-pop');
+        }
+        numEl.classList.toggle('is-bare', !tree);
+      }
+      if (tip) {
+        const def = PRESET_DEFS.find(p => p.id === os.activePreset);
+        tip.textContent = tree
+          ? `Preset ${os.activePreset} · ${def ? def.name.split('·')[0].trim() : ''} (Click next · Right-click list)`
+          : 'Bare Wallpaper · Click for Preset 1 (Right-click list)';
+      }
     }
 
-    const openSet = new Set(collectAtoms(activeTree()));
     for (const app of DOCK_ATOMS) {
       const btn = dockEl.querySelector(`[data-dock-atom="${app.atom}"]`);
       if (!btn) continue;
@@ -2272,13 +2793,27 @@
           if (srcPill.style.background) dstAv.style.background = srcPill.style.background;
           if (srcFace) dstAv.innerHTML = srcFace.innerHTML;
         }
-        const homeAv = emptyDesktopEl && emptyDesktopEl.querySelector('[data-home-atom="profile"] .sangos-dock-avatar');
-        if (srcPill && homeAv) {
-          if (srcPill.style.background) homeAv.style.background = srcPill.style.background;
-          if (srcFace) homeAv.innerHTML = srcFace.innerHTML;
-        }
       }
     }
+
+    // Sync unified Cards Studio queue count pill
+    const srsCnt = document.getElementById('sangos-srs-q-cnt');
+    const csBadge = document.getElementById('cs-nav-badge');
+    if (srsCnt && csBadge) {
+      const txt = (csBadge.textContent || '').trim();
+      const vis = !csBadge.hidden && txt !== '' && txt !== '0';
+      srsCnt.hidden = !vis;
+      if (vis) srsCnt.textContent = txt;
+    }
+
+    // Sync Waterfall tear-off button state in player bars
+    const wfIsOpen = openSet.has('waterfall');
+    ['lc-wf-tear', 'yc-wf-tear'].forEach(id => {
+      const b = document.getElementById(id);
+      if (!b) return;
+      b.classList.toggle('on', wfIsOpen);
+      b.setAttribute('aria-pressed', wfIsOpen ? 'true' : 'false');
+    });
 
     const apSrc = document.getElementById('nav-autopilot-btn');
     if (apSrc && dockAutopilotBtn) {
@@ -2295,10 +2830,7 @@
         b.title = stageFocused ? 'Exit Focus Cinema (T / Alt+F)' : 'Focus Cinema Stage (T / Alt+F)';
       });
     }
-    if (dockEdgeBtn) {
-      const tip = dockEdgeBtn.querySelector('.sangos-dock-tip');
-      if (tip) tip.textContent = os.dockEdge === 'left' ? 'Move Dock to Bottom Edge' : 'Move Dock to Left Edge';
-    }
+    syncSettingsWorkspaceControls();
   }
 
   function syncClassicNavToggle() {
@@ -2536,6 +3068,73 @@
         toggleFocusMode();
       }, true);
     });
+    // Grabby Waterfall tear-off handle inside BOTH local & YouTube video player bars!
+    // Click = toggle Waterfall cleanly beside Watch; Drag = tear off onto ANY edge (left/right/top/bottom)!
+    ['lc-wf-tear', 'yc-wf-tear'].forEach(id => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      let suppressClick = false;
+      btn.addEventListener('pointerdown', (e) => {
+        if (!isOn() || e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const sx = e.clientX;
+        const sy = e.clientY;
+        let toreOff = false;
+        const onMove = (mv) => {
+          if (toreOff) return;
+          if (Math.hypot(mv.clientX - sx, mv.clientY - sy) >= 5) {
+            toreOff = true;
+            suppressClick = true;
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+            startSmartSnapDrag('waterfall', mv, null, null);
+          }
+        };
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          if (toreOff) setTimeout(() => { suppressClick = false; }, 60);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+      });
+      btn.addEventListener('click', (e) => {
+        if (!isOn()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (suppressClick) return;
+        if (hasAtom(activeTree(), 'waterfall')) {
+          minimizeAtom('waterfall');
+          showToast('Subtitle Waterfall tucked away');
+        } else {
+          openAtomSplit('waterfall', 'stage');
+          showToast('Subtitle Waterfall opened · Drag to any edge');
+        }
+      });
+    });
+
+    // Wire Settings -> Sangoland Workspace & Engine controls
+    const edgeBotBtn = document.getElementById('s-sangos-edge-bottom');
+    const edgeLeftBtn = document.getElementById('s-sangos-edge-left');
+    if (edgeBotBtn) edgeBotBtn.addEventListener('click', () => setDockEdge('bottom'));
+    if (edgeLeftBtn) edgeLeftBtn.addEventListener('click', () => setDockEdge('left'));
+    const modeBtn = document.getElementById('s-sangos-mode-btn');
+    if (modeBtn) modeBtn.addEventListener('click', () => toggleEnabled());
+    const openEngBtn = document.getElementById('s-open-engine-btn');
+    if (openEngBtn) {
+      openEngBtn.addEventListener('click', () => {
+        if (isOn()) {
+          openAtomSplit('seed');
+        } else if (typeof setTab === 'function') {
+          setTab('seed');
+        }
+      });
+    }
+
     const lcEpsBtn = document.getElementById('lc-eps');
     if (lcEpsBtn) {
       lcEpsBtn.addEventListener('click', (e) => {
@@ -2543,12 +3142,14 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         if (typeof closeSubEpPop === 'function') closeSubEpPop();
-        if (hasAtom(activeTree(), 'catalog')) focusAtom('catalog');
-        else openAtomSplit('catalog', 'stage');
+        os.watchBrowseKind = 'anime';
+        os.watchViewMode = 'browse';
+        applyLayout();
       }, true);
     }
 
     mountDock();
+    mountSnapBar();
     mountTokenRightClickPipe();
     mountShortcuts();
 
@@ -2578,17 +3179,21 @@
     isTabVisible: (tab) => {
       if (!isOn()) return false;
       const open = new Set(collectAtoms(activeTree()));
-      if (tab === 'subs' || tab === 'yt-play') return open.has('stage');
-      if (tab === 'anime') return open.has('catalog');
+      if (tab === 'subs' || tab === 'yt-play' || tab === 'anime' || tab === 'yt') return open.has('stage');
+      if (tab === 'anki' || tab === 'cards') return open.has('cards');
       return open.has(tab);
     },
     onTabActivated,
     shouldPreservePlayback,
+    applySnapTemplate,
     openAtomSplit,
     openTileSplit: openAtomSplit,
     dropAtomOnTarget,
     closeAtom,
     switchPreset,
+    cyclePreset,
+    setCardsMode,
+    setDockEdge,
     focusAtom,
     focusDirection,
     toggleFocusMode,
@@ -2596,12 +3201,15 @@
     toggleEnabled,
     openDock,
     syncWallpaper,
+    applyLayout,
     getState: () => ({
       enabled: os.enabled,
       active: isOn(),
       dockEdge: os.dockEdge,
       focusMode: os.focusMode,
       activePreset: os.activePreset,
+      watchViewMode: os.watchViewMode,
+      cardsMode: os.cardsMode,
       atoms: collectAtoms(activeTree()),
       tree: serializeTree(activeTree()),
       focusedAtom: os.focusedAtom,

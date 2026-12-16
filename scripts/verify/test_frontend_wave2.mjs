@@ -668,28 +668,41 @@ test('UI-001: SangOS whole-tile smart-snap drag & dock reorder clean up cleanly 
   assert.equal(ctx.document.body.classList.contains('sangos-suppress-dock'), false);
   assert.equal(JSON.stringify(ctx.SangOS.getState().tree), treeBefore, 'blur-cancelled drag must NOT commit a drop');
 
-  // 2) Law A invariants: bare wallpaper default (0 windows), single-box dock (no #sangos-dock-hover),
-  //    + splits an Empty tile, Dock click pours into Empty & always splits without overwriting,
-  //    and free-floating dock icon drag cleans up floater & restores order on blur
+  // 2) Law A + Bottom 6-Icon Dock invariants:
+  //    - default dockEdge='bottom', bare wallpaper (null tree), single-box dock (no #sangos-dock-hover)
+  //    - 4 core apps (stage [Watch], books, cards [Cards & Anki], profile) + 1 single Presets cycle button + Settings
+  //    - + splits an Empty tile, Dock click pours into Empty & always splits without overwriting
+  //    - free-floating dock icon drag cleans up floater & restores order on blur
   const freshCtx = createSandbox({ autoCreateElements: true });
   loadScript(freshCtx, 'src/ui/js/features/sangos_desk.js');
   freshCtx._flushTimers();
   if (!freshCtx.SangOS.isOn()) freshCtx.SangOS.toggleEnabled(true);
+  assert.equal(freshCtx.SangOS.getState().dockEdge, 'bottom', 'Dock must default to bottom edge');
   assert.equal(freshCtx.SangOS.getState().tree, null, 'Law A: fresh Sangoland must default to bare wallpaper (null tree)');
   assert.equal(freshCtx.document.body.classList.contains('sangos-desktop-empty'), true, 'body must carry sangos-desktop-empty on 0 windows');
 
-  // Dock click 1 -> opens full screen; + button -> splits a real Empty launcher tile; Dock click 2 -> pours into Empty!
   const fDock = freshCtx.document.getElementById('sangos-dock-zone').querySelector('#sangos-dock');
   assert.equal(fDock.querySelector('#sangos-dock-hover'), null, 'single-box dock must not render #sangos-dock-hover');
   const fCore = fDock.querySelector('.sangos-dock-core');
-  const catBtn = fCore.children.find(ch => ch.dataset.dockAtom === 'catalog');
+  assert.deepEqual(fCore.children.map(ch => ch.dataset.dockAtom), ['stage', 'books', 'cards', 'profile'], 'core dock must have exactly 4 consolidated daily apps');
+
+  const presetBtn = fDock.children.find(ch => ch.id === 'sangos-dock-presets');
+  assert.ok(presetBtn, 'single Presets cycle button must exist in dock');
+  presetBtn.dispatchEvent({ type: 'click', preventDefault() {} });
+  assert.equal(freshCtx.SangOS.getState().activePreset, 1, 'clicking Presets from bare desktop loads Preset 1');
+  assert.ok(freshCtx.SangOS.getState().tree !== null, 'Preset 1 must open tiles');
+  freshCtx.SangOS.switchPreset(0);
+  assert.equal(freshCtx.SangOS.getState().tree, null, 'switching to Preset 0 returns to Bare Desktop');
+
+  // Dock click 1 -> opens full screen; + button -> splits a real Empty launcher tile; Dock click 2 -> pours into Empty!
+  const watchBtn = fCore.children.find(ch => ch.dataset.dockAtom === 'stage');
   const booksBtn = fCore.children.find(ch => ch.dataset.dockAtom === 'books');
   const cardsBtn = fCore.children.find(ch => ch.dataset.dockAtom === 'cards');
-  catBtn.dispatchEvent({ type: 'click', shiftKey: false, preventDefault() {} });
-  assert.equal(freshCtx.SangOS.getState().tree?.atom, 'catalog', 'first dock click opens full screen');
+  watchBtn.dispatchEvent({ type: 'click', shiftKey: false, preventDefault() {} });
+  assert.equal(freshCtx.SangOS.getState().tree?.atom, 'stage', 'first dock click opens Watch full screen');
 
-  const catSlot = freshCtx.document.getElementById('sangos-chrome-layer').children.find(ch => ch.dataset.chromeAtom === 'catalog');
-  const plusBtn = catSlot.querySelector('.sangos-tile-chrome').querySelector('.split-new-btn');
+  const watchSlot = freshCtx.document.getElementById('sangos-chrome-layer').children.find(ch => ch.dataset.chromeAtom === 'stage');
+  const plusBtn = watchSlot.querySelector('.sangos-tile-chrome').querySelector('.split-new-btn');
   plusBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
   assert.ok(String(freshCtx.SangOS.getState().focusedAtom).startsWith('launcher:'), '+ button must split and focus a real Empty launcher tile');
 
@@ -697,7 +710,9 @@ test('UI-001: SangOS whole-tile smart-snap drag & dock reorder clean up cleanly 
   assert.equal(freshCtx.SangOS.getState().focusedAtom, 'books', 'clicking Dock icon pours into focused Empty launcher tile');
   cardsBtn.dispatchEvent({ type: 'click', shiftKey: false, preventDefault() {} });
   const openJson = JSON.stringify(freshCtx.SangOS.getState().tree);
-  assert.ok(openJson.includes('"catalog"') && openJson.includes('"books"') && openJson.includes('"cards"'), 'Law A: 3rd Dock click must Dwindle-split alongside, never silently overwrite');
+  assert.ok(openJson.includes('"stage"') && openJson.includes('"books"') && openJson.includes('"cards"'), 'Law A: 3rd Dock click must Dwindle-split alongside, never silently overwrite');
+  freshCtx.SangOS.setCardsMode('anki');
+  assert.equal(freshCtx.SangOS.getState().cardsMode, 'anki', 'unified Cards tile switches cleanly to Anki Reps mode');
 
   // Dock icon free-floating drag cleanup on blur
   const dockZone = ctx.document.getElementById('sangos-dock-zone');

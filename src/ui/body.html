@@ -203,6 +203,23 @@
             </div>
           </div>
 
+          <div class="set-glass-card" style="margin-top:14px" id="s-sangos-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+              <div>
+                <div class="sg-sec" style="margin:0">Sangoland Workspace &amp; Engine</div>
+                <div style="font-size:11.5px;color:var(--muted);margin-top:3px">Tiling desktop dock position, workspace mode (Alt+O), and media seeder / Atlas</div>
+              </div>
+              <div style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <div class="sg-wt-pills" role="group" aria-label="Dock position">
+                  <button type="button" class="sg-wt-btn on" id="s-sangos-edge-bottom" data-sangos-edge="bottom">Bottom Dock</button>
+                  <button type="button" class="sg-wt-btn" id="s-sangos-edge-left" data-sangos-edge="left">Left Dock</button>
+                </div>
+                <button type="button" class="btn-sub" id="s-sangos-mode-btn" style="height:30px;padding:0 12px;font-size:11.5px;font-weight:700">Switch to Classic Rail</button>
+                <button type="button" class="btn-sub" id="s-open-engine-btn" style="height:30px;padding:0 12px;font-size:11.5px;font-weight:700" title="Open Engine · Seeder · Atlas · Forge">Open Engine</button>
+              </div>
+            </div>
+          </div>
+
           <div class="set-glass-card" style="margin-top:14px">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
               <div>
@@ -938,6 +955,9 @@
                 <input type="range" class="yc-vol" id="yc-vol" min="0" max="100" value="100" title="Volume">
                 <button type="button" class="yc-btn yc-cc" id="yc-cc" title="Toggle Captions (S)" aria-label="Captions">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M9.8 10.2a2.2 2.2 0 1 0 0 3.6"/><path d="M16.8 10.2a2.2 2.2 0 1 0 0 3.6"/></svg>
+                </button>
+                <button type="button" class="yc-btn sangos-wf-tear-btn" id="yc-wf-tear" title="Click to toggle Subtitle Waterfall · Drag onto any edge to tear off" aria-label="Subtitle Waterfall">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="11" x2="16" y2="11"/><line x1="4" y1="16" x2="20" y2="16"/><line x1="4" y1="20" x2="12" y2="20"/></svg>
                 </button>
                 <button type="button" class="yc-spd" id="yc-spd" title="Playback speed">1×</button>
                 <button type="button" class="yc-btn" id="yc-gear" title="Subtitle &amp; immersion settings" aria-label="Settings">
@@ -1726,6 +1746,9 @@
               </button>
               <button type="button" class="yc-btn yc-cc on" id="lc-cc" title="Toggle Captions (S)" aria-label="Captions">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M9.8 10.2a2.2 2.2 0 1 0 0 3.6"/><path d="M16.8 10.2a2.2 2.2 0 1 0 0 3.6"/></svg>
+              </button>
+              <button type="button" class="yc-btn sangos-wf-tear-btn" id="lc-wf-tear" title="Click to toggle Subtitle Waterfall · Drag onto any edge to tear off" aria-label="Subtitle Waterfall">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="11" x2="16" y2="11"/><line x1="4" y1="16" x2="20" y2="16"/><line x1="4" y1="20" x2="12" y2="20"/></svg>
               </button>
               <button type="button" class="yc-spd" id="lc-spd" title="Playback Speed">1×</button>
               <button type="button" class="yc-btn" id="lc-gear" title="Subtitle &amp; immersion settings" aria-label="Settings">
