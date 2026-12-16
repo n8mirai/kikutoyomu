@@ -27,7 +27,7 @@ pub(super) fn handle(
         static COMPARE_CACHE: OnceLock<RwLock<HashMap<(String, String, u64, u64, u64), CachedJsonPayload>>> =
             OnceLock::new();
         let cmp_cache = COMPARE_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
-        let (cmp_cache_key_opt, me_acct, them_acct_opt, other_accts, other_profiles, app_root, me_prof, them_prof_opt, lib_meta, jm_arc, fr_arc) = {
+        let (cmp_cache_key_opt, me_acct, them_acct_opt, other_accts, other_profiles, app_root, me_prof, them_prof_opt, lib_meta, mp_arc, jm_arc, fr_arc) = {
             let st = state_arc.lock().unwrap();
             let my_id = caller_acct_id.clone();
             let me_rec = st.accounts.accounts.iter().find(|a| a.id == my_id).cloned().unwrap_or_else(|| st.accounts.accounts[0].clone());
@@ -64,7 +64,7 @@ pub(super) fn handle(
                 .map(|a| (a.clone(), st.get_profile_live(&a.id)))
                 .collect();
             let lmeta: HashMap<String, (String, bool)> = st.library.iter().map(|a| (a.id.clone(), (a.title.clone(), a.has_cover))).collect();
-            (ck_opt, me_rec, them_rec, others, other_profs, st.app_root.clone(), me_p, them_p, lmeta, Arc::clone(&st.jmdict), Arc::clone(&st.freq))
+            (ck_opt, me_rec, them_rec, others, other_profs, st.app_root.clone(), me_p, them_p, lmeta, Arc::clone(&st.morph), Arc::clone(&st.jmdict), Arc::clone(&st.freq))
         };
 
         let load_acct_cards = |aid: &str| -> Vec<MingoCard> {
@@ -343,11 +343,26 @@ pub(super) fn handle(
             let their_cards = load_acct_cards(&them_acct.id);
             let them_summary = summarize_profile(&them_acct, &them_prof, &their_cards);
 
+            let me_rwkv = crate::rwkv_pool::word_retrievability_map(&app_root, &me_acct.id);
+            let them_rwkv = crate::rwkv_pool::word_retrievability_map(&app_root, &them_acct.id);
+            let is_katakana_token = |w: &str| -> bool {
+                let mut kata_cnt = 0usize;
+                for ch in w.chars() {
+                    if is_kanji(ch) { return false; }
+                    if ('\u{30A0}'..='\u{30FF}').contains(&ch) {
+                        kata_cnt += 1;
+                    }
+                }
+                kata_cnt >= 2
+            };
+
             // Single Source of Truth: compute Shared Known, Your Flex, Peer's Flex, Likely-Known (Purple),
-            // and LARP suspicion using the EXACT SAME KnownWordEngine as Purple Highlighting & Sango Poker!
-            let (shared_known, only_me, only_them, shared_learning, shared_known_rich, only_me_rich, only_them_rich, shared_learning_rich) = {
+            // LARP suspicion, AND Engine-Scored Trade Desk cards using KnownWordEngine + Sudachi i+1 + RWKV + Spoiler Gate!
+            let (shared_known, only_me, only_them, shared_learning, shared_known_rich, only_me_rich, only_them_rich, shared_learning_rich, their_cards_scored, my_cards_scored, trade_summary) = {
+                let mp_g = mp_arc.lock().ok();
                 let jm_g = jm_arc.lock().ok();
                 let fr_g = fr_arc.lock().ok();
+                let mp_ref = mp_g.as_deref().and_then(|o| o.as_ref());
                 let jm_ref = jm_g.as_deref().and_then(|o| o.as_ref());
                 let fr_ref = fr_g.as_deref().and_then(|o| o.as_ref());
                 let me_engine = crate::knowledge::KnownWordEngine::new(&me_prof.vocab, jm_ref, fr_ref);
@@ -395,6 +410,7 @@ pub(super) fn handle(
                                 let rk = if rk_raw == u32::MAX { None } else { Some(rk_raw) };
                                 let likely = p >= crate::knowledge::LIKELY_KNOWN_THRESHOLD;
                                 let larp_pct = ((1.0 - p).clamp(0.02, 0.99) * 100.0).round() as u8;
+                                let is_kata = is_katakana_token(&w);
                                 serde_json::json!({
                                     "word": w,
                                     "reading": reading,
@@ -403,6 +419,7 @@ pub(super) fn handle(
                                     "likely": likely,
                                     "likely_prob": (p * 100.0).round() as u8,
                                     "larp_pct": larp_pct,
+                                    "is_katakana": is_kata,
                                 })
                             })
                             .collect();
@@ -422,12 +439,14 @@ pub(super) fn handle(
                     rows.into_iter()
                         .map(|(rk_raw, w, reading, meaning)| {
                             let rk = if rk_raw == u32::MAX { None } else { Some(rk_raw) };
+                            let is_kata = is_katakana_token(&w);
                             serde_json::json!({
                                 "word": w,
                                 "reading": reading,
                                 "meaning": meaning,
                                 "freq_rank": rk,
                                 "likely": false,
+                                "is_katakana": is_kata,
                             })
                         })
                         .collect()
@@ -436,7 +455,229 @@ pub(super) fn handle(
                 let m_rich = enrich_bucket(&cmp.only_a, false);
                 let t_rich = enrich_bucket(&cmp.only_b, true);
                 let l_rich = enrich_bucket(&cmp.shared_learning, false);
-                (cmp.shared_known, cmp.only_a, cmp.only_b, cmp.shared_learning, s_rich, m_rich, t_rich, l_rich)
+
+                // Engine-Powered Trade Desk Card Scorer: ranks sender's cards by exact i+1 yield,
+                // JPDB frequency, known-kanji bridge, spoiler safety (seen ep/show), and sender RWKV retention!
+                let build_seen_media = |prof: &UserProfile| -> (HashSet<String>, HashSet<(String, String)>) {
+                    let mut shows: HashSet<String> = HashSet::new();
+                    let mut eps: HashSet<(String, String)> = HashSet::new();
+                    for h in &prof.history {
+                        if !h.anime_id.is_empty() && h.anime_id != "yt" && !h.anime_id.starts_with("yt-") {
+                            shows.insert(h.anime_id.clone());
+                            if !h.episode_id.is_empty() && h.duration_secs >= 60 {
+                                eps.insert((h.anime_id.clone(), h.episode_id.clone()));
+                            }
+                        }
+                    }
+                    for (k, p) in &prof.progress {
+                        if p.completions > 0 || p.position_secs >= 45.0 {
+                            if let Some((aid, ep)) = k.split_once("::").or_else(|| k.split_once('/')) {
+                                if !aid.is_empty() && aid != "yt" {
+                                    shows.insert(aid.to_string());
+                                    eps.insert((aid.to_string(), ep.to_string()));
+                                }
+                            }
+                        }
+                    }
+                    (shows, eps)
+                };
+                let (me_shows, me_eps) = build_seen_media(&me_prof);
+                let (them_shows, them_eps) = build_seen_media(&them_prof);
+                let me_kanji_set = extract_kanji_set(&me_prof.vocab.known);
+                let them_kanji_set = extract_kanji_set(&them_prof.vocab.known);
+                let my_card_words: HashSet<String> = my_cards
+                    .iter()
+                    .map(|c| c.target_word.trim().to_string())
+                    .filter(|w| !w.is_empty())
+                    .collect();
+                let their_card_words: HashSet<String> = their_cards
+                    .iter()
+                    .map(|c| c.target_word.trim().to_string())
+                    .filter(|w| !w.is_empty())
+                    .collect();
+
+                let score_cards_for_receiver = |
+                    sender_cards: &[MingoCard],
+                    sender_rwkv: &HashMap<String, f64>,
+                    recv_engine: &crate::knowledge::KnownWordEngine,
+                    recv_rwkv: &HashMap<String, f64>,
+                    recv_card_words: &HashSet<String>,
+                    recv_kanji: &HashSet<char>,
+                    recv_shows: &HashSet<String>,
+                    recv_eps: &HashSet<(String, String)>,
+                | -> (Vec<serde_json::Value>, usize, usize) {
+                    let mut scored_cards: Vec<(u32, serde_json::Value)> = Vec::with_capacity(sender_cards.len());
+                    let mut i1_count = 0usize;
+                    let mut novel_count = 0usize;
+                    let mut seen_targets: HashSet<String> = HashSet::new();
+                    for c in sender_cards.iter().take(160) {
+                        let target = c.target_word.trim();
+                        if target.is_empty() { continue; }
+                        let reading = c.target_reading.trim();
+                        let (_, target_canon) = recv_engine.resolve_status(target, reading, false);
+                        let target_key = if target_canon.is_empty() { target.to_string() } else { target_canon };
+                        if !seen_targets.insert(target_key.clone()) { continue; }
+
+                        let already_known = recv_engine.is_known(target, reading);
+                        let in_recv_deck = recv_rwkv.contains_key(target)
+                            || recv_rwkv.contains_key(&target_key)
+                            || recv_card_words.contains(target)
+                            || recv_card_words.contains(&target_key);
+                        let novel = !already_known && !in_recv_deck;
+                        if novel { novel_count += 1; }
+
+                        // Exact sentence i+1 check via Sudachi/morph tokenizer
+                        let mut other_unknowns = 0usize;
+                        let mut content_words = 0usize;
+                        if !c.sentence.trim().is_empty() {
+                            if let Some(mp) = mp_ref {
+                                let (clean_sent, _) = crate::knowledge::clean_autopilot_sentence(&c.sentence);
+                                let mut seen_sent: HashSet<String> = HashSet::new();
+                                for tk in mp.tokenize_line_full(&clean_sent, jm_ref, None, None) {
+                                    if tk.ignore || tk.annotation || tk.pos == "記号" || tk.lemma.is_empty() || !crate::vocab::has_jp_char(&tk.lemma) {
+                                        continue;
+                                    }
+                                    if crate::vocab::is_universal_ignored_word(&tk.lemma, jm_ref) {
+                                        continue;
+                                    }
+                                    let (_, lc) = recv_engine.resolve_status(&tk.lemma, &tk.reading, false);
+                                    let key = if lc.is_empty() { tk.lemma.clone() } else { lc };
+                                    if !seen_sent.insert(key.clone()) { continue; }
+                                    content_words += 1;
+                                    if key == target_key || tk.lemma == target || tk.surface == target {
+                                        continue;
+                                    }
+                                    if !recv_engine.is_known(&key, &tk.reading) && !recv_engine.is_purple_likely(&key, &tk.reading) {
+                                        other_unknowns += 1;
+                                    }
+                                }
+                            }
+                        }
+                        let is_i1 = novel && other_unknowns == 0 && (content_words >= 2 || c.sentence.chars().count() >= 6);
+                        if is_i1 { i1_count += 1; }
+
+                        let rk_raw = rank_of(&target_key, reading);
+                        let freq_rank = if rk_raw == u32::MAX { None } else { Some(rk_raw) };
+                        let freq_w = match rk_raw {
+                            0..=3000 => 1.00,
+                            3001..=8000 => 0.88,
+                            8001..=15000 => 0.72,
+                            15001..=30000 => 0.52,
+                            _ => 0.34,
+                        };
+                        let i1_w = if !novel {
+                            0.08
+                        } else if is_i1 {
+                            1.00
+                        } else if other_unknowns == 1 {
+                            0.62
+                        } else {
+                            0.32
+                        };
+
+                        let media_status = if c.source_kind == "anime" && !c.source_id.is_empty() {
+                            if !c.episode_id.is_empty() && recv_eps.contains(&(c.source_id.clone(), c.episode_id.clone())) {
+                                "seen_ep"
+                            } else if recv_shows.contains(&c.source_id) {
+                                "seen_show"
+                            } else {
+                                "unseen_show"
+                            }
+                        } else {
+                            "non_anime"
+                        };
+                        let media_w = match media_status {
+                            "seen_ep" => 1.28,
+                            "seen_show" => 1.12,
+                            "non_anime" => 1.00,
+                            _ => 0.72,
+                        };
+
+                        let mut k_tot = 0usize;
+                        let mut k_kn = 0usize;
+                        for ch in target.chars() {
+                            if is_kanji(ch) {
+                                k_tot += 1;
+                                if recv_kanji.contains(&ch) { k_kn += 1; }
+                            }
+                        }
+                        let kanji_w = if k_tot == 0 {
+                            1.0
+                        } else {
+                            0.85 + 0.25 * (k_kn as f64 / k_tot as f64)
+                        };
+
+                        let sender_r_opt = sender_rwkv
+                            .get(target)
+                            .or_else(|| sender_rwkv.get(&target_key))
+                            .copied()
+                            .map(|r| (r.clamp(0.0, 1.0) * 100.0).round() as u8);
+                        let stick_w = sender_r_opt.map(|r| if r >= 85 { 1.10 } else if r >= 70 { 1.0 } else { 0.88 }).unwrap_or(1.0);
+                        let has_rich_media = if !c.audio_url.is_empty() && !c.image_url.is_empty() { 1.08 } else { 1.0 };
+
+                        let raw_score = if !novel {
+                            (12.0f64 * freq_w).round() as u32
+                        } else {
+                            ((78.0f64 * i1_w * freq_w * media_w * kanji_w * stick_w * has_rich_media).clamp(15.0, 99.0)).round() as u32
+                        };
+
+                        let reason = if !novel {
+                            if in_recv_deck { "In Deck" } else { "Known" }
+                        } else if is_i1 && media_status == "seen_ep" {
+                            "Golden i+1 · Seen Ep"
+                        } else if is_i1 {
+                            "Exact i+1"
+                        } else if other_unknowns == 1 {
+                            "i+2 Stretch"
+                        } else if media_status == "seen_ep" {
+                            "Seen Ep"
+                        } else {
+                            "High Yield"
+                        };
+
+                        let mut card_val = serde_json::to_value(c).unwrap_or_else(|_| serde_json::json!({}));
+                        if let Some(obj) = card_val.as_object_mut() {
+                            obj.insert("exchange".to_string(), serde_json::json!({
+                                "score": raw_score,
+                                "is_i1": is_i1,
+                                "novel": novel,
+                                "already_known": already_known,
+                                "in_deck": in_recv_deck,
+                                "other_unknowns": other_unknowns,
+                                "freq_rank": freq_rank,
+                                "media_status": media_status,
+                                "spoiler": media_status == "unseen_show",
+                                "sender_r": sender_r_opt,
+                                "kanji_known": k_kn,
+                                "kanji_total": k_tot,
+                                "reason": reason,
+                            }));
+                        }
+                        scored_cards.push((raw_score, card_val));
+                    }
+                    scored_cards.sort_by(|a, b| b.0.cmp(&a.0));
+                    let out: Vec<serde_json::Value> = scored_cards.into_iter().take(60).map(|(_, v)| v).collect();
+                    (out, i1_count, novel_count)
+                };
+
+                let (th_scored, for_me_i1, for_me_novel) = score_cards_for_receiver(
+                    &their_cards, &them_rwkv, &me_engine, &me_rwkv, &my_card_words, &me_kanji_set, &me_shows, &me_eps,
+                );
+                let (me_scored, for_them_i1, for_them_novel) = score_cards_for_receiver(
+                    &my_cards, &me_rwkv, &them_engine, &them_rwkv, &their_card_words, &them_kanji_set, &them_shows, &them_eps,
+                );
+                let kata_for_me = t_rich.iter().filter(|x| x["is_katakana"].as_bool().unwrap_or(false)).count();
+                let kata_for_them = m_rich.iter().filter(|x| x["is_katakana"].as_bool().unwrap_or(false)).count();
+                let t_sum = serde_json::json!({
+                    "for_me_i1": for_me_i1,
+                    "for_me_novel": for_me_novel,
+                    "for_them_i1": for_them_i1,
+                    "for_them_novel": for_them_novel,
+                    "katakana_for_me": kata_for_me,
+                    "katakana_for_them": kata_for_them,
+                });
+
+                (cmp.shared_known, cmp.only_a, cmp.only_b, cmp.shared_learning, s_rich, m_rich, t_rich, l_rich, th_scored, me_scored, t_sum)
             };
 
             let shared_known_count = shared_known.len();
@@ -595,8 +836,9 @@ pub(super) fn handle(
                     "shared_learning": shared_learning_rich,
                 },
                 "shared_shows": shared_shows,
-                "my_cards": my_cards.into_iter().take(40).collect::<Vec<_>>(),
-                "their_cards": their_cards.into_iter().take(40).collect::<Vec<_>>(),
+                "trade_summary": trade_summary,
+                "my_cards": my_cards_scored,
+                "their_cards": their_cards_scored,
             });
             let payload = CachedJsonPayload::from_value(&cmp_val);
             if let Some(ck) = cmp_cache_key_opt {
@@ -820,14 +1062,19 @@ pub(super) fn handle(
             ks.len()
         };
 
-        let (app_root, all_accounts, all_profiles, presences_snap, lb_freq_arc) = {
+        let (app_root, all_accounts, all_profiles, presences_snap, lb_freq_arc, pub_lib_meta) = {
             let st = state_arc.lock().unwrap();
             let accts = st.accounts.accounts.clone();
             let mut profs: Vec<(AccountRecord, UserProfile)> = Vec::new();
             for acc in &accts {
                 profs.push((acc.clone(), st.get_profile_live(&acc.id)));
             }
-            (st.app_root.clone(), accts, profs, st.presences.clone(), Arc::clone(&st.freq))
+            let lmeta: HashMap<String, (String, bool)> = st
+                .library
+                .iter()
+                .map(|a| (a.id.clone(), (a.title.clone(), a.has_cover)))
+                .collect();
+            (st.app_root.clone(), accts, profs, st.presences.clone(), Arc::clone(&st.freq), lmeta)
         };
 
         let load_cards_for = |acct_id: &str| -> Vec<MingoCard> {
@@ -1003,6 +1250,59 @@ pub(super) fn handle(
             hist_sorted.sort_by(|a, b| b.started_at.cmp(&a.started_at));
             hist_sorted.truncate(300);
 
+            // Top watched anime (for Personal Orbital Hero — verified covers, excluding YT & sample stories)
+            let top_anime: Vec<serde_json::Value> = {
+                let mut by_show: HashMap<String, (String, u64, u32)> = HashMap::new();
+                for h in &prof.history {
+                    if h.anime_id.is_empty()
+                        || h.anime_id == "yt"
+                        || h.anime_id.starts_with("yt-")
+                        || h.anime_id == "youtube"
+                        || h.anime_id == "example-japanese-stories"
+                        || h.anime_title.starts_with("YT · ")
+                    {
+                        continue;
+                    }
+                    let e = by_show
+                        .entry(h.anime_id.clone())
+                        .or_insert_with(|| (h.anime_title.clone(), 0, 0));
+                    e.1 += h.duration_secs;
+                }
+                for (k, p) in &prof.progress {
+                    if p.completions > 0 || p.position_secs > 30.0 {
+                        if let Some((aid, _)) = k.split_once("::").or_else(|| k.split_once('/')) {
+                            if aid.is_empty() || aid == "yt" || aid == "example-japanese-stories" {
+                                continue;
+                            }
+                            let title = pub_lib_meta.get(aid).map(|x| x.0.clone()).unwrap_or_else(|| aid.to_string());
+                            let e = by_show.entry(aid.to_string()).or_insert_with(|| (title, 0, 0));
+                            e.2 += p.completions.max(1);
+                        }
+                    }
+                }
+                let mut rows: Vec<(String, String, u64, u32)> = by_show
+                    .into_iter()
+                    .filter(|(aid, _)| pub_lib_meta.get(aid).map(|x| x.1).unwrap_or(false))
+                    .map(|(aid, (t, s, eps))| {
+                        let title = pub_lib_meta.get(&aid).map(|x| x.0.clone()).unwrap_or(t);
+                        (aid, title, s, eps)
+                    })
+                    .collect();
+                rows.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.3.cmp(&a.3)));
+                rows.truncate(8);
+                rows.into_iter()
+                    .map(|(aid, title, secs, eps)| {
+                        serde_json::json!({
+                            "anime_id": aid,
+                            "title": title,
+                            "thumb_url": format!("/cover/{}?v=2", aid),
+                            "secs": secs,
+                            "eps": eps,
+                        })
+                    })
+                    .collect()
+            };
+
             let rank = compute_rank_obj(known_n);
             let rwkv_sum = crate::rwkv_pool::load_user_summary(&app_root, &acc.id);
             let daily_reviews = crate::rwkv_pool::load_user_daily_reviews(&app_root, &acc.id);
@@ -1103,6 +1403,7 @@ pub(super) fn handle(
                 "daily_reviews": daily_reviews,
                 "grammar_summary": grammar_summary,
                 "anki_card_counts": prof.anki_card_counts,
+                "top_anime": top_anime,
                 "history": hist_sorted,
                 "cards": cards.into_iter().take(80).collect::<Vec<_>>(),
                 "known_words": known_words,

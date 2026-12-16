@@ -588,6 +588,15 @@ async function api(url, opts = {}) {
     sangoApiMemCache.set(ck, { data, ts: Date.now(), ttl });
     writeSangoSessionCache(ck, data);
   }
+  if (
+    method === 'POST'
+    && (url === '/api/cards' || url === '/api/cards/clone')
+    && data && data.card
+    && reqAcctGen === sangoAcctGen
+    && typeof window.hotLoadCardInCreator === 'function'
+  ) {
+    try { window.hotLoadCardInCreator(data.card); } catch {}
+  }
   return data;
 }
 

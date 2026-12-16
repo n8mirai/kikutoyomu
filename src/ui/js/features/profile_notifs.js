@@ -392,7 +392,37 @@ let profActiveRing = null;       // null | 'input' | 'absorption' | 'retention'
 let profLedgerMode = 'title';    // 'title' (default: By Title / Modality) | 'day' (By Day)
 let profLedgerFilter = 'all';    // 'all' | 'anime' | 'yt' | 'study'
 let profLedgerQuery = '';
+let profPeerLens = 'trade';      // 'trade' (default: Trade Desk) | 'activity' (Peer's Living Timeline + Ledger)
 const profExpandedGroups = new Set();
+
+function syncPeerLensVisibility() {
+  const isPeer = !!viewingProfileId && viewingProfileId !== (state.active_account?.id || '');
+  const showSeedAndLedger = !isPeer || profPeerLens === 'activity';
+  if ($('#prof-seed-root')) $('#prof-seed-root').hidden = !showSeedAndLedger;
+  if ($('#prof-ledger-root')) $('#prof-ledger-root').hidden = !showSeedAndLedger;
+  if (!showSeedAndLedger) {
+    if ($('#prof-drawer-input')) $('#prof-drawer-input').hidden = true;
+    if ($('#prof-drawer-absorption')) $('#prof-drawer-absorption').hidden = true;
+    if ($('#prof-drawer-retention')) $('#prof-drawer-retention').hidden = true;
+  }
+  const tradeBody = $('#cmp-trade-body');
+  if (tradeBody) tradeBody.hidden = isPeer && profPeerLens !== 'trade';
+  document.querySelectorAll('#cmp-shell [data-peer-lens]').forEach(btn => {
+    const on = btn.dataset.peerLens === profPeerLens;
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-selected', String(on));
+  });
+}
+
+window.setProfilePeerLens = function setProfilePeerLens(lens) {
+  profPeerLens = lens === 'activity' ? 'activity' : 'trade';
+  syncPeerLensVisibility();
+  if (profPeerLens === 'activity') {
+    const tid = viewingProfileId || state.active_account?.id || '';
+    const pub = profPublicCache.get(tid)?.data || null;
+    if (pub) renderLivingTimelineSeed(pub);
+  }
+};
 
 function isHistoryEntryYt(h) {
   const aid = String(h?.anime_id || '');
@@ -416,6 +446,7 @@ function openPeerProfile(peerId) {
   const me = state.active_account;
   viewingProfileId = (me && peerId === me.id) ? '' : peerId;
   profFold = 'stats';
+  profPeerLens = 'trade';
   profSelectedDay = null;
   profActiveRing = null;
   if (typeof curTab !== 'undefined' && curTab !== 'profile' && typeof setTab === 'function') {
@@ -537,11 +568,6 @@ function renderProfileBento(pub) {
   const st = pub.stats || {};
   const hm = pub.heatmap_90d || [];
   const active90 = hm.filter(d => d.secs >= 30).length;
-  const animeS = Number(st.anime_secs || 0);
-  const ytS = Number(st.yt_secs || 0);
-  const totSrc = Math.max(1, animeS + ytS);
-  const animePct = Math.round((animeS / totSrc) * 100);
-  const ytPct = (animeS + ytS) > 0 ? (100 - animePct) : 0;
 
   hmCard.innerHTML = `
     <div class="prof-bento-hd">
@@ -556,23 +582,6 @@ function renderProfileBento(pub) {
         <span>26 weeks ago → Today</span>
         <span class="prof-hm-legend">Less <i class="prof-hm-cell lv-0"></i><i class="prof-hm-cell lv-1"></i><i class="prof-hm-cell lv-2"></i><i class="prof-hm-cell lv-3"></i><i class="prof-hm-cell lv-4"></i> More</span>
       </div>
-    </div>
-    <div class="prof-split-box">
-      <div class="prof-split-lbls">
-        <span>Anime ${animePct}% (${fmtHoursShort(animeS)})</span>
-        <span>ImmersionTube ${ytPct}% (${fmtHoursShort(ytS)})</span>
-      </div>
-      <div class="prof-split-track">
-        <div class="prof-split-anime" style="width:${animePct}%"></div>
-        <div class="prof-split-yt" style="width:${ytPct}%"></div>
-      </div>
-    </div>
-    <div class="prof-mini-metrics">
-      <span class="prof-mini-pill"><b>${Number(st.kanji_known || 0).toLocaleString()}</b>Kanji</span>
-      <span class="prof-mini-pill"><b>${Number(st.session_count || 0).toLocaleString()}</b>Sessions</span>
-      <span class="prof-mini-pill"><b>${fmtHoursShort(st.avg_session_secs || 0)}</b>Avg Session</span>
-      <span class="prof-mini-pill"><b>${Number(st.episodes_completed || 0).toLocaleString()}</b>Eps Done</span>
-      ${st.game_played > 0 ? `<span class="prof-mini-pill"><b>${st.game_wins}W/${st.game_played}</b>Word Games</span>` : ''}
     </div>`;
 
   const gr = pub.grade || { score: 0, grade: 'D', color: '#64748B', label: 'Idle', breakdown: {} };
@@ -999,32 +1008,73 @@ function renderLivingTimelineSeed(pub) {
     ? selBarObj.fullDate
     : (profTimelineRange === '7d' ? 'Last 7 days' : profTimelineRange === '30d' ? 'Last 30 days' : 'All time');
 
-  root.innerHTML = `
-    <header class="prof-seed-id">
-      <div class="prof-seed-id-left">
-        ${isPeer ? `<button type="button" class="prof-seed-back" id="prof-seed-back-btn" title="Back to your profile"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>` : ''}
-        <div class="prof-seed-av-wrap">${renderCompareAvatarHtml(acc, 'prof-seed-av')}</div>
-        <div class="prof-seed-who">
-          <div class="prof-seed-name-row">
-            <h1 class="prof-seed-name">${esc(acc.display_name || acc.username)}</h1>
-            <span class="rank-pill prof-seed-rank" style="--rk-c:${esc(rk.color || '#38BDF8')}">${esc(rk.full_title || rk.jp)}</span>
-            ${renderAuraGradePill(gr.grade, gr.score, gr.color, `Weekly Standing (${gr.score} pts · ${gr.label || ''})`)}
-          </div>
-          <div class="prof-seed-rank-line">
-            <span class="prof-seed-rk-meta"><b>${knownN.toLocaleString()}語</b>${rk.to_next > 0 ? ` · あと${rk.to_next.toLocaleString()}語 → <b>${esc(rk.next_label)}</b>` : ' · Summit'}</span>
-            <div class="prof-seed-rk-track"><div class="prof-seed-rk-fill" style="width:${rk.pct || 0}%;background:${esc(rk.color || '#38BDF8')}"></div></div>
-          </div>
-        </div>
-      </div>
-      <div class="prof-seed-id-right">
+  // Top N watched anime for Personal Orbital Hero (prefer server pub.top_anime, fallback to local history)
+  let topAnimeOrbs = Array.isArray(pub?.top_anime) ? pub.top_anime.filter(a => a && a.thumb_url).slice(0, 8) : [];
+  if (!topAnimeOrbs.length && !isPeer) {
+    const agg = new Map();
+    for (const h of allHist) {
+      if (isHistoryEntryYt(h) || !h.anime_id || h.anime_id === 'example-japanese-stories') continue;
+      const libA = typeof getAnime === 'function' ? getAnime(h.anime_id) : null;
+      if (!libA || !libA.has_cover) continue;
+      const cur = agg.get(h.anime_id) || { anime_id: h.anime_id, title: libA.title || h.anime_title, thumb_url: `/cover/${encodeURIComponent(h.anime_id)}?v=2`, secs: 0 };
+      cur.secs += Number(h.duration_secs || 0);
+      agg.set(h.anime_id, cur);
+    }
+    topAnimeOrbs = [...agg.values()].sort((a, b) => b.secs - a.secs).slice(0, 8);
+  }
+
+  const personalOrbsHtml = !isPeer && topAnimeOrbs.length
+    ? `<div class="cmp-hero-floats prof-personal-floats" data-orbit-group="personal" data-orbit-rx="210" data-orbit-ry="88" data-orbit-speed="0.16" data-orbit-orb-r="22">${topAnimeOrbs.map((a, i) => {
+        const baseRad = ((Math.PI * 2) / topAnimeOrbs.length) * i - Math.PI / 4;
+        return `<div class="cmp-hero-orb-slot" data-orbit-item="${baseRad.toFixed(4)}">
+          <button type="button" class="cmp-hero-orb" data-seed-anime="${esc(a.anime_id)}" title="${esc(a.title || '')}${a.secs ? ` · ${fmtHoursShort(a.secs)}` : ''}">
+            <img src="${esc(a.thumb_url)}" alt="" loading="lazy">
+          </button>
+        </div>`;
+      }).join('')}</div>`
+    : '';
+
+  const personalHeroHtml = isPeer ? '' : `
+    <header class="prof-orbital-hero" style="--rk-c:${esc(rk.color || '#38BDF8')};--gr-c:${esc(gr.color || '#F59E0B')}">
+      <div class="prof-orbital-utils">
         ${peerChipsHtml}
         <button type="button" class="prof-seed-act" data-seed-act="known" title="Browse Known Words">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
           <span>${knownN.toLocaleString()}</span>
         </button>
-        ${!isPeer ? `<button type="button" class="prof-seed-act" data-seed-act="edit" title="Edit Profile"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>` : ''}
+        <button type="button" class="prof-seed-act" data-seed-act="edit" title="Edit Profile">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+        </button>
       </div>
-    </header>
+      <div class="prof-orbital-stage">
+        ${personalOrbsHtml}
+        <div class="prof-orbital-sunset" aria-hidden="true">
+          <span class="prof-sunset-rk">${esc(rk.full_title || rk.jp)}</span>
+          <span class="prof-sunset-dot">·</span>
+          <span class="prof-sunset-gr">${esc(gr.grade || 'C')}<small>${gr.score != null ? gr.score : ''}</small></span>
+        </div>
+        <div class="prof-orbit-core">
+          <div class="prof-orbital-top">
+            <div class="prof-seed-av-wrap prof-orbital-av">${renderCompareAvatarHtml(acc, 'prof-seed-av')}</div>
+            <div class="prof-orbital-id">
+              <div class="prof-seed-name-row">
+                <h1 class="prof-seed-name">${esc(acc.display_name || acc.username)}</h1>
+                <span class="rank-pill prof-seed-rank" style="--rk-c:${esc(rk.color || '#38BDF8')}">${esc(rk.full_title || rk.jp)}</span>
+                ${renderAuraGradePill(gr.grade, gr.score, gr.color, `Weekly Standing (${gr.score} pts · ${gr.label || ''})`)}
+              </div>
+              <div class="prof-seed-rank-line">
+                <button type="button" class="prof-orbital-known-link" data-seed-act="known" title="Explore all ${knownN.toLocaleString()} known words"><b>${knownN.toLocaleString()}語</b> ↗</button>
+                <span class="prof-seed-rk-meta">${rk.to_next > 0 ? `あと${rk.to_next.toLocaleString()}語 → <b>${esc(rk.next_label)}</b>` : 'Summit'}</span>
+              </div>
+            </div>
+          </div>
+          <div class="prof-seed-rk-track prof-orbital-track"><div class="prof-seed-rk-fill" style="width:${rk.pct || 0}%;background:${esc(rk.color || '#38BDF8')}"></div></div>
+        </div>
+      </div>
+    </header>`;
+
+  root.innerHTML = `
+    ${personalHeroHtml}
 
     <section class="prof-timeline-card">
       <div class="prof-rings-zone">
@@ -1120,6 +1170,8 @@ function renderLivingTimelineSeed(pub) {
 
   syncProfileRingDrawers(pub);
   renderIconicLedger(pub, sliceHist, sliceReviews);
+  syncPeerLensVisibility();
+  if (!isPeer && typeof startCompareOrbits === 'function') startCompareOrbits();
 }
 
 function renderIconicLedger(pub, sliceHist = null, sliceReviews = 0) {
@@ -1468,6 +1520,7 @@ function renderMyProfilePane() {
   if ($('#prof-pane-arena')) $('#prof-pane-arena').hidden = !isArena;
   if ($('#prof-hero-peer-bar')) $('#prof-hero-peer-bar').hidden = !isPeer;
   if ($('#prof-peer-compare-wrap')) $('#prof-peer-compare-wrap').hidden = !isPeer;
+  syncPeerLensVisibility();
   renderFriendsRoster();
 
   // Keep DM & Compare target synced whenever inspecting a peer so Paper Plane -> DMs opens THEIR thread immediately!
@@ -1641,6 +1694,16 @@ if ($('#prof-seed-root')) {
       renderMyProfilePane();
       return;
     }
+    const animeOrb = e.target.closest('[data-seed-anime]');
+    if (animeOrb) {
+      const aid = animeOrb.dataset.seedAnime;
+      if (aid) {
+        selectedAnimeId = aid;
+        setTab('anime');
+        if (typeof renderAnimeView === 'function') renderAnimeView();
+      }
+      return;
+    }
     const peerBtn = e.target.closest('[data-seed-peer]');
     if (peerBtn) {
       openPeerProfile(peerBtn.dataset.seedPeer);
@@ -1656,7 +1719,7 @@ if ($('#prof-seed-root')) {
         }
       } else if (a === 'known') {
         const tid = viewingProfileId || state.active_account?.id || '';
-        if (typeof openKnownExplorerModal === 'function') openKnownExplorerModal(tid);
+        if (typeof openKnownWordsExplorer === 'function') openKnownWordsExplorer(tid);
       }
       return;
     }

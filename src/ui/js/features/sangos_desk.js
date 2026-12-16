@@ -1120,7 +1120,17 @@
       }
       const dir = (edge === 'left' || edge === 'right') ? 'v' : 'h';
       const placeFirst = (edge === 'left' || edge === 'top');
-      next = splitLeafInTree(next, targetAtom, dragAtom, dir, placeFirst, 0.5);
+      let ratio = 0.5;
+      const isMediaPair = (dragAtom === 'waterfall' && targetAtom === 'stage') || (dragAtom === 'stage' && targetAtom === 'waterfall');
+      if (isMediaPair) {
+        const firstIsStage = placeFirst ? (dragAtom === 'stage') : (targetAtom === 'stage');
+        if (dir === 'h') {
+          ratio = firstIsStage ? 0.72 : 0.28;
+        } else {
+          ratio = firstIsStage ? 0.70 : 0.30;
+        }
+      }
+      next = splitLeafInTree(next, targetAtom, dragAtom, dir, placeFirst, ratio);
     }
     return next;
   }
@@ -1355,7 +1365,6 @@
           <span class="sangos-drag-grip" aria-hidden="true"><svg width="8" height="12" viewBox="0 0 8 12" fill="currentColor"><circle cx="2" cy="2.5" r="1.1"/><circle cx="6" cy="2.5" r="1.1"/><circle cx="2" cy="6" r="1.1"/><circle cx="6" cy="6" r="1.1"/><circle cx="2" cy="9.5" r="1.1"/><circle cx="6" cy="9.5" r="1.1"/></svg></span>
           <span class="sangos-tile-pipe"></span>
         </span>
-        ${atom === 'books' ? `<button type="button" class="sangos-chrome-btn rail-btn" title="Toggle Index Rail"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg></button>` : ''}
         <button type="button" class="sangos-chrome-btn split-new-btn" title="Split New Tile"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
       `;
       slot.appendChild(chrome);
@@ -1420,22 +1429,6 @@
         scheduleCloseSnapFlyout();
       });
 
-      const railBtn = chrome.querySelector('.rail-btn');
-      if (railBtn) {
-        railBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          const curPane = getAtomElement(atom);
-          if (atom === 'books') {
-            const shell = document.getElementById('books-unified-shell');
-            const splitter = document.getElementById('books-v-splitter');
-            if (shell && shell.classList.contains('is-rail-collapsed') && splitter) {
-              splitter.dispatchEvent(new MouseEvent('dblclick', { bubbles: false }));
-              return;
-            }
-          }
-          if (curPane) curPane.classList.toggle('sangos-show-rail');
-        });
-      }
       chrome.querySelector('.split-new-btn').addEventListener('click', (e) => {
         e.stopPropagation();
         slot.classList.remove('sangos-chrome-reveal');
@@ -2151,17 +2144,35 @@
     }
 
     // 3. Calm canvas interaction:
-    //    - Already-open tile over another open tile -> clean whole-tile Swap (ZERO twitchy vertical edge slicing!)
+    //    - Stage <-> Waterfall pair: generous edge snapping (bottom 38% of Stage or top 38% of Waterfall
+    //      effortlessly docks horizontal subs underneath the player; left/right 24% docks vertical subs!)
+    //    - Other already-open tiles -> clean whole-tile Swap (ZERO twitchy vertical edge slicing!)
     //    - Brand-new torn-off tile (e.g. Waterfall) -> clean directional split on target tile
     const alreadyOpen = hasAtom(activeTree(), dragAtom);
     for (const [atom, r] of os.lastRects.entries()) {
       if (clientX >= r.x && clientX <= r.x + r.w && clientY >= r.y && clientY <= r.y + r.h) {
         if (atom === dragAtom) return null;
+        const rx = (clientX - r.x) / Math.max(1, r.w);
+        const ry = (clientY - r.y) / Math.max(1, r.h);
+        const isMediaPair = (dragAtom === 'waterfall' && atom === 'stage') || (dragAtom === 'stage' && atom === 'waterfall');
+        if (isMediaPair) {
+          if (dragAtom === 'waterfall' && atom === 'stage') {
+            if (ry >= 0.62) return { kind: 'tile', targetAtom: atom, rect: r, edge: 'bottom' };
+            if (ry <= 0.20) return { kind: 'tile', targetAtom: atom, rect: r, edge: 'top' };
+            if (rx <= 0.24) return { kind: 'tile', targetAtom: atom, rect: r, edge: 'left' };
+            if (rx >= 0.76) return { kind: 'tile', targetAtom: atom, rect: r, edge: 'right' };
+            return { kind: 'tile', targetAtom: atom, rect: r, edge: 'bottom' };
+          }
+          // Dragging Media Player (stage) onto Waterfall: top 38% or center snaps Player right ABOVE horizontal subs!
+          if (ry <= 0.38) return { kind: 'tile', targetAtom: atom, rect: r, edge: 'top' };
+          if (ry >= 0.80) return { kind: 'tile', targetAtom: atom, rect: r, edge: 'bottom' };
+          if (rx <= 0.24) return { kind: 'tile', targetAtom: atom, rect: r, edge: 'left' };
+          if (rx >= 0.76) return { kind: 'tile', targetAtom: atom, rect: r, edge: 'right' };
+          return { kind: 'tile', targetAtom: atom, rect: r, edge: 'top' };
+        }
         if (alreadyOpen) {
           return { kind: 'tile', targetAtom: atom, rect: r, edge: 'center' };
         }
-        const rx = (clientX - r.x) / Math.max(1, r.w);
-        const ry = (clientY - r.y) / Math.max(1, r.h);
         const dLeft = rx;
         const dRight = 1 - rx;
         const dTop = ry;

@@ -1598,6 +1598,21 @@ function loadPlayerPaneStates() {
           }
         },
       });
+      const toggleBooksRail = () => {
+        const vBooks = $('#v-books');
+        const isNarrowTile = !!(vBooks && vBooks.classList.contains('sangos-tile') && vBooks.getBoundingClientRect().width <= 680);
+        if (isNarrowTile) {
+          vBooks.classList.toggle('sangos-show-rail');
+          return;
+        }
+        const collapsed = booksShell.classList.contains('is-rail-collapsed');
+        syncAppFaultLineState('books-rail', { locked: collapsed ? null : 'start' }, true);
+      };
+      const railToggleBtn = $('#books-rail-toggle-btn');
+      if (railToggleBtn && !railToggleBtn.dataset.bound) {
+        railToggleBtn.dataset.bound = '1';
+        railToggleBtn.addEventListener('click', e => { e.stopPropagation(); toggleBooksRail(); });
+      }
     }
 
     // 2. Card Creator / Anki Studio queue rail (right side)
