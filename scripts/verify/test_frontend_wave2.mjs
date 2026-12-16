@@ -668,7 +668,38 @@ test('UI-001: SangOS whole-tile smart-snap drag & dock reorder clean up cleanly 
   assert.equal(ctx.document.body.classList.contains('sangos-suppress-dock'), false);
   assert.equal(JSON.stringify(ctx.SangOS.getState().tree), treeBefore, 'blur-cancelled drag must NOT commit a drop');
 
-  // 2) Dock icon drag-to-reorder cleans up .is-reordering and reverts on blur without corrupting dockOrder
+  // 2) Law A invariants: bare wallpaper default (0 windows), single-box dock (no #sangos-dock-hover),
+  //    + splits an Empty tile, Dock click pours into Empty & always splits without overwriting,
+  //    and free-floating dock icon drag cleans up floater & restores order on blur
+  const freshCtx = createSandbox({ autoCreateElements: true });
+  loadScript(freshCtx, 'src/ui/js/features/sangos_desk.js');
+  freshCtx._flushTimers();
+  if (!freshCtx.SangOS.isOn()) freshCtx.SangOS.toggleEnabled(true);
+  assert.equal(freshCtx.SangOS.getState().tree, null, 'Law A: fresh Sangoland must default to bare wallpaper (null tree)');
+  assert.equal(freshCtx.document.body.classList.contains('sangos-desktop-empty'), true, 'body must carry sangos-desktop-empty on 0 windows');
+
+  // Dock click 1 -> opens full screen; + button -> splits a real Empty launcher tile; Dock click 2 -> pours into Empty!
+  const fDock = freshCtx.document.getElementById('sangos-dock-zone').querySelector('#sangos-dock');
+  assert.equal(fDock.querySelector('#sangos-dock-hover'), null, 'single-box dock must not render #sangos-dock-hover');
+  const fCore = fDock.querySelector('.sangos-dock-core');
+  const catBtn = fCore.children.find(ch => ch.dataset.dockAtom === 'catalog');
+  const booksBtn = fCore.children.find(ch => ch.dataset.dockAtom === 'books');
+  const cardsBtn = fCore.children.find(ch => ch.dataset.dockAtom === 'cards');
+  catBtn.dispatchEvent({ type: 'click', shiftKey: false, preventDefault() {} });
+  assert.equal(freshCtx.SangOS.getState().tree?.atom, 'catalog', 'first dock click opens full screen');
+
+  const catSlot = freshCtx.document.getElementById('sangos-chrome-layer').children.find(ch => ch.dataset.chromeAtom === 'catalog');
+  const plusBtn = catSlot.querySelector('.sangos-tile-chrome').querySelector('.split-new-btn');
+  plusBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+  assert.ok(String(freshCtx.SangOS.getState().focusedAtom).startsWith('launcher:'), '+ button must split and focus a real Empty launcher tile');
+
+  booksBtn.dispatchEvent({ type: 'click', shiftKey: false, preventDefault() {} });
+  assert.equal(freshCtx.SangOS.getState().focusedAtom, 'books', 'clicking Dock icon pours into focused Empty launcher tile');
+  cardsBtn.dispatchEvent({ type: 'click', shiftKey: false, preventDefault() {} });
+  const openJson = JSON.stringify(freshCtx.SangOS.getState().tree);
+  assert.ok(openJson.includes('"catalog"') && openJson.includes('"books"') && openJson.includes('"cards"'), 'Law A: 3rd Dock click must Dwindle-split alongside, never silently overwrite');
+
+  // Dock icon free-floating drag cleanup on blur
   const dockZone = ctx.document.getElementById('sangos-dock-zone');
   const dockEl = dockZone.querySelector('#sangos-dock');
   const coreWrap = dockEl.querySelector('.sangos-dock-core');
@@ -678,13 +709,17 @@ test('UI-001: SangOS whole-tile smart-snap drag & dock reorder clean up cleanly 
   const origOrder = coreWrap.children.map(ch => ch.dataset.dockAtom);
 
   dockBtn.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 30, clientY: 120, preventDefault() {} });
-  ctx.dispatchEvent({ type: 'pointermove', clientX: 30, clientY: 240 });
+  ctx.dispatchEvent({ type: 'pointermove', clientX: 380, clientY: 260 });
   assert.equal(dockBtn.classList.contains('is-reordering'), true, 'dock icon must enter reordering state');
+  assert.equal(dockBtn.classList.contains('is-drag-placeholder'), true, 'dock slot must become placeholder while icon floats');
   assert.equal(dockEl.classList.contains('is-reordering'), true, 'dock container must enter reordering state');
+  assert.ok(ctx.document.body.children.some(el => el.classList && el.classList.contains('sangos-dock-floater')), 'free-floating icon must attach to body');
   ctx.dispatchEvent({ type: 'blur' });
 
   assert.equal(dockBtn.classList.contains('is-reordering'), false, 'dock icon reordering must clear on blur');
+  assert.equal(dockBtn.classList.contains('is-drag-placeholder'), false, 'dock placeholder must clear on blur');
   assert.equal(dockEl.classList.contains('is-reordering'), false, 'dock container reordering must clear on blur');
+  assert.equal(ctx.document.body.children.some(el => el.classList && el.classList.contains('sangos-dock-floater')), false, 'floater must be removed cleanly on blur');
   assert.deepEqual(coreWrap.children.map(ch => ch.dataset.dockAtom), origOrder, 'cancelled dock reorder must restore original order');
   assert.equal((ctx._winListeners.get('pointermove') || []).length, 0);
 });

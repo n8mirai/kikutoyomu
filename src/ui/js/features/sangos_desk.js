@@ -27,7 +27,8 @@
   'use strict';
 
   const MIN_DESKTOP_W = 901;
-  const STORAGE_PREFIX = 'sango.land.v1.';
+  const STORAGE_PREFIX = 'sango.land.v2.';
+  const LEGACY_STORAGE_PREFIX = 'sango.land.v1.';
 
   // All composable atomic tiles in Sangoland (plus dynamic `launcher:<n>` empty-tab slots!)
   const VALID_ATOMS = new Set([
@@ -337,12 +338,12 @@
     focusMode: false,
     activePreset: 1,
     workspaces: {
-      1: PRESET_DEFS[0].build(),
-      2: PRESET_DEFS[1].build(),
-      3: PRESET_DEFS[2].build(),
-      4: PRESET_DEFS[3].build()
+      1: null,
+      2: null,
+      3: null,
+      4: null
     },
-    focusedAtom: 'catalog',
+    focusedAtom: null,
     dockOrder: null,
     lastRects: new Map(),
     lastSeams: [],
@@ -368,7 +369,6 @@
   let dockZoneEl = null;
   let presetsEl = null;
   let dockEl = null;
-  let dockHoverEl = null;
   let dockAutopilotBtn = null;
   let dockFocusBtn = null;
   let dockEdgeBtn = null;
@@ -482,10 +482,9 @@
 
   function activeTree() {
     if (!Object.prototype.hasOwnProperty.call(os.workspaces, os.activePreset)) {
-      const def = PRESET_DEFS.find(p => p.id === os.activePreset) || PRESET_DEFS[0];
-      os.workspaces[os.activePreset] = def.build();
+      os.workspaces[os.activePreset] = null; // Law A: default to bare wallpaper desktop (0 windows)
     }
-    return os.workspaces[os.activePreset]; // may be null -> pure Desktop Wallpaper!
+    return os.workspaces[os.activePreset]; // null -> pure Desktop Wallpaper!
   }
 
   function setActiveTree(tree) {
@@ -508,7 +507,19 @@
   function loadPrefs() {
     try {
       const raw = localStorage.getItem(storageKey());
-      if (!raw) return;
+      if (!raw) {
+        // One-time lightweight migration of dock Edge/Order from v1 while keeping bare desktop default
+        const acct = (window.SangoAcct && typeof window.SangoAcct.id === 'function' && window.SangoAcct.id()) || 'default';
+        const legacyRaw = localStorage.getItem(LEGACY_STORAGE_PREFIX + acct);
+        if (legacyRaw) {
+          const ld = JSON.parse(legacyRaw);
+          if (ld.dockEdge === 'left' || ld.dockEdge === 'bottom') os.dockEdge = ld.dockEdge;
+          if (Array.isArray(ld.dockOrder) && ld.dockOrder.length) {
+            os.dockOrder = ld.dockOrder.filter(a => typeof a === 'string');
+          }
+        }
+        return;
+      }
       const d = JSON.parse(raw);
       if (typeof d.enabled === 'boolean') os.enabled = d.enabled;
       if (d.dockEdge === 'left' || d.dockEdge === 'bottom') os.dockEdge = d.dockEdge;
@@ -859,7 +870,11 @@
     applyLayout();
   }
 
-  // Single click in Dock: opens on empty desktop, focuses if open, fills Launcher, or Dwindle-splits/replaces
+  // Law A — Single click in Dock is always additive & safe (never silently overwrites a live tile!):
+  // 1. Bare desktop -> opens full screen
+  // 2. Already open -> focuses it
+  // 3. Focused Empty (+) tile -> pours into that empty slot
+  // 4. Otherwise -> Dwindle-splits cleanly alongside
   function openAtomFromDock(atom, forceSplit = false) {
     if (!isValidAtom(atom)) return;
     let tree = activeTree();
@@ -876,17 +891,7 @@
       launchAtomIntoSlot(target, atom);
       return;
     }
-    if (forceSplit || collectAtoms(tree).length < 2) {
-      openAtomSplit(atom);
-      return;
-    }
-    replaceAtomInTree(tree, target, atom);
-    setActiveTree(tree);
-    os.focusedAtom = atom;
-    os.focusMode = false;
-    activateAtomData(atom);
-    savePrefs();
-    applyLayout();
+    openAtomSplit(atom, target);
   }
 
   function computeTreeAfterDrop(tree, dragAtom, targetAtom, edge) {
@@ -1176,8 +1181,8 @@
       }
       chrome.querySelector('.split-new-btn').addEventListener('click', (e) => {
         e.stopPropagation();
-        openDock();
-        showToast('Pick or drag any app from the Dock to split');
+        slot.classList.remove('sangos-chrome-reveal');
+        openAtomSplit(nextLauncherAtom(), atom);
       });
     }
 
@@ -1896,55 +1901,6 @@
       btn.style.setProperty('--dock-scale', glyphScale.toFixed(3));
     }
 
-    if (dockHoverEl && dockEl) {
-      const idx = dockSpring.hoveredIdx;
-      const isLeft = os.dockEdge === 'left';
-      if (idx >= 0 && idx < n && !dockEl.classList.contains('is-reordering')) {
-        const btn = dockSpring.btns[idx];
-        const bRect = btn.getBoundingClientRect();
-        const dRect = dockEl.getBoundingClientRect();
-        const hasRect = (isLeft ? bRect.height : bRect.width) > 0;
-        const targetPos = hasRect
-          ? (isLeft ? (bRect.top - dRect.top) : (bRect.left - dRect.left))
-          : (isLeft ? btn.offsetTop : btn.offsetLeft);
-        const targetSize = hasRect
-          ? (isLeft ? bRect.height : bRect.width)
-          : (isLeft ? btn.offsetHeight : btn.offsetWidth);
-        if (!dockSpring.pillInit) {
-          dockSpring.pillPos = targetPos;
-          dockSpring.pillSize = targetSize;
-          dockSpring.pillVel = 0;
-          dockSpring.pillSizeVel = 0;
-          dockSpring.pillInit = true;
-        } else {
-          const pk = 420;
-          const pc = 32;
-          const pAcc = pk * (targetPos - dockSpring.pillPos) - pc * dockSpring.pillVel;
-          dockSpring.pillVel += pAcc * dt;
-          dockSpring.pillPos += dockSpring.pillVel * dt;
-          const sAcc = pk * (targetSize - dockSpring.pillSize) - pc * dockSpring.pillSizeVel;
-          dockSpring.pillSizeVel += sAcc * dt;
-          dockSpring.pillSize += dockSpring.pillSizeVel * dt;
-          if (Math.abs(targetPos - dockSpring.pillPos) > 0.15 || Math.abs(dockSpring.pillVel) > 0.5) {
-            active = true;
-          }
-        }
-        if (isLeft) {
-          dockHoverEl.style.width = '52px';
-          dockHoverEl.style.height = `${dockSpring.pillSize.toFixed(1)}px`;
-          dockHoverEl.style.transform = `translate3d(8px, ${dockSpring.pillPos.toFixed(1)}px, 0)`;
-        } else {
-          dockHoverEl.style.width = `${dockSpring.pillSize.toFixed(1)}px`;
-          dockHoverEl.style.height = '52px';
-          dockHoverEl.style.transform = `translate3d(${dockSpring.pillPos.toFixed(1)}px, 8px, 0)`;
-        }
-        dockHoverEl.classList.add('show');
-      } else {
-        dockHoverEl.classList.remove('show');
-        dockSpring.pillInit = false;
-      }
-    }
-
     if (active) {
       dockSpring.rafId = requestAnimationFrame(tickDockSpring);
     } else {
@@ -1967,6 +1923,7 @@
   function scheduleCloseDock(delay = 280) {
     clearTimeout(os.dockHideTimer);
     os.dockHideTimer = setTimeout(() => {
+      if (dockEl?.classList.contains('is-reordering')) return;
       if (dockZoneEl && !os.dockPinned && !dockEl?.matches(':hover') && !presetsEl?.matches(':hover')) {
         dockZoneEl.classList.remove('dock-open');
         resetDockSizes();
@@ -2003,14 +1960,11 @@
       <div class="sangos-dock-sensor" aria-hidden="true"></div>
       <div class="sangos-dock-hint" title="Hover for Sangoland Dock"></div>
       <div id="sangos-presets" role="group" aria-label="Workspace Presets"></div>
-      <div id="sangos-dock" role="toolbar" aria-label="Sangoland Dock">
-        <div id="sangos-dock-hover" aria-hidden="true"></div>
-      </div>
+      <div id="sangos-dock" role="toolbar" aria-label="Sangoland Dock"></div>
     `;
     document.body.appendChild(dockZoneEl);
     presetsEl = dockZoneEl.querySelector('#sangos-presets');
     dockEl = dockZoneEl.querySelector('#sangos-dock');
-    dockHoverEl = dockZoneEl.querySelector('#sangos-dock-hover');
 
     const sensor = dockZoneEl.querySelector('.sangos-dock-sensor');
     const hint = dockZoneEl.querySelector('.sangos-dock-hint');
@@ -2060,23 +2014,70 @@
     let dockDragSuppressClick = false;
     const startDockIconReorder = (btn, startEv) => {
       const isLeft = os.dockEdge === 'left';
-      const startPos = isLeft ? startEv.clientY : startEv.clientX;
+      const sx = startEv.clientX;
+      const sy = startEv.clientY;
       const origOrderEls = Array.from(coreWrap.querySelectorAll(':scope > .sangos-dock-btn'));
       let reordering = false;
+      let inDockCorridor = true;
+      let floaterEl = null;
+      let returnTimer = 0;
       let finished = false;
+
+      const restoreOrigOrder = () => {
+        origOrderEls.forEach(el => coreWrap.appendChild(el));
+      };
+
+      const positionFloater = (cx, cy, outOfDock) => {
+        if (!floaterEl) return;
+        const sc = outOfDock ? 1.06 : 1.16;
+        floaterEl.style.transform = `translate3d(${Math.round(cx - 21)}px, ${Math.round(cy - 21)}px, 0) scale(${sc})`;
+        floaterEl.classList.toggle('is-out-of-dock', outOfDock);
+      };
 
       const onMove = (ev) => {
         if (finished) return;
-        const pos = isLeft ? ev.clientY : ev.clientX;
-        const delta = pos - startPos;
-        if (!reordering && Math.abs(delta) < 6) return;
+        const dx = ev.clientX - sx;
+        const dy = ev.clientY - sy;
+        if (!reordering && Math.hypot(dx, dy) < 5) return;
         if (!reordering) {
           reordering = true;
           dockDragSuppressClick = true;
-          btn.classList.add('is-reordering');
+          btn.classList.add('is-reordering', 'is-drag-placeholder');
           dockEl.classList.add('is-reordering');
+          openDock();
           resetDockSizes();
+
+          // Spawn a real free-floating physical icon tile under the cursor (pullable anywhere!)
+          floaterEl = document.createElement('div');
+          floaterEl.className = 'sangos-dock-floater';
+          const glyphSrc = btn.querySelector('.sangos-dock-glyph');
+          const badgeSrc = btn.querySelector('.sangos-dock-badge');
+          if (glyphSrc) floaterEl.innerHTML = `<span class="sangos-dock-glyph">${glyphSrc.innerHTML}</span>`;
+          if (badgeSrc && !badgeSrc.hidden) {
+            floaterEl.innerHTML += `<span class="sangos-dock-badge">${badgeSrc.textContent || ''}</span>`;
+          }
+          document.body.appendChild(floaterEl);
         }
+
+        const dRect = dockEl.getBoundingClientRect();
+        const hasDockRect = dRect.width > 0 && dRect.height > 0;
+        const corridorPad = 52;
+        inDockCorridor = !hasDockRect || (
+          ev.clientX >= dRect.left - corridorPad &&
+          ev.clientX <= dRect.right + corridorPad &&
+          ev.clientY >= dRect.top - corridorPad &&
+          ev.clientY <= dRect.bottom + corridorPad
+        );
+
+        positionFloater(ev.clientX, ev.clientY, !inDockCorridor);
+
+        if (!inDockCorridor) {
+          // Pulled out into no man's land -> home slot visibly opens back up for spring-return!
+          restoreOrigOrder();
+          return;
+        }
+
+        const pos = isLeft ? ev.clientY : ev.clientX;
         const siblings = Array.from(coreWrap.querySelectorAll(':scope > .sangos-dock-btn'));
         for (const sib of siblings) {
           if (sib === btn) continue;
@@ -2094,6 +2095,39 @@
         }
       };
 
+      const finishFloater = (animateBack) => {
+        clearTimeout(returnTimer);
+        const f = floaterEl;
+        floaterEl = null;
+        if (!f) {
+          btn.classList.remove('is-reordering', 'is-drag-placeholder');
+          dockEl.classList.remove('is-reordering');
+          return;
+        }
+        const tr = btn.getBoundingClientRect();
+        const canAnimate = animateBack && tr.width > 0 && tr.height > 0;
+        if (!canAnimate) {
+          f.remove();
+          btn.classList.remove('is-reordering', 'is-drag-placeholder');
+          dockEl.classList.remove('is-reordering');
+          return;
+        }
+        const tx = Math.round(tr.left + tr.width / 2 - 21);
+        const ty = Math.round(tr.top + tr.height / 2 - 21);
+        f.classList.add('is-returning');
+        f.classList.remove('is-out-of-dock');
+        f.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(1)`;
+        const settle = () => {
+          clearTimeout(returnTimer);
+          f.remove();
+          btn.classList.remove('is-reordering', 'is-drag-placeholder');
+          dockEl.classList.remove('is-reordering');
+          scheduleCloseDock(340);
+        };
+        f.addEventListener('transitionend', settle, { once: true });
+        returnTimer = setTimeout(settle, 240);
+      };
+
       const cleanup = (commit) => {
         if (finished) return;
         finished = true;
@@ -2102,17 +2136,21 @@
         window.removeEventListener('pointercancel', onCancel);
         window.removeEventListener('blur', onCancel);
         document.removeEventListener('visibilitychange', onVis);
-        btn.classList.remove('is-reordering');
-        dockEl.classList.remove('is-reordering');
-        if (commit && reordering) {
+
+        if (commit && reordering && inDockCorridor) {
           os.dockOrder = Array.from(coreWrap.querySelectorAll(':scope > .sangos-dock-btn'))
             .map(el => el.dataset.dockAtom)
             .filter(Boolean);
           savePrefs();
           captureDockBaselines();
-        } else if (!commit && reordering) {
-          origOrderEls.forEach(el => coreWrap.appendChild(el));
+          finishFloater(true);
+        } else if (reordering) {
+          restoreOrigOrder();
           captureDockBaselines();
+          finishFloater(commit); // smooth spring-return from no man's land on pointerup; instant remove on blur/cancel
+        } else {
+          btn.classList.remove('is-reordering', 'is-drag-placeholder');
+          dockEl.classList.remove('is-reordering');
         }
         if (reordering) {
           setTimeout(() => { dockDragSuppressClick = false; }, 60);
