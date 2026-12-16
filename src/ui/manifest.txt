@@ -28,6 +28,7 @@ js/features/dm_games.js
 js/features/dms_sharing.js
 js/features/watch_party.js
 js/engines/arena3d.js
+js/engines/poker_chips_3d.js
 js/utilities/anki_reviewer.js
 js/features/skip_boot.js
 js/features/sangos_desk.js

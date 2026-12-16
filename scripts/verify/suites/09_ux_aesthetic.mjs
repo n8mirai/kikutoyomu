@@ -1510,6 +1510,16 @@ export async function runUxAestheticSuite(ctx) {
     if (srsBar && getComputedStyle(srsBar).justifyContent === 'center') {
       issues.push('#sangos-atom-cards .sangos-srs-bar centered under top-center Sangoland window chrome');
     }
+    const statsPane = document.getElementById('prof-pane-stats');
+    if (statsPane && getComputedStyle(statsPane).maxWidth !== 'none') {
+      issues.push('#prof-pane-stats constrains side margins with max-width=' + getComputedStyle(statsPane).maxWidth);
+    }
+    if (document.body.classList.contains('sangos-on')) {
+      const foldBar = document.querySelector('#v-profile .prof-fold-bar');
+      if (foldBar && getComputedStyle(foldBar).position !== 'absolute') {
+        issues.push('#v-profile .prof-fold-bar is not transparent overlay (position=' + getComputedStyle(foldBar).position + ')');
+      }
+    }
     const personalTxt = (profRoot.innerText || '').trim();
     const pHit = personalTxt.match(BANNED_PROSE);
     if (pHit) issues.push('personal profile leaked filler prose: "' + pHit[0] + '"');
@@ -1549,9 +1559,16 @@ export async function runUxAestheticSuite(ctx) {
             break;
           }
         }
+        if (cmpShell.querySelector('[data-td-filter]')) {
+          issues.push('Trade Desk still mounts removed All/Decks/Tokens toggle ([data-td-filter])');
+        }
+        const pokerCanvas = tradeBody.querySelector('#td-poker-canvas');
+        if (!pokerCanvas) {
+          issues.push('3D Poker Chip WebGL canvas (#td-poker-canvas) missing');
+        }
         const coins = tradeBody.querySelectorAll('.td-coin-lane .td-coin');
         if (!coins.length) {
-          issues.push('Direction 3 collectible Coin Shooter (.td-coin-lane .td-coin) missing');
+          issues.push('3D Poker Chip interactive targets (.td-coin-lane .td-coin) missing');
         }
         const peerTxt = (cmpShell.innerText || '').trim();
         const tHit = peerTxt.match(BANNED_PROSE);

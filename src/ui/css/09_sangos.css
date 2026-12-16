@@ -78,16 +78,22 @@
     left: 0 !important;
   }
   body.sangos-on #v-profile .prof-fold-bar {
-    position: relative !important;
+    position: absolute !important;
     top: 0 !important;
     left: 0 !important;
+    right: 0 !important;
     width: 100% !important;
-    flex: none;
+    background: transparent !important;
     justify-content: flex-start !important;
     padding: 12px 18px 8px !important;
     box-sizing: border-box;
+    pointer-events: none !important;
+    z-index: 42;
+  }
+  body.sangos-on #v-profile .prof-fold-pill,
+  body.sangos-on #v-profile .prof-fold-pills,
+  body.sangos-on #v-profile .prof-fold-right-acts {
     pointer-events: auto !important;
-    z-index: 30;
   }
   body.sangos-on #v-profile .prof-fold-right-acts {
     top: 12px !important;
@@ -109,8 +115,9 @@
   body.sangos-on #v-profile.sangos-tile #prof-pane-notifs {
     flex: 1 1 auto !important;
     min-height: 0 !important;
+    height: 100% !important;
     overflow-y: auto !important;
-    padding: 4px 20px 84px !important;
+    padding: 58px clamp(20px, 3vw, 48px) 96px !important;
     box-sizing: border-box;
   }
   /* Full-bleed 100% container-scoped Arena inside Sangoland (zero sticky bar push-down, zero ticker clipping!) */
@@ -2810,8 +2817,8 @@
    ========================================================================== */
 #prof-pane-stats {
   width: 100%;
-  max-width: 1040px;
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -3966,10 +3973,11 @@ body:not(.sangos-on) #prof-dm-v-splitter {
 .cmp-hero-unified {
   position: relative;
   border-radius: 0 !important;
-  padding: 42px 0 16px !important;
+  padding: 20px 0 18px !important;
   background: transparent !important;
   border: 0 !important;
   box-shadow: none !important;
+  overflow: visible !important;
 }
 .cmp-hero-top-utils {
   position: absolute;
@@ -4051,19 +4059,27 @@ body:not(.sangos-on) #prof-dm-v-splitter {
   color: #0369A1;
 }
 
-/* Direction 3: Physical 3D Stacked Decks + Collectible Coin-Flip Token Shooter (ZERO outer frosted boxes!) */
+/* Direction 3: Full-Width Physical 3D Stacked Decks + Three.js 3D Poker Chip Table (ZERO outer frosted boxes!) */
 .cmp-trade-body {
   display: flex;
   flex-direction: column;
   gap: 28px;
-  padding: 6px 0 32px;
+  padding: 6px 0 36px;
+  width: 100%;
+  overflow: visible;
+}
+.td-decks-section {
+  width: 100%;
+  overflow: visible;
 }
 .td-decks-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
-  padding: 6px 0 10px;
+  gap: 12px;
+  padding: 8px 0 12px;
+  width: 100%;
+  overflow: visible;
 }
 .td-deck-col {
   display: flex;
@@ -4074,9 +4090,10 @@ body:not(.sangos-on) #prof-dm-v-splitter {
   background: transparent;
   border: 0;
   box-shadow: none;
+  overflow: visible;
 }
 .td-deck-hd {
-  width: 268px;
+  width: 286px;
   max-width: 100%;
   display: flex;
   align-items: center;
@@ -4126,26 +4143,33 @@ body:not(.sangos-on) #prof-dm-v-splitter {
   color: rgba(15, 23, 42, .28);
 }
 
-/* Physical 3D Stacked Deck Stage */
+/* Physical 3D Stacked Deck Stage — True Opaque Send-to-Back Choreography */
 .td-deck-stage {
   position: relative;
-  width: 268px;
-  height: 360px;
-  perspective: 1100px;
+  width: 286px;
+  height: 378px;
+  perspective: 1200px;
   user-select: none;
+  overflow: visible;
+  isolation: isolate;
 }
 .td-deck-edge {
   position: absolute;
   inset: 0;
+  z-index: 2;
   border-radius: 22px;
-  background: linear-gradient(155deg, rgba(255, 255, 255, .06) 0%, rgba(12, 14, 24, .88) 100%);
+  background: linear-gradient(155deg, rgba(255, 255, 255, .06) 0%, rgba(12, 14, 24, .92) 100%);
   border: 1px solid rgba(255, 255, 255, .13);
   transform: translate3d(calc(var(--d, 1) * 4.5px), calc(var(--d, 1) * 5px), 0);
   pointer-events: none;
   box-shadow: 0 8px 18px rgba(0, 0, 0, .28);
+  transition: transform .26s cubic-bezier(.22, 1, .36, 1);
+}
+.td-deck-stage.is-cycling .td-deck-edge {
+  transform: translate3d(calc(var(--d, 1) * 4px), calc(var(--d, 1) * 4.5px), 0);
 }
 :root[data-theme="washi"] .td-deck-edge {
-  background: linear-gradient(155deg, rgba(255, 255, 255, .94) 0%, rgba(236, 233, 226, .95) 100%);
+  background: linear-gradient(155deg, rgba(255, 255, 255, .96) 0%, rgba(236, 233, 226, .98) 100%);
   border-color: rgba(15, 23, 42, .14);
   box-shadow: 0 6px 14px rgba(15, 23, 42, .08);
 }
@@ -4153,32 +4177,36 @@ body:not(.sangos-on) #prof-dm-v-splitter {
   appearance: none;
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 4;
   padding: 0;
   border-radius: 22px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, .16);
-  background: rgba(14, 16, 28, .92);
+  background: #10121E;
   cursor: pointer;
-  opacity: .72;
-  transition: transform .24s cubic-bezier(.22, 1, .36, 1), opacity .20s ease, border-color .20s ease;
+  opacity: .84;
+  transition: transform .28s cubic-bezier(.22, 1, .36, 1), opacity .20s ease, border-color .20s ease;
+}
+:root[data-theme="washi"] .td-deck-peek {
+  background: #F4F1EA;
+  border-color: rgba(15, 23, 42, .16);
 }
 .td-deck-peek.is-left {
-  transform: translate3d(-40px, 8px, 0) rotate(-6deg) scale(.96);
+  transform: translate3d(-40px, 8px, 0) rotate(-5.5deg) scale(.96);
 }
 .td-deck-peek.is-right {
-  transform: translate3d(40px, 8px, 0) rotate(6deg) scale(.96);
+  transform: translate3d(40px, 8px, 0) rotate(5.5deg) scale(.96);
 }
 .td-deck-stage:hover .td-deck-peek.is-left {
-  transform: translate3d(-48px, 6px, 0) rotate(-7.5deg) scale(.97);
-  opacity: .88;
+  transform: translate3d(-48px, 6px, 0) rotate(-7deg) scale(.97);
+  opacity: .94;
 }
 .td-deck-stage:hover .td-deck-peek.is-right {
-  transform: translate3d(48px, 6px, 0) rotate(7.5deg) scale(.97);
-  opacity: .88;
+  transform: translate3d(48px, 6px, 0) rotate(7deg) scale(.97);
+  opacity: .94;
 }
 .td-deck-peek:hover {
-  border-color: rgba(255, 255, 255, .42);
+  border-color: rgba(255, 255, 255, .44);
   opacity: 1 !important;
 }
 .td-peek-img {
@@ -4187,7 +4215,7 @@ body:not(.sangos-on) #prof-dm-v-splitter {
   width: 100%;
   height: 62%;
   object-fit: cover;
-  filter: brightness(.64);
+  filter: brightness(.68);
   -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 60%, transparent 100%);
   mask-image: linear-gradient(180deg, #000 0%, #000 60%, transparent 100%);
   pointer-events: none;
@@ -4199,39 +4227,101 @@ body:not(.sangos-on) #prof-dm-v-splitter {
   right: 14px;
   font-size: 16px;
   font-weight: 800;
-  color: rgba(255, 255, 255, .74);
+  color: rgba(255, 255, 255, .78);
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+:root[data-theme="washi"] .td-peek-word {
+  color: rgba(15, 23, 42, .80);
 }
 .td-deck-peek.is-right .td-peek-word {
   text-align: right;
 }
 .td-deck-top {
   position: relative;
-  z-index: 4;
+  z-index: 6;
   width: 100%;
   height: 100%;
 }
-.td-deck-top .ca-card.td-card {
+.td-deck-top .ca-card.td-card,
+.td-deck-flyer .ca-card.td-card {
   width: 100%;
   height: 100%;
-  min-height: 360px;
+  min-height: 378px;
+  opacity: 1 !important;
+  background-color: #101320;
 }
-.td-deck-top.is-riffle-in-next {
-  animation: tdRiffleNext .24s cubic-bezier(.22, 1, .36, 1);
+:root[data-theme="washi"] .td-deck-top .ca-card.td-card,
+:root[data-theme="washi"] .td-deck-flyer .ca-card.td-card {
+  background-color: #FAF8F4;
 }
-.td-deck-top.is-riffle-in-prev {
-  animation: tdRifflePrev .24s cubic-bezier(.22, 1, .36, 1);
+/* Underlying card smoothly rises flush to front (100% opaque — ZERO ghost bleed!) */
+.td-deck-top.is-promote-from-left {
+  animation: tdPromoteFromLeft .46s cubic-bezier(.22, 1, .36, 1) both;
 }
-@keyframes tdRiffleNext {
-  0% { opacity: .45; transform: translate3d(26px, 6px, 0) rotate(4deg) scale(.96); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+.td-deck-top.is-promote-from-right {
+  animation: tdPromoteFromRight .46s cubic-bezier(.22, 1, .36, 1) both;
 }
-@keyframes tdRifflePrev {
-  0% { opacity: .45; transform: translate3d(-26px, 6px, 0) rotate(-4deg) scale(.96); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+.td-deck-top.is-settle-back {
+  animation: tdSettleUnder .44s cubic-bezier(.22, 1, .36, 1) both;
+}
+@keyframes tdPromoteFromLeft {
+  0% { transform: translate3d(-24px, 6px, 0) rotate(-3.2deg) scale(.965); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+}
+@keyframes tdPromoteFromRight {
+  0% { transform: translate3d(24px, 6px, 0) rotate(3.2deg) scale(.965); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+}
+@keyframes tdSettleUnder {
+  0% { transform: translate3d(0, -3px, 0) scale(1.015); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+/* Physically accurate opaque flying card: clears deck edge -> flips z-index to 1 (BEHIND all slabs) -> tucks cleanly at the very back! */
+.td-deck-flyer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  will-change: transform;
+  transform-origin: center center;
+}
+.td-deck-flyer.is-send-back-left {
+  animation: tdSendBackLeft .52s cubic-bezier(.34, .06, .22, 1) forwards;
+}
+.td-deck-flyer.is-send-back-right {
+  animation: tdSendBackRight .52s cubic-bezier(.34, .06, .22, 1) forwards;
+}
+.td-deck-flyer.is-pull-back-left {
+  animation: tdPullBackLeft .52s cubic-bezier(.34, .06, .22, 1) forwards;
+}
+.td-deck-flyer.is-pull-back-right {
+  animation: tdPullBackRight .52s cubic-bezier(.34, .06, .22, 1) forwards;
+}
+@keyframes tdSendBackLeft {
+  0%   { z-index: 18; transform: translate3d(0px, 0px, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  46%  { z-index: 18; transform: translate3d(-302px, -16px, 0) rotate(-11deg) scale(1.01); filter: brightness(1.04); }
+  50%  { z-index: 1;  transform: translate3d(-304px, -12px, 0) rotate(-10deg) scale(.99); filter: brightness(.95); }
+  100% { z-index: 1;  transform: translate3d(18px, 20px, 0) rotate(0deg) scale(.96); filter: brightness(.68); }
+}
+@keyframes tdSendBackRight {
+  0%   { z-index: 18; transform: translate3d(0px, 0px, 0) rotate(0deg) scale(1); filter: brightness(1); }
+  46%  { z-index: 18; transform: translate3d(302px, -16px, 0) rotate(11deg) scale(1.01); filter: brightness(1.04); }
+  50%  { z-index: 1;  transform: translate3d(304px, -12px, 0) rotate(10deg) scale(.99); filter: brightness(.95); }
+  100% { z-index: 1;  transform: translate3d(18px, 20px, 0) rotate(0deg) scale(.96); filter: brightness(.68); }
+}
+@keyframes tdPullBackLeft {
+  0%   { z-index: 1;  transform: translate3d(18px, 20px, 0) rotate(0deg) scale(.96); filter: brightness(.68); }
+  46%  { z-index: 1;  transform: translate3d(-304px, -12px, 0) rotate(-10deg) scale(.99); filter: brightness(.95); }
+  50%  { z-index: 18; transform: translate3d(-302px, -16px, 0) rotate(-11deg) scale(1.01); filter: brightness(1.04); }
+  100% { z-index: 18; transform: translate3d(0px, 0px, 0) rotate(0deg) scale(1); filter: brightness(1); }
+}
+@keyframes tdPullBackRight {
+  0%   { z-index: 1;  transform: translate3d(18px, 20px, 0) rotate(0deg) scale(.96); filter: brightness(.68); }
+  46%  { z-index: 1;  transform: translate3d(304px, -12px, 0) rotate(10deg) scale(.99); filter: brightness(.95); }
+  50%  { z-index: 18; transform: translate3d(302px, -16px, 0) rotate(11deg) scale(1.01); filter: brightness(1.04); }
+  100% { z-index: 18; transform: translate3d(0px, 0px, 0) rotate(0deg) scale(1); filter: brightness(1); }
 }
 .td-deck-nav {
   display: inline-flex;
@@ -4435,24 +4525,90 @@ body:not(.sangos-on) #prof-dm-v-splitter {
   background: rgba(15, 23, 42, .045);
   border-color: rgba(15, 23, 42, .10);
 }
-.td-coin-stage {
-  display: grid;
-  grid-template-columns: auto 24px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 16px;
-  padding: 8px 0 4px;
+.td-poker-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(326px, 31vw, 412px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+.td-poker-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+.td-poker-stage:not(.is-3d-ready) .td-poker-canvas {
+  opacity: 0;
+}
+.td-poker-piles-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 0 clamp(6px, 2vw, 24px) 2px;
+  pointer-events: none;
+}
+.td-poker-piles-bar > * {
+  pointer-events: auto;
+}
+.td-poker-stage.is-3d-ready .td-coin-lane {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: block;
+  min-height: 0;
+  pointer-events: none;
+}
+.td-poker-stage.is-3d-ready .td-coin {
+  position: absolute;
+  transform: translate(-50%, -50%) !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0;
+  pointer-events: auto;
+  transition: none;
+}
+.td-poker-stage.is-3d-ready .td-coin:hover,
+.td-poker-stage.is-3d-ready .td-coin:active,
+.td-poker-stage.is-3d-ready .td-coin.is-lead {
+  transform: translate(-50%, -50%) !important;
+  box-shadow: none !important;
+  border: 0 !important;
+}
+.td-poker-stage.is-3d-ready .td-coin .td-coin-word,
+.td-poker-stage.is-3d-ready .td-coin .td-coin-sub {
+  opacity: 0;
+  pointer-events: none;
+}
+.td-poker-stage.is-3d-ready .td-coin .td-coin-skip {
+  top: -6px;
+  right: -2px;
+  z-index: 8;
 }
 .td-coin-pile,
 .td-coin-pool {
   appearance: none;
   border: 0;
   background: transparent;
-  padding: 6px 8px;
+  padding: 6px 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  min-width: 84px;
+  gap: 2px;
+  min-width: 92px;
   color: inherit;
 }
 .td-coin-pile {
@@ -4711,13 +4867,8 @@ body:not(.sangos-on) #prof-dm-v-splitter {
   .td-decks-mid {
     display: none;
   }
-  .td-coin-stage {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
-    gap: 12px;
-  }
-  .td-coin-arrow {
-    display: none;
+  .td-poker-stage {
+    height: 248px;
   }
   .cmp-hero-unified {
     grid-template-columns: minmax(0, 1fr) !important;
