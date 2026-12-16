@@ -1483,15 +1483,40 @@ export async function runUxAestheticSuite(ctx) {
     const profRoot = document.getElementById('v-profile');
     if (!profRoot) return { issues: ['#v-profile missing'], peerChecked: false, cardImgsChecked: 0 };
 
-    // 1. Personal Profile open-canvas check
+    // 1. Personal Profile open-canvas, single-readout Sunset & zero personal orbit dots check
     checkNoFrostedBox(profRoot, ['.prof-orbital-hero', '.prof-timeline-card', '.prof-axis-row', '.prof-lg-row', '.prof-bento-card'], 'personal');
+    const heroEl = profRoot.querySelector('.prof-orbital-hero');
+    if (heroEl) {
+      if (heroEl.querySelector('.cmp-hero-orb, .cmp-orbit-ring')) {
+        issues.push('personal hero still renders tiny orbiting dots (keep orbits strictly for shared peer shows)');
+      }
+      if (heroEl.querySelector('.rank-pill, .prof-grade-pill')) {
+        issues.push('personal hero duplicates rank/grade in extra pills on top of Sunset');
+      }
+      const sunEl = heroEl.querySelector('.prof-orbital-sunset');
+      const coreEl = heroEl.querySelector('.prof-orbit-core');
+      if (sunEl && coreEl) {
+        const sr = sunEl.getBoundingClientRect();
+        const cr = coreEl.getBoundingClientRect();
+        if (sr.top >= cr.top - 12) {
+          issues.push('personal Sunset is buried behind avatar/name instead of rising cleanly above');
+        }
+      }
+    }
+    if (profRoot.querySelector('.prof-rings-center')) {
+      issues.push('redundant rank text still mounted inside concentric rings center');
+    }
+    const srsBar = document.querySelector('#sangos-atom-cards .sangos-srs-bar');
+    if (srsBar && getComputedStyle(srsBar).justifyContent === 'center') {
+      issues.push('#sangos-atom-cards .sangos-srs-bar centered under top-center Sangoland window chrome');
+    }
     const personalTxt = (profRoot.innerText || '').trim();
     const pHit = personalTxt.match(BANNED_PROSE);
     if (pHit) issues.push('personal profile leaked filler prose: "' + pHit[0] + '"');
     const pNeon = auditNeonShadows(profRoot, '.prof-orbital-hero, .prof-timeline-card, .prof-axis-row, .prof-lg-row');
     for (const o of pNeon) issues.push('personal neon: ' + o);
 
-    // 2. Peer Profile & Trade Desk check
+    // 2. Peer Profile & Direction 3 Trade Desk check (3D Stacked Decks + Collectible Coin Shooter)
     const stObj = typeof state !== 'undefined' ? state : (window.state || null);
     const accounts = Array.isArray(stObj?.accounts) ? stObj.accounts : [];
     const meId = stObj?.active_account?.id || '';
@@ -1502,7 +1527,7 @@ export async function runUxAestheticSuite(ctx) {
       openPeerProfile(peer.id);
       const deadline = Date.now() + 6500;
       while (Date.now() < deadline) {
-        if (document.querySelector('#cmp-trade-body .td-two-col')) break;
+        if (document.querySelector('#cmp-trade-body .td-decks-row')) break;
         await new Promise(r => setTimeout(r, 120));
       }
       await new Promise(r => setTimeout(r, 260));
@@ -1510,29 +1535,36 @@ export async function runUxAestheticSuite(ctx) {
       const tradeBody = document.getElementById('cmp-trade-body');
       if (cmpShell && tradeBody) {
         peerChecked = true;
-        checkNoFrostedBox(cmpShell, ['.cmp-hero-unified', '.td-col', '.cmp-flex-wing'], 'peer');
+        checkNoFrostedBox(cmpShell, ['.cmp-hero-unified', '.td-deck-col', '.td-coin-shooter'], 'peer');
+        if (cmpShell.querySelector('.cmp-hero-unified .cmp-orbit-ring')) {
+          issues.push('peer hero renders per-avatar orbit rings (must show ONLY shared shows around Sync Sunset)');
+        }
         if (tradeBody.querySelector('.td-card-slot, .td-card-meta, .td-badge')) {
           issues.push('Trade Desk still mounts forbidden box-in-box wrapper (.td-card-slot/.td-card-meta/.td-badge)');
         }
         const tdCards = [...tradeBody.querySelectorAll('.ca-card.td-card')];
         for (const c of tdCards) {
-          if (!c.parentElement || !c.parentElement.classList.contains('td-cards-stack')) {
-            issues.push('Trade Desk .ca-card is wrapped in an extra parent box instead of floating bare in .td-cards-stack');
+          if (!c.parentElement || !c.parentElement.classList.contains('td-deck-top')) {
+            issues.push('Trade Desk .ca-card is not mounted cleanly on .td-deck-top');
             break;
           }
+        }
+        const coins = tradeBody.querySelectorAll('.td-coin-lane .td-coin');
+        if (!coins.length) {
+          issues.push('Direction 3 collectible Coin Shooter (.td-coin-lane .td-coin) missing');
         }
         const peerTxt = (cmpShell.innerText || '').trim();
         const tHit = peerTxt.match(BANNED_PROSE);
         if (tHit) issues.push('peer Trade Desk leaked filler prose: "' + tHit[0] + '"');
 
-        const tdNeon = auditNeonShadows(cmpShell, '.cmp-hero-unified, .td-col, .ca-card.td-card, .cmp-flex-wing');
+        const tdNeon = auditNeonShadows(cmpShell, '.cmp-hero-unified, .td-deck-col, .ca-card.td-card, .td-coin-shooter, .td-coin');
         for (const o of tdNeon) issues.push('peer neon: ' + o);
 
-        // Verify every rendered peer card thumbnail URL returns 200 OK and visible unshielded ones load with naturalWidth > 0
-        const peerCol = tradeBody.querySelector('.td-col.is-peer');
-        if (peerCol) {
-          const imgs = [...peerCol.querySelectorAll('.ca-card.td-card img.ca-art-top')];
-          for (const img of imgs.slice(0, 4)) {
+        // Verify peer deck card thumbnail URL returns 200 OK and loads with naturalWidth > 0
+        const peerDeck = tradeBody.querySelector('[data-td-deck-col="them"]');
+        if (peerDeck) {
+          const imgs = [...peerDeck.querySelectorAll('.ca-card.td-card img.ca-art-top')];
+          for (const img of imgs.slice(0, 2)) {
             const src = img.getAttribute('src') || '';
             if (!src) continue;
             cardImgsChecked++;

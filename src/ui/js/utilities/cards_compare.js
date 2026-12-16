@@ -2389,6 +2389,10 @@ let cmpSpoilerShield = true;      // protects unseen-show peer cards until click
 const cmpRevealedSpoilers = new Set();
 let cmpMeCardsLimit = 4;
 let cmpThemCardsLimit = 4;
+let cmpMeDeckIdx = 0;
+let cmpThemDeckIdx = 0;
+const CMP_COIN_LANE_SIZE = 6;
+let _tdComboTimer = 0;
 let cmpFlexCursor = 0;            // Next index into wordList for ukabu replacement
 let cmpFlexShown = new Set();     // Currently surfaced words in counterpart Flex stage
 let cmpFlexDismissed = new Set(); // Dismissed (×) or already-sorted words in this session (never re-surface!)
@@ -2500,6 +2504,15 @@ function updateCmpOverlapCountsInPlace(w, newStatus) {
   if (thCntEl) thCntEl.textContent = (ov.only_them_count || 0).toLocaleString();
   const meCntEl = shell.querySelector('[data-cmp-me-flex-cnt]');
   if (meCntEl) meCntEl.textContent = (ov.only_me_count || 0).toLocaleString();
+  const myStackEl = shell.querySelector('[data-td-my-stack]');
+  if (myStackEl) {
+    myStackEl.textContent = (ov.only_me_count || 0).toLocaleString();
+    myStackEl.classList.remove('is-bump');
+    void myStackEl.offsetWidth;
+    myStackEl.classList.add('is-bump');
+  }
+  const peerPoolEl = shell.querySelector('[data-td-peer-pool]');
+  if (peerPoolEl) peerPoolEl.textContent = (ov.only_them_count || 0).toLocaleString();
   const pctEl = shell.querySelector('.cmp-ambient-pct');
   if (pctEl) {
     const prevPct = pctEl.textContent;
@@ -2526,7 +2539,7 @@ function syncCompareFlexWordInPlace(w, newStatus, altWord = '') {
   const shell = $('#cmp-shell');
   // Prefer the exact key currently rendered in compareData / DOM
   const matchedKey = keys.find(k =>
-    (shell && shell.querySelector(`.cmp-word-box [data-cal-chip="${CSS.escape(k)}"]`))
+    (shell && shell.querySelector(`[data-cal-chip="${CSS.escape(k)}"]`))
     || (compareData.overlap.only_them || []).some(it => (typeof it === 'string' ? it : it.word) === k)
     || (compareData.overlap.only_me || []).some(it => (typeof it === 'string' ? it : it.word) === k)
     || (compareData.overlap.shared_known || []).some(it => (typeof it === 'string' ? it : it.word) === k)
@@ -2535,32 +2548,35 @@ function syncCompareFlexWordInPlace(w, newStatus, altWord = '') {
   updateCmpOverlapCountsInPlace(matchedKey, newStatus);
   if (!shell) return;
   if (newStatus === 'known') {
-    const chip = keys.map(k => shell.querySelector(`.cmp-word-box [data-cal-chip="${CSS.escape(k)}"]`)).find(Boolean);
-    if (chip && !chip.classList.contains('sinking')) {
+    const chip = keys.map(k => shell.querySelector(`[data-cal-chip="${CSS.escape(k)}"]`)).find(Boolean);
+    if (chip && !chip.classList.contains('sinking') && !chip.classList.contains('is-shot-claim')) {
       keys.forEach(k => cmpFlexDismissed.add(k));
-      chip.classList.add('sinking');
-      setTimeout(() => {
-        const eligible = filterCmpFlexItems(getCmpFlexEligibleList('only_them'), cmpThemFlexQuery);
-        const replacement = eligible.find(cand => {
-          const cw = typeof cand === 'string' ? cand : (cand.word || '');
-          return cw && !keys.includes(cw) && !cmpFlexShown.has(cw);
-        }) || null;
-        keys.forEach(k => cmpFlexShown.delete(k));
-        if (replacement && chip.parentNode) {
-          const rw = typeof replacement === 'string' ? replacement : (replacement.word || '');
-          cmpFlexShown.add(rw);
-          const tmp = document.createElement('div');
-          tmp.innerHTML = buildCmpFlexChipHtml(replacement, 0);
-          const fresh = tmp.firstElementChild;
-          if (fresh) chip.replaceWith(fresh);
-          else chip.classList.add('gone');
-        } else {
-          chip.classList.add('gone');
-        }
-      }, 360);
+      if (chip.classList.contains('td-coin')) {
+        shootTradeCoinEl(chip, true, true);
+      } else {
+        chip.classList.add('sinking');
+        setTimeout(() => {
+          const eligible = filterCmpFlexItems(getCmpFlexEligibleList('only_them'), cmpThemFlexQuery);
+          const replacement = eligible.find(cand => {
+            const cw = typeof cand === 'string' ? cand : (cand.word || '');
+            return cw && !keys.includes(cw) && !cmpFlexShown.has(cw);
+          }) || null;
+          keys.forEach(k => cmpFlexShown.delete(k));
+          if (replacement && chip.parentNode) {
+            const rw = typeof replacement === 'string' ? replacement : (replacement.word || '');
+            cmpFlexShown.add(rw);
+            const tmp = document.createElement('div');
+            tmp.innerHTML = buildCmpFlexChipHtml(replacement, 0);
+            const fresh = tmp.firstElementChild;
+            if (fresh) chip.replaceWith(fresh);
+            else chip.classList.add('gone');
+          } else {
+            chip.classList.add('gone');
+          }
+        }, 320);
+      }
     }
   } else {
-    // If unmarked from Your Flex, softly remove that single pill without rebuilding the grid
     for (const k of keys) {
       const meTok = shell.querySelector(`.cmp-flex-me-grid .tok[data-word="${CSS.escape(k)}"]`);
       if (meTok) meTok.remove();
@@ -2679,6 +2695,11 @@ function startCompareOrbits() {
 }
 
 async function loadCompareView(forceTarget = null, silent = false) {
+  if (forceTarget !== null && forceTarget !== compareTargetId) {
+    cmpMeDeckIdx = 0;
+    cmpThemDeckIdx = 0;
+    cmpFlexDismissed = new Set();
+  }
   if (forceTarget !== null) compareTargetId = forceTarget;
   const shell = $('#cmp-shell');
   if (!shell) return;
@@ -2952,6 +2973,11 @@ function playTradeHaptic(kind) {
     playTone(587.33, 0, 0.12, 0.035, 'sine', 880);
     return 0;
   }
+  if (kind === 'riffle') {
+    // Crisp physical cardstock flick
+    playTone(740, 0, 0.028, 0.028, 'triangle', 340);
+    return 0;
+  }
   return 0;
 }
 
@@ -3091,6 +3117,171 @@ function renderTradeCardTile(c, side, themObj) {
   });
 }
 
+function renderCoinTokenHtml(item, idx = 0) {
+  const w = typeof item === 'string' ? item : (item.word || '');
+  const mn = typeof item === 'string' ? '' : (item.meaning || '');
+  const rk = typeof item === 'string' ? null : item.freq_rank;
+  const isKata = isKatakanaFlexItem(item);
+  const subTag = isKata ? 'カタカナ' : (rk ? `#${Number(rk).toLocaleString()}` : '');
+  const tip = `${w}${rk ? ` · #${rk}` : ''}${mn ? ` · ${mn}` : ''} (Click ✓ · Right-click × · Shift+Hover Dict)`;
+  const lenCls = w.length >= 6 ? ' is-long' : (w.length >= 4 ? ' is-med' : '');
+  return `
+    <div class="td-coin tok${isKata ? ' is-kata' : ''}${idx === 0 ? ' is-lead' : ''}${lenCls}" data-cal-chip="${esc(w)}" data-td-coin-claim="${esc(w)}" data-word="${esc(w)}" data-surf="${esc(w)}" data-pos="" data-ctx="${esc(w)}" data-autoign="0" style="--stagger:${Math.min(idx, 8) * 28}ms" role="button" tabindex="0" title="${esc(tip)}">
+      <button type="button" class="td-coin-skip" data-td-coin-skip="${esc(w)}" title="Skip" aria-label="Skip ${esc(w)}">×</button>
+      <span class="td-coin-word jp">${esc(w)}</span>
+      ${subTag ? `<span class="td-coin-sub">${esc(subTag)}</span>` : ''}
+    </div>`;
+}
+
+function renderStackedDeckHtml(cards, idx, side, themObj, ownerName, ownerCol, i1Count) {
+  const isThem = side === 'them';
+  const total = cards.length;
+  if (!total) {
+    return `
+      <div class="td-deck-col${isThem ? ' is-peer' : ''}" data-td-deck-col="${side}" style="--wing-col:${esc(ownerCol)}">
+        <div class="td-deck-hd">
+          <span class="td-col-title-grp">
+            <span class="td-col-dot" style="background:${esc(ownerCol)}"></span>
+            <span class="td-col-title">${esc(ownerName)}</span>
+          </span>
+          <span class="td-col-stat">0</span>
+        </div>
+        <div class="td-deck-empty">${isThem ? 'No synced cards yet.' : 'No cards yet.'}</div>
+      </div>`;
+  }
+  const curIdx = ((idx % total) + total) % total;
+  const topCard = cards[curIdx];
+  const nextCard = total > 1 ? cards[(curIdx + 1) % total] : null;
+  const depth = Math.min(4, Math.max(0, total - 1));
+  let edgesHtml = '';
+  for (let i = depth; i >= 1; i--) {
+    edgesHtml += `<div class="td-deck-edge" style="--d:${i}" aria-hidden="true"></div>`;
+  }
+  const peekHtml = nextCard
+    ? `<button type="button" class="td-deck-peek${isThem ? ' is-right' : ' is-left'}" data-td-riffle="${side}" data-td-dir="1" title="Next card: ${esc(nextCard.target_word || '')}" aria-label="Next card">
+        ${nextCard.image_url ? `<img class="td-peek-img" src="${esc(nextCard.image_url)}" alt="" loading="lazy" onerror="this.style.display='none'">` : ''}
+        <span class="td-peek-word jp">${esc(nextCard.target_word || '')}</span>
+      </button>`
+    : '';
+
+  return `
+    <div class="td-deck-col${isThem ? ' is-peer' : ''}" data-td-deck-col="${side}" style="--wing-col:${esc(ownerCol)}">
+      <div class="td-deck-hd">
+        <span class="td-col-title-grp">
+          <span class="td-col-dot" style="background:${esc(ownerCol)}"></span>
+          <span class="td-col-title">${esc(ownerName)}</span>
+        </span>
+        <span class="td-col-stat" title="${i1Count} i+1">${curIdx + 1} / ${total}</span>
+      </div>
+      <div class="td-deck-stage" data-td-deck-stage="${side}">
+        ${edgesHtml}
+        ${peekHtml}
+        <div class="td-deck-top" data-td-deck-top="${side}">
+          ${renderTradeCardTile(topCard, side, themObj)}
+        </div>
+      </div>
+      ${total > 1 ? `
+      <div class="td-deck-nav">
+        <button type="button" class="td-riffle-btn" data-td-riffle="${side}" data-td-dir="-1" title="Previous card" aria-label="Previous card">‹</button>
+        <span class="td-deck-pos">${curIdx + 1} / ${total}</span>
+        <button type="button" class="td-riffle-btn" data-td-riffle="${side}" data-td-dir="1" title="Next card" aria-label="Next card">›</button>
+      </div>` : ''}
+    </div>`;
+}
+
+function riffleTradeDeck(side, delta) {
+  if (!compareData) return;
+  const isThem = side === 'them';
+  const cards = isThem ? (compareData.their_cards || []) : (compareData.my_cards || []);
+  if (cards.length <= 1) return;
+  if (isThem) cmpThemDeckIdx = ((cmpThemDeckIdx + delta) % cards.length + cards.length) % cards.length;
+  else cmpMeDeckIdx = ((cmpMeDeckIdx + delta) % cards.length + cards.length) % cards.length;
+  playTradeHaptic('riffle');
+  const col = document.querySelector(`#cmp-trade-body [data-td-deck-col="${side}"]`);
+  if (!col) { renderCompareView(true); return; }
+  const me = compareData.me;
+  const them = compareData.them;
+  const ts = compareData.trade_summary || {};
+  const tmp = document.createElement('div');
+  tmp.innerHTML = renderStackedDeckHtml(
+    cards,
+    isThem ? cmpThemDeckIdx : cmpMeDeckIdx,
+    side,
+    them,
+    isThem ? them.display_name : me.display_name,
+    isThem ? (them.avatar_color || '#6366F1') : (me.avatar_color || '#F59E0B'),
+    isThem ? Number(ts.for_me_i1 || 0) : Number(ts.for_them_i1 || 0)
+  );
+  const fresh = tmp.firstElementChild;
+  if (fresh) {
+    col.replaceWith(fresh);
+    const topEl = fresh.querySelector('.td-deck-top');
+    if (topEl) topEl.classList.add(delta >= 0 ? 'is-riffle-in-next' : 'is-riffle-in-prev');
+  }
+}
+
+function shootTradeCoinEl(coinEl, isClaim, fromDictSync = false) {
+  if (!coinEl || coinEl.classList.contains('is-shot-claim') || coinEl.classList.contains('is-shot-skip')) return;
+  const w = coinEl.dataset.calChip || coinEl.dataset.tdCoinClaim || '';
+  if (!w) return;
+  if (popOpen && popAnchorEl && coinEl.contains(popAnchorEl)) closeDictPop(false);
+  cmpFlexDismissed.add(w);
+  const lane = coinEl.parentElement;
+
+  if (isClaim) {
+    const streak = playTradeHaptic('token-claim');
+    spawnTradeSpark(coinEl, streak > 1 ? `+1 ×${streak}` : '+1', '#34D399');
+    if (!fromDictSync) {
+      updateCmpOverlapCountsInPlace(w, 'known');
+      setWordStatus(w, 'known', '', true);
+    }
+    const comboEl = $('#td-combo-badge');
+    if (comboEl) {
+      if (streak >= 2) {
+        comboEl.textContent = `×${streak}`;
+        comboEl.hidden = false;
+        comboEl.classList.remove('is-pop');
+        void comboEl.offsetWidth;
+        comboEl.classList.add('is-pop');
+        clearTimeout(_tdComboTimer);
+        _tdComboTimer = setTimeout(() => { if ($('#td-combo-badge')) $('#td-combo-badge').hidden = true; }, 2400);
+      }
+    }
+    coinEl.classList.add('is-shot-claim');
+  } else {
+    playTradeHaptic('token-skip');
+    coinEl.classList.add('is-shot-skip');
+  }
+
+  setTimeout(() => {
+    cmpFlexShown.delete(w);
+    const eligible = filterCmpFlexItems(getCmpFlexEligibleList('only_them'), cmpThemFlexQuery);
+    const replacement = eligible.find(cand => {
+      const cw = typeof cand === 'string' ? cand : (cand.word || '');
+      return cw && cw !== w && !cmpFlexShown.has(cw);
+    }) || null;
+    if (coinEl.parentNode) coinEl.remove();
+    if (lane) {
+      if (replacement) {
+        const rw = typeof replacement === 'string' ? replacement : (replacement.word || '');
+        cmpFlexShown.add(rw);
+        const tmp = document.createElement('div');
+        tmp.innerHTML = renderCoinTokenHtml(replacement, 1);
+        const fresh = tmp.firstElementChild;
+        if (fresh) {
+          fresh.classList.add('is-entering');
+          lane.appendChild(fresh);
+        }
+      }
+      const remaining = lane.querySelectorAll('.td-coin');
+      remaining.forEach((el, i) => el.classList.toggle('is-lead', i === 0));
+      if (!remaining.length) {
+        lane.innerHTML = `<div class="td-empty">All synced.</div>`;
+      }
+    }
+  }, isClaim ? 230 : 180);
+}
+
 function renderCompareView(preserveScroll = false) {
   const shell = $('#cmp-shell');
   if (!shell || !compareData) return;
@@ -3108,54 +3299,30 @@ function renderCompareView(preserveScroll = false) {
   const meCol = me.avatar_color || '#F59E0B';
   const thCol = them.avatar_color || '#6366F1';
 
-  // Shared anime list for measured non-overlapping hero orbit
+  // ONLY shared shows you both watched orbit around the 69% Sync Sunset!
   const shows = (compareData.shared_shows || []).filter(s => s.anime_id !== 'example-japanese-stories' && (s.title || '').toLowerCase() !== 'japanese stories');
   const animeShows = shows.filter(s => !(s.kind === 'youtube' || (s.title || '').startsWith('YT · ')));
 
-  // Left Wing (Your Tokens)
-  const myFlexAll = sortCmpFlexItems(filterCmpFlexItems(ov.only_me || [], cmpMeFlexQuery), cmpMeFlexSort);
-  const myFlexList = myFlexAll.slice(0, cmpMeFlexLimit);
-  const myFlexRem = Math.max(0, myFlexAll.length - myFlexList.length);
-  const myFlexHtml = myFlexList.length
-    ? myFlexList.map((item, idx) => {
-        const w = typeof item === 'string' ? item : (item.word || '');
-        const mn = typeof item === 'string' ? '' : (item.meaning || '');
-        const rk = typeof item === 'string' ? null : item.freq_rank;
-        const isKata = isKatakanaFlexItem(item);
-        const tip = rk ? `#${rk}${mn ? ' · ' + mn : ''}` : mn;
-        return `<span class="cmp-lg-pill tok${isKata ? ' is-kata' : ''}" data-word="${esc(w)}" data-surf="${esc(w)}" data-pos="" data-ctx="${esc(w)}" data-autoign="0" style="--stagger:${Math.min(idx, 18) * 16}ms" title="${esc(tip)}">${esc(w)}</span>`;
-      }).join('')
-    : `<div class="td-empty">${cmpMeFlexQuery || cmpMeFlexSort === 'katakana' ? 'No matches.' : 'None yet.'}</div>`;
-
-  // Right Wing (Peer's Rapid-Capture Tokens)
+  // Collectible Coin-Flip Token Shooter (6 active coins at a time!)
   const themFlexAll = filterCmpFlexItems(getCmpFlexEligibleList('only_them'), cmpThemFlexQuery);
   cmpFlexShown = new Set();
-  const stageSlice = themFlexAll.slice(0, cmpThemFlexLimit);
-  const themFlexRem = Math.max(0, themFlexAll.length - stageSlice.length);
-  cmpFlexCursor = stageSlice.length;
-  stageSlice.forEach(it => cmpFlexShown.add(typeof it === 'string' ? it : (it.word || '')));
-  const themFlexHtml = stageSlice.length
-    ? stageSlice.map((item, idx) => buildCmpFlexChipHtml(item, Math.min(idx, 18))).join('')
+  const coinSlice = themFlexAll.slice(0, CMP_COIN_LANE_SIZE);
+  cmpFlexCursor = coinSlice.length;
+  coinSlice.forEach(it => cmpFlexShown.add(typeof it === 'string' ? it : (it.word || '')));
+  const coinLaneHtml = coinSlice.length
+    ? coinSlice.map((item, idx) => renderCoinTokenHtml(item, idx)).join('')
     : `<div class="td-empty">${cmpThemFlexQuery || cmpThemFlexSort === 'katakana' ? 'No matches.' : 'All synced.'}</div>`;
 
-  // Two-Sided Engine-Ranked Card Decks (floating bare .ca-card directly on open canvas!)
+  // Two Physical 3D Stacked Card Decks
   const myCardsAll = compareData.my_cards || [];
   const theirCardsAll = compareData.their_cards || [];
-  const myCardsSlice = myCardsAll.slice(0, cmpMeCardsLimit);
-  const theirCardsSlice = theirCardsAll.slice(0, cmpThemCardsLimit);
-  const myCardsRem = Math.max(0, myCardsAll.length - myCardsSlice.length);
-  const theirCardsRem = Math.max(0, theirCardsAll.length - theirCardsSlice.length);
-
-  const myCardsHtml = myCardsSlice.length
-    ? myCardsSlice.map(c => renderTradeCardTile(c, 'me', them)).join('')
-    : `<div class="td-empty">No cards yet.</div>`;
-  const theirCardsHtml = theirCardsSlice.length
-    ? theirCardsSlice.map(c => renderTradeCardTile(c, 'them', them)).join('')
-    : `<div class="td-empty">No synced cards yet.</div>`;
+  const forMeI1 = Number(ts.for_me_i1 || 0);
+  const forThemI1 = Number(ts.for_them_i1 || 0);
+  const kataForMe = Number(ts.katakana_for_me || 0);
 
   const meRk = me.rank || computeImmersionRank(me.known_count || 0);
   const thRk = them.rank || computeImmersionRank(them.known_count || 0);
-  const fmtRankJp = rk => `${rk.jp || ''}${rk.sub ? ' ' + rk.sub : ''}`.trim();
+  const fmtRankJp = rk => `${rk.jp || ''}${rk.sub ? ' ' + rk.sub : ''}`.trim().replace(/Ⅱ/g, 'II').replace(/Ⅰ/g, 'I');
   const syncPct = Math.max(0, Math.min(100, Number(ov.pct ?? 0)));
   const syncCol = syncPct >= 80 ? '#34D399'
     : (syncPct >= 60 ? '#818CF8'
@@ -3163,9 +3330,8 @@ function renderCompareView(preserveScroll = false) {
         : (syncPct >= 20 ? '#A78BFA' : '#64748B')));
   const syncMix = `${Math.round(18 + (syncPct / 100) * 32)}%`;
 
-  // Shared anime orbit strictly outside the measured .cmp-vs-core bounding box (0px text overlap!)
+  // Shared-only anime orbit around 69% Sunset (zero per-avatar side dots!)
   const sharedAnimeOrbs = animeShows.filter(s => s.thumb_url).slice(0, 8);
-  const sharedAnimeIds = new Set(sharedAnimeOrbs.map(s => s.anime_id));
   const heroFloatsHtml = sharedAnimeOrbs.length
     ? `<div class="cmp-hero-floats" data-orbit-group="shared" data-orbit-rx="182" data-orbit-ry="82" data-orbit-speed="0.16" data-orbit-orb-r="21">${sharedAnimeOrbs.map((s, i) => {
         const baseRad = ((Math.PI * 2) / sharedAnimeOrbs.length) * i - Math.PI / 4;
@@ -3180,10 +3346,6 @@ function renderCompareView(preserveScroll = false) {
   const curLens = (typeof profPeerLens !== 'undefined' && profPeerLens === 'activity') ? 'activity' : 'trade';
   const showCardsSec = cmpTradeFilter !== 'tokens';
   const showTokensSec = cmpTradeFilter !== 'cards';
-  const forMeI1 = Number(ts.for_me_i1 || 0);
-  const forThemI1 = Number(ts.for_them_i1 || 0);
-  const kataForMe = Number(ts.katakana_for_me || 0);
-  const kataForThem = Number(ts.katakana_for_them || 0);
 
   shell.innerHTML = `
     <div class="cmp-hero cmp-hero-unified" style="--l-col:${esc(meCol)};--r-col:${esc(thCol)};--sync-col:${syncCol};--sync-mix:${syncMix}">
@@ -3199,7 +3361,7 @@ function renderCompareView(preserveScroll = false) {
       </div>
 
       <div class="cmp-fighter">
-        ${renderOrbitAvatarHtml(me, me.recent_7d_anime || [], sharedAnimeIds, 'me')}
+        ${renderCompareAvatarHtml(me)}
         <div style="min-width:0;flex:1">
           <div class="cmp-name-row">
             <span class="cmp-fname">${esc(me.display_name)}</span>
@@ -3223,7 +3385,7 @@ function renderCompareView(preserveScroll = false) {
       </div>
 
       <div class="cmp-fighter right">
-        ${renderOrbitAvatarHtml(them, them.recent_7d_anime || [], sharedAnimeIds, 'them')}
+        ${renderCompareAvatarHtml(them)}
         <div style="min-width:0;flex:1">
           <div class="cmp-name-row">
             <span class="cmp-fname">${esc(them.display_name)}</span>
@@ -3247,7 +3409,7 @@ function renderCompareView(preserveScroll = false) {
       <div class="cmp-trade-ctrls">
         <div class="prof-lg-filters" role="tablist" aria-label="Trade filter">
           <button type="button" class="prof-lg-fbtn${cmpTradeFilter === 'all' ? ' on' : ''}" data-td-filter="all">All</button>
-          <button type="button" class="prof-lg-fbtn${cmpTradeFilter === 'cards' ? ' on' : ''}" data-td-filter="cards">Cards</button>
+          <button type="button" class="prof-lg-fbtn${cmpTradeFilter === 'cards' ? ' on' : ''}" data-td-filter="cards">Decks</button>
           <button type="button" class="prof-lg-fbtn${cmpTradeFilter === 'tokens' ? ' on' : ''}" data-td-filter="tokens">Tokens</button>
         </div>
         ${showCardsSec ? `<button type="button" class="prof-seed-act td-shield-btn${cmpSpoilerShield ? ' on' : ''}" data-td-shield="1" title="Spoiler Shield: ${cmpSpoilerShield ? 'On' : 'Off'}" aria-label="Spoiler Shield">
@@ -3258,84 +3420,38 @@ function renderCompareView(preserveScroll = false) {
 
     <div id="cmp-trade-body" class="cmp-trade-body"${curLens !== 'trade' ? ' hidden' : ''}>
       ${showCardsSec ? `
-      <section class="td-section td-cards-section">
-        <div class="td-two-col">
-          <div class="td-col" style="--wing-col:${esc(meCol)}">
-            <div class="td-col-hd">
-              <span class="td-col-title-grp">
-                <span class="td-col-dot" style="background:${esc(meCol)}"></span>
-                <span class="td-col-title">${esc(me.display_name)}</span>
-              </span>
-              <span class="td-col-stat" title="${forThemI1} i+1 for ${esc(them.display_name)}">${myCardsAll.length}</span>
-            </div>
-            <div class="td-cards-stack">${myCardsHtml}</div>
-            ${myCardsRem > 0 ? `<div class="cmp-flex-foot"><button type="button" class="yt-pill" data-td-me-cards="6">+${Math.min(6, myCardsRem)}</button></div>` : ''}
+      <section class="td-section td-decks-section">
+        <div class="td-decks-row">
+          ${renderStackedDeckHtml(myCardsAll, cmpMeDeckIdx, 'me', them, me.display_name, meCol, forThemI1)}
+          <div class="td-decks-mid" aria-hidden="true">
+            <span class="td-decks-swap">⇄</span>
           </div>
-
-          <div class="td-col is-peer" style="--wing-col:${esc(thCol)}">
-            <div class="td-col-hd">
-              <span class="td-col-title-grp">
-                <span class="td-col-dot" style="background:${esc(thCol)}"></span>
-                <span class="td-col-title">${esc(them.display_name)}</span>
-              </span>
-              <span class="td-col-stat" title="${forMeI1} i+1 for you">${theirCardsAll.length}</span>
-            </div>
-            <div class="td-cards-stack">${theirCardsHtml}</div>
-            ${theirCardsRem > 0 ? `<div class="cmp-flex-foot"><button type="button" class="yt-pill" data-td-them-cards="6">+${Math.min(6, theirCardsRem)}</button></div>` : ''}
-          </div>
+          ${renderStackedDeckHtml(theirCardsAll, cmpThemDeckIdx, 'them', them, them.display_name, thCol, forMeI1)}
         </div>
       </section>` : ''}
 
       ${showTokensSec ? `
-      <section class="td-section td-tokens-section">
-        <div class="cmp-flex-wings">
-          <div class="cmp-flex-wing" style="--wing-col:${esc(meCol)}">
-            <div class="cmp-flex-wing-hd">
-              <div class="cmp-flex-wing-meta">
-                <span class="cmp-flex-wing-title">Tokens</span>
-                <span class="cmp-flex-wing-cnt" data-cmp-me-flex-cnt="1">${(ov.only_me_count || 0).toLocaleString()}</span>
-              </div>
-              <div class="cmp-flex-wing-ctrls">
-                <select id="cmp-me-flex-sort" class="ke-sort cmp-flex-sort" aria-label="Sort your tokens">
-                  <option value="common"${cmpMeFlexSort === 'common' ? ' selected' : ''}>Common</option>
-                  <option value="katakana"${cmpMeFlexSort === 'katakana' ? ' selected' : ''}>カタカナ (${kataForThem})</option>
-                  <option value="rare"${cmpMeFlexSort === 'rare' ? ' selected' : ''}>Rare</option>
-                </select>
-                <input type="search" id="cmp-me-flex-q" class="cmp-flex-q" value="${esc(cmpMeFlexQuery)}" placeholder="Filter…">
-              </div>
-            </div>
-            <div class="cmp-flex-me-grid">${myFlexHtml}</div>
-            ${(myFlexRem > 0 || cmpMeFlexLimit > CMP_ME_FLEX_SIZE) ? `
-              <div class="cmp-flex-foot">
-                ${myFlexRem > 0 ? `<button type="button" class="yt-pill" data-cmp-me-more="60">+${Math.min(60, myFlexRem)}</button>` : ''}
-                ${myFlexRem > 0 ? `<button type="button" class="yt-pill" data-cmp-me-more="all">All (${myFlexAll.length.toLocaleString()})</button>` : ''}
-                ${cmpMeFlexLimit > CMP_ME_FLEX_SIZE ? `<button type="button" class="yt-pill" data-cmp-me-more="reset">Less</button>` : ''}
-              </div>` : ''}
+      <section class="td-section td-coin-shooter" style="--l-col:${esc(meCol)};--r-col:${esc(thCol)}">
+        <div class="td-coin-hd">
+          <div class="td-coin-sort-pills" role="tablist" aria-label="Token filter">
+            <button type="button" class="prof-lg-fbtn${cmpThemFlexSort === 'likely' ? ' on' : ''}" data-td-coin-sort="likely">Likely</button>
+            <button type="button" class="prof-lg-fbtn${cmpThemFlexSort === 'katakana' ? ' on' : ''}" data-td-coin-sort="katakana">カタカナ${kataForMe ? ` · ${kataForMe}` : ''}</button>
+            <button type="button" class="prof-lg-fbtn${cmpThemFlexSort === 'common' ? ' on' : ''}" data-td-coin-sort="common">Common</button>
+            <button type="button" class="prof-lg-fbtn${cmpThemFlexSort === 'rare' ? ' on' : ''}" data-td-coin-sort="rare">Rare</button>
           </div>
-
-          <div class="cmp-flex-wing right" style="--wing-col:${esc(thCol)}">
-            <div class="cmp-flex-wing-hd">
-              <div class="cmp-flex-wing-meta">
-                <span class="cmp-flex-wing-title">Tokens</span>
-                <span class="cmp-flex-wing-cnt" data-cmp-them-flex-cnt="1">${(ov.only_them_count || 0).toLocaleString()}</span>
-              </div>
-              <div class="cmp-flex-wing-ctrls">
-                <select id="cmp-them-flex-sort" class="ke-sort cmp-flex-sort" aria-label="Sort tokens">
-                  <option value="likely"${cmpThemFlexSort === 'likely' ? ' selected' : ''}>Likely</option>
-                  <option value="katakana"${cmpThemFlexSort === 'katakana' ? ' selected' : ''}>カタカナ (${kataForMe})</option>
-                  <option value="common"${cmpThemFlexSort === 'common' ? ' selected' : ''}>Common</option>
-                  <option value="rare"${cmpThemFlexSort === 'rare' ? ' selected' : ''}>Rare</option>
-                </select>
-                <input type="search" id="cmp-them-flex-q" class="cmp-flex-q" value="${esc(cmpThemFlexQuery)}" placeholder="Filter…">
-              </div>
-            </div>
-            <div class="cmp-word-box">${themFlexHtml}</div>
-            ${(themFlexRem > 0 || cmpThemFlexLimit > CMP_FLEX_STAGE_SIZE) ? `
-              <div class="cmp-flex-foot">
-                ${themFlexRem > 0 ? `<button type="button" class="yt-pill" data-cmp-them-more="60">+${Math.min(60, themFlexRem)}</button>` : ''}
-                ${themFlexRem > 0 ? `<button type="button" class="yt-pill" data-cmp-them-more="all">All (${themFlexAll.length.toLocaleString()})</button>` : ''}
-                ${cmpThemFlexLimit > CMP_FLEX_STAGE_SIZE ? `<button type="button" class="yt-pill" data-cmp-them-more="reset">Less</button>` : ''}
-              </div>` : ''}
+          <input type="search" id="cmp-them-flex-q" class="cmp-flex-q" value="${esc(cmpThemFlexQuery)}" placeholder="Filter…">
+        </div>
+        <div class="td-coin-stage">
+          <button type="button" class="td-coin-pile" data-open-known-explorer="${esc(me.id)}" title="Your unique tokens">
+            <span class="td-pile-lbl">${esc(me.display_name)}</span>
+            <span class="td-pile-num" data-td-my-stack="1" data-cmp-me-flex-cnt="1">${(ov.only_me_count || 0).toLocaleString()}</span>
+            <span class="td-combo-badge" id="td-combo-badge" hidden>×2</span>
+          </button>
+          <span class="td-coin-arrow" aria-hidden="true">◀</span>
+          <div class="td-coin-lane" id="td-coin-lane">${coinLaneHtml}</div>
+          <div class="td-coin-pool" title="${esc(them.display_name)}'s remaining tokens">
+            <span class="td-pile-lbl">${esc(them.display_name)}</span>
+            <span class="td-pile-num" data-td-peer-pool="1" data-cmp-them-flex-cnt="1">${(ov.only_them_count || 0).toLocaleString()}</span>
           </div>
         </div>
       </section>` : ''}
@@ -3349,13 +3465,84 @@ function renderCompareView(preserveScroll = false) {
 }
 
 if ($('#cmp-shell')) {
-  // Subtle physical 3D tilt + specular foil sheen on bare Trade Desk cards
+  // Interactive 3D foil tilt + multi-layer parallax + horizontal pull/toss drag on 3D Stacked Decks
   let _tdTiltedCard = null;
+  let _tdDrag = null;
+  let _tdLastWheelMs = 0;
+
+  $('#cmp-shell').addEventListener('wheel', e => {
+    const stage = e.target.closest('[data-td-deck-stage]');
+    if (!stage) return;
+    const mag = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (Math.abs(mag) < 12) return;
+    e.preventDefault();
+    const now = Date.now();
+    if (now - _tdLastWheelMs < 150) return;
+    _tdLastWheelMs = now;
+    riffleTradeDeck(stage.dataset.tdDeckStage, mag > 0 ? 1 : -1);
+  }, { passive: false });
+
+  $('#cmp-shell').addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    if (e.target.closest('button')) return;
+    const card = e.target.closest('.td-deck-top .ca-card.td-card:not(.is-shielded)');
+    if (!card) return;
+    const stage = card.closest('[data-td-deck-stage]');
+    if (!stage) return;
+    _tdDrag = {
+      card,
+      side: stage.dataset.tdDeckStage,
+      startX: e.clientX,
+      startY: e.clientY,
+      dx: 0,
+      moved: false,
+    };
+  });
+
+  window.addEventListener('pointermove', e => {
+    if (!_tdDrag) return;
+    const dx = e.clientX - _tdDrag.startX;
+    const dy = e.clientY - _tdDrag.startY;
+    if (!_tdDrag.moved && Math.hypot(dx, dy) > 10 && Math.abs(dx) > Math.abs(dy)) {
+      _tdDrag.moved = true;
+      _tdDrag.card.classList.add('is-dragging-deck');
+    }
+    if (_tdDrag.moved) {
+      _tdDrag.dx = dx;
+      const clamped = Math.max(-140, Math.min(140, dx));
+      const rot = (clamped * 0.08).toFixed(2);
+      _tdDrag.card.style.transform = `translate3d(${clamped}px, ${Math.min(12, Math.abs(clamped) * 0.08)}px, 0) rotate(${rot}deg)`;
+    }
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (!_tdDrag) return;
+    const d = _tdDrag;
+    _tdDrag = null;
+    if (!d.moved) return;
+    d.card.classList.remove('is-dragging-deck');
+    d.card.style.transform = '';
+    // Suppress accidental click right after a drag gesture
+    d.card.dataset.justDragged = '1';
+    setTimeout(() => { delete d.card.dataset.justDragged; }, 80);
+
+    if (d.side === 'them' && d.dx < -78) {
+      d.card.querySelector('.ca-trade-claim')?.click();
+    } else if (d.side === 'me' && d.dx > 78) {
+      d.card.querySelector('.ca-trade-offer')?.click();
+    } else if (Math.abs(d.dx) > 54) {
+      riffleTradeDeck(d.side, d.dx < 0 ? 1 : -1);
+    }
+  });
+
   $('#cmp-shell').addEventListener('pointermove', e => {
+    if (_tdDrag && _tdDrag.moved) return;
     const card = e.target.closest('.ca-card.td-card:not(.is-shielded)');
     if (_tdTiltedCard && _tdTiltedCard !== card) {
       _tdTiltedCard.style.removeProperty('--td-rx');
       _tdTiltedCard.style.removeProperty('--td-ry');
+      _tdTiltedCard.style.removeProperty('--td-px');
+      _tdTiltedCard.style.removeProperty('--td-py');
       _tdTiltedCard.classList.remove('is-tilting');
       _tdTiltedCard = null;
     }
@@ -3364,12 +3551,14 @@ if ($('#cmp-shell')) {
     if (r.width < 10 || r.height < 10) return;
     const px = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
     const py = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
-    const ry = ((px - 0.5) * 8).toFixed(2);
-    const rx = ((0.5 - py) * 7).toFixed(2);
+    const ry = ((px - 0.5) * 9).toFixed(2);
+    const rx = ((0.5 - py) * 8).toFixed(2);
     card.style.setProperty('--td-rx', `${rx}deg`);
     card.style.setProperty('--td-ry', `${ry}deg`);
     card.style.setProperty('--td-mx', `${Math.round(px * 100)}%`);
     card.style.setProperty('--td-my', `${Math.round(py * 100)}%`);
+    card.style.setProperty('--td-px', `${((px - 0.5) * -8).toFixed(1)}px`);
+    card.style.setProperty('--td-py', `${((py - 0.5) * -6).toFixed(1)}px`);
     card.classList.add('is-tilting');
     _tdTiltedCard = card;
   });
@@ -3377,40 +3566,28 @@ if ($('#cmp-shell')) {
     if (_tdTiltedCard) {
       _tdTiltedCard.style.removeProperty('--td-rx');
       _tdTiltedCard.style.removeProperty('--td-ry');
+      _tdTiltedCard.style.removeProperty('--td-px');
+      _tdTiltedCard.style.removeProperty('--td-py');
       _tdTiltedCard.classList.remove('is-tilting');
       _tdTiltedCard = null;
     }
   });
 
+  // Right-click any Coin Token to swiftly skip it!
+  $('#cmp-shell').addEventListener('contextmenu', e => {
+    const coin = e.target.closest('.td-coin');
+    if (!coin) return;
+    e.preventDefault();
+    shootTradeCoinEl(coin, false);
+  });
+
   $('#cmp-shell').addEventListener('input', e => {
-    if (e.target.id === 'cmp-me-flex-q') {
-      cmpMeFlexQuery = e.target.value || '';
-      const pos = e.target.selectionStart || cmpMeFlexQuery.length;
-      renderCompareView(true);
-      const inp = $('#cmp-me-flex-q');
-      if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
-      return;
-    }
     if (e.target.id === 'cmp-them-flex-q') {
       cmpThemFlexQuery = e.target.value || '';
       const pos = e.target.selectionStart || cmpThemFlexQuery.length;
       renderCompareView(true);
       const inp = $('#cmp-them-flex-q');
       if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
-      return;
-    }
-  });
-  $('#cmp-shell').addEventListener('change', e => {
-    if (e.target.id === 'cmp-me-flex-sort') {
-      cmpMeFlexSort = e.target.value || 'common';
-      try { localStorage.setItem('sango.cmpMeFlexSort', cmpMeFlexSort); } catch {}
-      renderCompareView(true);
-      return;
-    }
-    if (e.target.id === 'cmp-them-flex-sort') {
-      cmpThemFlexSort = e.target.value || 'likely';
-      try { localStorage.setItem('sango.cmpThemFlexSort', cmpThemFlexSort); } catch {}
-      renderCompareView(true);
       return;
     }
   });
@@ -3443,10 +3620,23 @@ if ($('#cmp-shell')) {
       renderCompareView(true);
       return;
     }
+    const coinSort = e.target.closest('[data-td-coin-sort]');
+    if (coinSort) {
+      cmpThemFlexSort = coinSort.dataset.tdCoinSort || 'likely';
+      try { localStorage.setItem('sango.cmpThemFlexSort', cmpThemFlexSort); } catch {}
+      renderCompareView(true);
+      return;
+    }
     const shieldBtn = e.target.closest('[data-td-shield]');
     if (shieldBtn) {
       cmpSpoilerShield = !cmpSpoilerShield;
       renderCompareView(true);
+      return;
+    }
+    const riffleBtn = e.target.closest('[data-td-riffle]');
+    if (riffleBtn) {
+      e.stopPropagation();
+      riffleTradeDeck(riffleBtn.dataset.tdRiffle, Number(riffleBtn.dataset.tdDir || 1));
       return;
     }
     const revBtn = e.target.closest('[data-td-reveal]');
@@ -3463,16 +3653,17 @@ if ($('#cmp-shell')) {
       }
       return;
     }
-    const meCardsMore = e.target.closest('[data-td-me-cards]');
-    if (meCardsMore) {
-      cmpMeCardsLimit += Number(meCardsMore.dataset.tdMeCards || 6);
-      renderCompareView(true);
+    const coinSkip = e.target.closest('[data-td-coin-skip]');
+    if (coinSkip) {
+      e.stopPropagation();
+      shootTradeCoinEl(coinSkip.closest('.td-coin'), false);
       return;
     }
-    const themCardsMore = e.target.closest('[data-td-them-cards]');
-    if (themCardsMore) {
-      cmpThemCardsLimit += Number(themCardsMore.dataset.tdThemCards || 6);
-      renderCompareView(true);
+    const coinClaim = e.target.closest('.td-coin[data-td-coin-claim]');
+    if (coinClaim) {
+      e.stopPropagation();
+      if (e.shiftKey) { openDictPop(coinClaim); return; }
+      shootTradeCoinEl(coinClaim, true);
       return;
     }
     const offerBtn = e.target.closest('[data-td-offer-card]');
@@ -3496,74 +3687,12 @@ if ($('#cmp-shell')) {
             }
             offerBtn.classList.add('saved');
             offerBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+            setTimeout(() => riffleTradeDeck('me', 1), 360);
           }
         }
       } finally {
         offerBtn.dataset.busy = '';
       }
-      return;
-    }
-    const meMore = e.target.closest('[data-cmp-me-more]');
-    if (meMore) {
-      const v = meMore.dataset.cmpMeMore;
-      cmpMeFlexLimit = v === 'all' ? 500000 : (v === 'reset' ? CMP_ME_FLEX_SIZE : cmpMeFlexLimit + Number(v || 60));
-      renderCompareView(true);
-      return;
-    }
-    const themMore = e.target.closest('[data-cmp-them-more]');
-    if (themMore) {
-      const v = themMore.dataset.cmpThemMore;
-      cmpThemFlexLimit = v === 'all' ? 500000 : (v === 'reset' ? CMP_FLEX_STAGE_SIZE : cmpThemFlexLimit + Number(v || 60));
-      renderCompareView(true);
-      return;
-    }
-    // Counterpart's Collectible Tokens (✓ captures with pentatonic combo + spark, × swiftly skips)
-    const calYes = e.target.closest('.cmp-word-box [data-cal-yes]');
-    const calNo = e.target.closest('.cmp-word-box [data-cal-no]');
-    if (calYes || calNo) {
-      e.stopPropagation();
-      const chip = (calYes || calNo).closest('[data-cal-chip]');
-      if (!chip || chip.classList.contains('sinking') || chip.classList.contains('is-captured') || chip.classList.contains('is-skipped')) return;
-      const w = calYes ? calYes.dataset.calYes : calNo.dataset.calNo;
-      if (w) {
-        if (popOpen && popAnchorEl && chip.contains(popAnchorEl)) closeDictPop(false);
-        cmpFlexDismissed.add(w);
-        if (calYes) {
-          const streak = playTradeHaptic('token-claim');
-          spawnTradeSpark(calYes, streak > 1 ? `+1 ×${streak}` : '+1', '#34D399');
-          updateCmpOverlapCountsInPlace(w, 'known');
-          setWordStatus(w, 'known', '', true);
-          chip.classList.add('is-captured');
-        } else {
-          playTradeHaptic('token-skip');
-          chip.classList.add('is-skipped');
-        }
-        setTimeout(() => {
-          const eligible = filterCmpFlexItems(getCmpFlexEligibleList('only_them'), cmpThemFlexQuery);
-          const replacement = eligible.find(cand => {
-            const cw = typeof cand === 'string' ? cand : (cand.word || '');
-            return cw && cw !== w && !cmpFlexShown.has(cw);
-          }) || null;
-          cmpFlexShown.delete(w);
-          if (replacement && chip.parentNode) {
-            const rw = typeof replacement === 'string' ? replacement : (replacement.word || '');
-            cmpFlexShown.add(rw);
-            const tmp = document.createElement('div');
-            tmp.innerHTML = buildCmpFlexChipHtml(replacement, 0);
-            const fresh = tmp.firstElementChild;
-            if (fresh) chip.replaceWith(fresh);
-            else chip.classList.add('gone');
-          } else {
-            chip.classList.add('gone');
-          }
-        }, calYes ? 320 : 220);
-      }
-      return;
-    }
-    const wTok = e.target.closest('.cmp-word-box .tok, .cmp-flex-me-grid .tok');
-    if (wTok) {
-      e.stopPropagation();
-      openDictPop(wTok);
       return;
     }
     const keBtn = e.target.closest('[data-open-known-explorer]');
@@ -3585,10 +3714,6 @@ if ($('#cmp-shell')) {
     if (e.target.closest('#cmp-refresh')) { loadCompareView(compareTargetId); return; }
     const rival = e.target.closest('[data-cmp-target]');
     if (rival) { loadCompareView(rival.dataset.cmpTarget); return; }
-    const wtab = e.target.closest('[data-cmp-wtab]');
-    if (wtab) { compareWordTab = wtab.dataset.cmpWtab; renderCompareView(true); return; }
-    const cside = e.target.closest('[data-cmp-cside]');
-    if (cside) { compareCardSide = cside.dataset.cmpCside; renderCompareView(true); return; }
     const mediaBtn = e.target.closest('[data-cmp-media-kind]');
     if (mediaBtn) {
       const k = mediaBtn.dataset.cmpMediaKind;
@@ -3617,9 +3742,11 @@ if ($('#cmp-shell')) {
       toggleCardArtifactPlay(playBtn);
       return;
     }
-    // Claiming or opening ANY card in the Trade Desk hot-loads straight into Card Creator if open!
+    // Claiming or opening ANY card on the 3D Deck hot-loads straight into Card Creator if open!
     const openCard = e.target.closest('[data-cmp-open-card]');
     if (openCard) {
+      const cardEl = openCard.closest('.ca-card');
+      if (cardEl && cardEl.dataset.justDragged === '1') return;
       e.stopPropagation();
       const cardId = openCard.dataset.cmpOpenCard;
       const owner = openCard.dataset.cmpOwner;
@@ -3635,7 +3762,6 @@ if ($('#cmp-shell')) {
       }
       if (openCard.dataset.busy === '1') return;
       openCard.dataset.busy = '1';
-      const cardEl = openCard.closest('.ca-card');
       const claimOrb = cardEl?.querySelector('.ca-trade-claim') || openCard;
       try {
         const res = await api('/api/cards/clone', {
@@ -3664,7 +3790,9 @@ if ($('#cmp-shell')) {
             claimOrb.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
           }
           const alreadyOpenInSangos = isCardsStudioVisible();
-          if (!alreadyOpenInSangos) {
+          if (alreadyOpenInSangos) {
+            setTimeout(() => riffleTradeDeck('them', 1), 380);
+          } else {
             setTab('cards');
             renderCardsStudio(true);
           }

@@ -1008,31 +1008,9 @@ function renderLivingTimelineSeed(pub) {
     ? selBarObj.fullDate
     : (profTimelineRange === '7d' ? 'Last 7 days' : profTimelineRange === '30d' ? 'Last 30 days' : 'All time');
 
-  // Top N watched anime for Personal Orbital Hero (prefer server pub.top_anime, fallback to local history)
-  let topAnimeOrbs = Array.isArray(pub?.top_anime) ? pub.top_anime.filter(a => a && a.thumb_url).slice(0, 8) : [];
-  if (!topAnimeOrbs.length && !isPeer) {
-    const agg = new Map();
-    for (const h of allHist) {
-      if (isHistoryEntryYt(h) || !h.anime_id || h.anime_id === 'example-japanese-stories') continue;
-      const libA = typeof getAnime === 'function' ? getAnime(h.anime_id) : null;
-      if (!libA || !libA.has_cover) continue;
-      const cur = agg.get(h.anime_id) || { anime_id: h.anime_id, title: libA.title || h.anime_title, thumb_url: `/cover/${encodeURIComponent(h.anime_id)}?v=2`, secs: 0 };
-      cur.secs += Number(h.duration_secs || 0);
-      agg.set(h.anime_id, cur);
-    }
-    topAnimeOrbs = [...agg.values()].sort((a, b) => b.secs - a.secs).slice(0, 8);
-  }
-
-  const personalOrbsHtml = !isPeer && topAnimeOrbs.length
-    ? `<div class="cmp-hero-floats prof-personal-floats" data-orbit-group="personal" data-orbit-rx="210" data-orbit-ry="88" data-orbit-speed="0.16" data-orbit-orb-r="22">${topAnimeOrbs.map((a, i) => {
-        const baseRad = ((Math.PI * 2) / topAnimeOrbs.length) * i - Math.PI / 4;
-        return `<div class="cmp-hero-orb-slot" data-orbit-item="${baseRad.toFixed(4)}">
-          <button type="button" class="cmp-hero-orb" data-seed-anime="${esc(a.anime_id)}" title="${esc(a.title || '')}${a.secs ? ` · ${fmtHoursShort(a.secs)}` : ''}">
-            <img src="${esc(a.thumb_url)}" alt="" loading="lazy">
-          </button>
-        </div>`;
-      }).join('')}</div>`
-    : '';
+  const fmtSunsetRank = s => String(s || '').replace(/Ⅱ/g, 'II').replace(/Ⅰ/g, 'I');
+  const rkSunset = fmtSunsetRank(rk.full_title || rk.jp);
+  const rkNext = fmtSunsetRank(rk.next_label || '');
 
   const personalHeroHtml = isPeer ? '' : `
     <header class="prof-orbital-hero" style="--rk-c:${esc(rk.color || '#38BDF8')};--gr-c:${esc(gr.color || '#F59E0B')}">
@@ -1047,9 +1025,8 @@ function renderLivingTimelineSeed(pub) {
         </button>
       </div>
       <div class="prof-orbital-stage">
-        ${personalOrbsHtml}
-        <div class="prof-orbital-sunset" aria-hidden="true">
-          <span class="prof-sunset-rk">${esc(rk.full_title || rk.jp)}</span>
+        <div class="prof-orbital-sunset" title="Japanese Rank · Weekly Standing (${gr.score || 0} pts)">
+          <span class="prof-sunset-rk">${esc(rkSunset)}</span>
           <span class="prof-sunset-dot">·</span>
           <span class="prof-sunset-gr">${esc(gr.grade || 'C')}<small>${gr.score != null ? gr.score : ''}</small></span>
         </div>
@@ -1059,16 +1036,14 @@ function renderLivingTimelineSeed(pub) {
             <div class="prof-orbital-id">
               <div class="prof-seed-name-row">
                 <h1 class="prof-seed-name">${esc(acc.display_name || acc.username)}</h1>
-                <span class="rank-pill prof-seed-rank" style="--rk-c:${esc(rk.color || '#38BDF8')}">${esc(rk.full_title || rk.jp)}</span>
-                ${renderAuraGradePill(gr.grade, gr.score, gr.color, `Weekly Standing (${gr.score} pts · ${gr.label || ''})`)}
               </div>
               <div class="prof-seed-rank-line">
                 <button type="button" class="prof-orbital-known-link" data-seed-act="known" title="Explore all ${knownN.toLocaleString()} known words"><b>${knownN.toLocaleString()}語</b> ↗</button>
-                <span class="prof-seed-rk-meta">${rk.to_next > 0 ? `あと${rk.to_next.toLocaleString()}語 → <b>${esc(rk.next_label)}</b>` : 'Summit'}</span>
+                <span class="prof-seed-rk-meta">${rk.to_next > 0 ? `あと${rk.to_next.toLocaleString()}語 → <b>${esc(rkNext)}</b>` : 'Summit'}</span>
               </div>
+              <div class="prof-seed-rk-track prof-orbital-track"><div class="prof-seed-rk-fill" style="width:${rk.pct || 0}%;background:${esc(rk.color || '#38BDF8')}"></div></div>
             </div>
           </div>
-          <div class="prof-seed-rk-track prof-orbital-track"><div class="prof-seed-rk-fill" style="width:${rk.pct || 0}%;background:${esc(rk.color || '#38BDF8')}"></div></div>
         </div>
       </div>
     </header>`;
@@ -1078,7 +1053,7 @@ function renderLivingTimelineSeed(pub) {
 
     <section class="prof-timeline-card">
       <div class="prof-rings-zone">
-        <div class="prof-rings-svg-wrap" title="Click any ring or pillar to expand deep analytics">
+        <div class="prof-rings-svg-wrap" title="Click any ring to expand">
           <svg class="prof-rings-svg" viewBox="0 0 120 120" aria-hidden="true">
             <circle cx="60" cy="60" r="50" class="prof-ring-bg" stroke="#FB7185"/>
             <circle cx="60" cy="60" r="38" class="prof-ring-bg" stroke="#38BDF8"/>
@@ -1087,10 +1062,6 @@ function renderLivingTimelineSeed(pub) {
             <circle cx="60" cy="60" r="38" class="prof-ring-fg${profActiveRing === 'absorption' ? ' is-hi' : ''}" data-seed-ring="absorption" stroke="#38BDF8" stroke-dasharray="${rMid.c}" stroke-dashoffset="${rMid.off}"/>
             <circle cx="60" cy="60" r="26" class="prof-ring-fg${profActiveRing === 'retention' ? ' is-hi' : ''}" data-seed-ring="retention" stroke="#34D399" stroke-dasharray="${rIn.c}" stroke-dashoffset="${rIn.off}"/>
           </svg>
-          <div class="prof-rings-center">
-            <span class="prof-rings-rk" style="color:${esc(rk.color || '#38BDF8')}">${esc(rk.jp)}</span>
-            ${rk.sub ? `<span class="prof-rings-sub">${esc(rk.sub)}</span>` : ''}
-          </div>
         </div>
         <div class="prof-axes-list">
           <button type="button" class="prof-axis-row${profActiveRing === 'input' ? ' on' : ''}" data-seed-ring="input" title="${fmtHoursShort(st.total_secs || 0)} total">
