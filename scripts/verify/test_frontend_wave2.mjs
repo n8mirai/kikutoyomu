@@ -618,48 +618,75 @@ test('UI-001: SangOS seam drag restores origRatio, hides resize veil, clears bod
   assert.equal(ctx.document.body.classList.contains('sangos-resizing'), false);
 });
 
-test('UI-001: SangOS smart-snap drag cleans up drag chip, snap ghost, and suppress-dock on blur and visibilitychange without dropping', () => {
+test('UI-001: SangOS whole-tile smart-snap drag & dock reorder clean up cleanly on blur and visibilitychange without committing', () => {
   const ctx = createSandbox({ autoCreateElements: true });
   loadScript(ctx, 'src/ui/js/features/sangos_desk.js');
   ctx._flushTimers();
   if (!ctx.SangOS.isOn()) ctx.SangOS.toggleEnabled(true);
   ctx.SangOS.switchPreset(2, false);
 
-  const dragChip = ctx.document.getElementById('sangos-drag-chip');
   const snapGhost = ctx.document.getElementById('sangos-snap-ghost');
-  const dockZone = ctx.document.getElementById('sangos-dock-zone');
-  const dockEl = dockZone.querySelector('#sangos-dock');
-  const dockBtn = dockEl.children.find(ch => ch.classList.contains('sangos-dock-btn'));
-  assert.ok(dockBtn, 'dock button must exist');
+  const chromeLayer = ctx.document.getElementById('sangos-chrome-layer');
+  const stageSlot = chromeLayer.children.find(ch => ch.dataset.chromeAtom === 'stage');
+  assert.ok(stageSlot, 'stage chrome slot must exist');
+  const chromeBar = stageSlot.querySelector('.sangos-tile-chrome');
+  assert.ok(chromeBar, 'tile chrome pill must exist');
+  const stagePane = ctx.document.getElementById('sangos-atom-stage');
+  assert.ok(stagePane, 'stage tile must exist');
 
   const treeBefore = JSON.stringify(ctx.SangOS.getState().tree);
 
-  // Start smart-snap drag from dock, drag > 4px so suppress-dock & ghost activate, then lose focus (visibilitychange)
-  dockBtn.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 100, clientY: 700, preventDefault() {} });
-  assert.equal(dragChip.classList.contains('show'), true);
-  ctx.dispatchEvent({ type: 'pointermove', clientX: 300, clientY: 300 });
+  // 1) Whole-tile drag from tile chrome pill: lifts immediately at 0ms, moves whole tile, cleans up on visibilitychange
+  chromeBar.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 200, clientY: 20, target: chromeBar, preventDefault() {} });
+  assert.equal(chromeBar.classList.contains('is-grabbed'), true, 'tile chrome must grab at 0ms');
+  assert.equal(stagePane.classList.contains('sangos-drag-source'), true, 'whole tile must lift at 0ms');
+  ctx.dispatchEvent({ type: 'pointermove', clientX: 900, clientY: 300 });
   assert.equal(ctx.document.body.classList.contains('sangos-suppress-dock'), true);
+  assert.ok(stagePane.style.transform.includes('translate3d'), 'whole tile must translate with pointer');
 
   ctx.document.hidden = true;
   ctx.document.dispatchEvent({ type: 'visibilitychange' });
 
-  assert.equal(dragChip.classList.contains('show'), false, 'drag chip must hide on visibilitychange');
+  assert.equal(chromeBar.classList.contains('is-grabbed'), false, 'is-grabbed must clear on visibilitychange');
+  assert.equal(stagePane.classList.contains('sangos-drag-source'), false, 'sangos-drag-source must clear on visibilitychange');
+  assert.equal(stagePane.style.transform, '', 'tile transform must reset on visibilitychange');
   assert.equal(snapGhost.classList.contains('show'), false, 'snap ghost must hide on visibilitychange');
   assert.equal(ctx.document.body.classList.contains('sangos-suppress-dock'), false, 'suppress-dock must be removed');
   assert.equal(JSON.stringify(ctx.SangOS.getState().tree), treeBefore, 'cancelled smart-snap drag must NOT commit a drop');
   assert.equal((ctx._winListeners.get('pointermove') || []).length, 0);
   assert.equal((ctx._docListeners.get('visibilitychange') || []).length, 0);
 
-  // Repeat with window blur
+  // Repeat whole-tile drag with window blur
   ctx.document.hidden = false;
-  dockBtn.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 100, clientY: 700, preventDefault() {} });
-  ctx.dispatchEvent({ type: 'pointermove', clientX: 350, clientY: 350 });
+  chromeBar.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 200, clientY: 20, target: chromeBar, preventDefault() {} });
+  ctx.dispatchEvent({ type: 'pointermove', clientX: 850, clientY: 350 });
   ctx.dispatchEvent({ type: 'blur' });
 
-  assert.equal(dragChip.classList.contains('show'), false, 'drag chip must hide on blur');
+  assert.equal(stagePane.classList.contains('sangos-drag-source'), false, 'sangos-drag-source must clear on blur');
+  assert.equal(stagePane.style.transform, '', 'tile transform must reset on blur');
   assert.equal(snapGhost.classList.contains('show'), false, 'snap ghost must hide on blur');
   assert.equal(ctx.document.body.classList.contains('sangos-suppress-dock'), false);
   assert.equal(JSON.stringify(ctx.SangOS.getState().tree), treeBefore, 'blur-cancelled drag must NOT commit a drop');
+
+  // 2) Dock icon drag-to-reorder cleans up .is-reordering and reverts on blur without corrupting dockOrder
+  const dockZone = ctx.document.getElementById('sangos-dock-zone');
+  const dockEl = dockZone.querySelector('#sangos-dock');
+  const coreWrap = dockEl.querySelector('.sangos-dock-core');
+  assert.ok(coreWrap, 'dock core reorder container must exist');
+  const dockBtn = coreWrap.children.find(ch => ch.classList.contains('sangos-dock-btn'));
+  assert.ok(dockBtn, 'reorderable dock button must exist');
+  const origOrder = coreWrap.children.map(ch => ch.dataset.dockAtom);
+
+  dockBtn.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 30, clientY: 120, preventDefault() {} });
+  ctx.dispatchEvent({ type: 'pointermove', clientX: 30, clientY: 240 });
+  assert.equal(dockBtn.classList.contains('is-reordering'), true, 'dock icon must enter reordering state');
+  assert.equal(dockEl.classList.contains('is-reordering'), true, 'dock container must enter reordering state');
+  ctx.dispatchEvent({ type: 'blur' });
+
+  assert.equal(dockBtn.classList.contains('is-reordering'), false, 'dock icon reordering must clear on blur');
+  assert.equal(dockEl.classList.contains('is-reordering'), false, 'dock container reordering must clear on blur');
+  assert.deepEqual(coreWrap.children.map(ch => ch.dataset.dockAtom), origOrder, 'cancelled dock reorder must restore original order');
+  assert.equal((ctx._winListeners.get('pointermove') || []).length, 0);
 });
 
 /* =========================================================================

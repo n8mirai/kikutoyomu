@@ -360,10 +360,20 @@ pub(super) fn handle(
                         .unwrap_or(u32::MAX)
                 };
                 let me_pri = &me_prof.vocab.priority;
+                let is_raw_grammar_clause = |w: &str| -> bool {
+                    matches!(
+                        w,
+                        "てくれない" | "んだけど" | "んですが" | "じゃねえ" | "んじゃねえ"
+                            | "わけではない" | "わけじゃない" | "かもしれない" | "かもしれないけど"
+                    ) || (jm_ref.is_some_and(|jm| jm.quick_gloss(w).is_none())
+                        && w.chars().all(|c| ('\u{3040}'..='\u{309F}').contains(&c))
+                        && (w.starts_with("てく") || w.starts_with("んだ") || w.starts_with("んで")))
+                };
                 let enrich_bucket = |words: &[String], sort_by_likely: bool| -> Vec<serde_json::Value> {
                     if sort_by_likely {
                         let mut scored: Vec<(bool, f64, u32, String, String, String)> = words
                             .iter()
+                            .filter(|w| !is_raw_grammar_clause(w))
                             .map(|w| {
                                 let (reading, meaning) = jm_ref
                                     .and_then(|jm| jm.quick_gloss(w))
@@ -400,6 +410,7 @@ pub(super) fn handle(
                     }
                     let mut rows: Vec<(u32, String, String, String)> = words
                         .iter()
+                        .filter(|w| !is_raw_grammar_clause(w))
                         .map(|w| {
                             let (reading, meaning) = jm_ref
                                 .and_then(|jm| jm.quick_gloss(w))

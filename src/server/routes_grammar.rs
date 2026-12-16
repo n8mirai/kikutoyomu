@@ -193,7 +193,9 @@ fn ranked_reading_id_fast(
     progress: &grammar::GrammarProgress,
 ) -> (Vec<usize>, String) {
     let (_, ev_map) = build_continuum_evidence_map(&snap.app_root, &snap.acct_id);
+    let mp_g = snap.morph_arc.lock().unwrap();
     let jm_g = snap.jmdict_arc.lock().unwrap();
+    let nm_g = snap.jmnedict_arc.lock().unwrap();
     let fr_g = snap.freq_arc.lock().unwrap();
     let km = KnowledgeModel::build_with_freq(&snap.vocab, fr_g.as_ref());
     let ctx = UserGrammarContext {
@@ -201,9 +203,9 @@ fn ranked_reading_id_fast(
         knowledge: &km,
         evidence: &ev_map,
         jmdict: jm_g.as_ref(),
-        jmnedict: None,
+        jmnedict: nm_g.as_ref(),
         freq: fr_g.as_ref(),
-        morph: None,
+        morph: mp_g.as_ref(),
         watched_shows: snap.watched_shows.clone(),
         watched_episodes: snap.watched_episodes.clone(),
         watched_positions: snap.watched_positions.clone(),

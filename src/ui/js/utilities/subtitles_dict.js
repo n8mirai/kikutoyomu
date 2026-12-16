@@ -656,6 +656,23 @@ function refreshGrammarSpanHighlights(gid, prob, state, ignored = false) {
     ignored: isIgn,
     on_curve: onCurve,
   };
+  // Keep in-memory cue arrays synced so Stage/Waterfall re-renders never resurrect cleared underlines!
+  const patchCueSpans = (cues) => {
+    if (!Array.isArray(cues)) return;
+    for (let i = 0; i < cues.length; i++) {
+      const spans = cues[i]?.grammar_spans;
+      if (!Array.isArray(spans) || !spans.length) continue;
+      for (let j = 0; j < spans.length; j++) {
+        if (spans[j] && spans[j].grammar_id === id) {
+          spans[j].continuum_prob = clamped;
+          spans[j].state = effState;
+          spans[j].on_curve = onCurve;
+        }
+      }
+    }
+  };
+  if (typeof subCues !== 'undefined') patchCueSpans(subCues);
+  if (typeof ytCues !== 'undefined') patchCueSpans(ytCues);
   document.querySelectorAll(`.dg-span-wrap[data-gspan-wrap-id="${CSS.escape(id)}"]`).forEach(wrap => {
     wrap.classList.toggle('dg-span-curve', onCurve);
   });

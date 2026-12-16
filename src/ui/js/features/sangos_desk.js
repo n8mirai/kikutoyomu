@@ -63,26 +63,23 @@
     return ATOM_META[atom]?.label || atom;
   }
 
+  // Consolidated core Dock apps (Media merges Anime + ImmersionTube; Dictionary merges Words + Grammar;
+  // Profile merges Stats + DMs + Arena; Utility section on the other side of the divider holds Engine/Settings/Classic)
   const DOCK_ATOMS = [
     {
       atom: 'catalog',
-      title: 'Catalog · Media Hub (Click / Drag to Tile)',
+      title: 'Media · Anime & ImmersionTube',
       svg: `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M11 49.5 C21 57.5 43 57.5 53 49.5" stroke="#F43F5E" stroke-width="5.2" stroke-linecap="round"/><path d="M32 54 C32 45 31.5 39 26.5 32.5 C21.5 26 20 20 23.5 11.5" stroke="#FF6B6B" stroke-width="5.2" stroke-linecap="round"/><path d="M24 27.5 C19.5 24 16 21.5 13 19.5" stroke="#FF8559" stroke-width="4.9" stroke-linecap="round"/><path d="M27.5 33.5 C30 27 31.5 22 30.5 16" stroke="#FF6B6B" stroke-width="4.9" stroke-linecap="round"/><path d="M32 51 C33.5 42 36.5 36.5 41.5 31.5 C46 27 49 23.5 49.5 18.5" stroke="#F43F5E" stroke-width="5.2" stroke-linecap="round"/><path d="M39 33 C39 25 38.5 19.5 39.5 12" stroke="#FB7185" stroke-width="5.0" stroke-linecap="round"/></svg>`
     },
     {
       atom: 'stage',
-      title: 'Video Stage (Atomic Player)',
+      title: 'Video Stage',
       svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><polygon points="10 9 15.5 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>`
     },
     {
       atom: 'waterfall',
-      title: 'Subtitle Waterfall (Separable Transcript)',
+      title: 'Subtitle Waterfall',
       svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="11" x2="16" y2="11"/><line x1="4" y1="16" x2="20" y2="16"/><line x1="4" y1="20" x2="12" y2="20"/></svg>`
-    },
-    {
-      atom: 'yt',
-      title: 'ImmersionTube',
-      svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="M10 9.5l5 2.5-5 2.5v-5z"/></svg>`
     },
     {
       atom: 'books',
@@ -109,11 +106,13 @@
     {
       atom: 'seed',
       title: 'Engine · Atlas · Forge',
+      isUtility: true,
       svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`
     },
     {
       atom: 'settings',
       title: 'Settings',
+      isUtility: true,
       svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`
     }
   ];
@@ -344,6 +343,7 @@
       4: PRESET_DEFS[3].build()
     },
     focusedAtom: 'catalog',
+    dockOrder: null,
     lastRects: new Map(),
     lastSeams: [],
     suppressSetTabSync: false,
@@ -513,6 +513,9 @@
       if (typeof d.enabled === 'boolean') os.enabled = d.enabled;
       if (d.dockEdge === 'left' || d.dockEdge === 'bottom') os.dockEdge = d.dockEdge;
       if (typeof d.dockPinned === 'boolean') os.dockPinned = d.dockPinned;
+      if (Array.isArray(d.dockOrder) && d.dockOrder.length) {
+        os.dockOrder = d.dockOrder.filter(a => typeof a === 'string');
+      }
       if (typeof d.activePreset === 'number' && d.activePreset >= 1 && d.activePreset <= 4) {
         os.activePreset = d.activePreset;
       }
@@ -540,6 +543,7 @@
         enabled: os.enabled,
         dockEdge: os.dockEdge,
         dockPinned: os.dockPinned,
+        dockOrder: os.dockOrder,
         activePreset: os.activePreset,
         workspaces: ws
       }));
@@ -1105,10 +1109,9 @@
           </button>
         </div>
         <span class="sangos-chrome-sep" aria-hidden="true"></span>
-        <span class="sangos-tile-title">
+        <span class="sangos-tile-title" title="${label}">
           <span class="sangos-drag-grip" aria-hidden="true"><svg width="8" height="12" viewBox="0 0 8 12" fill="currentColor"><circle cx="2" cy="2.5" r="1.1"/><circle cx="6" cy="2.5" r="1.1"/><circle cx="2" cy="6" r="1.1"/><circle cx="6" cy="6" r="1.1"/><circle cx="2" cy="9.5" r="1.1"/><circle cx="6" cy="9.5" r="1.1"/></svg></span>
           <span class="sangos-tile-ic">${icHtml}</span>
-          <span>${label}</span>
           <span class="sangos-tile-pipe"></span>
         </span>
         ${atom === 'books' ? `<button type="button" class="sangos-chrome-btn rail-btn" title="Toggle Index Rail"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg></button>` : ''}
@@ -1460,8 +1463,10 @@
 
   function syncSympatheticWaterfallOrientation(rectMap) {
     const side = computeWaterfallSide(rectMap);
+    const sr = rectMap.get('stage');
+    const wr = rectMap.get('waterfall');
     if (stageAtomEl) {
-      if (rectMap.has('stage') && rectMap.has('waterfall')) {
+      if (sr && wr) {
         stageAtomEl.dataset.wfSide = side;
       } else {
         delete stageAtomEl.dataset.wfSide;
@@ -1470,6 +1475,18 @@
     if (waterfallAtomEl) {
       const prevSide = waterfallAtomEl.dataset.wfSide;
       waterfallAtomEl.dataset.wfSide = side;
+      if (sr && wr && (side === 'left' || side === 'right')) {
+        // Align vertical Waterfall columns directly onto Stage's exact live vertical band!
+        const availH = Math.max(180, wr.h - 44);
+        const stageSubH = Math.max(160, Math.min(availH - 12, sr.h - 20));
+        const rawTop = (sr.y + sr.h / 2) - wr.y - stageSubH / 2;
+        const stageTopInWf = Math.max(6, Math.min(availH - stageSubH - 4, rawTop));
+        waterfallAtomEl.style.setProperty('--sangos-wf-stage-top', `${Math.round(stageTopInWf)}px`);
+        waterfallAtomEl.style.setProperty('--sangos-wf-stage-h', `${Math.round(stageSubH)}px`);
+      } else {
+        waterfallAtomEl.style.removeProperty('--sangos-wf-stage-top');
+        waterfallAtomEl.style.removeProperty('--sangos-wf-stage-h');
+      }
       ensureWaterfallScrollSync();
       requestAnimationFrame(() => {
         anchorWaterfallScrollToSeam(side);
@@ -1704,24 +1721,40 @@
   function startSmartSnapDrag(atom, startEv, sourcePane = null, sourceChrome = null) {
     const sx = startEv.clientX;
     const sy = startEv.clientY;
+    const sourceSlot = sourceChrome ? sourceChrome.closest('.sangos-chrome-slot') : chromeSlots.get(atom);
     let dragging = false;
     let currentDrop = null;
     let finished = false;
 
-    // Immediate 0ms tactile grab feedback!
+    // Immediate 0ms tactile WHOLE-TILE grab feedback — you feel the entire window lift in your hand!
     if (sourceChrome) sourceChrome.classList.add('is-grabbed');
-    if (sourcePane) sourcePane.classList.add('sangos-drag-source');
-    updateDragChip(sx, sy, atom, null);
+    if (sourcePane) {
+      sourcePane.classList.add('sangos-drag-source');
+      sourcePane.style.transform = 'translate3d(0px, 0px, 0) scale(0.955)';
+    } else {
+      updateDragChip(sx, sy, atom, null);
+    }
 
     const onMove = (ev) => {
       if (finished) return;
-      if (!dragging && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
+      const dx = ev.clientX - sx;
+      const dy = ev.clientY - sy;
+      if (!dragging && Math.hypot(dx, dy) < 4) return;
       if (!dragging) {
         dragging = true;
         document.body.classList.add('sangos-suppress-dock');
+        if (sourcePane) sourcePane.classList.add('sangos-tile-moving');
+        if (sourceSlot) sourceSlot.classList.add('sangos-slot-moving');
+      }
+      if (sourcePane) {
+        sourcePane.style.transform = `translate3d(${Math.round(dx)}px, ${Math.round(dy)}px, 0) scale(0.92)`;
+        if (sourceSlot) {
+          sourceSlot.style.transform = `translate3d(${Math.round(dx)}px, ${Math.round(dy)}px, 0)`;
+        }
+      } else {
+        updateDragChip(ev.clientX, ev.clientY, atom, currentDrop);
       }
       currentDrop = detectSmartDrop(ev.clientX, ev.clientY, atom);
-      updateDragChip(ev.clientX, ev.clientY, atom, currentDrop);
       showSmartGhost(currentDrop, atom);
     };
 
@@ -1735,7 +1768,14 @@
       document.removeEventListener('visibilitychange', onVisibilityChange);
       document.body.classList.remove('sangos-suppress-dock');
       if (sourceChrome) sourceChrome.classList.remove('is-grabbed');
-      if (sourcePane) sourcePane.classList.remove('sangos-drag-source');
+      if (sourcePane) {
+        sourcePane.classList.remove('sangos-drag-source', 'sangos-tile-moving');
+        sourcePane.style.transform = '';
+      }
+      if (sourceSlot) {
+        sourceSlot.classList.remove('sangos-slot-moving');
+        sourceSlot.style.transform = '';
+      }
       hideDragChip();
       showSmartGhost(null);
       if (commit && dragging) {
@@ -1763,11 +1803,11 @@
     document.addEventListener('visibilitychange', onVisibilityChange);
   }
 
-  /* ================= SPRING-PHYSICS LIQUID GLASS DOCK ================= */
-  const DOCK_BASE_MAIN = 34;
-  const DOCK_MAX_EXTRA = 10;
-  const DOCK_MAX_SCALE = 0.24;
-  const DOCK_RADIUS = 100;
+  /* ================= SPRING-PHYSICS MACOS LIQUID GLASS DOCK ================= */
+  const DOCK_BASE_MAIN = 46;
+  const DOCK_MAX_EXTRA = 18;
+  const DOCK_MAX_SCALE = 0.34;
+  const DOCK_RADIUS = 132;
   const dockSpring = {
     btns: [],
     baseOffsets: [],
@@ -1863,10 +1903,17 @@
     if (dockHoverEl && dockEl) {
       const idx = dockSpring.hoveredIdx;
       const isLeft = os.dockEdge === 'left';
-      if (idx >= 0 && idx < n) {
+      if (idx >= 0 && idx < n && !dockEl.classList.contains('is-reordering')) {
         const btn = dockSpring.btns[idx];
-        const targetPos = isLeft ? btn.offsetTop : btn.offsetLeft;
-        const targetSize = isLeft ? btn.offsetHeight : btn.offsetWidth;
+        const bRect = btn.getBoundingClientRect();
+        const dRect = dockEl.getBoundingClientRect();
+        const hasRect = (isLeft ? bRect.height : bRect.width) > 0;
+        const targetPos = hasRect
+          ? (isLeft ? (bRect.top - dRect.top) : (bRect.left - dRect.left))
+          : (isLeft ? btn.offsetTop : btn.offsetLeft);
+        const targetSize = hasRect
+          ? (isLeft ? bRect.height : bRect.width)
+          : (isLeft ? btn.offsetHeight : btn.offsetWidth);
         if (!dockSpring.pillInit) {
           dockSpring.pillPos = targetPos;
           dockSpring.pillSize = targetSize;
@@ -1887,13 +1934,13 @@
           }
         }
         if (isLeft) {
-          dockHoverEl.style.width = '44px';
+          dockHoverEl.style.width = '52px';
           dockHoverEl.style.height = `${dockSpring.pillSize.toFixed(1)}px`;
-          dockHoverEl.style.transform = `translate3d(6px, ${dockSpring.pillPos.toFixed(1)}px, 0)`;
+          dockHoverEl.style.transform = `translate3d(8px, ${dockSpring.pillPos.toFixed(1)}px, 0)`;
         } else {
           dockHoverEl.style.width = `${dockSpring.pillSize.toFixed(1)}px`;
-          dockHoverEl.style.height = '44px';
-          dockHoverEl.style.transform = `translate3d(${dockSpring.pillPos.toFixed(1)}px, 6px, 0)`;
+          dockHoverEl.style.height = '52px';
+          dockHoverEl.style.transform = `translate3d(${dockSpring.pillPos.toFixed(1)}px, 8px, 0)`;
         }
         dockHoverEl.classList.add('show');
       } else {
@@ -1939,7 +1986,7 @@
   }
 
   function handleDockMagnify(ev) {
-    if (!dockEl) return;
+    if (!dockEl || dockEl.classList.contains('is-reordering')) return;
     const isLeft = os.dockEdge === 'left';
     captureDockBaselines();
     dockSpring.pointerPos = isLeft ? ev.clientY : ev.clientX;
@@ -1993,8 +2040,100 @@
       presetsEl.appendChild(pb);
     }
 
-    // Atomic Tile Icons
-    for (const app of DOCK_ATOMS) {
+    // Reorderable Core App Icons (Click to open/focus, Drag inside Dock to rearrange like macOS Dock!)
+    const coreApps = DOCK_ATOMS.filter(a => !a.isUtility);
+    const utilApps = DOCK_ATOMS.filter(a => a.isUtility);
+    const orderedCore = (() => {
+      if (!Array.isArray(os.dockOrder) || !os.dockOrder.length) return coreApps;
+      const byId = new Map(coreApps.map(a => [a.atom, a]));
+      const out = [];
+      for (const id of os.dockOrder) {
+        if (byId.has(id)) {
+          out.push(byId.get(id));
+          byId.delete(id);
+        }
+      }
+      for (const rest of byId.values()) out.push(rest);
+      return out;
+    })();
+
+    const coreWrap = document.createElement('div');
+    coreWrap.className = 'sangos-dock-core';
+    dockEl.appendChild(coreWrap);
+
+    let dockDragSuppressClick = false;
+    const startDockIconReorder = (btn, startEv) => {
+      const isLeft = os.dockEdge === 'left';
+      const startPos = isLeft ? startEv.clientY : startEv.clientX;
+      const origOrderEls = Array.from(coreWrap.querySelectorAll(':scope > .sangos-dock-btn'));
+      let reordering = false;
+      let finished = false;
+
+      const onMove = (ev) => {
+        if (finished) return;
+        const pos = isLeft ? ev.clientY : ev.clientX;
+        const delta = pos - startPos;
+        if (!reordering && Math.abs(delta) < 6) return;
+        if (!reordering) {
+          reordering = true;
+          dockDragSuppressClick = true;
+          btn.classList.add('is-reordering');
+          dockEl.classList.add('is-reordering');
+          resetDockSizes();
+        }
+        const siblings = Array.from(coreWrap.querySelectorAll(':scope > .sangos-dock-btn'));
+        for (const sib of siblings) {
+          if (sib === btn) continue;
+          const r = sib.getBoundingClientRect();
+          const mid = isLeft ? (r.top + r.height / 2) : (r.left + r.width / 2);
+          const btnIdx = siblings.indexOf(btn);
+          const sibIdx = siblings.indexOf(sib);
+          if (btnIdx < sibIdx && pos > mid) {
+            coreWrap.insertBefore(btn, sib.nextSibling);
+            break;
+          } else if (btnIdx > sibIdx && pos < mid) {
+            coreWrap.insertBefore(btn, sib);
+            break;
+          }
+        }
+      };
+
+      const cleanup = (commit) => {
+        if (finished) return;
+        finished = true;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+        window.removeEventListener('blur', onCancel);
+        document.removeEventListener('visibilitychange', onVis);
+        btn.classList.remove('is-reordering');
+        dockEl.classList.remove('is-reordering');
+        if (commit && reordering) {
+          os.dockOrder = Array.from(coreWrap.querySelectorAll(':scope > .sangos-dock-btn'))
+            .map(el => el.dataset.dockAtom)
+            .filter(Boolean);
+          savePrefs();
+          captureDockBaselines();
+        } else if (!commit && reordering) {
+          origOrderEls.forEach(el => coreWrap.appendChild(el));
+          captureDockBaselines();
+        }
+        if (reordering) {
+          setTimeout(() => { dockDragSuppressClick = false; }, 60);
+        }
+      };
+
+      const onUp = () => cleanup(true);
+      const onCancel = () => cleanup(false);
+      const onVis = () => { if (document.hidden) cleanup(false); };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+      window.addEventListener('blur', onCancel);
+      document.addEventListener('visibilitychange', onVis);
+    };
+
+    const makeAtomDockBtn = (app, reorderable) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'sangos-dock-btn';
@@ -2005,10 +2144,16 @@
         <span class="sangos-dock-dot" aria-hidden="true"></span>
         <span class="sangos-dock-tip">${app.title}</span>
       `;
-      btn.addEventListener('pointerdown', (e) => {
-        if (e.button === 0) startSmartSnapDrag(app.atom, e);
-      });
+      if (reorderable) {
+        btn.addEventListener('pointerdown', (e) => {
+          if (e.button === 0) startDockIconReorder(btn, e);
+        });
+      }
       btn.addEventListener('click', (e) => {
+        if (dockDragSuppressClick) {
+          e.preventDefault();
+          return;
+        }
         openAtomFromDock(app.atom, e.shiftKey);
       });
       btn.addEventListener('contextmenu', (e) => {
@@ -2016,12 +2161,20 @@
         openAtomSplit(app.atom);
         showToast(`Split · ${ATOM_META[app.atom]?.label || app.atom}`);
       });
-      dockEl.appendChild(btn);
+      return btn;
+    };
+
+    for (const app of orderedCore) {
+      coreWrap.appendChild(makeAtomDockBtn(app, true));
     }
 
     const div = document.createElement('span');
     div.className = 'sangos-dock-div';
     dockEl.appendChild(div);
+
+    for (const app of utilApps) {
+      dockEl.appendChild(makeAtomDockBtn(app, false));
+    }
 
     const addUtilBtn = (id, title, svg, onClick) => {
       const b = document.createElement('button');
@@ -2033,24 +2186,6 @@
       dockEl.appendChild(b);
       return b;
     };
-
-    dockAutopilotBtn = addUtilBtn(
-      'sangos-dock-autopilot',
-      'Autopilot',
-      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.1 5.1L19.2 10.2l-5.1 2.1L12 17.4l-2.1-5.1-5.1-2.1 5.1-2.1L12 3z"/><path d="M19 3v3M17.5 4.5h3"/></svg>`,
-      () => {
-        const nativeBtn = document.getElementById('nav-autopilot-btn');
-        if (nativeBtn) nativeBtn.click();
-        setTimeout(syncDockUI, 60);
-      }
-    );
-
-    dockFocusBtn = addUtilBtn(
-      'sangos-dock-focus',
-      'Focus Mode (Alt+F)',
-      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/></svg>`,
-      toggleFocusMode
-    );
 
     dockEdgeBtn = addUtilBtn(
       'sangos-dock-edge',

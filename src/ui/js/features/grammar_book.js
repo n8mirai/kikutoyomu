@@ -3361,32 +3361,32 @@ async function dgPromoteGrammarWordsToKnown(targetId, ptOpt, promotedSnaps = nul
     }
   };
 
-  // 1. Promote clean Japanese clause entries from pt.pattern (e.g. "〜でさえ / 〜さえ" -> "でさえ", "さえ")
+  // Promote ONLY genuine lexical content words from the grammar point's parsed tokens.
+  // NEVER dump raw multi-token grammar clauses (e.g. `てくれない`, `んだけど`, `んですが`, `じゃねえ`)
+  // or function particles/auxiliaries or ambiguous kana inflections (`くれない` -> `紅`!) into vocab.known!
   const rawPat = String(pt.pattern || '').replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s*（[^）]*）\s*/g, ' ');
-  for (const part of rawPat.split(/[\/・,、]/)) {
-    const clean = part.replace(/[〜～~・\s]+/g, '').trim();
-    // Only promote pure Japanese expression entries (no English/ASCII placeholders)
-    if (clean.length >= 2 && /^[\u3040-\u30FF\u4E00-\u9FFF々ー]+$/.test(clean)) {
-      tryPromote(clean, '');
-    }
-  }
-
-  // 2. Promote every genuine parsed Japanese token that makes up the grammar point
   const tokens = Array.isArray(pt.pattern_tokens) ? pt.pattern_tokens : [];
   for (const tk of tokens) {
     if (!tk || tk.annotation) continue;
     const pos = String(tk.pos || '');
     const subPos = String(tk.sub_pos || '');
-    if (pos === '記号' || pos === '補助記号' || pos === '空白') continue;
+    if (
+      pos === '記号' || pos === '補助記号' || pos === '空白' ||
+      pos === '助詞' || pos === '助動詞' || pos === '接続詞' ||
+      pos === '感動詞' || pos === '接頭辞' || pos === '接尾辞' ||
+      subPos === '非自立' || subPos === '非自立可能'
+    ) continue;
     const surf = String(tk.surface || '').trim();
     const lem = String(tk.lemma || surf).trim();
     const reading = String(tk.reading || '').trim();
-    // For particles / auxiliaries / non-independent verbs, ALWAYS use surface (avoid Sudachi homophone kanji like と->外 or いる->入る!)
-    const isFuncWord = pos === '助詞' || pos === '助動詞' || subPos === '非自立';
-    const candidate = isFuncWord ? surf : (lem || surf);
-    if (!candidate) continue;
-    if (isFuncWord && candidate.length < 2 && !/^[\u3040-\u309F]$/.test(candidate)) continue;
-    tryPromote(candidate, reading);
+    if (!lem || lem.length < 1) continue;
+    // Guard against kana-only surface shifting to an unrelated kanji homophone (e.g. くれない -> 紅)!
+    const surfHasKanji = /[\u4E00-\u9FFF々]/.test(surf);
+    const lemHasKanji = /[\u4E00-\u9FFF々]/.test(lem);
+    if (!surfHasKanji && lemHasKanji && !rawPat.includes(lem)) continue;
+    // Skip single-kana particles/stems that slipped through POS tagging
+    if (!lemHasKanji && lem.length < 2) continue;
+    tryPromote(lem, reading);
   }
   return promoted;
 }

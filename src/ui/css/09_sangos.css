@@ -160,6 +160,11 @@
   body.sangos-on #v-yt.sangos-tile {
     padding: 0 22px 72px !important;
   }
+  /* In Sangoland, Anki is its own Dock app — keep Catalog/Tube top pill a clean 2-way switcher */
+  body.sangos-on #v-anime [data-watch-hub="anki"],
+  body.sangos-on #v-yt [data-watch-hub="anki"] {
+    display: none !important;
+  }
   body.sangos-on #v-anime.sangos-tile #anime-hero.hero-carousel,
   body.sangos-on #v-yt.sangos-tile #yt-hero.hero-carousel,
   body.sangos-on .sangos-tile .hero-carousel {
@@ -187,6 +192,8 @@
     display: flex !important;
     flex-direction: column;
     margin: 0 !important;
+    min-height: 0 !important;
+    min-width: 0 !important;
     right: auto !important;
     bottom: auto !important;
     box-sizing: border-box !important;
@@ -492,36 +499,53 @@
   #sangos-atom-stage[data-wf-side="right"] .stage-sub-dock {
     top: 50% !important;
     bottom: auto !important;
+    margin: 0 !important;
     transform: translateY(-50%) !important;
     width: auto !important;
-    max-width: min(40%, 300px) !important;
-    max-height: calc(100% - 76px) !important;
+    max-width: min(46%, 340px) !important;
+    height: calc(100% - 20px) !important;
+    max-height: calc(100% - 20px) !important;
     writing-mode: vertical-rl !important;
     text-orientation: mixed !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
-    padding: 18px 16px !important;
+    padding: 4px 10px !important;
     text-align: left !important;
   }
   #sangos-atom-stage[data-wf-side="left"] .stage-sub-dock {
-    left: 22px !important;
+    left: 16px !important;
     right: auto !important;
   }
   #sangos-atom-stage[data-wf-side="right"] .stage-sub-dock {
-    right: 22px !important;
+    right: 16px !important;
     left: auto !important;
+  }
+  #sangos-atom-stage[data-wf-side="left"] .stage-sub-dock .sub-row,
+  #sangos-atom-stage[data-wf-side="right"] .stage-sub-dock .sub-row {
+    height: 100% !important;
+    max-height: 100% !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
   }
   #sangos-atom-stage[data-wf-side="left"] .stage-sub-dock .sub-row-inner,
   #sangos-atom-stage[data-wf-side="right"] .stage-sub-dock .sub-row-inner {
-    padding: 10px 8px !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    padding: 2px 4px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
   }
   #sangos-atom-stage[data-wf-side="left"] .stage-sub-dock .sub-text,
   #sangos-atom-stage[data-wf-side="right"] .stage-sub-dock .sub-text {
     writing-mode: vertical-rl !important;
     text-orientation: mixed !important;
-    line-height: 2.1 !important;
-    letter-spacing: .09em !important;
+    max-height: 100% !important;
+    font-size: clamp(16px, calc(var(--sub-size, 21px) * 1.04), 28px) !important;
+    line-height: 1.88 !important;
+    letter-spacing: .04em !important;
     text-align: left !important;
   }
   #sangos-atom-stage[data-wf-side="left"] .stage-sub-dock rt,
@@ -550,7 +574,7 @@
     overflow-x: auto !important;
     overflow-y: hidden !important;
     display: flex !important;
-    align-items: stretch !important;
+    align-items: flex-start !important;
     padding-top: 0 !important;
   }
 
@@ -570,12 +594,14 @@
   #sangos-atom-waterfall[data-wf-side="left"] .yt-waterfall-feed {
     flex-direction: row !important;
     align-items: center !important;
+    align-self: flex-start !important;
     justify-content: flex-end !important;
-    height: 100% !important;
+    margin-top: var(--sangos-wf-stage-top, 10px) !important;
+    height: var(--sangos-wf-stage-h, calc(100% - 20px)) !important;
     width: max-content !important;
     min-width: 100% !important;
     gap: 20px !important;
-    padding: 40px 22px 24px 72px !important;
+    padding: 0 22px 0 72px !important;
   }
 
   /* RIGHT of Stage: newest column pours into LEFT edge (next to Stage) and cascades RIGHTWARD */
@@ -594,21 +620,23 @@
   #sangos-atom-waterfall[data-wf-side="right"] .yt-waterfall-feed {
     flex-direction: row-reverse !important;
     align-items: center !important;
+    align-self: flex-start !important;
     justify-content: flex-end !important;
-    height: 100% !important;
+    margin-top: var(--sangos-wf-stage-top, 10px) !important;
+    height: var(--sangos-wf-stage-h, calc(100% - 20px)) !important;
     width: max-content !important;
     min-width: 100% !important;
     gap: 20px !important;
-    padding: 40px 72px 24px 22px !important;
+    padding: 0 72px 0 22px !important;
   }
 
-  /* Vertical Japanese column card styling for both LEFT and RIGHT sides */
+  /* Vertical Japanese column card styling — vertically centered to match Stage's active sub */
   #sangos-atom-waterfall[data-wf-side="left"] .sub-row,
   #sangos-atom-waterfall[data-wf-side="right"] .sub-row {
     direction: ltr !important;
     flex: none !important;
-    height: calc(100% - 28px) !important;
-    max-height: calc(100% - 28px) !important;
+    height: 100% !important;
+    max-height: 100% !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
@@ -622,11 +650,11 @@
     height: 100% !important;
     max-height: 100% !important;
     width: auto !important;
-    padding: 20px 18px !important;
+    padding: 4px 12px !important;
     display: flex !important;
     flex-direction: row !important;
     align-items: center !important;
-    justify-content: flex-start !important;
+    justify-content: center !important;
     text-align: left !important;
     overflow: hidden !important;
   }
@@ -634,8 +662,9 @@
   #sangos-atom-waterfall[data-wf-side="right"] .sub-text {
     writing-mode: vertical-rl !important;
     text-orientation: mixed !important;
-    line-height: 2.1 !important;
-    letter-spacing: .08em !important;
+    max-height: 100% !important;
+    line-height: 1.88 !important;
+    letter-spacing: .04em !important;
     text-align: left !important;
   }
   #sangos-atom-waterfall[data-wf-side="left"] .sub-acts,
@@ -1347,17 +1376,26 @@
     box-shadow: 0 0 12px rgba(244, 63, 94, .58);
   }
 
-  /* ================= IMMEDIATE 0MS DRAG FEEDBACK & EMPTY DESKTOP ================= */
+  /* ================= IMMEDIATE 0MS WHOLE-TILE DRAG FEEDBACK & EMPTY DESKTOP ================= */
   .sangos-tile.sangos-drag-source {
-    opacity: .64 !important;
-    box-shadow: inset 0 0 0 2px rgba(244, 63, 94, .65) !important;
+    z-index: 64 !important;
+    border-radius: 18px !important;
+    opacity: .92 !important;
+    pointer-events: none !important;
+    box-shadow: 0 28px 70px rgba(0, 0, 0, .65), inset 0 0 0 2px rgba(244, 63, 94, .82) !important;
+    transition: transform .14s cubic-bezier(.22, 1, .36, 1), border-radius .14s ease, box-shadow .14s ease !important;
+  }
+  .sangos-tile.sangos-tile-moving,
+  .sangos-chrome-slot.sangos-slot-moving {
+    transition: none !important;
+    will-change: transform;
   }
   .sangos-tile-chrome.is-grabbed {
     opacity: 1 !important;
     pointer-events: auto !important;
-    border-color: rgba(244, 63, 94, .62) !important;
-    box-shadow: 0 14px 36px rgba(0, 0, 0, .58), 0 0 18px rgba(244, 63, 94, .32) !important;
-    transform: translate3d(-50%, 0, 0) scale(1.04) !important;
+    border-color: rgba(244, 63, 94, .74) !important;
+    box-shadow: 0 16px 38px rgba(0, 0, 0, .60), 0 0 22px rgba(244, 63, 94, .38) !important;
+    transform: translate3d(-50%, 0, 0) scale(1.06) !important;
   }
 
   /* Floating Liquid Glass Cursor Drag Chip (visible immediately on grab!) */
@@ -1561,6 +1599,20 @@
     #v-cards .cs-rail,
     #v-cards #cards-v-splitter {
       display: none !important;
+    }
+  }
+  @container sangos-tile (max-width: 720px) {
+    #v-anime .anime-top-row {
+      grid-template-columns: minmax(0, 1fr) auto !important;
+      gap: 10px !important;
+    }
+    #v-anime .anime-search-shell {
+      max-width: none !important;
+      width: 100% !important;
+    }
+    #v-anime #anime-hero.hero-carousel {
+      min-height: clamp(250px, 38vh, 360px) !important;
+      height: clamp(250px, 38vh, 360px) !important;
     }
   }
   @container sangos-tile (min-width: 561px) and (max-width: 960px) {
@@ -1780,17 +1832,29 @@
 
   #sangos-dock-zone[data-edge="left"] #sangos-dock {
     flex-direction: column;
-    width: 56px;
-    padding: 8px 6px;
+    width: 68px;
+    padding: 10px 8px;
+    border-radius: 22px;
     box-sizing: border-box;
     transform: translate3d(-18px, 0, 0) scale(.97);
   }
   #sangos-dock-zone[data-edge="bottom"] #sangos-dock {
     flex-direction: row;
-    height: 56px;
-    padding: 6px 8px;
+    height: 68px;
+    padding: 8px 10px;
+    border-radius: 22px;
     box-sizing: border-box;
     transform: translate3d(0, 18px, 0) scale(.97);
+  }
+  .sangos-dock-core {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-core {
+    flex-direction: row;
   }
 
   #sangos-dock-zone.dock-open #sangos-dock,
@@ -1814,9 +1878,9 @@
     position: absolute;
     left: 0;
     top: 0;
-    width: 44px;
-    height: 44px;
-    border-radius: 13px;
+    width: 52px;
+    height: 52px;
+    border-radius: 15px;
     background: linear-gradient(180deg, rgba(255, 255, 255, .17) 0%, rgba(255, 255, 255, .07) 100%);
     border: 1px solid rgba(255, 255, 255, .20);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 4px 14px rgba(0, 0, 0, .24);
@@ -1839,16 +1903,16 @@
   .sangos-dock-div {
     position: relative;
     z-index: 1;
-    width: 24px;
+    width: 30px;
     height: 1px;
-    margin: 4px auto;
-    background: rgba(255, 255, 255, .14);
+    margin: 5px auto;
+    background: rgba(255, 255, 255, .16);
     flex: none;
   }
   #sangos-dock-zone[data-edge="bottom"] .sangos-dock-div {
     width: 1px;
-    height: 24px;
-    margin: auto 4px;
+    height: 30px;
+    margin: auto 5px;
   }
   :root[data-theme="washi"] .sangos-dock-div {
     background: rgba(15, 23, 42, .12);
@@ -1857,12 +1921,12 @@
   .sangos-dock-btn {
     position: relative;
     z-index: 1;
-    width: 44px;
-    height: var(--dock-main, 34px);
-    border-radius: 13px;
+    width: 52px;
+    height: var(--dock-main, 46px);
+    border-radius: 15px;
     border: 0;
     background: transparent;
-    color: rgba(241, 245, 249, .74);
+    color: rgba(241, 245, 249, .78);
     display: inline-grid;
     place-items: center;
     cursor: pointer;
@@ -1870,11 +1934,17 @@
     flex: none;
     user-select: none;
     -webkit-user-drag: none;
-    transition: color .16s ease;
+    transition: color .16s ease, transform .14s ease, opacity .14s ease;
+  }
+  .sangos-dock-btn.is-reordering {
+    transform: scale(1.14);
+    z-index: 5;
+    cursor: grabbing;
+    opacity: .92;
   }
   #sangos-dock-zone[data-edge="bottom"] .sangos-dock-btn {
-    width: var(--dock-main, 34px);
-    height: 44px;
+    width: var(--dock-main, 46px);
+    height: 52px;
   }
   :root[data-theme="washi"] .sangos-dock-btn {
     color: rgba(24, 19, 26, .68);
@@ -1884,7 +1954,7 @@
     color: #fff;
   }
   .sangos-dock-btn.is-open {
-    color: rgba(255, 255, 255, .92);
+    color: rgba(255, 255, 255, .94);
   }
   :root[data-theme="washi"] .sangos-dock-btn:hover,
   :root[data-theme="washi"] .sangos-dock-btn.is-open,
@@ -1899,33 +1969,46 @@
   }
 
   .sangos-dock-glyph {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, .07);
+    border: 1px solid rgba(255, 255, 255, .12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 4px 12px rgba(0, 0, 0, .24);
     display: inline-grid;
     place-items: center;
     transform: scale(var(--dock-scale, 1));
     transform-origin: center center;
     will-change: transform;
     pointer-events: none;
-    transition: filter .16s ease;
+    transition: filter .16s ease, background .16s ease, border-color .16s ease;
+  }
+  :root[data-theme="washi"] .sangos-dock-glyph {
+    background: rgba(15, 23, 42, .05);
+    border-color: rgba(15, 23, 42, .10);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .85), 0 3px 10px rgba(15, 23, 42, .08);
+  }
+  .sangos-dock-btn.is-focused .sangos-dock-glyph {
+    background: rgba(244, 63, 94, .18);
+    border-color: rgba(244, 63, 94, .44);
+    filter: drop-shadow(0 0 8px rgba(244, 63, 94, .36));
   }
   .sangos-dock-btn:active .sangos-dock-glyph {
     transform: scale(calc(var(--dock-scale, 1) * 0.90));
   }
-  .sangos-dock-btn.is-focused .sangos-dock-glyph {
-    filter: drop-shadow(0 0 8px rgba(244, 63, 94, .42));
-  }
   .sangos-dock-glyph svg {
-    width: 19px;
-    height: 19px;
+    width: 22px;
+    height: 22px;
     display: block;
     pointer-events: none;
   }
   .sangos-dock-avatar {
-    width: 23px;
-    height: 23px;
+    width: 30px;
+    height: 30px;
     border-radius: 999px;
     display: grid;
     place-items: center;
-    font-size: 11px;
+    font-size: 13px;
     font-weight: 800;
     color: #111;
     background: #F59E0B;
@@ -1939,14 +2022,14 @@
     object-fit: cover;
   }
 
-  /* Specular active/open indicator bar in the 6px glass gutter */
+  /* Specular active/open indicator bar in the 8px glass gutter */
   .sangos-dock-dot {
     position: absolute;
-    left: -4px;
+    left: -5px;
     top: 50%;
     transform: translateY(-50%);
-    width: 3px;
-    height: 4px;
+    width: 3.5px;
+    height: 5px;
     border-radius: 999px;
     background: rgba(255, 255, 255, .52);
     opacity: 0;
@@ -1956,10 +2039,10 @@
   #sangos-dock-zone[data-edge="bottom"] .sangos-dock-dot {
     left: 50%;
     top: auto;
-    bottom: -4px;
+    bottom: -5px;
     transform: translateX(-50%);
-    width: 4px;
-    height: 3px;
+    width: 5px;
+    height: 3.5px;
   }
   :root[data-theme="washi"] .sangos-dock-dot {
     background: rgba(15, 23, 42, .42);
@@ -1967,28 +2050,28 @@
   .sangos-dock-btn.is-open .sangos-dock-dot { opacity: 1; }
   .sangos-dock-btn.is-focused .sangos-dock-dot {
     opacity: 1;
-    height: 16px;
+    height: 18px;
     background: #F43F5E;
     box-shadow: 0 0 10px rgba(244, 63, 94, .82);
   }
   #sangos-dock-zone[data-edge="bottom"] .sangos-dock-btn.is-focused .sangos-dock-dot {
-    height: 3px;
-    width: 16px;
+    height: 3.5px;
+    width: 18px;
   }
 
   .sangos-dock-badge {
     position: absolute;
-    top: 1px;
-    right: 3px;
-    min-width: 15px;
-    height: 15px;
-    padding: 0 4px;
+    top: 0;
+    right: 1px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
     border-radius: 999px;
     background: #E11D48;
     color: #fff;
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 800;
-    line-height: 15px;
+    line-height: 18px;
     text-align: center;
     box-shadow: 0 2px 6px rgba(0, 0, 0, .48), 0 0 0 1.5px rgba(12, 13, 20, .85);
     pointer-events: none;

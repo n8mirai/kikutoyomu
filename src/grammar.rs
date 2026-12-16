@@ -776,12 +776,19 @@ pub fn update_progress_full(
 
     let is_priority = prog.is_priority(gid);
     let is_ignored = prog.is_ignored(gid);
+    let final_prob = ((resolved_prob.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0);
     prog.updated_at_ms = now_ms;
     save_progress_atomic(app_root, acct_id, &prog)?;
+    if let Ok(mut cache) = last_predicted_probs_cache().write() {
+        cache
+            .entry(acct_key.clone())
+            .or_default()
+            .insert(gid.to_string(), final_prob);
+    }
     Ok((
         prog,
         state,
-        ((resolved_prob.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0),
+        final_prob,
         dropped_to_unseen,
         is_priority,
         is_ignored,
@@ -2706,15 +2713,20 @@ fn extract_grammar_morphemes(
             if first_tok_pos.is_none() {
                 first_tok_pos = Some(tk.pos.clone());
             }
-            push_fric(&lem);
-            push_fric(&surf);
+            // For particles / auxiliaries / non-independent verbs, avoid bogus Sudachi homophone kanji
+            // and never let ubiquitous function-word lookups (ない/だ/の/に/で/は) poison grammar probs!
+            let is_func = tk.pos == "助詞" || tk.pos == "助動詞" || tk.sub_pos == "非自立" || tk.sub_pos == "非自立可能";
+            if !is_func && !crate::vocab::is_universal_ignored_word(&lem, None) {
+                push_fric(&lem);
+            }
+            if !is_func && !crate::vocab::is_universal_ignored_word(&surf, None) {
+                push_fric(&surf);
+            }
             // Skip pure trailing copula / plain tense auxiliaries when a substantive stem exists
             let is_plain_copula = matches!(surf.as_str(), "だ" | "です" | "な" | "の" | "に" | "で")
                 && (tk.pos == "助動詞" || tk.pos == "助詞");
             let key = if !lem.is_empty() { lem.clone() } else { surf.clone() };
             if !is_plain_copula && core_seen.insert(key.clone()) {
-                // For particles / auxiliaries, avoid bogus Sudachi homophone kanji (e.g. と->外, いる->入る)
-                let is_func = tk.pos == "助詞" || tk.pos == "助動詞" || tk.sub_pos == "非自立";
                 let anchor_lem = if is_func { surf.clone() } else { key };
                 core_anchors.push((anchor_lem, surf));
             }
