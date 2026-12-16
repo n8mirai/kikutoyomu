@@ -174,6 +174,24 @@ function saveTrackOffset(key, val) {
   } catch {}
 }
 
+const _platformSubOffTimers = new Map();
+function persistPlatformTrackOffset(animeId, episodeId, val, immediate = false) {
+  if (!animeId || !episodeId) return;
+  const v = Math.round((Number(val) || 0) * 100) / 100;
+  const key = `${animeId}/${episodeId}`;
+  clearTimeout(_platformSubOffTimers.get(key));
+  const send = () => {
+    _platformSubOffTimers.delete(key);
+    api('/api/subtitles/offset', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ anime_id: String(animeId), episode_id: String(episodeId), offset_secs: v })
+    }).catch(() => {});
+  };
+  if (immediate) send();
+  else _platformSubOffTimers.set(key, setTimeout(send, 380));
+}
+
 let subLoadSeq = 0;
 async function loadSubtitlesForTrack(animeId, episodeId) {
   const mySubSeq = ++subLoadSeq;
@@ -194,6 +212,12 @@ async function loadSubtitlesForTrack(animeId, episodeId) {
     if (mySubSeq !== subLoadSeq) return;
     if (typeof SangoAcct !== 'undefined' && !SangoAcct.isCurrent(subAcctGen, subAcctId)) return;
     subCues = res.cues || [];
+    if (res.has_platform_offset && Number.isFinite(Number(res.offset_secs))) {
+      subOffset = Math.round(Number(res.offset_secs) * 100) / 100;
+      if (animeId && episodeId) {
+        saveTrackOffset(`sango.suboff.v1.${animeId}/${episodeId}`, subOffset);
+      }
+    }
   } catch (e) {
     if (e?.isStaleAccount || mySubSeq !== subLoadSeq) return;
     if (typeof SangoAcct !== 'undefined' && !SangoAcct.isCurrent(subAcctGen, subAcctId)) return;
@@ -327,6 +351,12 @@ async function generateSubtitlesForCurrent() {
   try {
     const res = await api(`/api/subtitles/${encodeURIComponent(currentTrack.anime.id)}/${encodeURIComponent(currentTrack.ep.id)}/generate`, { method: 'POST' });
     subCues = res.cues || [];
+    if (res.has_platform_offset && Number.isFinite(Number(res.offset_secs))) {
+      subOffset = Math.round(Number(res.offset_secs) * 100) / 100;
+      if (currentTrack?.anime?.id && currentTrack?.ep?.id) {
+        saveTrackOffset(`sango.suboff.v1.${currentTrack.anime.id}/${currentTrack.ep.id}`, subOffset);
+      }
+    }
     if (res.library) state.library = res.library;
     subCueIdx = -1; subMaxSeen = -1; subRenderedCount = 0; pingedCues = new Set();
     toast(`Synced ${subCues.length} lines`);
@@ -1160,6 +1190,7 @@ function scrollSubsToBottom(smooth = true) {
 
 function applyCylinderShizumu(rows, inspectOn, allRows = null) {
   const clearRow = r => {
+    delete r.dataset.cylGone;
     r.style.removeProperty('--cyl-t');
     r.style.removeProperty('--cyl-f');
     r.style.removeProperty('--cyl-o');
@@ -1180,7 +1211,7 @@ function applyCylinderShizumu(rows, inspectOn, allRows = null) {
     const d = (n - 1) - idx; // 0 = most recent old sub right beneath the video / live cue
     if (d >= 4) {
       // Buried rows are already opacity 0: strip 3D transform + 9px Gaussian blur to avoid hundreds of invisible GPU layers!
-      if (r.dataset.cylGone !== '1') {
+      if (r.dataset.cylGone !== '1' || r.style.opacity !== '0') {
         r.dataset.cylGone = '1';
         r.style.removeProperty('--depth-s');
         r.style.removeProperty('--depth-b');
@@ -1202,7 +1233,15 @@ function applyCylinderShizumu(rows, inspectOn, allRows = null) {
     const scale = Math.max(0.78, 0.992 - d * 0.048);
     const op = d === 0 ? 0.80 : d === 1 ? 0.44 : d === 2 ? 0.17 : 0.04;
     const blur = d === 0 ? 0.4 : Math.min(9.0, 1.9 + (d - 1) * 2.5);
-    const tf = `perspective(760px) rotateX(-${tiltDeg.toFixed(1)}deg) scale(${scale.toFixed(4)})`;
+    const wfSide = getSangosWaterfallSide();
+    let tf = `perspective(760px) rotateX(-${tiltDeg.toFixed(1)}deg) scale(${scale.toFixed(4)})`;
+    if (wfSide === 'left') {
+      tf = `perspective(760px) rotateY(${Math.min(34, 4 + d * 8).toFixed(1)}deg) scale(${scale.toFixed(4)})`;
+    } else if (wfSide === 'right') {
+      tf = `perspective(760px) rotateY(-${Math.min(34, 4 + d * 8).toFixed(1)}deg) scale(${scale.toFixed(4)})`;
+    } else if (wfSide === 'above') {
+      tf = `perspective(760px) rotateX(${tiltDeg.toFixed(1)}deg) scale(${scale.toFixed(4)})`;
+    }
     const fl = blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : 'none';
     const opStr = op.toFixed(3);
     r.style.setProperty('--cyl-t', tf);
@@ -1212,6 +1251,27 @@ function applyCylinderShizumu(rows, inspectOn, allRows = null) {
     r.style.filter = fl === 'none' ? '' : fl;
     r.style.opacity = opStr;
   });
+}
+
+function getSangosWaterfallSide() {
+  if (typeof window === 'undefined' || !window.SangOS || !window.SangOS.isOn()) return 'below';
+  const wf = document.getElementById('sangos-atom-waterfall');
+  return (wf && !wf.hidden && wf.dataset.wfSide) ? wf.dataset.wfSide : 'below';
+}
+
+function isWaterfallAtRestScroll(scrollEl) {
+  if (!scrollEl) return true;
+  const side = getSangosWaterfallSide();
+  if (side === 'left') {
+    const maxL = Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
+    return maxL - scrollEl.scrollLeft <= 6;
+  }
+  if (side === 'right') return scrollEl.scrollLeft <= 6;
+  if (side === 'above') {
+    const maxT = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+    return maxT - scrollEl.scrollTop <= 6;
+  }
+  return scrollEl.scrollTop <= 4;
 }
 
 function bindWaterfallInspect(scrollEl, isVidFn, refreshFn) {
@@ -1241,13 +1301,13 @@ function bindWaterfallInspect(scrollEl, isVidFn, refreshFn) {
       afkTimer = 0;
       if (!pointerInside || popOpen || shiftHeld) return;
       scrollEl.classList.add('sub-mouse-afk');
-      if (scrollEl.scrollTop <= 4) setInspect(false);
+      if (isWaterfallAtRestScroll(scrollEl)) setInspect(false);
     }, 2600);
   };
   const scheduleLeave = (delayMs = 220, ignorePointer = false) => {
     clearTimeout(leaveTimer);
     leaveTimer = setTimeout(() => {
-      if ((ignorePointer || !overSubBox) && scrollEl.scrollTop <= 4 && !popOpen && !shiftHeld) {
+      if ((ignorePointer || !overSubBox) && isWaterfallAtRestScroll(scrollEl) && !popOpen && !shiftHeld) {
         setInspect(false);
       }
     }, delayMs);
@@ -1295,7 +1355,7 @@ function bindWaterfallInspect(scrollEl, isVidFn, refreshFn) {
       overSubBox = false;
       clearTimeout(enterTimer);
       enterTimer = 0;
-      if (scrollEl.scrollTop <= 4 && !popOpen && !shiftHeld) scheduleLeave(200, false);
+      if (isWaterfallAtRestScroll(scrollEl) && !popOpen && !shiftHeld) scheduleLeave(200, false);
     }
   }, { passive: true });
   scrollEl.addEventListener('pointerleave', () => {
@@ -1305,7 +1365,7 @@ function bindWaterfallInspect(scrollEl, isVidFn, refreshFn) {
     enterTimer = 0;
     clearAfk();
     if (!isVidFn()) return;
-    if (scrollEl.scrollTop <= 4 && !popOpen && !shiftHeld) scheduleLeave(200, true);
+    if (isWaterfallAtRestScroll(scrollEl) && !popOpen && !shiftHeld) scheduleLeave(200, true);
   });
   scrollEl.addEventListener('wheel', e => {
     if (!isVidFn()) return;
@@ -1313,6 +1373,32 @@ function bindWaterfallInspect(scrollEl, isVidFn, refreshFn) {
     enterTimer = 0;
     clearTimeout(leaveTimer);
     clearAfk();
+    const wfSide = getSangosWaterfallSide();
+    if (wfSide === 'left' || wfSide === 'right') {
+      // Translate vertical wheel smoothly into horizontal tategaki history scroll!
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : (wfSide === 'left' ? -e.deltaY : e.deltaY);
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && e.deltaY !== 0) {
+        e.preventDefault();
+        scrollEl.scrollLeft += delta;
+      }
+      const movingIntoHistory = wfSide === 'left' ? delta < 0 : delta > 0;
+      if (movingIntoHistory || !isWaterfallAtRestScroll(scrollEl)) {
+        setInspect(true);
+        if (pointerInside) armAfkDefocus();
+      } else {
+        scheduleLeave(180, true);
+      }
+      return;
+    }
+    if (wfSide === 'above') {
+      if (e.deltaY < 0 || !isWaterfallAtRestScroll(scrollEl)) {
+        setInspect(true);
+        if (pointerInside) armAfkDefocus();
+      } else {
+        scheduleLeave(180, true);
+      }
+      return;
+    }
     if (e.deltaY > 0 || scrollEl.scrollTop > 4) {
       setInspect(true);
       if (pointerInside) armAfkDefocus();
@@ -1320,7 +1406,7 @@ function bindWaterfallInspect(scrollEl, isVidFn, refreshFn) {
       // Scrolling back up to the top restores the 3D previous-subtitle fade cleanly!
       scheduleLeave(180, true);
     }
-  }, { passive: true });
+  }, { passive: false });
   scrollEl.addEventListener('touchstart', () => {
     if (!isVidFn()) return;
     clearTimeout(enterTimer);
@@ -1331,15 +1417,15 @@ function bindWaterfallInspect(scrollEl, isVidFn, refreshFn) {
   }, { passive: true });
   scrollEl.addEventListener('touchend', () => {
     if (!isVidFn()) return;
-    if (scrollEl.scrollTop <= 4) scheduleLeave(1400, true);
+    if (isWaterfallAtRestScroll(scrollEl)) scheduleLeave(1400, true);
   }, { passive: true });
   scrollEl.addEventListener('touchcancel', () => {
     if (!isVidFn()) return;
-    if (scrollEl.scrollTop <= 4) scheduleLeave(400, true);
+    if (isWaterfallAtRestScroll(scrollEl)) scheduleLeave(400, true);
   }, { passive: true });
   scrollEl.addEventListener('scroll', () => {
     if (!isVidFn()) return;
-    if (scrollEl.scrollTop > 4) {
+    if (!isWaterfallAtRestScroll(scrollEl)) {
       clearTimeout(enterTimer);
       enterTimer = 0;
       clearTimeout(leaveTimer);
@@ -1353,7 +1439,7 @@ function bindWaterfallInspect(scrollEl, isVidFn, refreshFn) {
     enterTimer = 0;
     clearTimeout(leaveTimer);
     clearAfk();
-    if (forceOff || (!overSubBox && scrollEl.scrollTop <= 4 && !popOpen && !shiftHeld)) {
+    if (forceOff || (!overSubBox && isWaterfallAtRestScroll(scrollEl) && !popOpen && !shiftHeld)) {
       setInspect(false);
     }
   };
@@ -1368,7 +1454,7 @@ function updateSubWaterfallDepth() {
     return;
   }
   const sc = $('#sub-scroll');
-  const inspecting = !!(sc && (sc.classList.contains('subs-inspect') || sc.scrollTop > 4));
+  const inspecting = !!(sc && (sc.classList.contains('subs-inspect') || !isWaterfallAtRestScroll(sc)));
   const allRows = [...feed.querySelectorAll('.sub-row')];
   const pastRows = allRows.filter(r => !r.classList.contains('submerged') && (subRevealAll || !r.classList.contains('cur')));
   applyCylinderShizumu(pastRows, subRevealAll || inspecting, allRows);
@@ -1409,25 +1495,35 @@ function applyCueStatesInPlace(shouldSnap) {
   }
   if (typeof syncStageSubDock === 'function') syncStageSubDock(false);
 
-  if (curTab === 'subs') {
+  const wfVisible = curTab === 'subs' || (typeof window !== 'undefined' && window.SangOS && window.SangOS.isOn() && window.SangOS.isTabVisible('waterfall'));
+  if (wfVisible) {
     if (isVid) {
       updateSubWaterfallDepth();
-      // Dynamic FLIP liquid pour: when the active cue hands off to the next line in the video player,
-      // the finished line smoothly drips downward out into the waterfall below!
+      const wfSide = getSangosWaterfallSide();
+      // Axis-aware FLIP liquid pour: flows away from the Stage seam (down, up, right->left, or left->right!)
       if (!subRevealAll && newlyRevealed.length > 0 && newlyRevealed.length <= 3 && userAtBottom) {
-        let dh = 0;
+        let delta = 0;
+        const isVert = wfSide === 'left' || wfSide === 'right';
         for (const r of newlyRevealed) {
-          dh += r.offsetHeight + 6;
+          delta += isVert ? (r.offsetWidth + 10) : (r.offsetHeight + 6);
           r.classList.remove('yt-fresh');
           void r.offsetWidth;
           r.classList.add('yt-fresh');
           setTimeout(() => r.classList.remove('yt-fresh'), 580);
         }
-        if (dh > 0) {
+        if (delta > 0) {
           clearTimeout(subFlipTimer);
-          const durMs = Math.min(720, Math.max(400, Math.round(310 + dh * 2.1)));
+          const durMs = Math.min(720, Math.max(400, Math.round(310 + delta * 2.0)));
           feed.style.transition = 'none';
-          feed.style.transform = `translate3d(0,${-dh}px,0)`;
+          if (wfSide === 'left') {
+            feed.style.transform = `translate3d(${delta}px,0,0)`;
+          } else if (wfSide === 'right') {
+            feed.style.transform = `translate3d(${-delta}px,0,0)`;
+          } else if (wfSide === 'above') {
+            feed.style.transform = `translate3d(0,${delta}px,0)`;
+          } else {
+            feed.style.transform = `translate3d(0,${-delta}px,0)`;
+          }
           void feed.offsetHeight;
           feed.style.transition = `transform ${durMs}ms cubic-bezier(.19,1,.22,1)`;
           feed.style.transform = 'translate3d(0,0,0)';
@@ -1436,9 +1532,19 @@ function applyCueStatesInPlace(shouldSnap) {
       }
       if (subAutoScroll && (userAtBottom || shouldSnap) && !isAutoScrollPausedByDict()) {
         const sc = $('#sub-scroll');
-        if (!subRevealAll) {
-          if (sc && sc.scrollTop > 2) sc.scrollTo({ top: 0, behavior: shouldSnap ? 'smooth' : 'auto' });
-        } else if (subCueIdx >= 0 && rows[subCueIdx]) {
+        if (sc && !subRevealAll) {
+          if (wfSide === 'left') {
+            const targetL = Math.max(0, sc.scrollWidth - sc.clientWidth);
+            if (Math.abs(sc.scrollLeft - targetL) > 2) sc.scrollLeft = targetL;
+          } else if (wfSide === 'right') {
+            if (sc.scrollLeft > 2) sc.scrollLeft = 0;
+          } else if (wfSide === 'above') {
+            const targetT = Math.max(0, sc.scrollHeight - sc.clientHeight);
+            if (Math.abs(sc.scrollTop - targetT) > 2) sc.scrollTop = targetT;
+          } else if (sc.scrollTop > 2) {
+            sc.scrollTo({ top: 0, behavior: shouldSnap ? 'smooth' : 'auto' });
+          }
+        } else if (subRevealAll && subCueIdx >= 0 && rows[subCueIdx]) {
           rows[subCueIdx].scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
       }

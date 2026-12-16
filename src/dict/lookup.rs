@@ -799,8 +799,13 @@ impl LocalJmDict {
             let verb_after = is_verb_continuation(&after);
 
             // Check exact form + all compositional de-inflected forms of `sub`
-            let cands = deinflect_multi(&sub);
-            for (cand, deinf_mode, expect_kind) in cands {
+            let mut cands: Vec<(String, DeinflectMode, DeinflectKind, DialectVClass)> =
+                deinflect_multi(&sub)
+                    .into_iter()
+                    .map(|(c, m, k)| (c, m, k, DialectVClass::Any))
+                    .collect();
+            append_colloq_dialect_candidates(&sub, &mut cands);
+            for (cand, deinf_mode, expect_kind, vclass) in cands {
                 let ids = self.get_ids_flex_opts(&cand, allow_kata_to_hira);
                 if ids.is_empty() {
                     continue;
@@ -828,6 +833,12 @@ impl LocalJmDict {
                             DeinflectKind::VerbGodan if !is_v5 => continue,
                             DeinflectKind::AdjI if !is_ai => continue,
                             DeinflectKind::None => {}
+                            _ => {}
+                        }
+                        match vclass {
+                            DialectVClass::Any => {}
+                            DialectVClass::SuruOnly if !is_vs => continue,
+                            DialectVClass::KuruOnly if !all_pos.iter().any(|p| p == "vk") => continue,
                             _ => {}
                         }
                     }
@@ -1281,5 +1292,234 @@ impl LocalJmDict {
             is_expression: false,
         }
     }
+}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DialectVClass {
+    Any,
+    SuruOnly,
+    KuruOnly,
+}
+
+/// Expands colloquial Kansai/Western Japanese progressive verb endings (`〜とる` / `〜どる` / `〜よる`
+/// and their past/te/negative/polite inflections) into ranked verb candidates so context-free
+/// dictionary lookups agree with the parser (e.g. `しとる` -> `する`, `食べとる` -> `食べる`,
+/// `やっとる` -> `やる`, `飲んどる` -> `飲む`) while strictly enforcing conjugation class so
+/// `しとる` never leaks Godan-r homophones (`刷る`/`擦る`/`剃る`/`掏る`) and kanji `湿る` stays untouched.
+fn append_colloq_dialect_candidates(
+    sub: &str,
+    out: &mut Vec<(String, DeinflectMode, DeinflectKind, DialectVClass)>,
+) {
+    let mut push_cand = |term: String, kind: DeinflectKind, vclass: DialectVClass| {
+        if !term.is_empty()
+            && !out
+                .iter()
+                .any(|(c, _, k, vc)| c == &term && *k == kind && *vc == vclass)
+        {
+            out.push((term, DeinflectMode::ColloqAux, kind, vclass));
+        }
+    };
+
+    // 1. `〜とる` family (contracted `〜て + おる`: しとる, 食べとる, やっとる, 話しとる, 勉強しとる)
+    const TORU_SUFFIXES: &[&str] = &[
+        "とらんかった",
+        "とりません",
+        "とりました",
+        "とらない",
+        "とらへん",
+        "とります",
+        "とった",
+        "とって",
+        "とらん",
+        "とる",
+    ];
+    for &suf in TORU_SUFFIXES {
+        if let Some(stem) = sub.strip_suffix(suf) {
+            if stem.is_empty() {
+                continue;
+            }
+            if stem == "し" {
+                push_cand("する".to_string(), DeinflectKind::Verb, DialectVClass::SuruOnly);
+            } else if stem == "き" {
+                push_cand("くる".to_string(), DeinflectKind::Verb, DialectVClass::KuruOnly);
+                let expanded = format!("{}ている", stem);
+                for (cand, mode, kind) in deinflect_multi(&expanded) {
+                    if mode != DeinflectMode::Exact {
+                        push_cand(cand, kind, DialectVClass::Any);
+                    }
+                }
+            } else if stem == "来" {
+                push_cand("来る".to_string(), DeinflectKind::Verb, DialectVClass::KuruOnly);
+            } else {
+                if let Some(noun_stem) = stem.strip_suffix('し') {
+                    if !noun_stem.is_empty() && (has_kanji(noun_stem) || has_katakana(noun_stem)) {
+                        push_cand(
+                            noun_stem.to_string(),
+                            DeinflectKind::Verb,
+                            DialectVClass::SuruOnly,
+                        );
+                    }
+                }
+                let expanded = format!("{}ている", stem);
+                for (cand, mode, kind) in deinflect_multi(&expanded) {
+                    if mode != DeinflectMode::Exact {
+                        push_cand(cand, kind, DialectVClass::Any);
+                    }
+                }
+            }
+            break;
+        }
+    }
+
+    // 2. `〜どる` family (voiced contracted `〜で + おる` after `ん`/`い`: 飲んどる, 読んどる, 泳いどる)
+    const DORU_SUFFIXES: &[&str] = &[
+        "どらんかった",
+        "どりません",
+        "どりました",
+        "どらない",
+        "どらへん",
+        "どります",
+        "どった",
+        "どって",
+        "どらん",
+        "どる",
+    ];
+    for &suf in DORU_SUFFIXES {
+        if let Some(stem) = sub.strip_suffix(suf) {
+            if !stem.is_empty() && (stem.ends_with('ん') || stem.ends_with('い')) {
+                let expanded = format!("{}でいる", stem);
+                for (cand, mode, kind) in deinflect_multi(&expanded) {
+                    if mode != DeinflectMode::Exact {
+                        push_cand(cand, kind, DialectVClass::Any);
+                    }
+                }
+            }
+            break;
+        }
+    }
+
+    // 3. `〜よる` family (Kansai/Western progressive/inceptive `V-renyoukei + よる`: しよる, 食べよる, やりよる)
+    const YORU_SUFFIXES: &[&str] = &[
+        "よらんかった",
+        "よりません",
+        "よりました",
+        "よらない",
+        "よらへん",
+        "よります",
+        "よった",
+        "よって",
+        "よらん",
+        "よる",
+    ];
+    for &suf in YORU_SUFFIXES {
+        if let Some(stem) = sub.strip_suffix(suf) {
+            if stem.is_empty() {
+                continue;
+            }
+            if stem == "し" {
+                push_cand("する".to_string(), DeinflectKind::Verb, DialectVClass::SuruOnly);
+            } else if stem == "き" {
+                push_cand("くる".to_string(), DeinflectKind::Verb, DialectVClass::KuruOnly);
+            } else if stem == "来" {
+                push_cand("来る".to_string(), DeinflectKind::Verb, DialectVClass::KuruOnly);
+            } else if stem.chars().count() >= 2 || has_kanji(stem) {
+                let last_ok = stem.chars().last().map_or(false, |c| {
+                    "いきしちにひみりぎじぢびぴえけせてねへめれげぜでべぺ".contains(c)
+                        || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+                });
+                if last_ok {
+                    let expanded = format!("{}ます", stem);
+                    for (cand, mode, kind) in deinflect_multi(&expanded) {
+                        if mode != DeinflectMode::Exact {
+                            push_cand(cand, kind, DialectVClass::Any);
+                        }
+                    }
+                }
+            }
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn test_kansai_dialect_progressive_lookup_ranks_verb_over_shimeru() {
+        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/jmdict-eng.json");
+        if !p.is_file() {
+            return;
+        }
+        let dict = LocalJmDict::load_from_file(&p).expect("load jmdict-eng.json");
+
+        // JB-003: Context-free lookup on Kansai `しとる` puts `する` #1 (never `湿る` or Godan `刷る`/`擦る`)
+        let res_shitoru = dict.lookup_contextual(
+            &LookupContext {
+                surface: "しとる",
+                ..Default::default()
+            },
+            None,
+            None,
+        );
+        assert!(!res_shitoru.entries.is_empty(), "Expected entries for しとる");
+        assert_eq!(
+            res_shitoru.entries[0].word, "する",
+            "Context-free しとる must rank する #1, got {:?}",
+            res_shitoru.entries.iter().map(|e| &e.word).collect::<Vec<_>>()
+        );
+        assert!(
+            res_shitoru
+                .entries
+                .iter()
+                .all(|e| !matches!(e.word.as_str(), "刷る" | "摺る" | "擦る" | "剃る" | "掏る")),
+            "しとる must not leak Godan-r homophones: {:?}",
+            res_shitoru.entries.iter().map(|e| &e.word).collect::<Vec<_>>()
+        );
+
+        // Other Kansai `〜とる`/`〜どる`/`〜よる` forms also resolve cleanly to their verb lemmas
+        for (surf, expected) in [
+            ("食べとる", "食べる"),
+            ("やっとる", "やる"),
+            ("飲んどる", "飲む"),
+            ("しよる", "する"),
+        ] {
+            let res = dict.lookup_contextual(
+                &LookupContext {
+                    surface: surf,
+                    ..Default::default()
+                },
+                None,
+                None,
+            );
+            assert_eq!(
+                res.entries.first().map(|e| e.word.as_str()),
+                Some(expected),
+                "Expected {} -> {}, got {:?}",
+                surf,
+                expected,
+                res.entries.iter().map(|e| &e.word).collect::<Vec<_>>()
+            );
+        }
+
+        // True wetness forms `湿る` / `湿っている` still resolve cleanly to `湿る` #1
+        for surf in ["湿る", "湿っている"] {
+            let res = dict.lookup_contextual(
+                &LookupContext {
+                    surface: surf,
+                    ..Default::default()
+                },
+                None,
+                None,
+            );
+            assert_eq!(
+                res.entries.first().map(|e| e.word.as_str()),
+                Some("湿る"),
+                "Expected {} -> 湿る, got {:?}",
+                surf,
+                res.entries.iter().map(|e| &e.word).collect::<Vec<_>>()
+            );
+        }
+    }
 }

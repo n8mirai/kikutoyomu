@@ -1290,6 +1290,18 @@ function initDictStudioBindings() {
   bindSearchInput($('#ds-search-inp'), $('#ds-search-clr'));
   bindSearchInput($('#ds-port-search-inp'), $('#ds-port-search-clr'));
 
+  $('#ds-port-rail-btn')?.addEventListener('click', () => {
+    const shell = $('#books-unified-shell');
+    const splitter = $('#books-v-splitter');
+    const pane = $('#v-books');
+    if (shell && shell.classList.contains('is-rail-collapsed') && splitter) {
+      splitter.dispatchEvent(new MouseEvent('dblclick', { bubbles: false }));
+    }
+    if (pane && document.body.classList.contains('sangos-on')) {
+      pane.classList.toggle('sangos-show-rail');
+    }
+  });
+
   $('#ds-learn-refresh')?.addEventListener('click', () => {
     dsLearnSkipped.clear();
     runDictStudioSearch(false);

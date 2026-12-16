@@ -496,34 +496,43 @@ pub(super) fn handle(
                     }
                 };
                 let mut st = state_arc.lock().unwrap();
-                let _ = st.ensure_loaded_account(&cur_acct);
-                let mut dirty = false;
-                let mut vocab_dirty = false;
-                if !cloned.source_id.is_empty() {
-                    *st.user_mut(&caller_acct_id).data.anki_card_counts.entry(cloned.source_id.clone()).or_insert(0) += 1;
-                    dirty = true;
+                if !st.ensure_loaded_account(&caller_acct_id) {
+                    return respond_err(req, 500, "Failed to persist account data: account not found");
                 }
-                if cloned.anki_synced
+                let needs_vocab_promote = cloned.anki_synced
                     && st.user_ref(&caller_acct_id).data.config.anki.auto_sync_vocab
                     && !canon_target.is_empty()
                     && crate::vocab::has_jp_char(&canon_target)
                     && !st.user_ref(&caller_acct_id).vocab.known.contains(&canon_target)
-                    && !st.user_ref(&caller_acct_id).vocab.ignored.contains(&canon_target)
-                {
-                    st.user_mut(&caller_acct_id).vocab.set_status(&canon_target, "learning");
-                    if let Some(ref mut sess) = st.user_mut(&caller_acct_id).active_session {
-                        if !sess.learning_words.contains(&canon_target) {
-                            sess.learning_words.push(canon_target.clone());
+                    && !st.user_ref(&caller_acct_id).vocab.ignored.contains(&canon_target);
+                let rev = if needs_vocab_promote {
+                    let prev_data = st.user_ref(&caller_acct_id).data.clone();
+                    match st.edit_vocab(&caller_acct_id, |u| {
+                        if !cloned.source_id.is_empty() {
+                            *u.data.anki_card_counts.entry(cloned.source_id.clone()).or_insert(0) += 1;
+                        }
+                        u.vocab.set_status(&canon_target, "learning");
+                        if let Some(ref mut sess) = u.active_session {
+                            if !sess.learning_words.contains(&canon_target) {
+                                sess.learning_words.push(canon_target.clone());
+                            }
+                        }
+                    }) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            st.user_mut(&caller_acct_id).data = prev_data;
+                            return respond_err(req, 500, &format!("Failed to persist account data: {}", e));
                         }
                     }
-                    vocab_dirty = true;
-                    dirty = true;
-                }
-                let rev = if vocab_dirty {
-                    st.save_vocab_and_profile_for(&caller_acct_id)
+                } else if !cloned.source_id.is_empty() {
+                    if let Err(e) = st.mutate_account_data(&caller_acct_id, |data| {
+                        *data.anki_card_counts.entry(cloned.source_id.clone()).or_insert(0) += 1;
+                    }) {
+                        return respond_err(req, 500, &format!("Failed to persist account data: {}", e));
+                    }
+                    st.vocab_rev(&caller_acct_id)
                 } else {
-                    if dirty { st.save_account(&caller_acct_id); }
-                    st.vocab_rev(&cur_acct)
+                    st.vocab_rev(&caller_acct_id)
                 };
                 (st.user_ref(&caller_acct_id).data.anki_card_counts.clone(), st.user_ref(&caller_acct_id).vocab.clone(), rev)
             };
@@ -727,20 +736,26 @@ pub(super) fn handle(
                         crate::vocab::canonicalize_word_safe(jm_g.as_ref(), &tw)
                     };
                     let mut st = state_arc.lock().unwrap();
-                    let _ = st.ensure_loaded_account(&cur_acct);
+                    if !st.ensure_loaded_account(&caller_acct_id) {
+                        return respond_err(req, 500, "Failed to persist account data: account not found");
+                    }
                     if !canon.is_empty()
                         && crate::vocab::has_jp_char(&canon)
                         && !st.user_ref(&caller_acct_id).vocab.known.contains(&canon)
                         && !st.user_ref(&caller_acct_id).vocab.ignored.contains(&canon)
                         && !st.user_ref(&caller_acct_id).vocab.learning.contains(&canon)
                     {
-                        st.user_mut(&caller_acct_id).vocab.set_status(&canon, "learning");
-                        if let Some(ref mut sess) = st.user_mut(&caller_acct_id).active_session {
-                            if !sess.learning_words.contains(&canon) {
-                                sess.learning_words.push(canon.clone());
+                        let rev = match st.edit_vocab(&caller_acct_id, |u| {
+                            u.vocab.set_status(&canon, "learning");
+                            if let Some(ref mut sess) = u.active_session {
+                                if !sess.learning_words.contains(&canon) {
+                                    sess.learning_words.push(canon.clone());
+                                }
                             }
-                        }
-                        let rev = st.save_vocab_and_profile_for(&caller_acct_id);
+                        }) {
+                            Ok(r) => r,
+                            Err(e) => return respond_err(req, 500, &format!("Failed to persist account data: {}", e)),
+                        };
                         (Some(st.user_ref(&caller_acct_id).vocab.clone()), Some(rev), canon)
                     } else {
                         (None, None, canon)
@@ -779,14 +794,20 @@ pub(super) fn handle(
                 let cards = deck.into_cards();
                 let counts = {
                     let mut st = state_arc.lock().unwrap();
-                    let _ = st.ensure_loaded_account(&cur_acct);
                     if !src_id.is_empty() {
-                        if let Some(v) = st.user_mut(&caller_acct_id).data.anki_card_counts.get_mut(&src_id) {
-                            *v = v.saturating_sub(1);
+                        match st.mutate_account_data(&caller_acct_id, |data| {
+                            if let Some(v) = data.anki_card_counts.get_mut(&src_id) {
+                                *v = v.saturating_sub(1);
+                            }
+                            data.anki_card_counts.clone()
+                        }) {
+                            Ok(c) => c,
+                            Err(e) => return respond_err(req, 500, &format!("Failed to persist account data: {}", e)),
                         }
-                        st.save_account(&caller_acct_id);
+                    } else {
+                        let _ = st.ensure_loaded_account(&caller_acct_id);
+                        st.user_ref(&caller_acct_id).data.anki_card_counts.clone()
                     }
-                    st.user_ref(&caller_acct_id).data.anki_card_counts.clone()
                 };
                 respond_json(req, 200, &serde_json::json!({ "ok": true, "cards": cards, "anki_card_counts": counts }));
             } else {
@@ -1435,36 +1456,47 @@ pub(super) fn handle(
                     (ct, cands)
                 };
                 let mut st = state_arc.lock().unwrap();
-                let _ = st.ensure_loaded_account(&cur_acct);
-                let mut dirty = false;
-                let mut vocab_dirty = false;
-                let mut newly_learning: Vec<String> = Vec::new();
-                if !source_id.is_empty() {
-                    *st.user_mut(&caller_acct_id).data.anki_card_counts.entry(source_id).or_insert(0) += 1;
-                    dirty = true;
+                if !st.ensure_loaded_account(&caller_acct_id) {
+                    return respond_err(req, 500, "Failed to persist account data: account not found");
                 }
                 // Immediately promote all respective previously-unknown words on this card to `learning`!
-                for cw in learn_candidates {
-                    let already_known = st.user_ref(&caller_acct_id).vocab.known.contains(&cw);
-                    let already_ign = st.user_ref(&caller_acct_id).vocab.ignored.contains(&cw);
-                    let already_lrn = st.user_ref(&caller_acct_id).vocab.learning.contains(&cw);
-                    if !already_known && !already_ign && !already_lrn {
-                        st.user_mut(&caller_acct_id).vocab.set_status(&cw, "learning");
-                        if let Some(ref mut sess) = st.user_mut(&caller_acct_id).active_session {
-                            if !sess.learning_words.contains(&cw) {
-                                sess.learning_words.push(cw.clone());
+                let newly_learning: Vec<String> = learn_candidates
+                    .into_iter()
+                    .filter(|cw| {
+                        let v = &st.user_ref(&caller_acct_id).vocab;
+                        !v.known.contains(cw) && !v.ignored.contains(cw) && !v.learning.contains(cw)
+                    })
+                    .collect();
+                let rev = if !newly_learning.is_empty() {
+                    let prev_data = st.user_ref(&caller_acct_id).data.clone();
+                    match st.edit_vocab(&caller_acct_id, |u| {
+                        if !source_id.is_empty() {
+                            *u.data.anki_card_counts.entry(source_id.clone()).or_insert(0) += 1;
+                        }
+                        for cw in &newly_learning {
+                            u.vocab.set_status(cw, "learning");
+                            if let Some(ref mut sess) = u.active_session {
+                                if !sess.learning_words.contains(cw) {
+                                    sess.learning_words.push(cw.clone());
+                                }
                             }
                         }
-                        newly_learning.push(cw);
-                        vocab_dirty = true;
-                        dirty = true;
+                    }) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            st.user_mut(&caller_acct_id).data = prev_data;
+                            return respond_err(req, 500, &format!("Failed to persist account data: {}", e));
+                        }
                     }
-                }
-                let rev = if vocab_dirty {
-                    st.save_vocab_and_profile_for(&caller_acct_id)
+                } else if !source_id.is_empty() {
+                    if let Err(e) = st.mutate_account_data(&caller_acct_id, |data| {
+                        *data.anki_card_counts.entry(source_id.clone()).or_insert(0) += 1;
+                    }) {
+                        return respond_err(req, 500, &format!("Failed to persist account data: {}", e));
+                    }
+                    st.vocab_rev(&caller_acct_id)
                 } else {
-                    if dirty { st.save_account(&caller_acct_id); }
-                    st.vocab_rev(&cur_acct)
+                    st.vocab_rev(&caller_acct_id)
                 };
                 (
                     st.user_ref(&caller_acct_id).data.anki_card_counts.clone(),

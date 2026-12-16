@@ -19,11 +19,34 @@ pub(super) fn matches(path_only: &str) -> bool {
         || path_only.starts_with("/api/clip/")
 }
 
+/// Enforces SEC-002 ownership on `/card-media/<acct>/...`:
+/// - In public/proxied mode (`!is_local_req`): requires a signed session cookie (`401`) and exact account match (`403`).
+/// - Whenever a signed session cookie is active (even on loopback): requires exact account match (`403`).
+/// - Direct unauthenticated loopback single-user mode continues to work cleanly.
+pub(super) fn authorize_card_media_access(
+    path_acct_id: &str,
+    caller_acct_id: &str,
+    is_local_req: bool,
+    has_signed_session: bool,
+) -> Result<(), (u16, &'static str)> {
+    if !is_local_req && (!has_signed_session || caller_acct_id.is_empty()) {
+        return Err((401, "Authentication required"));
+    }
+    if (!is_local_req || has_signed_session) && path_acct_id != caller_acct_id {
+        return Err((403, "Forbidden: cannot access another account's card media"));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn handle(
     req: Request,
     method: Method,
     path_only: &str,
     query: &str,
+    caller_acct_id: String,
+    is_local_req: bool,
+    has_signed_session: bool,
     state_arc: Arc<Mutex<SharedState>>,
 ) {
     // Card media static serving (screenshots .jpg + sentence audio .mp3 with Range support!)
@@ -35,6 +58,11 @@ pub(super) fn handle(
         let (Some(acct_id), Some(fname)) = (safe_segment(acct_raw), safe_segment(fname_raw)) else {
             return respond_err(req, 400, "Unsafe card media path");
         };
+        if let Err((code, msg)) =
+            authorize_card_media_access(&acct_id, &caller_acct_id, is_local_req, has_signed_session)
+        {
+            return respond_err(req, code, msg);
+        }
         let p = {
             let st = state_arc.lock().unwrap();
             st.app_root.join("data").join("cards").join(&acct_id).join("media").join(&fname)
@@ -49,7 +77,7 @@ pub(super) fn handle(
                 let mime = mime_for_ext(&p);
                 let resp = Response::from_file(file)
                     .with_header(Header::from_bytes("Content-Type", mime).unwrap())
-                    .with_header(Header::from_bytes("Cache-Control", "max-age=3600").unwrap());
+                    .with_header(Header::from_bytes("Cache-Control", "private, max-age=3600").unwrap());
                 let _ = req.respond(resp);
                 return;
             }

@@ -520,7 +520,7 @@ pub fn sync_user_revlog(
     let _write_guard = write_lock_for(&path).lock().unwrap_or_else(|e| e.into_inner());
     let mut store = load_store_checked_disk(app_root, acct_id)?;
     store.version = 1;
-    store.updated_at_ms = now_ms;
+    store.updated_at_ms = store.updated_at_ms.max(now_ms);
 
     if let Some(src) = payload["source"].as_str() {
         let s = src.trim();
@@ -635,14 +635,11 @@ pub fn sync_user_revlog(
                 synced_at_ms: now_ms,
             };
 
-            // If multiple cards exist for the same word, keep the stronger/more-recent memory state
+            // Compare review recency first so an older/stale Anki snapshot never overwrites
+            // newer state, while newer real lapses (higher last_review_ms) always apply.
             let replace = match store.cards.get(word) {
                 None => true,
-                Some(prev) => {
-                    incoming.last_review_ms > prev.last_review_ms
-                        || incoming.reps >= prev.reps
-                        || incoming.interval_days >= prev.interval_days
-                }
+                Some(prev) => should_replace_card(prev, &incoming),
             };
             if replace {
                 if store.cards.len() >= MAX_STORED_CARDS && !store.cards.contains_key(word) {
@@ -750,6 +747,34 @@ pub fn compute_consistency_retention_score(summary: &RwkvUserSummary) -> (f64, f
     };
     let total = (consistency + sweet_spot).clamp(0.0, 20.0);
     (total, consistency, sweet_spot)
+}
+
+/// Decides whether an incoming Anki card snapshot should replace the stored card for the same word.
+/// Compares review recency (`last_review_ms`) FIRST so stale snapshots never overwrite newer cards,
+/// while newer legitimate lapses always apply.
+fn should_replace_card(prev: &StoredCardMemory, incoming: &StoredCardMemory) -> bool {
+    match (prev.last_review_ms > 0, incoming.last_review_ms > 0) {
+        (true, true) => {
+            if incoming.last_review_ms > prev.last_review_ms {
+                true
+            } else if incoming.last_review_ms < prev.last_review_ms {
+                false
+            } else {
+                // Equal timestamp: accept only strictly advancing progress, never regressing.
+                incoming.reps > prev.reps
+                    || (incoming.reps == prev.reps
+                        && (incoming.lapses > prev.lapses
+                            || (incoming.lapses == prev.lapses
+                                && incoming.interval_days > prev.interval_days)))
+            }
+        }
+        (false, true) => true,
+        (true, false) => false,
+        (false, false) => {
+            incoming.reps > prev.reps
+                || (incoming.reps == prev.reps && incoming.interval_days > prev.interval_days)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1012,6 +1037,142 @@ mod tests {
             assert!(map.contains_key(&format!("単語A{}", i)), "lost 単語A{}", i);
             assert!(map.contains_key(&format!("単語B{}", i)), "lost 単語B{}", i);
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_stale_anki_snapshot_does_not_overwrite_newer_card() {
+        let root = temp_root("stale_snapshot");
+        let now_ms = now_unix_ms();
+        let day_ms: u64 = 86_400_000;
+        let fresh_ts = now_ms - day_ms;
+        let stale_ts = fresh_ts - 10 * day_ms;
+
+        // 1. Sync fresh card: 冒険 at 30-day interval, 5 reps, 0 lapses, recent review
+        let fresh = serde_json::json!({
+            "source": "sango2anki",
+            "now_ms": now_ms,
+            "cards": [{
+                "word": "冒険",
+                "note_id": 42,
+                "interval": 30,
+                "reps": 5,
+                "lapses": 0,
+                "last_review_ms": fresh_ts
+            }]
+        });
+        sync_user_revlog(&root, "audit", &fresh).unwrap();
+        let r_before = word_retrievability_map(&root, "audit")["冒険"];
+        assert!(r_before > 0.90, "fresh 30d card should have high R, got {}", r_before);
+
+        // 2. Sync stale snapshot: 1-day interval, SAME 5 reps, 2 lapses, 10 days older -> MUST be rejected!
+        let stale = serde_json::json!({
+            "source": "sango2anki",
+            "now_ms": stale_ts,
+            "cards": [{
+                "word": "冒険",
+                "note_id": 42,
+                "interval": 1,
+                "reps": 5,
+                "lapses": 2,
+                "last_review_ms": stale_ts
+            }]
+        });
+        sync_user_revlog(&root, "audit", &stale).unwrap();
+        let r_after_stale = word_retrievability_map(&root, "audit")["冒険"];
+        assert!(
+            (r_after_stale - r_before).abs() < 1e-3,
+            "stale snapshot must NOT drop retrievability: before={}, after={}",
+            r_before,
+            r_after_stale
+        );
+        let stored = load_store(&root, "audit");
+        let card = stored.cards.get("冒険").expect("冒険 stored");
+        assert_eq!(card.interval_days, 30.0);
+        assert_eq!(card.reps, 5);
+        assert_eq!(card.lapses, 0);
+        assert_eq!(card.last_review_ms, fresh_ts);
+
+        // 3. Equal-timestamp regression (lower interval, same reps/lapses) -> MUST be rejected!
+        let eq_regress = serde_json::json!({
+            "source": "sango2anki",
+            "now_ms": now_ms,
+            "cards": [{
+                "word": "冒険",
+                "note_id": 42,
+                "interval": 1,
+                "reps": 5,
+                "lapses": 0,
+                "last_review_ms": fresh_ts
+            }]
+        });
+        sync_user_revlog(&root, "audit", &eq_regress).unwrap();
+        let card_eq = load_store(&root, "audit").cards.remove("冒険").unwrap();
+        assert_eq!(card_eq.interval_days, 30.0, "equal-timestamp weaker card must not overwrite");
+
+        // 4. Legitimate NEWER lapse (higher last_review_ms) -> MUST apply!
+        let newer_lapse_ts = now_ms;
+        let newer_lapse = serde_json::json!({
+            "source": "sango2anki",
+            "now_ms": newer_lapse_ts,
+            "cards": [{
+                "word": "冒険",
+                "note_id": 42,
+                "interval": 1,
+                "reps": 6,
+                "lapses": 1,
+                "last_review_ms": newer_lapse_ts
+            }]
+        });
+        sync_user_revlog(&root, "audit", &newer_lapse).unwrap();
+        let card_lapsed = load_store(&root, "audit").cards.remove("冒険").unwrap();
+        assert_eq!(card_lapsed.interval_days, 1.0, "newer real lapse must apply");
+        assert_eq!(card_lapsed.reps, 6);
+        assert_eq!(card_lapsed.lapses, 1);
+        assert_eq!(card_lapsed.last_review_ms, newer_lapse_ts);
+
+        // 5. Missing/zero timestamp handling:
+        //    - untimestamped snapshot must NOT overwrite a timestamped card
+        let zero_ts = serde_json::json!({
+            "source": "legacy",
+            "now_ms": now_ms,
+            "cards": [{
+                "word": "冒険",
+                "note_id": 42,
+                "interval": 90,
+                "reps": 20,
+                "lapses": 0,
+                "last_review_ms": 0
+            }]
+        });
+        sync_user_revlog(&root, "audit", &zero_ts).unwrap();
+        let card_after_zero = load_store(&root, "audit").cards.remove("冒険").unwrap();
+        assert_eq!(card_after_zero.last_review_ms, newer_lapse_ts);
+        assert_eq!(card_after_zero.reps, 6);
+
+        //    - among two untimestamped cards, strictly advancing reps/interval wins, then timestamped wins
+        let z1 = serde_json::json!({
+            "source": "legacy",
+            "now_ms": now_ms,
+            "cards": [{ "word": "旅路", "interval": 10, "reps": 3, "lapses": 0, "last_review_ms": 0 }]
+        });
+        sync_user_revlog(&root, "audit", &z1).unwrap();
+        let z_weaker = serde_json::json!({
+            "source": "legacy",
+            "now_ms": now_ms,
+            "cards": [{ "word": "旅路", "interval": 1, "reps": 3, "lapses": 1, "last_review_ms": 0 }]
+        });
+        sync_user_revlog(&root, "audit", &z_weaker).unwrap();
+        assert_eq!(load_store(&root, "audit").cards["旅路"].interval_days, 10.0);
+
+        let z_timestamped = serde_json::json!({
+            "source": "sango2anki",
+            "now_ms": now_ms,
+            "cards": [{ "word": "旅路", "interval": 14, "reps": 4, "lapses": 0, "last_review_ms": fresh_ts }]
+        });
+        sync_user_revlog(&root, "audit", &z_timestamped).unwrap();
+        assert_eq!(load_store(&root, "audit").cards["旅路"].last_review_ms, fresh_ts);
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -1,22 +1,16 @@
 /* ==========================================================================
-   SangOS — Edge-to-Edge Sharp Hyprland Tiling + Left-Edge Liquid Glass Dock
-   - Standard Classic Rail is the default mode; toggle SangOS via Alt+O or rail icon.
-   - Pure snap tiling (1 Full, 2 Split, 3 Master+Stack):
-       * 0px outer margin (fills 100% viewport cleanly)
-       * 0px sharp corners (no rounded tile edges)
-       * Razor 1px hairline seams with invisible 10px fault-line drag zones
-   - Left-Edge default Liquid Glass Dock:
-       * Zero nested grey boxes — icons float directly on one unified specular pill
-       * Single gliding magnetic hover highlight capsule (never breaks container)
-       * Fixed-baseline damped-spring magnification strictly inside the glass capsule
-       * Zero overlap, zero box breakage, zero idle CPU
+   Sangoland — Atomic Obsidian DIY Immersion OS + Hyprland Dwindle BSP Engine
+   - Default boot: Standard Classic Rail (Alt+O or rail icon enters Sangoland).
+   - True recursive Binary Space Partitioning (Hyprland Dwindle):
+       * Arbitrary N-tile splits (0px outer margin, 0px sharp corners, 1px hairline seams)
+       * Atomic decomposed media player: Stage | Waterfall | Catalog are independent tiles
+       * Clicking a title in Catalog plays live into Stage + Waterfall (never hijacks screen)
+       * Dynamic N-seam fault lines with 120fps Windows-style rounded frosted icon resize veil
+       * 4 workspace presets (Studio, Immerse, Mine, Study) + full custom persistence
+   - Left-Edge default Liquid Glass Spring Dock (zero nested boxes, 0px protrusion).
    ========================================================================== */
 
 :root {
-  --sangos-split-x: 56%;
-  --sangos-split-y: 52%;
-  --sangos-drag-x: 56%;
-  --sangos-drag-y: 52%;
   --sangos-bg-img: none;
 }
 
@@ -29,7 +23,7 @@
     background: #090a10 !important;
   }
 
-  /* Reclaim the 68px classic left rail when SangOS tiling is active */
+  /* Reclaim the 68px classic left rail when Sangoland is active */
   body.sangos-on #main-nav {
     display: none !important;
   }
@@ -116,8 +110,49 @@
   body.sangos-on #v-cards .cs-shell {
     position: relative;
     z-index: 1;
-    height: 100%;
+    height: 100% !important;
     min-height: 0;
+  }
+  body.sangos-on #v-books > .books-unified-shell {
+    flex-direction: row !important;
+    overflow: hidden !important;
+    height: 100% !important;
+  }
+  body.sangos-on #v-books > .books-unified-shell:not(.is-rail-collapsed) > .books-left-rail {
+    width: var(--books-rail-w, 290px) !important;
+    flex: 0 0 var(--books-rail-w, 290px) !important;
+    border-bottom: none !important;
+    border-right: 1px solid var(--line) !important;
+    padding: 12px 10px 14px 4px !important;
+  }
+  body.sangos-on #v-books .ds-rail-list,
+  body.sangos-on #v-books .dg-spine-list {
+    display: flex !important;
+    flex-direction: column !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+  }
+  body.sangos-on #v-books .ds-stage,
+  body.sangos-on #v-books .dg-stage {
+    flex: 1 1 0 !important;
+    height: 100% !important;
+    min-height: 0 !important;
+  }
+  body.sangos-on #v-books .ds-entry-view,
+  body.sangos-on #v-books .ds-scroll {
+    height: 100% !important;
+    min-height: 0 !important;
+  }
+  body.sangos-on #v-books .ds-scroll {
+    overflow-y: auto !important;
+  }
+  body.sangos-on #v-books .ds-rail {
+    flex: 1 1 0 !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+  }
+  body.sangos-on #v-books .ds-rail .ds-search-box {
+    display: flex !important;
   }
 
   /* Constrain browse hero banners & top bars strictly to their tile width */
@@ -127,41 +162,43 @@
   }
   body.sangos-on #v-anime.sangos-tile #anime-hero.hero-carousel,
   body.sangos-on #v-yt.sangos-tile #yt-hero.hero-carousel,
-  body.sangos-on .view-pane.sangos-tile .hero-carousel {
+  body.sangos-on .sangos-tile .hero-carousel {
     width: calc(100% + 44px) !important;
     margin-left: -22px !important;
     max-width: none !important;
   }
-  body.sangos-on .view-pane.sangos-tile .hero-content,
-  body.sangos-on .view-pane.sangos-tile .hero-info {
+  body.sangos-on .sangos-tile .hero-content,
+  body.sangos-on .sangos-tile .hero-info {
     padding-left: 24px !important;
     padding-right: 24px !important;
     max-width: 100% !important;
     box-sizing: border-box !important;
   }
-  body.sangos-on .view-pane.sangos-tile .watch-top-bar {
+  body.sangos-on .sangos-tile .watch-top-bar {
     width: 100% !important;
     margin-left: 0 !important;
     left: 0 !important;
     right: 0 !important;
   }
 
-  /* ================= SHARP EDGE-TO-EDGE HYPRLAND TILES ================= */
-  body.sangos-on .view-pane.sangos-tile {
+  /* ================= SHARP EDGE-TO-EDGE HYPRLAND BSP TILES ================= */
+  body.sangos-on .sangos-tile {
     position: fixed !important;
     display: flex !important;
     flex-direction: column;
     margin: 0 !important;
+    right: auto !important;
+    bottom: auto !important;
     box-sizing: border-box !important;
     overflow-x: hidden !important;
     overflow-y: auto !important;
     z-index: 20;
     border-radius: 0 !important;
     border: 0 !important;
-    background: rgba(12, 13, 20, .82) !important;
+    background: rgba(12, 13, 20, .84) !important;
     backdrop-filter: blur(22px) saturate(165%) !important;
     -webkit-backdrop-filter: blur(22px) saturate(165%) !important;
-    box-shadow: none !important;
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, .09) !important;
     container-type: inline-size;
     container-name: sangos-tile;
     animation: none !important;
@@ -175,30 +212,30 @@
       transform .22s cubic-bezier(.22, 1, .36, 1);
   }
 
-  :root[data-theme="washi"] body.sangos-on .view-pane.sangos-tile {
+  :root[data-theme="washi"] body.sangos-on .sangos-tile {
     background: rgba(252, 250, 247, .88) !important;
+    box-shadow: inset 0 0 0 0.5px rgba(15, 23, 42, .12) !important;
   }
 
-  :root[data-glass="off"] body.sangos-on .view-pane.sangos-tile {
+  :root[data-glass="off"] body.sangos-on .sangos-tile {
     background: var(--bg) !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
 
-  /* Active video players stay deep & crisp (no backdrop blur overhead over live decoding <video>) */
-  body.sangos-on #v-subs.sangos-tile,
-  body.sangos-on #v-yt-play.sangos-tile:not(.bg-playing) {
-    background: #0a0b10 !important;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-    overflow: hidden !important;
+  /* Crisp 1px inset coral focus hairline when 2+ tiles are open */
+  body.sangos-on.sangos-multi .sangos-tile.sangos-focused {
+    box-shadow: inset 0 0 0 1px rgba(244, 63, 94, .48) !important;
+    z-index: 22;
   }
 
   /* Views with internal flex scroll layouts stay overflow:hidden */
   body.sangos-on #v-books.sangos-tile,
   body.sangos-on #v-cards.sangos-tile,
   body.sangos-on #v-anki.sangos-tile,
-  body.sangos-on #v-seed.sangos-tile {
+  body.sangos-on #v-seed.sangos-tile,
+  body.sangos-on #sangos-atom-stage.sangos-tile,
+  body.sangos-on #sangos-atom-waterfall.sangos-tile {
     overflow: hidden !important;
   }
   body.sangos-on #v-books.sangos-tile,
@@ -212,13 +249,717 @@
     padding: 0 0 76px !important;
   }
 
+  /* ================= ATOMIC MEDIA PLAYER TILES (STAGE & WATERFALL) ================= */
+  #sangos-atom-stage,
+  #sangos-atom-waterfall {
+    display: none;
+  }
+
+  body.sangos-on #sangos-atom-stage.sangos-tile {
+    background: #08090f !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    padding: 0 !important;
+  }
+
+  /* Stage fills 100% of its BSP tile cleanly — no aspect-ratio clipping, full cinema HUD intact */
+  #sangos-atom-stage > .sangos-stage-mount {
+    position: relative;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: #08090f;
+  }
+  #sangos-atom-stage .local-vid-wrap,
+  #sangos-atom-stage .yt-stage-wrap {
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    height: 100% !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    aspect-ratio: auto !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+  }
+  #sangos-atom-stage .yt-stage {
+    width: 100% !important;
+    height: 100% !important;
+    max-height: none !important;
+    aspect-ratio: auto !important;
+  }
+  #sangos-atom-stage video#audio {
+    width: 100% !important;
+    height: 100% !important;
+    max-height: none !important;
+    object-fit: contain !important;
+  }
+  /* Hide the old minimize-to-PiP chevron inside tiled Stage (you're already in Sangoland!) */
+  #sangos-atom-stage .vid-min-btn {
+    display: none !important;
+  }
+
+  /* Keep legacy monolithic player wrappers hidden when their atoms are mounted in Sangoland */
+  body.sangos-on #v-subs[hidden],
+  body.sangos-on #v-yt-play[hidden],
+  body.sangos-on .view-pane[hidden],
+  body.sangos-on .sangos-atom-host[hidden] {
+    display: none !important;
+  }
+
+  /* Separable Waterfall Atom — full-height live tokenized transcript + chain bar */
+  body.sangos-on #sangos-atom-waterfall.sangos-tile {
+    background: rgba(11, 12, 19, .86) !important;
+    padding: 0 !important;
+  }
+  :root[data-theme="washi"] body.sangos-on #sangos-atom-waterfall.sangos-tile {
+    background: rgba(252, 250, 247, .90) !important;
+  }
+  #sangos-atom-waterfall > .sangos-wf-mount {
+    position: relative;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  #sangos-atom-waterfall .sub-scroll,
+  #sangos-atom-waterfall .yt-waterfall-scroll {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow-y: auto !important;
+    padding-top: 8px !important;
+  }
+  /* Mirror Sango's native ukabu/shizumu reverse-waterfall styling inside separable Waterfall tile */
+  #sangos-atom-waterfall.vid-mode .sub-scroll {
+    mask-image: linear-gradient(180deg, #000 0%, #000 45%, rgba(0, 0, 0, .48) 76%, transparent 98%);
+    -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 45%, rgba(0, 0, 0, .48) 76%, transparent 98%);
+  }
+  #sangos-atom-waterfall.vid-mode .sub-scroll.subs-inspect {
+    mask-image: linear-gradient(180deg, #000 0%, #000 88%, transparent 100%);
+    -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 88%, transparent 100%);
+  }
+  #sangos-atom-waterfall.vid-mode .sub-feed,
+  #sangos-atom-waterfall .yt-waterfall-feed {
+    display: flex !important;
+    flex-direction: column-reverse !important;
+    gap: 6px !important;
+    padding: 8px 16px 84px !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+  }
+  #sangos-atom-waterfall.vid-mode .sub-feed.reveal-all {
+    flex-direction: column !important;
+  }
+  #sangos-atom-waterfall.vid-mode .sub-row {
+    font-size: var(--sub-size, 20px);
+    transform-origin: 50% 0%;
+    transition: transform .40s cubic-bezier(.22, 1, .36, 1), opacity .36s var(--smooth), filter .36s var(--smooth);
+  }
+  #sangos-atom-waterfall.vid-mode .sub-row.submerged {
+    display: none !important;
+  }
+  #sangos-atom-waterfall.vid-mode:not(.audio-only) .sub-feed:not(.reveal-all) .sub-row.cur,
+  #sangos-atom-waterfall .yt-waterfall-feed:not(.reveal-all) .sub-row.cur {
+    display: none !important;
+  }
+  #sangos-atom-waterfall.vid-mode .sub-feed:not(.reveal-all) .sub-row-inner,
+  #sangos-atom-waterfall .yt-waterfall-feed:not(.reveal-all) .sub-row-inner {
+    padding: 10px 16px;
+  }
+  #sangos-atom-waterfall.vid-mode .sub-feed:not(.reveal-all) .sub-row.past .sub-row-inner,
+  #sangos-atom-waterfall .yt-waterfall-feed:not(.reveal-all) .sub-row.past .sub-row-inner {
+    opacity: .92;
+  }
+  #sangos-atom-waterfall .sub-bottom-bar {
+    flex: none !important;
+  }
+
+  /* Sleek Idle States for empty Stage / empty Waterfall */
+  .sangos-atom-idle {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px;
+    text-align: center;
+    background: radial-gradient(60% 60% at 50% 42%, rgba(244, 63, 94, .08), transparent 72%);
+    z-index: 2;
+  }
+  .sangos-atom-idle[hidden] {
+    display: none !important;
+  }
+  .sangos-idle-orb {
+    width: 52px;
+    height: 52px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, .06);
+    border: 1px solid rgba(255, 255, 255, .14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .20), 0 12px 30px rgba(0, 0, 0, .35);
+    display: grid;
+    place-items: center;
+    color: rgba(248, 250, 252, .82);
+  }
+  :root[data-theme="washi"] .sangos-idle-orb {
+    background: rgba(15, 23, 42, .05);
+    border-color: rgba(15, 23, 42, .12);
+    color: #18131A;
+  }
+  .sangos-idle-title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -.01em;
+    color: var(--text, #F8FAFC);
+  }
+  .sangos-idle-sub {
+    max-width: 34ch;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--muted, rgba(248, 250, 252, .56));
+  }
+  .sangos-idle-acts {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+  }
+  .sangos-idle-btn {
+    appearance: none;
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, .18);
+    background: rgba(255, 255, 255, .08);
+    color: var(--text, #F8FAFC);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .15s ease, border-color .15s ease, transform .15s ease;
+  }
+  .sangos-idle-btn:hover {
+    background: rgba(255, 255, 255, .15);
+    border-color: rgba(255, 255, 255, .30);
+    transform: translateY(-1px);
+  }
+  .sangos-idle-btn.primary {
+    background: rgba(244, 63, 94, .22);
+    border-color: rgba(244, 63, 94, .52);
+    color: #fff;
+  }
+  .sangos-idle-btn.primary:hover {
+    background: rgba(244, 63, 94, .34);
+  }
+  :root[data-theme="washi"] .sangos-idle-btn {
+    background: rgba(15, 23, 42, .06);
+    border-color: rgba(15, 23, 42, .14);
+    color: #18131A;
+  }
+  :root[data-theme="washi"] .sangos-idle-btn.primary {
+    background: rgba(225, 29, 72, .12);
+    border-color: rgba(225, 29, 72, .42);
+    color: #9F1239;
+  }
+
+  /* ================= SPATIALLY SYMPATHETIC STAGE & WATERFALL =================
+     Waterfall + Stage live captions automatically orient to their shared seam:
+     - below (default): horizontal bottom caption + top->down waterfall
+     - above:           horizontal top caption    + bottom->up waterfall
+     - left:            vertical-rl LEFT caption  + vertical-rl waterfall pouring RIGHT->LEFT
+     - right:           vertical-rl RIGHT caption + vertical-rl waterfall pouring LEFT->RIGHT
+     =========================================================================== */
+
+  /* Respect CC subtitle toggle cleanly when video stage is reparented into Sangoland Stage atom */
+  #sangos-atom-stage.subs-off .stage-sub-dock {
+    display: none !important;
+  }
+
+  /* Stage caption repositioning when Waterfall is above / left / right */
+  #sangos-atom-stage[data-wf-side="above"] .stage-sub-dock {
+    bottom: auto !important;
+    top: 46px !important;
+  }
+
+  #sangos-atom-stage[data-wf-side="left"] .stage-sub-dock,
+  #sangos-atom-stage[data-wf-side="right"] .stage-sub-dock {
+    top: 50% !important;
+    bottom: auto !important;
+    transform: translateY(-50%) !important;
+    width: auto !important;
+    max-width: min(40%, 300px) !important;
+    max-height: calc(100% - 76px) !important;
+    writing-mode: vertical-rl !important;
+    text-orientation: mixed !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 18px 16px !important;
+    text-align: left !important;
+  }
+  #sangos-atom-stage[data-wf-side="left"] .stage-sub-dock {
+    left: 22px !important;
+    right: auto !important;
+  }
+  #sangos-atom-stage[data-wf-side="right"] .stage-sub-dock {
+    right: 22px !important;
+    left: auto !important;
+  }
+  #sangos-atom-stage[data-wf-side="left"] .stage-sub-dock .sub-row-inner,
+  #sangos-atom-stage[data-wf-side="right"] .stage-sub-dock .sub-row-inner {
+    padding: 10px 8px !important;
+  }
+  #sangos-atom-stage[data-wf-side="left"] .stage-sub-dock .sub-text,
+  #sangos-atom-stage[data-wf-side="right"] .stage-sub-dock .sub-text {
+    writing-mode: vertical-rl !important;
+    text-orientation: mixed !important;
+    line-height: 2.1 !important;
+    letter-spacing: .09em !important;
+    text-align: left !important;
+  }
+  #sangos-atom-stage[data-wf-side="left"] .stage-sub-dock rt,
+  #sangos-atom-stage[data-wf-side="right"] .stage-sub-dock rt {
+    font-size: .44em !important;
+  }
+
+  /* Waterfall ABOVE Stage: bottom-to-top cascade anchored to bottom seam */
+  #sangos-atom-waterfall[data-wf-side="above"].vid-mode .sub-scroll {
+    mask-image: linear-gradient(0deg, #000 0%, #000 45%, rgba(0, 0, 0, .48) 76%, transparent 98%) !important;
+    -webkit-mask-image: linear-gradient(0deg, #000 0%, #000 45%, rgba(0, 0, 0, .48) 76%, transparent 98%) !important;
+  }
+  #sangos-atom-waterfall[data-wf-side="above"].vid-mode .sub-feed,
+  #sangos-atom-waterfall[data-wf-side="above"] .yt-waterfall-feed {
+    flex-direction: column !important;
+    justify-content: flex-end !important;
+    min-height: 100% !important;
+    padding: 84px 16px 10px !important;
+  }
+
+  /* Waterfall LEFT / RIGHT of Stage: Vertical Japanese Tategaki (writing-mode: vertical-rl) */
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-scroll,
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-scroll,
+  #sangos-atom-waterfall[data-wf-side="left"] .yt-waterfall-scroll,
+  #sangos-atom-waterfall[data-wf-side="right"] .yt-waterfall-scroll {
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    display: flex !important;
+    align-items: stretch !important;
+    padding-top: 0 !important;
+  }
+
+  /* LEFT of Stage: newest column pours into RIGHT edge (next to Stage) and cascades LEFTWARD */
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-scroll,
+  #sangos-atom-waterfall[data-wf-side="left"] .yt-waterfall-scroll {
+    direction: ltr !important;
+    mask-image: linear-gradient(270deg, #000 0%, #000 48%, rgba(0, 0, 0, .46) 78%, transparent 98%) !important;
+    -webkit-mask-image: linear-gradient(270deg, #000 0%, #000 48%, rgba(0, 0, 0, .46) 78%, transparent 98%) !important;
+  }
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-scroll.subs-inspect,
+  #sangos-atom-waterfall[data-wf-side="left"] .yt-waterfall-scroll.subs-inspect {
+    mask-image: linear-gradient(270deg, #000 0%, #000 88%, transparent 100%) !important;
+    -webkit-mask-image: linear-gradient(270deg, #000 0%, #000 88%, transparent 100%) !important;
+  }
+  #sangos-atom-waterfall[data-wf-side="left"].vid-mode .sub-feed,
+  #sangos-atom-waterfall[data-wf-side="left"] .yt-waterfall-feed {
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+    height: 100% !important;
+    width: max-content !important;
+    min-width: 100% !important;
+    gap: 20px !important;
+    padding: 40px 22px 24px 72px !important;
+  }
+
+  /* RIGHT of Stage: newest column pours into LEFT edge (next to Stage) and cascades RIGHTWARD */
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-scroll,
+  #sangos-atom-waterfall[data-wf-side="right"] .yt-waterfall-scroll {
+    direction: ltr !important;
+    mask-image: linear-gradient(90deg, #000 0%, #000 48%, rgba(0, 0, 0, .46) 78%, transparent 98%) !important;
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 48%, rgba(0, 0, 0, .46) 78%, transparent 98%) !important;
+  }
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-scroll.subs-inspect,
+  #sangos-atom-waterfall[data-wf-side="right"] .yt-waterfall-scroll.subs-inspect {
+    mask-image: linear-gradient(90deg, #000 0%, #000 88%, transparent 100%) !important;
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 88%, transparent 100%) !important;
+  }
+  #sangos-atom-waterfall[data-wf-side="right"].vid-mode .sub-feed,
+  #sangos-atom-waterfall[data-wf-side="right"] .yt-waterfall-feed {
+    flex-direction: row-reverse !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+    height: 100% !important;
+    width: max-content !important;
+    min-width: 100% !important;
+    gap: 20px !important;
+    padding: 40px 72px 24px 22px !important;
+  }
+
+  /* Vertical Japanese column card styling for both LEFT and RIGHT sides */
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-row,
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-row {
+    direction: ltr !important;
+    flex: none !important;
+    height: calc(100% - 28px) !important;
+    max-height: calc(100% - 28px) !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    transform-origin: center center !important;
+  }
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-row-inner,
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-row-inner {
+    writing-mode: vertical-rl !important;
+    text-orientation: mixed !important;
+    direction: ltr !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    width: auto !important;
+    padding: 20px 18px !important;
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    text-align: left !important;
+    overflow: hidden !important;
+  }
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-text,
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-text {
+    writing-mode: vertical-rl !important;
+    text-orientation: mixed !important;
+    line-height: 2.1 !important;
+    letter-spacing: .08em !important;
+    text-align: left !important;
+  }
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-acts,
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-acts {
+    writing-mode: horizontal-tb !important;
+    margin-top: 8px !important;
+  }
+  /* ================= AXIS-AWARE WATERFALL POUR KEYFRAMES ================= */
+  @keyframes sangosPourLeft {
+    from { opacity: 0; transform: translate3d(26px, 0, 0) scale(.96); filter: blur(6px); }
+    to   { opacity: 1; transform: none; filter: blur(0); }
+  }
+  @keyframes sangosPourRight {
+    from { opacity: 0; transform: translate3d(-26px, 0, 0) scale(.96); filter: blur(6px); }
+    to   { opacity: 1; transform: none; filter: blur(0); }
+  }
+  @keyframes sangosPourUp {
+    from { opacity: 0; transform: translate3d(0, 24px, 0) scale(.96); filter: blur(6px); }
+    to   { opacity: 1; transform: none; filter: blur(0); }
+  }
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-row.yt-fresh .sub-row-inner {
+    animation: sangosPourLeft .50s cubic-bezier(.19, 1, .22, 1) !important;
+  }
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-row.yt-fresh .sub-row-inner {
+    animation: sangosPourRight .50s cubic-bezier(.19, 1, .22, 1) !important;
+  }
+  #sangos-atom-waterfall[data-wf-side="above"] .sub-row.yt-fresh .sub-row-inner {
+    animation: sangosPourUp .50s cubic-bezier(.19, 1, .22, 1) !important;
+  }
+
+  /* ================= VERTICAL TATEGAKI HIGHLIGHTING & UNDERLINES =================
+     In vertical-rl, inline runs top->bottom and block runs right->left (<rt> sits on the RIGHT).
+     Rotate ALL base-only highlight pills (::before), unknown underlines & Phase B grammar spines
+     uniformly across BOTH Stage and Waterfall so they wrap the FULL vertical word symmetrically
+     and NEVER collide with furigana or leak horizontal pill boxes!
+     =============================================================================== */
+  #sangos-atom-waterfall[data-wf-side="left"] .tok,
+  #sangos-atom-waterfall[data-wf-side="right"] .tok,
+  #sangos-atom-stage[data-wf-side="left"] .tok,
+  #sangos-atom-stage[data-wf-side="right"] .tok {
+    padding: 2px 0 !important;
+  }
+
+  /* Vertical unknown word underlines (NON-T1, NON-likely) -> crisp vertical left-edge line along full word */
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely),
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely),
+  #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely),
+  #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely) {
+    box-shadow: inset 2px 0 0 rgba(238, 71, 102, .72) !important;
+    padding: 2px 0 2px 3px !important;
+  }
+  :root[data-theme="washi"] #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely),
+  :root[data-theme="washi"] #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely),
+  :root[data-theme="washi"] #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely),
+  :root[data-theme="washi"] #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely) {
+    box-shadow: inset 2px 0 0 rgba(225, 29, 72, .62) !important;
+  }
+
+  /* Vertical Base-Only Highlight Pills (T1 Blue, Learning Gold, Purple/Priority — Stage & Waterfall!) */
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-row.t1 .tok.st-unknown,
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-row.t1 .tok.st-unknown,
+  #sangos-atom-stage[data-wf-side="left"] .sub-row.t1 .tok.st-unknown,
+  #sangos-atom-stage[data-wf-side="right"] .sub-row.t1 .tok.st-unknown,
+  #sangos-atom-stage[data-wf-side="left"] .tok.t1-w,
+  #sangos-atom-stage[data-wf-side="right"] .tok.t1-w,
+  #sangos-atom-waterfall[data-wf-side="left"] .tok.st-learning,
+  #sangos-atom-waterfall[data-wf-side="right"] .tok.st-learning,
+  #sangos-atom-stage[data-wf-side="left"] .tok.st-learning,
+  #sangos-atom-stage[data-wf-side="right"] .tok.st-learning,
+  #sangos-atom-waterfall[data-wf-side="left"] .tok.priority,
+  #sangos-atom-waterfall[data-wf-side="right"] .tok.priority,
+  #sangos-atom-stage[data-wf-side="left"] .tok.priority,
+  #sangos-atom-stage[data-wf-side="right"] .tok.priority,
+  #sangos-atom-stage[data-wf-side="left"] .tok.priority-w,
+  #sangos-atom-stage[data-wf-side="right"] .tok.priority-w,
+  #sangos-atom-waterfall[data-wf-side="left"] .tok.st-unknown.likely,
+  #sangos-atom-waterfall[data-wf-side="right"] .tok.st-unknown.likely,
+  #sangos-atom-stage[data-wf-side="left"] .tok.st-unknown.likely,
+  #sangos-atom-stage[data-wf-side="right"] .tok.st-unknown.likely,
+  #sangos-atom-waterfall[data-wf-side="left"] .tok.st-purple,
+  #sangos-atom-waterfall[data-wf-side="right"] .tok.st-purple,
+  #sangos-atom-stage[data-wf-side="left"] .tok.st-purple,
+  #sangos-atom-stage[data-wf-side="right"] .tok.st-purple,
+  #sangos-atom-waterfall[data-wf-side="left"] .sango-tok.has-pill,
+  #sangos-atom-waterfall[data-wf-side="right"] .sango-tok.has-pill,
+  #sangos-atom-stage[data-wf-side="left"] .sango-tok.has-pill,
+  #sangos-atom-stage[data-wf-side="right"] .sango-tok.has-pill {
+    display: inline-block !important;
+    position: relative !important;
+    isolation: isolate !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    padding: 0.24em 0 !important;
+    margin: 0.08em 0 !important;
+  }
+
+  /* Universal 90-degree vertical rotation for EVERY ::before highlight pill on Stage & Waterfall! */
+  #sangos-atom-waterfall[data-wf-side="left"] .tok::before,
+  #sangos-atom-waterfall[data-wf-side="right"] .tok::before,
+  #sangos-atom-stage[data-wf-side="left"] .tok::before,
+  #sangos-atom-stage[data-wf-side="right"] .tok::before,
+  #sangos-atom-waterfall[data-wf-side="left"] .sango-tok.has-pill::before,
+  #sangos-atom-waterfall[data-wf-side="right"] .sango-tok.has-pill::before,
+  #sangos-atom-stage[data-wf-side="left"] .sango-tok.has-pill::before,
+  #sangos-atom-stage[data-wf-side="right"] .sango-tok.has-pill::before {
+    top: 0 !important;
+    bottom: 0 !important;
+    height: auto !important;
+    left: -0.18em !important;
+    right: auto !important;
+    width: 1.36em !important;
+    border-radius: var(--sango-hl-radius, 7px) !important;
+  }
+
+  /* Float <rt> furigana cleanly outside the right edge of vertical pills (ZERO overlap!) */
+  #sangos-atom-waterfall[data-wf-side="left"] .tok rt,
+  #sangos-atom-waterfall[data-wf-side="right"] .tok rt,
+  #sangos-atom-stage[data-wf-side="left"] .tok rt,
+  #sangos-atom-stage[data-wf-side="right"] .tok rt {
+    top: 0 !important;
+    padding-bottom: 0 !important;
+    transform: translateX(0.24em) !important;
+  }
+
+  /* Phase B Wholesale Grammar Spans in vertical-rl -> vertical left spine + vertical taper-fade */
+  #sangos-atom-waterfall[data-wf-side="left"] .dg-span-wrap.dg-span-curve:not(.dg-span-bleed),
+  #sangos-atom-waterfall[data-wf-side="right"] .dg-span-wrap.dg-span-curve:not(.dg-span-bleed),
+  #sangos-atom-stage[data-wf-side="left"] .dg-span-wrap.dg-span-curve:not(.dg-span-bleed),
+  #sangos-atom-stage[data-wf-side="right"] .dg-span-wrap.dg-span-curve:not(.dg-span-bleed) {
+    box-shadow: inset 2px 0 0 rgba(224, 204, 255, .82) !important;
+    padding-left: 2px !important;
+  }
+  #sangos-atom-waterfall[data-wf-side="left"] .dg-span-wrap.dg-span-curve.dg-span-bleed::after,
+  #sangos-atom-waterfall[data-wf-side="right"] .dg-span-wrap.dg-span-curve.dg-span-bleed::after,
+  #sangos-atom-stage[data-wf-side="left"] .dg-span-wrap.dg-span-curve.dg-span-bleed::after,
+  #sangos-atom-stage[data-wf-side="right"] .dg-span-wrap.dg-span-curve.dg-span-bleed::after {
+    left: 0 !important;
+    right: auto !important;
+    top: 0 !important;
+    bottom: 0 !important;
+    width: 2px !important;
+    height: auto !important;
+    background: linear-gradient(
+      180deg,
+      transparent 0%,
+      transparent calc(max(0%, var(--dg-bleed-pct, 28%) - 18%)),
+      rgba(224, 204, 255, .44) var(--dg-bleed-pct, 28%),
+      rgba(224, 204, 255, .88) 100%
+    ) !important;
+  }
+  /* Vertical bidirectional Crimson -> Lavender bleed */
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child,
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child,
+  #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child,
+  #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child,
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed),
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed),
+  #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed),
+  #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed) {
+    box-shadow: none !important;
+  }
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
+  #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
+  #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
+  #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after,
+  #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after,
+  #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after,
+  #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after {
+    left: 0 !important;
+    right: auto !important;
+    top: 0 !important;
+    bottom: 0 !important;
+    width: 2px !important;
+    height: auto !important;
+    border-radius: 0 !important;
+    background: linear-gradient(
+      180deg,
+      rgba(238, 71, 102, .78) 0%,
+      rgba(238, 71, 102, .64) 62%,
+      transparent 100%
+    ) !important;
+  }
+
+  /* ================= QUICK-LAUNCH DEFAULT LANDING TILE ================= */
+  .sangos-launcher-host {
+    display: none;
+  }
+  body.sangos-on .sangos-launcher-host.sangos-tile {
+    background: rgba(11, 12, 19, .86) !important;
+    align-items: center;
+    justify-content: center;
+    padding: 36px 24px 28px !important;
+    overflow-y: auto !important;
+  }
+  :root[data-theme="washi"] body.sangos-on .sangos-launcher-host.sangos-tile {
+    background: rgba(252, 250, 247, .90) !important;
+  }
+  .sangos-launcher-inner {
+    width: 100%;
+    max-width: 540px;
+    margin: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+    text-align: center;
+  }
+  .sangos-launcher-head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  .sangos-launcher-kicker {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: rgba(244, 63, 94, .82);
+  }
+  .sangos-launcher-title {
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -.015em;
+    color: var(--text, #F8FAFC);
+  }
+  .sangos-launcher-grid {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    gap: 10px;
+  }
+  .sangos-launch-card {
+    appearance: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 14px 10px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, .11);
+    background: rgba(255, 255, 255, .04);
+    color: rgba(248, 250, 252, .88);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .16s ease, border-color .16s ease, transform .16s cubic-bezier(.22, 1, .36, 1), box-shadow .16s ease;
+  }
+  .sangos-launch-card:hover {
+    background: rgba(255, 255, 255, .10);
+    border-color: rgba(244, 63, 94, .45);
+    color: #fff;
+    transform: translateY(-2px);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .20);
+  }
+  .sangos-launch-card.is-already-open {
+    opacity: .56;
+  }
+  .sangos-launch-card svg {
+    width: 22px;
+    height: 22px;
+    display: block;
+  }
+  :root[data-theme="washi"] .sangos-launch-card {
+    background: rgba(15, 23, 42, .035);
+    border-color: rgba(15, 23, 42, .11);
+    color: #18131A;
+  }
+  :root[data-theme="washi"] .sangos-launch-card:hover {
+    background: rgba(15, 23, 42, .08);
+    border-color: rgba(225, 29, 72, .42);
+    color: #0F172A;
+    box-shadow: 0 8px 18px rgba(15, 23, 42, .10);
+  }
+  .sangos-launcher-presets {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, .08);
+    width: 100%;
+  }
+  :root[data-theme="washi"] .sangos-launcher-presets {
+    border-top-color: rgba(15, 23, 42, .10);
+  }
+  .sangos-launcher-preset-chip {
+    appearance: none;
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, .12);
+    background: rgba(255, 255, 255, .05);
+    color: rgba(248, 250, 252, .72);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .14s ease, color .14s ease, border-color .14s ease;
+  }
+  .sangos-launcher-preset-chip:hover {
+    background: rgba(244, 63, 94, .18);
+    border-color: rgba(244, 63, 94, .48);
+    color: #fff;
+  }
+  :root[data-theme="washi"] .sangos-launcher-preset-chip {
+    background: rgba(15, 23, 42, .04);
+    border-color: rgba(15, 23, 42, .12);
+    color: rgba(24, 19, 26, .74);
+  }
+  :root[data-theme="washi"] .sangos-launcher-preset-chip:hover {
+    background: rgba(225, 29, 72, .12);
+    border-color: rgba(225, 29, 72, .42);
+    color: #9F1239;
+  }
+
   /* Zero-lag fault-line dragging: real DOM panes stay frozen underneath while 120fps frosted resize cards glide */
-  body.sangos-on.sangos-resizing .view-pane.sangos-tile {
+  body.sangos-on.sangos-resizing .sangos-tile {
     transition: none !important;
     pointer-events: none !important;
   }
 
-  /* ================= 120FPS FROSTED ICON RESIZE VEIL (WINDOWS-STYLE) ================= */
+  /* ================= 120FPS FROSTED ICON RESIZE VEIL (ALL BSP TILES) ================= */
   #sangos-resize-layer {
     position: fixed;
     inset: 0;
@@ -234,7 +975,7 @@
     opacity: 1;
   }
   :root[data-theme="washi"] #sangos-resize-layer {
-    background: rgba(242, 239, 234, .42);
+    background: rgba(242, 239, 234, .56);
   }
 
   .sangos-resize-card {
@@ -262,30 +1003,6 @@
     box-shadow:
       0 16px 38px rgba(15, 23, 42, .14),
       inset 0 1px 0 rgba(255, 255, 255, .92);
-  }
-  .sangos-resize-card[data-slot="left"] {
-    left: 6px;
-    top: 6px;
-    width: calc(var(--sangos-drag-x) - 10px);
-    height: calc(100dvh - 12px);
-  }
-  .sangos-resize-card[data-slot="right"] {
-    left: calc(var(--sangos-drag-x) + 4px);
-    top: 6px;
-    width: calc(100vw - var(--sangos-drag-x) - 10px);
-    height: calc(100dvh - 12px);
-  }
-  .sangos-resize-card[data-slot="right-top"] {
-    left: calc(var(--sangos-drag-x) + 4px);
-    top: 6px;
-    width: calc(100vw - var(--sangos-drag-x) - 10px);
-    height: calc(var(--sangos-drag-y) - 10px);
-  }
-  .sangos-resize-card[data-slot="right-bottom"] {
-    left: calc(var(--sangos-drag-x) + 4px);
-    top: calc(var(--sangos-drag-y) + 4px);
-    width: calc(100vw - var(--sangos-drag-x) - 10px);
-    height: calc(100dvh - var(--sangos-drag-y) - 10px);
   }
   .sangos-resize-icon {
     width: 52px;
@@ -324,88 +1041,31 @@
     color: rgba(24, 19, 26, .72);
     text-shadow: none;
   }
-
-  /* Follow live --sangos-drag-x / --sangos-drag-y during active drag */
-  body.sangos-on.sangos-resizing #sangos-split-v {
-    left: calc(var(--sangos-drag-x) - 5px);
+  .sangos-resize-card.is-closing {
+    background: rgba(225, 29, 72, .26) !important;
+    border-color: rgba(244, 63, 94, .82) !important;
+    box-shadow: 0 18px 46px rgba(225, 29, 72, .32), inset 0 0 28px rgba(244, 63, 94, .22) !important;
   }
-  body.sangos-on.sangos-resizing #sangos-split-h {
-    left: var(--sangos-drag-x);
-    top: calc(var(--sangos-drag-y) - 5px);
+  .sangos-resize-card.is-closing .sangos-resize-icon {
+    background: rgba(244, 63, 94, .28) !important;
+    border-color: rgba(251, 113, 133, .65) !important;
+    color: #fff !important;
   }
-
-  /* Crisp 1px inset coral focus hairline when 2+ tiles are open */
-  body.sangos-on.sangos-multi .view-pane.sangos-tile.sangos-focused {
-    box-shadow: inset 0 0 0 1px rgba(244, 63, 94, .44) !important;
-    z-index: 22;
+  .sangos-resize-card.is-closing .sangos-resize-label {
+    color: #FECDD3 !important;
+    font-weight: 700 !important;
   }
-
-  /* ================= FULL-MARGIN FLUSH HYPRLAND GEOMETRY ================= */
-  body.sangos-on .view-pane.sangos-tile[data-tile="full"] {
-    left: 0 !important;
-    top: 0 !important;
-    width: 100vw !important;
-    height: 100dvh !important;
-    right: auto !important;
-    bottom: auto !important;
-  }
-
-  body.sangos-on .view-pane.sangos-tile[data-tile="left"] {
-    left: 0 !important;
-    top: 0 !important;
-    width: var(--sangos-split-x) !important;
-    height: 100dvh !important;
-    right: auto !important;
-    bottom: auto !important;
-  }
-
-  body.sangos-on .view-pane.sangos-tile[data-tile="right"] {
-    left: var(--sangos-split-x) !important;
-    top: 0 !important;
-    width: calc(100vw - var(--sangos-split-x)) !important;
-    height: 100dvh !important;
-    right: auto !important;
-    bottom: auto !important;
-    border-left: 1px solid rgba(255, 255, 255, .10) !important;
-  }
-
-  body.sangos-on .view-pane.sangos-tile[data-tile="right-top"] {
-    left: var(--sangos-split-x) !important;
-    top: 0 !important;
-    width: calc(100vw - var(--sangos-split-x)) !important;
-    height: var(--sangos-split-y) !important;
-    right: auto !important;
-    bottom: auto !important;
-    border-left: 1px solid rgba(255, 255, 255, .10) !important;
-  }
-
-  body.sangos-on .view-pane.sangos-tile[data-tile="right-bottom"] {
-    left: var(--sangos-split-x) !important;
-    top: var(--sangos-split-y) !important;
-    width: calc(100vw - var(--sangos-split-x)) !important;
-    height: calc(100dvh - var(--sangos-split-y)) !important;
-    right: auto !important;
-    bottom: auto !important;
-    border-left: 1px solid rgba(255, 255, 255, .10) !important;
-    border-top: 1px solid rgba(255, 255, 255, .10) !important;
-  }
-
-  :root[data-theme="washi"] body.sangos-on .view-pane.sangos-tile[data-tile="right"],
-  :root[data-theme="washi"] body.sangos-on .view-pane.sangos-tile[data-tile="right-top"],
-  :root[data-theme="washi"] body.sangos-on .view-pane.sangos-tile[data-tile="right-bottom"] {
-    border-left-color: rgba(15, 23, 42, .12) !important;
-  }
-  :root[data-theme="washi"] body.sangos-on .view-pane.sangos-tile[data-tile="right-bottom"] {
-    border-top-color: rgba(15, 23, 42, .12) !important;
+  :root[data-theme="washi"] .sangos-resize-card.is-closing .sangos-resize-label {
+    color: #9F1239 !important;
   }
 
   /* ================= SHIZUMU / UKABU FOCUS MODE (Alt+F) ================= */
-  body.sangos-on.sangos-focus .view-pane.sangos-tile:not(.sangos-focused) {
+  body.sangos-on.sangos-focus .sangos-tile:not(.sangos-focused) {
     opacity: 0 !important;
     transform: scale(.97) !important;
     pointer-events: none !important;
   }
-  body.sangos-on.sangos-focus .view-pane.sangos-tile.sangos-focused {
+  body.sangos-on.sangos-focus .sangos-tile.sangos-focused {
     left: 0 !important;
     top: 0 !important;
     width: 100vw !important;
@@ -415,76 +1075,215 @@
     z-index: 35 !important;
   }
 
-  /* ================= HOVER-ONLY TILE HANDLE PILL ================= */
+  /* ================= MACOS TRAFFIC-LIGHT TILE CONTROL BAR ================= */
+  /* Top-level fixed chrome layer so close/drag controls NEVER scroll away on scrollable tiles (#v-anime, #v-yt, #v-profile)! */
+  #sangos-chrome-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 66;
+    pointer-events: none;
+    display: none;
+  }
+  body.sangos-on #sangos-chrome-layer {
+    display: block;
+  }
+  body.sangos-on.sangos-resizing #sangos-chrome-layer {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .sangos-chrome-slot {
+    position: fixed;
+    height: 48px;
+    pointer-events: none;
+    z-index: 66;
+  }
+  .sangos-chrome-slot.sangos-focused .sangos-tile-top-zone::after {
+    background: rgba(244, 63, 94, .56);
+    width: 44px;
+  }
+  .sangos-chrome-slot.sangos-chrome-reveal .sangos-tile-top-zone::after {
+    opacity: 0;
+  }
+  .sangos-chrome-slot.sangos-chrome-reveal > .sangos-tile-chrome,
+  .sangos-chrome-slot > .sangos-tile-chrome:hover {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+
+  /* Generous top hover strip + subtle persistent micro-grab notch so controls are effortless to find */
   .sangos-tile-top-zone {
     position: absolute;
     top: 0;
-    left: 24%;
-    right: 24%;
-    height: 18px;
+    left: 6%;
+    right: 6%;
+    height: 28px;
     z-index: 64;
-    display: none;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 4px;
+    pointer-events: auto;
   }
-  body.sangos-on.sangos-multi .view-pane.sangos-tile > .sangos-tile-top-zone {
-    display: block;
+  .sangos-tile-top-zone::after {
+    content: '';
+    width: 34px;
+    height: 3px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .24);
+    transition: opacity .16s ease, width .18s ease, background .16s ease;
+    pointer-events: none;
+  }
+  :root[data-theme="washi"] .sangos-tile-top-zone::after {
+    background: rgba(15, 23, 42, .22);
+  }
+  .sangos-tile.sangos-focused > .sangos-tile-top-zone::after {
+    background: rgba(244, 63, 94, .56);
+    width: 44px;
+  }
+  .sangos-tile.sangos-chrome-reveal > .sangos-tile-top-zone::after {
+    opacity: 0;
   }
 
   .sangos-tile-chrome {
     position: absolute;
     top: 8px;
     left: 50%;
-    transform: translate3d(-50%, -10px, 0);
+    transform: translate3d(-50%, -12px, 0) scale(.96);
     z-index: 65;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    height: 26px;
-    padding: 0 5px 0 10px;
+    gap: 10px;
+    height: 32px;
+    padding: 0 10px 0 11px;
     border-radius: 999px;
-    background: rgba(15, 16, 26, .84);
-    border: 1px solid rgba(255, 255, 255, .18);
-    box-shadow: 0 8px 22px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .20);
-    backdrop-filter: blur(18px) saturate(180%);
-    -webkit-backdrop-filter: blur(18px) saturate(180%);
-    color: rgba(255, 255, 255, .90);
-    font-size: 11px;
+    background: linear-gradient(180deg, rgba(28, 30, 44, .92) 0%, rgba(14, 15, 24, .92) 100%);
+    border: 1px solid rgba(255, 255, 255, .20);
+    box-shadow:
+      0 12px 30px rgba(0, 0, 0, .52),
+      0 2px 8px rgba(0, 0, 0, .30),
+      inset 0 1px 0 rgba(255, 255, 255, .26);
+    backdrop-filter: blur(22px) saturate(190%);
+    -webkit-backdrop-filter: blur(22px) saturate(190%);
+    color: rgba(255, 255, 255, .94);
+    font-size: 12px;
     font-weight: 600;
     opacity: 0;
     pointer-events: none;
     cursor: grab;
     user-select: none;
-    transition: opacity .16s ease, transform .20s cubic-bezier(.22, 1, .36, 1);
+    transition: opacity .16s ease, transform .20s cubic-bezier(.22, 1, .36, 1), border-color .16s ease;
+  }
+  .sangos-tile-chrome:active {
+    cursor: grabbing;
   }
   :root[data-theme="washi"] .sangos-tile-chrome {
-    background: rgba(255, 255, 255, .92);
-    border-color: rgba(15, 23, 42, .14);
+    background: linear-gradient(180deg, rgba(255, 255, 255, .96) 0%, rgba(244, 241, 236, .94) 100%);
+    border-color: rgba(15, 23, 42, .16);
     color: #18131A;
-    box-shadow: 0 8px 20px rgba(15, 23, 42, .12);
+    box-shadow: 0 10px 26px rgba(15, 23, 42, .14), inset 0 1px 0 rgba(255, 255, 255, 1);
   }
-  body.sangos-on.sangos-multi .view-pane.sangos-tile.sangos-chrome-reveal > .sangos-tile-chrome,
+  body.sangos-on .sangos-tile.sangos-chrome-reveal > .sangos-tile-chrome,
   .sangos-tile-chrome:hover {
     opacity: 1;
     pointer-events: auto;
-    transform: translate3d(-50%, 0, 0);
+    transform: translate3d(-50%, 0, 0) scale(1);
   }
+
+  /* macOS Traffic Lights: Red (Close -> Launcher), Yellow (Minimize/Collapse), Green (Focus Fullscreen) */
+  .sangos-mac-lights {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    flex: none;
+  }
+  .sangos-light {
+    width: 12px;
+    height: 12px;
+    border-radius: 999px;
+    border: 0.5px solid rgba(0, 0, 0, .28);
+    padding: 0;
+    display: inline-grid;
+    place-items: center;
+    cursor: pointer;
+    position: relative;
+    transition: transform .12s ease, filter .14s ease;
+  }
+  .sangos-light:hover {
+    transform: scale(1.12);
+  }
+  .sangos-light svg {
+    width: 7px;
+    height: 7px;
+    opacity: 0;
+    color: rgba(40, 12, 8, .85);
+    transition: opacity .12s ease;
+    pointer-events: none;
+  }
+  .sangos-mac-lights:hover .sangos-light svg {
+    opacity: 1;
+  }
+  .sangos-light.light-close {
+    background: #FF5F57;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .36);
+  }
+  .sangos-light.light-min {
+    background: #FEBC2E;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .42);
+  }
+  .sangos-light.light-full {
+    background: #28C840;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .36);
+  }
+
+  .sangos-chrome-sep {
+    width: 1px;
+    height: 14px;
+    background: rgba(255, 255, 255, .15);
+    flex: none;
+  }
+  :root[data-theme="washi"] .sangos-chrome-sep {
+    background: rgba(15, 23, 42, .14);
+  }
+
   .sangos-tile-title {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding-right: 4px;
+    gap: 6px;
     white-space: nowrap;
+    padding-right: 2px;
+  }
+  .sangos-drag-grip {
+    opacity: .48;
+    display: inline-grid;
+    place-items: center;
+  }
+  .sangos-tile-chrome:hover .sangos-drag-grip {
+    opacity: .85;
+  }
+  .sangos-tile-ic {
+    width: 14px;
+    height: 14px;
+    display: inline-grid;
+    place-items: center;
+    opacity: .90;
+  }
+  .sangos-tile-ic svg {
+    width: 14px;
+    height: 14px;
+    display: block;
   }
   .sangos-tile-pipe {
     font-family: var(--font-jp);
-    font-size: 10.5px;
+    font-size: 11px;
     color: #FF7A95;
     max-width: 110px;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .sangos-chrome-btn {
-    width: 19px;
-    height: 19px;
+    width: 22px;
+    height: 22px;
     border-radius: 999px;
     border: 0;
     background: transparent;
@@ -503,78 +1302,231 @@
   :root[data-theme="washi"] .sangos-chrome-btn:hover {
     background: rgba(15, 23, 42, .08);
   }
-  .sangos-chrome-btn.close-btn:hover {
-    background: rgba(244, 63, 94, .28);
-    color: #FDA4AF;
-  }
 
-  /* ================= INVISIBLE 10PX FAULT-LINE SPLITTERS ================= */
-  #sangos-split-v,
-  #sangos-split-h {
+  /* ================= DYNAMIC N-SEAM HYPRLAND FAULT LINES ================= */
+  #sangos-seams-layer {
     position: fixed;
+    inset: 0;
     z-index: 62;
+    pointer-events: none;
     display: none;
+  }
+  body.sangos-on.sangos-multi:not(.sangos-focus) #sangos-seams-layer {
+    display: block;
+  }
+  .sangos-seam {
+    position: fixed;
+    pointer-events: auto;
+    display: flex;
     align-items: center;
     justify-content: center;
     touch-action: none;
   }
-  #sangos-split-v {
-    top: 0;
-    bottom: 0;
-    left: calc(var(--sangos-split-x) - 5px);
-    width: 10px;
+  .sangos-seam.dir-v {
     cursor: col-resize;
   }
-  #sangos-split-h {
-    left: var(--sangos-split-x);
-    right: 0;
-    top: calc(var(--sangos-split-y) - 5px);
-    height: 10px;
+  .sangos-seam.dir-h {
     cursor: row-resize;
   }
-  body.sangos-on.sangos-split-v:not(.sangos-focus) #sangos-split-v { display: flex; }
-  body.sangos-on.sangos-split-h:not(.sangos-focus) #sangos-split-h { display: flex; }
-
-  #sangos-split-v::after,
-  #sangos-split-h::after {
+  .sangos-seam::after {
     content: '';
     background: transparent;
-    transition: background .16s ease, box-shadow .16s ease;
+    transition: background .15s ease, box-shadow .15s ease;
   }
-  #sangos-split-v::after { width: 2px; height: 100%; }
-  #sangos-split-h::after { height: 2px; width: 100%; }
-
-  #sangos-split-v:hover::after,
-  #sangos-split-v.dragging::after,
-  #sangos-split-h:hover::after,
-  #sangos-split-h.dragging::after {
-    background: rgba(244, 63, 94, .88);
-    box-shadow: 0 0 12px rgba(244, 63, 94, .55);
+  .sangos-seam.dir-v::after {
+    width: 2px;
+    height: 100%;
+  }
+  .sangos-seam.dir-h::after {
+    height: 2px;
+    width: 100%;
+  }
+  .sangos-seam:hover::after,
+  .sangos-seam.dragging::after {
+    background: rgba(244, 63, 94, .90);
+    box-shadow: 0 0 12px rgba(244, 63, 94, .58);
   }
 
-  /* ================= SHARP FLUSH SNAP-DROP PREVIEW ================= */
+  /* ================= IMMEDIATE 0MS DRAG FEEDBACK & EMPTY DESKTOP ================= */
+  .sangos-tile.sangos-drag-source {
+    opacity: .64 !important;
+    box-shadow: inset 0 0 0 2px rgba(244, 63, 94, .65) !important;
+  }
+  .sangos-tile-chrome.is-grabbed {
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    border-color: rgba(244, 63, 94, .62) !important;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, .58), 0 0 18px rgba(244, 63, 94, .32) !important;
+    transform: translate3d(-50%, 0, 0) scale(1.04) !important;
+  }
+
+  /* Floating Liquid Glass Cursor Drag Chip (visible immediately on grab!) */
+  #sangos-drag-chip {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 98;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 14px 0 11px;
+    border-radius: 999px;
+    background: linear-gradient(165deg, rgba(28, 30, 44, .94) 0%, rgba(14, 15, 24, .94) 100%);
+    border: 1px solid rgba(244, 63, 94, .58);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, .56), 0 0 20px rgba(244, 63, 94, .28), inset 0 1px 0 rgba(255, 255, 255, .28);
+    backdrop-filter: blur(22px) saturate(190%);
+    -webkit-backdrop-filter: blur(22px) saturate(190%);
+    color: #F8FAFC;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    opacity: 0;
+    transform: translate3d(-9999px, -9999px, 0) scale(.94);
+    transition: opacity .10s ease;
+    will-change: transform, opacity;
+  }
+  #sangos-drag-chip.show {
+    opacity: 1;
+  }
+  #sangos-drag-chip svg {
+    width: 15px;
+    height: 15px;
+    display: block;
+    flex: none;
+  }
+  #sangos-drag-chip .sangos-chip-sub {
+    font-size: 11px;
+    font-weight: 500;
+    color: rgba(248, 250, 252, .62);
+  }
+  :root[data-theme="washi"] #sangos-drag-chip {
+    background: rgba(255, 255, 255, .96);
+    border-color: rgba(225, 29, 72, .52);
+    color: #18131A;
+  }
+  :root[data-theme="washi"] #sangos-drag-chip .sangos-chip-sub {
+    color: rgba(24, 19, 26, .58);
+  }
+
+  /* Home Screen (only shown when all windows are closed — wallpaper shines behind Liquid Glass jump-in tiles!) */
+  #sangos-empty-desktop {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 36px 28px;
+    pointer-events: auto;
+  }
+  body.sangos-on.sangos-desktop-empty #sangos-empty-desktop {
+    display: flex;
+  }
+  #sangos-empty-desktop .sangos-home-jump {
+    width: min(560px, 100%);
+    animation: sangosHomeUkabu .26s cubic-bezier(.22, 1, .36, 1) both;
+  }
+  @keyframes sangosHomeUkabu {
+    from { opacity: 0; transform: translateY(10px) scale(.97); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  #sangos-empty-desktop .sangos-launch-card {
+    background: rgba(14, 15, 24, .52);
+    border-color: rgba(255, 255, 255, .15);
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .16);
+  }
+  #sangos-empty-desktop .sangos-launch-card:hover {
+    background: rgba(244, 63, 94, .22);
+    border-color: rgba(244, 63, 94, .56);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, .36), inset 0 1px 0 rgba(255, 255, 255, .24);
+  }
+  #sangos-empty-desktop .sangos-launcher-preset-chip {
+    background: rgba(14, 15, 24, .54);
+    border-color: rgba(255, 255, 255, .15);
+    backdrop-filter: blur(18px) saturate(160%);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+  }
+  #sangos-empty-desktop .sangos-launcher-title {
+    text-shadow: 0 2px 18px rgba(0, 0, 0, .55);
+  }
+  :root[data-theme="washi"] #sangos-empty-desktop .sangos-launch-card {
+    background: rgba(255, 255, 255, .64);
+    border-color: rgba(15, 23, 42, .12);
+    box-shadow: 0 10px 26px rgba(15, 23, 42, .10), inset 0 1px 0 rgba(255, 255, 255, .82);
+  }
+  :root[data-theme="washi"] #sangos-empty-desktop .sangos-launcher-preset-chip {
+    background: rgba(255, 255, 255, .68);
+    border-color: rgba(15, 23, 42, .14);
+    color: #18131A;
+  }
+
+  /* ================= SMART-SPLIT SNAP-DROP PREVIEW ================= */
   #sangos-snap-ghost {
     position: fixed;
     z-index: 68;
     pointer-events: none;
     border-radius: 0;
-    border: 2px solid rgba(244, 63, 94, .78);
-    background: rgba(244, 63, 94, .12);
+    border: 2px solid rgba(244, 63, 94, .82);
+    background: rgba(244, 63, 94, .13);
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
     box-shadow: inset 0 0 36px rgba(244, 63, 94, .18);
     opacity: 0;
-    transition: opacity .12s ease, left .14s ease, top .14s ease, width .14s ease, height .14s ease;
+    display: grid;
+    place-items: center;
+    transition: opacity .12s ease, left .12s ease, top .12s ease, width .12s ease, height .12s ease;
   }
   #sangos-snap-ghost.show {
     opacity: 1;
   }
+  #sangos-snap-ghost::after {
+    content: attr(data-hint);
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: rgba(14, 15, 24, .88);
+    border: 1px solid rgba(244, 63, 94, .45);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .02em;
+  }
 
   /* ================= CONTAINER-ADAPTIVE COMPACT TILES ================= */
-  @container sangos-tile (max-width: 760px) {
+  @container sangos-tile (max-width: 560px) {
     #v-books > .books-unified-shell > .books-left-rail,
     #v-books #books-v-splitter {
       display: none !important;
+    }
+    #v-books .ds-port-search {
+      display: flex !important;
+      align-items: center;
+      gap: 8px;
+      position: relative;
+      margin: 6px 14px 10px !important;
+    }
+    #v-books .ds-port-rail-btn {
+      display: inline-grid !important;
+    }
+    #v-books .ds-port-search input {
+      flex: 1 1 auto;
+      min-width: 0;
+      width: auto;
+      height: 36px;
+      padding: 0 34px 0 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, .16);
+      background: rgba(255, 255, 255, .06);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    :root[data-theme="washi"] #v-books .ds-port-search input {
+      border-color: rgba(15, 23, 42, .14);
+      background: rgba(15, 23, 42, .05);
     }
     #v-books.sangos-show-rail > .books-unified-shell > .books-left-rail {
       display: flex !important;
@@ -601,7 +1553,7 @@
       flex: 1 1 100% !important;
       width: 100% !important;
       max-width: 100% !important;
-      padding-inline: 20px !important;
+      padding-inline: 18px !important;
     }
     #v-cards .cs-shell {
       grid-template-columns: minmax(0, 1fr) !important;
@@ -610,22 +1562,14 @@
     #v-cards #cards-v-splitter {
       display: none !important;
     }
-    #v-subs .sub-side-rail,
-    #v-yt-play .yt-side-rail {
-      display: none !important;
-    }
   }
-  @container sangos-tile (min-width: 761px) and (max-width: 960px) {
-    #v-books .books-left-rail { --books-rail-w: 244px; }
-    #v-cards .cs-shell { --cs-rail-w: 256px; }
+  @container sangos-tile (min-width: 561px) and (max-width: 960px) {
+    #v-books .books-left-rail { --books-rail-w: 224px; }
+    #v-cards .cs-shell { --cs-rail-w: 236px; }
   }
 
   /* =========================================================================
-     LIQUID GLASS DOCK (LEFT-EDGE DEFAULT, ZERO BOX BREAKAGE, ZERO OVERLAP)
-     - Icons float directly on one unified optical glass capsule (no nested grey boxes).
-     - Single gliding magnetic hover pill tracks pointer smoothly inside the capsule.
-     - Fixed-baseline spring magnification expands primary-axis slot cleanly in flow
-       while keeping cross-axis strictly contained inside the capsule rim.
+     LEFT-EDGE LIQUID GLASS DOCK + WORKSPACE PRESET PILL
      ========================================================================= */
   #sangos-dock-zone {
     position: fixed;
@@ -633,6 +1577,7 @@
     pointer-events: none;
     overflow: visible !important;
     display: none;
+    gap: 8px;
   }
   body.sangos-on #sangos-dock-zone {
     display: flex;
@@ -643,9 +1588,10 @@
     left: 0;
     top: 50%;
     transform: translateY(-50%);
-    padding: 18px 0 18px 10px;
+    padding: 16px 0 16px 10px;
+    flex-direction: column;
     align-items: center;
-    justify-content: flex-start;
+    justify-content: center;
   }
   #sangos-dock-zone[data-edge="left"] .sangos-dock-sensor {
     position: fixed;
@@ -653,7 +1599,7 @@
     top: 50%;
     transform: translateY(-50%);
     width: 14px;
-    height: min(520px, 76dvh);
+    height: min(620px, 84dvh);
     pointer-events: auto;
   }
   #sangos-dock-zone[data-edge="left"] .sangos-dock-hint {
@@ -680,8 +1626,9 @@
     left: 50%;
     bottom: 0;
     transform: translateX(-50%);
-    padding: 0 18px 10px;
-    align-items: flex-end;
+    padding: 0 16px 10px;
+    flex-direction: row;
+    align-items: center;
     justify-content: center;
   }
   #sangos-dock-zone[data-edge="bottom"] .sangos-dock-sensor {
@@ -689,7 +1636,7 @@
     left: 50%;
     bottom: 0;
     transform: translateX(-50%);
-    width: min(560px, 74vw);
+    width: min(640px, 80vw);
     height: 14px;
     pointer-events: auto;
   }
@@ -714,6 +1661,83 @@
   :root[data-theme="washi"] #sangos-dock-zone .sangos-dock-hint {
     background: rgba(15, 23, 42, .26);
     box-shadow: none;
+  }
+
+  /* Hyprland Workspace Presets Capsule (1 · 2 · 3 · 4) */
+  #sangos-presets {
+    position: relative;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    padding: 5px;
+    border-radius: 16px;
+    background: linear-gradient(165deg, rgba(255, 255, 255, .10) 0%, rgba(15, 16, 26, .78) 45%, rgba(10, 11, 18, .88) 100%);
+    border: 1px solid rgba(255, 255, 255, .17);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, .52), inset 0 1px 0 rgba(255, 255, 255, .26);
+    backdrop-filter: blur(26px) saturate(190%);
+    -webkit-backdrop-filter: blur(26px) saturate(190%);
+    pointer-events: none;
+    opacity: 0;
+    transform: translate3d(-18px, 0, 0) scale(.97);
+    transition: opacity .20s ease, transform .26s cubic-bezier(.22, 1, .36, 1);
+  }
+  #sangos-dock-zone[data-edge="bottom"] #sangos-presets {
+    flex-direction: row;
+    transform: translate3d(0, 18px, 0) scale(.97);
+  }
+  :root[data-theme="washi"] #sangos-presets {
+    background: linear-gradient(165deg, rgba(255, 255, 255, .94) 0%, rgba(246, 244, 240, .88) 100%);
+    border-color: rgba(15, 23, 42, .14);
+    box-shadow: 0 14px 32px rgba(15, 23, 42, .14), inset 0 1px 0 rgba(255, 255, 255, .98);
+  }
+  #sangos-dock-zone.dock-open #sangos-presets,
+  #sangos-dock-zone.dock-pinned #sangos-presets {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  body.sangos-suppress-dock #sangos-dock-zone:not(.dock-pinned) #sangos-presets {
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+
+  .sangos-preset-btn {
+    position: relative;
+    width: 30px;
+    height: 24px;
+    border-radius: 9px;
+    border: 0;
+    background: transparent;
+    color: rgba(241, 245, 249, .62);
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    transition: background .15s ease, color .15s ease, box-shadow .15s ease;
+  }
+  :root[data-theme="washi"] .sangos-preset-btn {
+    color: rgba(24, 19, 26, .58);
+  }
+  .sangos-preset-btn:hover {
+    background: rgba(255, 255, 255, .12);
+    color: #fff;
+  }
+  :root[data-theme="washi"] .sangos-preset-btn:hover {
+    background: rgba(15, 23, 42, .08);
+    color: #0F172A;
+  }
+  .sangos-preset-btn.is-active {
+    background: rgba(244, 63, 94, .24);
+    color: #fff;
+    box-shadow: inset 0 0 0 1px rgba(244, 63, 94, .52), 0 0 12px rgba(244, 63, 94, .28);
+  }
+  :root[data-theme="washi"] .sangos-preset-btn.is-active {
+    background: rgba(225, 29, 72, .14);
+    color: #9F1239;
+    box-shadow: inset 0 0 0 1px rgba(225, 29, 72, .42);
   }
 
   /* Unified Liquid Glass Capsule — specular multi-bevel rim, NEVER broken by child icons */
@@ -744,16 +1768,9 @@
     transition: opacity .20s ease, transform .26s cubic-bezier(.22, 1, .36, 1);
   }
   :root[data-theme="washi"] #sangos-dock {
-    background: linear-gradient(
-      165deg,
-      rgba(255, 255, 255, .94) 0%,
-      rgba(246, 244, 240, .86) 100%
-    );
+    background: linear-gradient(165deg, rgba(255, 255, 255, .94) 0%, rgba(246, 244, 240, .86) 100%);
     border-color: rgba(15, 23, 42, .14);
-    box-shadow:
-      0 20px 48px rgba(15, 23, 42, .16),
-      0 2px 10px rgba(15, 23, 42, .07),
-      inset 0 1px 0 rgba(255, 255, 255, .98);
+    box-shadow: 0 20px 48px rgba(15, 23, 42, .16), 0 2px 10px rgba(15, 23, 42, .07), inset 0 1px 0 rgba(255, 255, 255, .98);
   }
   :root[data-glass="off"] #sangos-dock {
     background: var(--panel, #161722);
@@ -792,7 +1809,7 @@
     pointer-events: none !important;
   }
 
-  /* Single Gliding Magnetic Hover Capsule (visionOS / macOS Tahoe liquid highlight) */
+  /* Single Gliding Magnetic Hover Capsule */
   #sangos-dock-hover {
     position: absolute;
     left: 0;
@@ -802,9 +1819,7 @@
     border-radius: 13px;
     background: linear-gradient(180deg, rgba(255, 255, 255, .17) 0%, rgba(255, 255, 255, .07) 100%);
     border: 1px solid rgba(255, 255, 255, .20);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, .28),
-      0 4px 14px rgba(0, 0, 0, .24);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 4px 14px rgba(0, 0, 0, .24);
     pointer-events: none;
     z-index: 0;
     opacity: 0;
@@ -826,25 +1841,24 @@
     z-index: 1;
     width: 24px;
     height: 1px;
-    margin: 5px auto;
+    margin: 4px auto;
     background: rgba(255, 255, 255, .14);
     flex: none;
   }
   #sangos-dock-zone[data-edge="bottom"] .sangos-dock-div {
     width: 1px;
     height: 24px;
-    margin: auto 5px;
+    margin: auto 4px;
   }
   :root[data-theme="washi"] .sangos-dock-div {
     background: rgba(15, 23, 42, .12);
   }
 
-  /* Pure Icon Cells — ZERO individual background boxes! Strictly contained inside 56px glass capsule */
   .sangos-dock-btn {
     position: relative;
     z-index: 1;
     width: 44px;
-    height: var(--dock-main, 38px);
+    height: var(--dock-main, 34px);
     border-radius: 13px;
     border: 0;
     background: transparent;
@@ -859,24 +1873,20 @@
     transition: color .16s ease;
   }
   #sangos-dock-zone[data-edge="bottom"] .sangos-dock-btn {
-    width: var(--dock-main, 38px);
+    width: var(--dock-main, 34px);
     height: 44px;
   }
   :root[data-theme="washi"] .sangos-dock-btn {
     color: rgba(24, 19, 26, .68);
   }
-  .sangos-dock-btn:hover {
+  .sangos-dock-btn:hover,
+  .sangos-dock-btn.is-focused {
     color: #fff;
-  }
-  :root[data-theme="washi"] .sangos-dock-btn:hover {
-    color: #0F172A;
   }
   .sangos-dock-btn.is-open {
     color: rgba(255, 255, 255, .92);
   }
-  .sangos-dock-btn.is-focused {
-    color: #fff;
-  }
+  :root[data-theme="washi"] .sangos-dock-btn:hover,
   :root[data-theme="washi"] .sangos-dock-btn.is-open,
   :root[data-theme="washi"] .sangos-dock-btn.is-focused {
     color: #0F172A;
@@ -888,7 +1898,6 @@
     color: #E11D48;
   }
 
-  /* Inner glyph scales smoothly via GPU transform strictly inside the 44px cell */
   .sangos-dock-glyph {
     display: inline-grid;
     place-items: center;
@@ -905,14 +1914,14 @@
     filter: drop-shadow(0 0 8px rgba(244, 63, 94, .42));
   }
   .sangos-dock-glyph svg {
-    width: 20px;
-    height: 20px;
+    width: 19px;
+    height: 19px;
     display: block;
     pointer-events: none;
   }
   .sangos-dock-avatar {
-    width: 24px;
-    height: 24px;
+    width: 23px;
+    height: 23px;
     border-radius: 999px;
     display: grid;
     place-items: center;
@@ -930,7 +1939,7 @@
     object-fit: cover;
   }
 
-  /* Crisp Specular Active/Open Indicator Bar (left edge of pill on left dock, bottom on bottom dock) */
+  /* Specular active/open indicator bar in the 6px glass gutter */
   .sangos-dock-dot {
     position: absolute;
     left: -4px;
@@ -955,9 +1964,7 @@
   :root[data-theme="washi"] .sangos-dock-dot {
     background: rgba(15, 23, 42, .42);
   }
-  .sangos-dock-btn.is-open .sangos-dock-dot {
-    opacity: 1;
-  }
+  .sangos-dock-btn.is-open .sangos-dock-dot { opacity: 1; }
   .sangos-dock-btn.is-focused .sangos-dock-dot {
     opacity: 1;
     height: 16px;
@@ -969,10 +1976,9 @@
     width: 16px;
   }
 
-  /* Crisp Notification Badge — tucked neatly inside top-right corner of cell */
   .sangos-dock-badge {
     position: absolute;
-    top: 2px;
+    top: 1px;
     right: 3px;
     min-width: 15px;
     height: 15px;
@@ -990,7 +1996,7 @@
   }
   .sangos-dock-badge[hidden] { display: none !important; }
 
-  /* Floating Liquid Glass Tooltip — pops cleanly outside the capsule, NEVER clips */
+  /* Floating Liquid Glass Tooltip (dock buttons & preset pills) */
   .sangos-dock-tip {
     position: absolute;
     left: calc(100% + 14px);
@@ -1026,11 +2032,13 @@
     bottom: calc(100% + 14px);
     transform: translate3d(-50%, 4px, 0);
   }
-  .sangos-dock-btn:hover .sangos-dock-tip {
+  .sangos-dock-btn:hover .sangos-dock-tip,
+  .sangos-preset-btn:hover .sangos-dock-tip {
     opacity: 1;
     transform: translate3d(0, -50%, 0);
   }
-  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-btn:hover .sangos-dock-tip {
+  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-btn:hover .sangos-dock-tip,
+  #sangos-dock-zone[data-edge="bottom"] .sangos-preset-btn:hover .sangos-dock-tip {
     transform: translate3d(-50%, 0, 0);
   }
 
@@ -1073,10 +2081,15 @@
   #sangos-wallpaper,
   #sangos-dock-zone,
   #sangos-resize-layer,
-  #sangos-split-v,
-  #sangos-split-h,
+  #sangos-seams-layer,
+  #sangos-chrome-layer,
   #sangos-snap-ghost,
+  #sangos-drag-chip,
+  #sangos-empty-desktop,
   #sangos-toast,
+  #sangos-atom-stage,
+  #sangos-atom-waterfall,
+  .sangos-launcher-host,
   .sangos-tile-chrome,
   .sangos-tile-top-zone {
     display: none !important;

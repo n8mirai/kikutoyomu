@@ -4,6 +4,393 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static SUB_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
 
+// SEC-006: strict upload & ZIP decompression safety budgets for /api/anime/{id}/upload-sub
+pub(super) const MAX_SUB_UPLOAD_BYTES: usize = 24 * 1024 * 1024;
+pub(super) const MAX_ZIP_ENTRIES: usize = 256;
+pub(super) const MAX_ZIP_ENTRY_EXPANDED_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_ZIP_TOTAL_EXPANDED_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const MAX_ZIP_COMPRESSION_RATIO: u64 = 100;
+pub(super) const ZIP_RATIO_EXEMPT_BYTES: u64 = 256 * 1024;
+
+// Platform-wide shared subtitle timing offsets (data/sub_offsets.json) so any user fixing
+// an out-of-sync movie/episode/YouTube video calibrates it for everyone across all devices.
+static PLATFORM_SUB_OFFSETS: OnceLock<Mutex<HashMap<PathBuf, HashMap<String, f64>>>> = OnceLock::new();
+
+fn platform_sub_offsets_cache() -> &'static Mutex<HashMap<PathBuf, HashMap<String, f64>>> {
+    PLATFORM_SUB_OFFSETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn platform_sub_offsets_file(app_root: &Path) -> PathBuf {
+    app_root.join("data").join("sub_offsets.json")
+}
+
+fn load_platform_sub_offsets_from_disk(app_root: &Path) -> HashMap<String, f64> {
+    let p = platform_sub_offsets_file(app_root);
+    let Ok(txt) = std::fs::read_to_string(&p) else {
+        return HashMap::new();
+    };
+    serde_json::from_str::<HashMap<String, f64>>(&txt).unwrap_or_default()
+}
+
+pub(super) fn get_platform_sub_offset(app_root: &Path, key: &str) -> Option<f64> {
+    let mut cache = platform_sub_offsets_cache().lock().unwrap();
+    let map = cache
+        .entry(app_root.to_path_buf())
+        .or_insert_with(|| load_platform_sub_offsets_from_disk(app_root));
+    map.get(key).copied()
+}
+
+pub(super) fn set_platform_sub_offset(app_root: &Path, key: &str, raw_offset: f64) -> std::io::Result<f64> {
+    if !raw_offset.is_finite() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Non-finite offset"));
+    }
+    let clamped = (raw_offset.clamp(-600.0, 600.0) * 100.0).round() / 100.0;
+    let normalized = if clamped.abs() < 0.005 { 0.0 } else { clamped };
+    let mut cache = platform_sub_offsets_cache().lock().unwrap();
+    let map = cache
+        .entry(app_root.to_path_buf())
+        .or_insert_with(|| load_platform_sub_offsets_from_disk(app_root));
+    let prev = map.get(key).copied();
+    if normalized == 0.0 {
+        map.remove(key);
+    } else {
+        map.insert(key.to_string(), normalized);
+    }
+    let path = platform_sub_offsets_file(app_root);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_string_pretty(map)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+    if let Err(e) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &path)) {
+        if let Some(p_val) = prev {
+            map.insert(key.to_string(), p_val);
+        } else {
+            map.remove(key);
+        }
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(normalized)
+}
+
+#[derive(Deserialize)]
+struct SubOffsetReq {
+    #[serde(default)]
+    anime_id: String,
+    #[serde(default)]
+    episode_id: String,
+    #[serde(default)]
+    key: String,
+    offset_secs: f64,
+}
+
+fn sanitize_sub_offset_key(anime_id: &str, episode_id: &str, raw_key: &str) -> Option<String> {
+    let (a, e) = if !anime_id.trim().is_empty() && !episode_id.trim().is_empty() {
+        (anime_id.trim(), episode_id.trim())
+    } else if let Some((ak, ek)) = raw_key.trim().split_once('/') {
+        (ak.trim(), ek.trim())
+    } else {
+        return None;
+    };
+    let sa = safe_segment(a)?;
+    let se = safe_segment(e)?;
+    Some(format!("{}/{}", sa, se))
+}
+
+// UI-002: bounded per-account idempotency cache for PUT /api/progress completions
+const COMPLETION_CACHE_MAX_PER_ACCOUNT: usize = 256;
+const LEGACY_COMPLETION_DEDUPE_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+
+static RECENT_COMPLETION_KEYS: OnceLock<Mutex<HashMap<String, VecDeque<(String, std::time::Instant)>>>> =
+    OnceLock::new();
+
+#[derive(Deserialize)]
+struct ProgressUpdateWithKey {
+    #[serde(flatten)]
+    base: ProgressUpdateReq,
+    #[serde(default)]
+    completion_key: Option<String>,
+}
+
+fn recent_completion_cache() -> &'static Mutex<HashMap<String, VecDeque<(String, std::time::Instant)>>> {
+    RECENT_COMPLETION_KEYS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn completion_cache_token(
+    anime_id: &str,
+    episode_id: &str,
+    completion_key: Option<&str>,
+) -> (String, bool) {
+    if let Some(ck) = completion_key.map(str::trim).filter(|s| !s.is_empty()) {
+        (format!("k:{}\0{}\0{}", anime_id, episode_id, ck), true)
+    } else {
+        (format!("l:{}\0{}", anime_id, episode_id), false)
+    }
+}
+
+fn is_duplicate_completion_at(
+    acct_id: &str,
+    anime_id: &str,
+    episode_id: &str,
+    completion_key: Option<&str>,
+    now: std::time::Instant,
+) -> bool {
+    let (token, is_explicit) = completion_cache_token(anime_id, episode_id, completion_key);
+    let mut map = recent_completion_cache().lock().unwrap();
+    let Some(q) = map.get_mut(acct_id) else {
+        return false;
+    };
+    q.retain(|(tok, ts)| {
+        if tok.starts_with("l:") {
+            now.saturating_duration_since(*ts) < LEGACY_COMPLETION_DEDUPE_WINDOW
+        } else {
+            true
+        }
+    });
+    if is_explicit {
+        q.iter().any(|(tok, _)| tok == &token)
+    } else {
+        q.iter().any(|(tok, ts)| {
+            tok == &token && now.saturating_duration_since(*ts) < LEGACY_COMPLETION_DEDUPE_WINDOW
+        })
+    }
+}
+
+fn record_completion_seen_at(
+    acct_id: &str,
+    anime_id: &str,
+    episode_id: &str,
+    completion_key: Option<&str>,
+    now: std::time::Instant,
+) {
+    let (token, _is_explicit) = completion_cache_token(anime_id, episode_id, completion_key);
+    let mut map = recent_completion_cache().lock().unwrap();
+    let q = map.entry(acct_id.to_string()).or_default();
+    q.retain(|(tok, ts)| {
+        if tok == &token {
+            return false;
+        }
+        if tok.starts_with("l:") {
+            now.saturating_duration_since(*ts) < LEGACY_COMPLETION_DEDUPE_WINDOW
+        } else {
+            true
+        }
+    });
+    q.push_back((token, now));
+    while q.len() > COMPLETION_CACHE_MAX_PER_ACCOUNT {
+        q.pop_front();
+    }
+}
+
+fn clear_legacy_completion_guard(acct_id: &str, anime_id: &str, episode_id: &str) {
+    let (legacy_token, _) = completion_cache_token(anime_id, episode_id, None);
+    let mut map = recent_completion_cache().lock().unwrap();
+    if let Some(q) = map.get_mut(acct_id) {
+        q.retain(|(tok, _)| tok != &legacy_token);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_progress_update(
+    st: &mut SharedState,
+    acct_id: &str,
+    anime_id: &str,
+    episode_id: &str,
+    position_secs: f64,
+    duration_secs: f64,
+    completed: bool,
+    completion_key: Option<&str>,
+    now: std::time::Instant,
+) -> std::io::Result<(EpisodeProgress, bool)> {
+    let key = format!("{}/{}", anime_id, episode_id);
+    let duplicate_completion =
+        completed && is_duplicate_completion_at(acct_id, anime_id, episode_id, completion_key, now);
+    let mut cleared_legacy_guard = false;
+    let entry = st.mutate_account_data(acct_id, |data| {
+        let p = data
+            .progress
+            .entry(key.clone())
+            .or_insert_with(EpisodeProgress::default);
+        if duration_secs > 0.0 {
+            p.duration_secs = duration_secs;
+        }
+        let near_end = p.duration_secs > 15.0
+            && (position_secs >= (p.duration_secs - 10.0)
+                || (position_secs / p.duration_secs) >= 0.95);
+        if completed {
+            if !duplicate_completion {
+                p.completions = p.completions.saturating_add(1);
+            }
+            p.position_secs = 0.0;
+        } else if near_end {
+            p.position_secs = 0.0;
+        } else {
+            p.position_secs = position_secs.max(0.0);
+            if p.position_secs > 0.0 {
+                cleared_legacy_guard = true;
+            }
+        }
+        p.last_played_at = timeutil::now_utc_rfc3339();
+        p.clone()
+    })?;
+    if completed && !duplicate_completion {
+        record_completion_seen_at(acct_id, anime_id, episode_id, completion_key, now);
+    } else if cleared_legacy_guard {
+        clear_legacy_completion_guard(acct_id, anime_id, episode_id);
+    }
+    Ok((entry, duplicate_completion))
+}
+
+/// Safely extracts text subtitle files (.srt/.ass/.ssa/.vtt) from a .zip archive
+/// under strict entry-count, per-entry byte, aggregate byte, and compression-ratio budgets (SEC-006).
+pub(super) fn extract_subtitles_from_zip(
+    zip_bytes: &[u8],
+) -> Result<Vec<(String, String, Vec<u8>)>, (u16, String)> {
+    let cursor = std::io::Cursor::new(zip_bytes);
+    let mut archive = zip::ZipArchive::new(cursor)
+        .map_err(|e| (400, format!("Could not open .zip archive: {}", e)))?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err((
+            413,
+            format!(
+                "Subtitle .zip contains too many entries ({} > max {})",
+                archive.len(),
+                MAX_ZIP_ENTRIES
+            ),
+        ));
+    }
+
+    let mut extracted_subs: Vec<(String, String, Vec<u8>)> = Vec::new();
+    let mut saw_bitmap_in_zip = false;
+    let mut total_expanded: usize = 0;
+
+    for i in 0..archive.len() {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| (400, format!("Corrupt entry in .zip archive: {}", e)))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let ename = entry.name().replace('\\', "/");
+        if ename.contains("__MACOSX")
+            || ename.split('/').any(|seg| seg.starts_with('.') || seg == "..")
+        {
+            continue;
+        }
+        let elow = ename.to_ascii_lowercase();
+        if elow.ends_with(".sup") || elow.ends_with(".sub") || elow.ends_with(".idx") {
+            saw_bitmap_in_zip = true;
+            continue;
+        }
+        let ext = if elow.ends_with(".srt") {
+            "srt"
+        } else if elow.ends_with(".ass") {
+            "ass"
+        } else if elow.ends_with(".ssa") {
+            "ssa"
+        } else if elow.ends_with(".vtt") {
+            "vtt"
+        } else {
+            continue;
+        };
+
+        // Pre-decompression header budget checks BEFORE allocating or reading any entry bytes
+        let declared_uncompressed = entry.size();
+        let compressed = entry.compressed_size().max(1);
+        if declared_uncompressed > MAX_ZIP_ENTRY_EXPANDED_BYTES as u64 {
+            return Err((
+                413,
+                format!(
+                    "Subtitle entry '{}' exceeds maximum uncompressed size ({} MiB)",
+                    ename,
+                    MAX_ZIP_ENTRY_EXPANDED_BYTES / (1024 * 1024)
+                ),
+            ));
+        }
+        if (total_expanded as u64).saturating_add(declared_uncompressed)
+            > MAX_ZIP_TOTAL_EXPANDED_BYTES as u64
+        {
+            return Err((
+                413,
+                format!(
+                    "Subtitle .zip exceeds maximum total uncompressed size ({} MiB)",
+                    MAX_ZIP_TOTAL_EXPANDED_BYTES / (1024 * 1024)
+                ),
+            ));
+        }
+        if declared_uncompressed > ZIP_RATIO_EXEMPT_BYTES
+            && declared_uncompressed > MAX_ZIP_COMPRESSION_RATIO.saturating_mul(compressed)
+        {
+            return Err((
+                413,
+                format!(
+                    "Subtitle entry '{}' rejected due to suspicious compression ratio (>{}x)",
+                    ename, MAX_ZIP_COMPRESSION_RATIO
+                ),
+            ));
+        }
+
+        // Bounded streaming read so tampered ZIP headers claiming small `size()` cannot bypass caps
+        let remaining_total = MAX_ZIP_TOTAL_EXPANDED_BYTES.saturating_sub(total_expanded);
+        let read_cap = MAX_ZIP_ENTRY_EXPANDED_BYTES.min(remaining_total);
+        let mut buf = Vec::new();
+        entry
+            .take((read_cap as u64).saturating_add(1))
+            .read_to_end(&mut buf)
+            .map_err(|e| (400, format!("Failed decompressing subtitle '{}': {}", ename, e)))?;
+        if buf.len() > MAX_ZIP_ENTRY_EXPANDED_BYTES {
+            return Err((
+                413,
+                format!(
+                    "Subtitle entry '{}' exceeds maximum uncompressed size ({} MiB)",
+                    ename,
+                    MAX_ZIP_ENTRY_EXPANDED_BYTES / (1024 * 1024)
+                ),
+            ));
+        }
+        if total_expanded.saturating_add(buf.len()) > MAX_ZIP_TOTAL_EXPANDED_BYTES {
+            return Err((
+                413,
+                format!(
+                    "Subtitle .zip exceeds maximum total uncompressed size ({} MiB)",
+                    MAX_ZIP_TOTAL_EXPANDED_BYTES / (1024 * 1024)
+                ),
+            ));
+        }
+        let actual_uncompressed = buf.len() as u64;
+        if actual_uncompressed > ZIP_RATIO_EXEMPT_BYTES
+            && actual_uncompressed > MAX_ZIP_COMPRESSION_RATIO.saturating_mul(compressed)
+        {
+            return Err((
+                413,
+                format!(
+                    "Subtitle entry '{}' rejected due to suspicious compression ratio (>{}x)",
+                    ename, MAX_ZIP_COMPRESSION_RATIO
+                ),
+            ));
+        }
+
+        total_expanded = total_expanded.saturating_add(buf.len());
+        if !buf.is_empty() {
+            // SG-017: preserve full relative path inside ZIP so `Season 1/01.srt` & `Season 2/01.srt` stay distinct!
+            extracted_subs.push((ename, ext.to_string(), buf));
+        }
+    }
+
+    if extracted_subs.is_empty() {
+        let msg = if saw_bitmap_in_zip {
+            "This .zip only contains bitmap PGS/VobSub image subtitles (.sup/.sub) — Sango requires text subtitles (.srt, .ass, or .vtt)."
+        } else {
+            "No .srt, .ass, .ssa, or .vtt text subtitle files found inside this .zip."
+        };
+        return Err((400, msg.to_string()));
+    }
+
+    Ok(extracted_subs)
+}
+
 /// Composes the full relative path for bulk folder uploads so `parse_media_path(None, &full_rel)`
 /// always inspects parent season directories like `QuasarTea/S02/01.mkv` or `Season 02/01.mkv` (SG-003).
 pub(super) fn compose_bulk_rel_path(rel_path: &str, filename: &str) -> String {
@@ -354,6 +741,70 @@ pub(super) fn handle(
     engine_unlocked: bool,
     state_arc: Arc<Mutex<SharedState>>,
 ) {
+    // GET /api/subtitles/offset?key=<anime_id>/<episode_id> (or yt/<video_id>)
+    if method == Method::Get && path_only == "/api/subtitles/offset" {
+        let qs_val = |k: &str| -> String {
+            query
+                .split('&')
+                .find_map(|p| {
+                    let (pk, pv) = p.split_once('=')?;
+                    (pk == k).then(|| pv.replace("%2F", "/").replace("%2f", "/"))
+                })
+                .unwrap_or_default()
+        };
+        let raw_key = qs_val("key");
+        let aid = qs_val("anime_id");
+        let eid = qs_val("episode_id");
+        let Some(key) = sanitize_sub_offset_key(&aid, &eid, &raw_key) else {
+            return respond_err(req, 400, "Invalid subtitle offset key");
+        };
+        let app_root = state_arc.lock().unwrap().app_root.clone();
+        let saved = get_platform_sub_offset(&app_root, &key);
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "key": key,
+                "offset_secs": saved.unwrap_or(0.0),
+                "has_platform_offset": saved.is_some(),
+            }),
+        );
+        return;
+    }
+
+    // PUT / POST /api/subtitles/offset (platform-wide shared subtitle timing calibration)
+    if (method == Method::Put || method == Method::Post) && path_only == "/api/subtitles/offset" {
+        let body = match read_body_capped(&mut req, 2048) {
+            Ok(b) => b,
+            Err(BodyReadError::TooLarge(_)) => return respond_err(req, 413, "Payload too large"),
+            Err(BodyReadError::Io(e)) => return respond_err(req, 400, &e),
+        };
+        let parsed: SubOffsetReq = match serde_json::from_str(&body) {
+            Ok(p) => p,
+            Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+        };
+        let Some(key) = sanitize_sub_offset_key(&parsed.anime_id, &parsed.episode_id, &parsed.key) else {
+            return respond_err(req, 400, "Invalid subtitle offset key");
+        };
+        let app_root = state_arc.lock().unwrap().app_root.clone();
+        match set_platform_sub_offset(&app_root, &key, parsed.offset_secs) {
+            Ok(saved_offset) => {
+                respond_json(
+                    req,
+                    200,
+                    &serde_json::json!({
+                        "ok": true,
+                        "key": key,
+                        "offset_secs": saved_offset,
+                        "has_platform_offset": saved_offset != 0.0,
+                    }),
+                );
+            }
+            Err(e) => respond_err(req, 500, &format!("Failed to save subtitle offset: {}", e)),
+        }
+        return;
+    }
+
     // GET /api/subtitles/{anime_id}/{episode_id}/en (Time-aligned English subtitles from .subs_en/, sidecar, or embedded MKV track!)
     if method == Method::Get
         && path_only.starts_with("/api/subtitles/")
@@ -609,11 +1060,15 @@ pub(super) fn handle(
             })
             .unwrap_or_default();
         let gprog_sig = crate::grammar::progress_sig(&app_root, &caller_acct_id);
+        let off_sig_key = format!("{}/{}", anime_id, episode_id);
+        let off_sig = get_platform_sub_offset(&app_root, &off_sig_key)
+            .map(|v| format!(":off{:.2}", v))
+            .unwrap_or_default();
         static SUB_RESP_CACHE: OnceLock<RwLock<HashMap<(String, String, String, u64), CachedJsonPayload>>> =
             OnceLock::new();
         let cache_key = (
             format!("{}::{}", anime_id, episode_id),
-            format!("{}{}:g{}", sub_sig, oracle_sig, gprog_sig),
+            format!("{}{}:g{}{}", sub_sig, oracle_sig, gprog_sig, off_sig),
             caller_acct_id.clone(),
             vocab_rev,
         );
@@ -657,10 +1112,14 @@ pub(super) fn handle(
                     .as_ref()
                     .map(|o| o.timing_markers.clone())
                     .unwrap_or_default();
+                let off_key = format!("{}/{}", anime_id, episode_id);
+                let platform_off = get_platform_sub_offset(&app_root, &off_key);
                 let payload = CachedJsonPayload::from_value(&serde_json::json!({
                     "cues": rich_cues,
                     "oracle_overrides": oracle_applied,
                     "oracle_timing_markers": timing_markers,
+                    "offset_secs": platform_off.unwrap_or(0.0),
+                    "has_platform_offset": platform_off.is_some(),
                 }));
                 if !rich_cues.is_empty() && morph_arc.lock().unwrap().is_some() {
                     let mut w = sub_cache.write().unwrap();
@@ -682,43 +1141,32 @@ pub(super) fn handle(
             Ok(b) => b,
             Err(e) => return respond_err(req, 400, &e),
         };
-        let parsed: ProgressUpdateReq = match serde_json::from_str(&body) {
+        let parsed: ProgressUpdateWithKey = match serde_json::from_str(&body) {
             Ok(p) => p,
             Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
         };
-        let key = format!("{}/{}", parsed.anime_id, parsed.episode_id);
-        let entry = {
+        let key = format!("{}/{}", parsed.base.anime_id, parsed.base.episode_id);
+        let (entry, deduped) = {
             let mut st = state_arc.lock().unwrap();
-            match st.mutate_account_data(&caller_acct_id, |data| {
-                let p = data
-                    .progress
-                    .entry(key.clone())
-                    .or_insert_with(EpisodeProgress::default);
-                if parsed.duration_secs > 0.0 {
-                    p.duration_secs = parsed.duration_secs;
-                }
-                let near_end = p.duration_secs > 15.0
-                    && (parsed.position_secs >= (p.duration_secs - 10.0)
-                        || (parsed.position_secs / p.duration_secs) >= 0.95);
-                if parsed.completed {
-                    p.completions = p.completions.saturating_add(1);
-                    p.position_secs = 0.0;
-                } else if near_end {
-                    p.position_secs = 0.0;
-                } else {
-                    p.position_secs = parsed.position_secs.max(0.0);
-                }
-                p.last_played_at = timeutil::now_utc_rfc3339();
-                p.clone()
-            }) {
-                Ok(cloned) => cloned,
-                Err(e) => return respond_err(req, 500, &format!("Failed saving progress: {}", e)),
+            match apply_progress_update(
+                &mut st,
+                &caller_acct_id,
+                &parsed.base.anime_id,
+                &parsed.base.episode_id,
+                parsed.base.position_secs,
+                parsed.base.duration_secs,
+                parsed.base.completed,
+                parsed.completion_key.as_deref(),
+                std::time::Instant::now(),
+            ) {
+                Ok(res) => res,
+                Err(e) => return respond_err(req, 500, &format!("Failed to persist account data: {}", e)),
             }
         };
         respond_json(
             req,
             200,
-            &serde_json::json!({ "key": key, "progress": entry }),
+            &serde_json::json!({ "key": key, "progress": entry, "deduped": deduped }),
         );
         return;
     }
@@ -1813,6 +2261,14 @@ pub(super) fn handle(
         let Some(anime_id) = safe_segment(id) else {
             return respond_err(req, 400, "Invalid anime id");
         };
+        // SEC-006: verify target series exists BEFORE reading or decompressing any upload bytes!
+        let series_exists = {
+            let st = state_arc.lock().unwrap();
+            st.library.iter().any(|a| a.id == anime_id)
+        };
+        if !series_exists {
+            return respond_err(req, 404, "Series not found in library");
+        }
         let header_val = |name: &'static str| -> String {
             req.headers()
                 .iter()
@@ -1853,15 +2309,7 @@ pub(super) fn handle(
             .ok()
             .or_else(|| header_val("X-File-Count").trim().parse::<usize>().ok());
 
-        let mut bytes = Vec::new();
-        if let Err(e) = req.as_reader().read_to_end(&mut bytes) {
-            return respond_err(req, 400, &format!("Subtitle upload read failed: {}", e));
-        }
-        if bytes.is_empty() {
-            return respond_err(req, 400, "Uploaded subtitle file is empty");
-        }
-
-        // Extract text subtitle entries from raw .srt/.ass/.ssa/.vtt OR from a .zip archive
+        // Validate subtitle format & episode constraints BEFORE reading upload body bytes
         let lower_fn = filename.to_ascii_lowercase();
         if lower_fn.ends_with(".sup") || lower_fn.ends_with(".sub") || lower_fn.ends_with(".idx") {
             return respond_err(
@@ -1886,74 +2334,70 @@ pub(super) fn handle(
                 "Episode-specific subtitle upload only allows one unambiguous subtitle file at a time.",
             );
         }
-
-        let mut extracted_subs: Vec<(String, String, Vec<u8>)> = Vec::new(); // (rel_path, ext, data)
-        let mut saw_bitmap_in_zip = false;
-        if is_zip {
-            let cursor = std::io::Cursor::new(&bytes);
-            let mut archive = match zip::ZipArchive::new(cursor) {
-                Ok(a) => a,
-                Err(e) => return respond_err(req, 400, &format!("Could not open .zip archive: {}", e)),
-            };
-            for i in 0..archive.len() {
-                if let Ok(mut entry) = archive.by_index(i) {
-                    if entry.is_dir() { continue; }
-                    let ename = entry.name().replace('\\', "/");
-                    if ename.contains("__MACOSX")
-                        || ename.split('/').any(|seg| seg.starts_with('.') || seg == "..")
-                    {
-                        continue;
-                    }
-                    let elow = ename.to_ascii_lowercase();
-                    if elow.ends_with(".sup") || elow.ends_with(".sub") || elow.ends_with(".idx") {
-                        saw_bitmap_in_zip = true;
-                        continue;
-                    }
-                    let ext = if elow.ends_with(".srt") {
-                        "srt"
-                    } else if elow.ends_with(".ass") {
-                        "ass"
-                    } else if elow.ends_with(".ssa") {
-                        "ssa"
-                    } else if elow.ends_with(".vtt") {
-                        "vtt"
-                    } else {
-                        continue;
-                    };
-                    let mut buf = Vec::new();
-                    if entry.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
-                        // SG-017: preserve full relative path inside ZIP so `Season 1/01.srt` & `Season 2/01.srt` stay distinct!
-                        extracted_subs.push((ename, ext.to_string(), buf));
-                    }
-                }
-            }
-            if extracted_subs.is_empty() {
-                let msg = if saw_bitmap_in_zip {
-                    "This .zip only contains bitmap PGS/VobSub image subtitles (.sup/.sub) — Sango requires text subtitles (.srt, .ass, or .vtt)."
-                } else {
-                    "No .srt, .ass, .ssa, or .vtt text subtitle files found inside this .zip."
-                };
-                return respond_err(req, 400, msg);
-            }
+        let single_ext = if is_zip {
+            None
+        } else if lower_fn.ends_with(".srt") {
+            Some("srt")
+        } else if lower_fn.ends_with(".ass") {
+            Some("ass")
+        } else if lower_fn.ends_with(".ssa") {
+            Some("ssa")
+        } else if lower_fn.ends_with(".vtt") {
+            Some("vtt")
         } else {
-            let ext = if lower_fn.ends_with(".srt") {
-                "srt"
-            } else if lower_fn.ends_with(".ass") {
-                "ass"
-            } else if lower_fn.ends_with(".ssa") {
-                "ssa"
-            } else if lower_fn.ends_with(".vtt") {
-                "vtt"
-            } else {
+            return respond_err(
+                req,
+                400,
+                "Unsupported subtitle format — upload .srt, .ass, .ssa, .vtt, or a .zip containing text subtitles.",
+            );
+        };
+
+        // SEC-006: enforce raw upload body cap before reading / decompressing
+        if let Some(content_len) = req.body_length() {
+            if content_len > MAX_SUB_UPLOAD_BYTES {
                 return respond_err(
                     req,
-                    400,
-                    "Unsupported subtitle format — upload .srt, .ass, .ssa, .vtt, or a .zip containing text subtitles.",
+                    413,
+                    &format!(
+                        "Subtitle upload exceeds maximum allowed size ({} MiB)",
+                        MAX_SUB_UPLOAD_BYTES / (1024 * 1024)
+                    ),
                 );
-            };
-            let full_sub_rel = compose_bulk_rel_path(&sub_rel_path, &filename);
-            extracted_subs.push((full_sub_rel, ext.to_string(), bytes));
+            }
         }
+        let mut bytes = Vec::new();
+        if let Err(e) = req
+            .as_reader()
+            .take((MAX_SUB_UPLOAD_BYTES as u64).saturating_add(1))
+            .read_to_end(&mut bytes)
+        {
+            return respond_err(req, 400, &format!("Subtitle upload read failed: {}", e));
+        }
+        if bytes.len() > MAX_SUB_UPLOAD_BYTES {
+            return respond_err(
+                req,
+                413,
+                &format!(
+                    "Subtitle upload exceeds maximum allowed size ({} MiB)",
+                    MAX_SUB_UPLOAD_BYTES / (1024 * 1024)
+                ),
+            );
+        }
+        if bytes.is_empty() {
+            return respond_err(req, 400, "Uploaded subtitle file is empty");
+        }
+
+        // Extract text subtitle entries from raw .srt/.ass/.ssa/.vtt OR from a budget-enforced .zip archive
+        let extracted_subs: Vec<(String, String, Vec<u8>)> = if is_zip {
+            match extract_subtitles_from_zip(&bytes) {
+                Ok(subs) => subs,
+                Err((code, msg)) => return respond_err(req, code, &msg),
+            }
+        } else {
+            let ext = single_ext.unwrap();
+            let full_sub_rel = compose_bulk_rel_path(&sub_rel_path, &filename);
+            vec![(full_sub_rel, ext.to_string(), bytes)]
+        };
 
         let (attached, library, app_root_sub, all_subs_present) = {
             let mut st = state_arc.lock().unwrap();
@@ -2372,10 +2816,20 @@ pub(super) fn handle(
             .trim_end_matches("/sync-toggl");
         let (entry_opt, cfg) = {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&caller_acct_id);
-            let u = st.user_mut(&caller_acct_id);
-            if crate::cloud_sync::migrate_duplicate_history_ids(&mut u.data.history, &u.data.deleted_history_ids) {
-                let _ = st.try_save_account(&caller_acct_id);
+            if !st.ensure_loaded_account(&caller_acct_id) {
+                return respond_err(req, 500, "Failed to persist account data: account not found");
+            }
+            let needs_migration = {
+                let u = st.user_ref(&caller_acct_id);
+                let mut seen = HashSet::with_capacity(u.data.history.len());
+                u.data.history.iter().any(|h| !seen.insert(h.id.as_str()))
+            };
+            if needs_migration {
+                if let Err(e) = st.mutate_account_data(&caller_acct_id, |data| {
+                    crate::cloud_sync::migrate_duplicate_history_ids(&mut data.history, &data.deleted_history_ids);
+                }) {
+                    return respond_err(req, 500, &format!("Failed to persist account data: {}", e));
+                }
             }
             let e = st.user_ref(&caller_acct_id).data.history.iter().find(|h| h.id == id).cloned();
             (e, st.user_ref(&caller_acct_id).data.config.clone())
@@ -2469,10 +2923,32 @@ pub(super) fn handle(
             Ok(b) => b,
             Err(e) => return respond_err(req, 400, &e),
         };
+        let is_local_req = auth::is_local_request(&req);
         let upd: ConfigUpdateReq = match serde_json::from_str(&body) {
             Ok(u) => u,
             Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
         };
+        // SEC-001: host-owned Cloudflare Worker sync URL & secret cannot be mutated by non-owner accounts.
+        let mut validated_cloud_url: Option<String> = None;
+        if let Some(ref curl) = upd.cloud_sync_url {
+            if !is_cloud_sync_host_owner(&caller_acct_id, is_local_req, engine_unlocked) {
+                return respond_err(req, 403, "Cloud sync URL is host-owned and cannot be modified by this account");
+            }
+            let clean = curl.trim().trim_end_matches('/').to_string();
+            if !clean.is_empty() {
+                if let Err(e) = cloud_sync::resolve_and_validate_outbound_public_url(&clean) {
+                    return respond_err(req, 400, &format!("Invalid cloud sync URL: {}", e));
+                }
+            }
+            validated_cloud_url = Some(clean);
+        }
+        if let Some(ref csec) = upd.cloud_sync_secret {
+            if !csec.trim().is_empty()
+                && !is_cloud_sync_host_owner(&caller_acct_id, is_local_req, engine_unlocked)
+            {
+                return respond_err(req, 403, "Cloud sync secret is host-owned and cannot be modified by this account");
+            }
+        }
         let pub_cfg = {
             let mut st = state_arc.lock().unwrap();
             let _ = st.ensure_loaded_account(&caller_acct_id);
@@ -2545,11 +3021,12 @@ pub(super) fn handle(
             if let Some(goal) = upd.daily_goal_minutes {
                 c.daily_goal_minutes = goal.clamp(5, 720);
             }
-            if let Some(curl) = upd.cloud_sync_url {
-                let clean = curl.trim().trim_end_matches('/').to_string();
+            if let Some(clean) = validated_cloud_url {
                 c.cloud_sync_url = clean.clone();
                 if !clean.is_empty() {
                     st.host_cloud_sync_url = clean;
+                } else {
+                    st.host_cloud_sync_url.clear();
                 }
             }
             if let Some(csec) = upd.cloud_sync_secret {
@@ -2600,4 +3077,253 @@ pub(super) fn handle(
         return;
     }
     respond_err(req, 404, "Not found");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use zip::write::SimpleFileOptions;
+
+    fn make_deflated_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut zw = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in entries {
+            zw.start_file(*name, opts).unwrap();
+            zw.write_all(data).unwrap();
+        }
+        zw.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn sec006_rejects_1000x_zip_bomb_with_413_before_allocating() {
+        // 1) 2 MiB of repeating bytes compresses ~1,000x into ~2 KiB -> exceeds MAX_ZIP_COMPRESSION_RATIO (100x)
+        let bomb_2m = vec![b'0'; 2 * 1024 * 1024];
+        let zip_ratio_bomb = make_deflated_zip(&[("ep01.srt", &bomb_2m)]);
+        assert!(
+            zip_ratio_bomb.len() < 16 * 1024,
+            "expected >100x compression ratio for zip bomb, got {} bytes",
+            zip_ratio_bomb.len()
+        );
+        let err = extract_subtitles_from_zip(&zip_ratio_bomb)
+            .expect_err("1,000x ratio ZIP bomb must be rejected");
+        assert_eq!(err.0, 413, "expected 413 Payload Too Large, got {:?}", err);
+
+        // 2) 5 MiB of repeating bytes exceeds both MAX_ZIP_ENTRY_EXPANDED_BYTES (4 MiB) and ratio cap
+        let bomb_5m = vec![b'A'; 5 * 1024 * 1024];
+        let zip_size_bomb = make_deflated_zip(&[("ep01.srt", &bomb_5m)]);
+        let err2 = extract_subtitles_from_zip(&zip_size_bomb)
+            .expect_err("oversized ZIP entry must be rejected");
+        assert_eq!(err2.0, 413, "expected 413 Payload Too Large, got {:?}", err2);
+
+        // 3) Archive with MAX_ZIP_ENTRIES + 1 entries must be rejected with 413
+        let names: Vec<String> = (0..=MAX_ZIP_ENTRIES).map(|i| format!("ep{:03}.srt", i)).collect();
+        let tiny = b"1\n00:00:01,000 --> 00:00:02,000\nhello\n";
+        let many_entries: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), tiny.as_slice())).collect();
+        let zip_many = make_deflated_zip(&many_entries);
+        let err3 = extract_subtitles_from_zip(&zip_many)
+            .expect_err("too many ZIP entries must be rejected");
+        assert_eq!(err3.0, 413, "expected 413 Payload Too Large, got {:?}", err3);
+
+        // 4) Legitimate Japanese .srt inside .zip still extracts cleanly
+        let legit = "1\n00:00:01,000 --> 00:00:03,000\nおはようございます。\n".as_bytes();
+        let zip_ok = make_deflated_zip(&[("Season 1/01.srt", legit)]);
+        let extracted = extract_subtitles_from_zip(&zip_ok).expect("valid subtitle zip must succeed");
+        assert_eq!(extracted.len(), 1);
+        assert_eq!(extracted[0].0, "Season 1/01.srt");
+        assert_eq!(extracted[0].1, "srt");
+        assert_eq!(extracted[0].2, legit);
+    }
+
+    #[test]
+    fn ui002_progress_completion_idempotency_dedupes_retries_and_allows_genuine_replay() {
+        let uniq = format!(
+            "sango_ui002_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let dir = std::env::temp_dir().join(&uniq);
+        fs::create_dir_all(&dir).unwrap();
+        let mut st = SharedState::load(&dir);
+
+        // Verify payload deserialization with and without optional completion_key
+        let p_legacy: ProgressUpdateWithKey = serde_json::from_str(
+            r#"{"anime_id":"yt","episode_id":"ep1","position_secs":0,"duration_secs":100,"completed":true}"#,
+        )
+        .unwrap();
+        assert!(p_legacy.base.completed);
+        assert!(p_legacy.completion_key.is_none());
+
+        let p_keyed: ProgressUpdateWithKey = serde_json::from_str(
+            r#"{"anime_id":"yt","episode_id":"ep1","position_secs":0,"duration_secs":100,"completed":true,"completion_key":"run-1"}"#,
+        )
+        .unwrap();
+        assert_eq!(p_keyed.completion_key.as_deref(), Some("run-1"));
+
+        let t0 = std::time::Instant::now();
+        let ep_legacy = format!("legacy_{}", uniq);
+
+        // 1) Legacy caller (no completion_key): duplicate retry within window stays at 1
+        let (e1, dup1) = apply_progress_update(&mut st, "default", "yt", &ep_legacy, 0.0, 100.0, true, None, t0).unwrap();
+        assert_eq!(e1.completions, 1);
+        assert!(!dup1);
+
+        let (e2, dup2) = apply_progress_update(
+            &mut st,
+            "default",
+            "yt",
+            &ep_legacy,
+            0.0,
+            100.0,
+            true,
+            None,
+            t0 + std::time::Duration::from_secs(2),
+        )
+        .unwrap();
+        assert_eq!(e2.completions, 1, "duplicate legacy completion must not double-count");
+        assert!(dup2);
+
+        // Racing near-end non-completed heartbeat must NOT clear legacy dedupe guard
+        let _ = apply_progress_update(
+            &mut st,
+            "default",
+            "yt",
+            &ep_legacy,
+            98.0,
+            100.0,
+            false,
+            None,
+            t0 + std::time::Duration::from_secs(3),
+        )
+        .unwrap();
+        let (e2b, dup2b) = apply_progress_update(
+            &mut st,
+            "default",
+            "yt",
+            &ep_legacy,
+            0.0,
+            100.0,
+            true,
+            None,
+            t0 + std::time::Duration::from_secs(4),
+        )
+        .unwrap();
+        assert_eq!(e2b.completions, 1);
+        assert!(dup2b);
+
+        // Genuine playback restart (mid-episode progress) clears guard -> next completion increments to 2
+        let _ = apply_progress_update(
+            &mut st,
+            "default",
+            "yt",
+            &ep_legacy,
+            25.0,
+            100.0,
+            false,
+            None,
+            t0 + std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        let (e3, dup3) = apply_progress_update(
+            &mut st,
+            "default",
+            "yt",
+            &ep_legacy,
+            0.0,
+            100.0,
+            true,
+            None,
+            t0 + std::time::Duration::from_secs(6),
+        )
+        .unwrap();
+        assert_eq!(e3.completions, 2, "genuine replay after playback progress must increment");
+        assert!(!dup3);
+
+        // 2) Explicit completion_key: same key dedupes to 1; new key increments to 2 immediately
+        let ep_keyed = format!("keyed_{}", uniq);
+        let (k1, kdup1) = apply_progress_update(
+            &mut st,
+            "default",
+            "yt",
+            &ep_keyed,
+            0.0,
+            100.0,
+            true,
+            Some("play-alpha"),
+            t0,
+        )
+        .unwrap();
+        assert_eq!(k1.completions, 1);
+        assert!(!kdup1);
+
+        let (k2, kdup2) = apply_progress_update(
+            &mut st,
+            "default",
+            "yt",
+            &ep_keyed,
+            0.0,
+            100.0,
+            true,
+            Some("play-alpha"),
+            t0 + std::time::Duration::from_secs(60),
+        )
+        .unwrap();
+        assert_eq!(k2.completions, 1, "duplicate completion_key must remain deduped");
+        assert!(kdup2);
+
+        let (k3, kdup3) = apply_progress_update(
+            &mut st,
+            "default",
+            "yt",
+            &ep_keyed,
+            0.0,
+            100.0,
+            true,
+            Some("play-beta"),
+            t0,
+        )
+        .unwrap();
+        assert_eq!(k3.completions, 2, "genuine new completion_key must increment to 2");
+        assert!(!kdup3);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_platform_sub_offset_persists_and_resets_atomically() {
+        let tmp = std::env::temp_dir().join(format!(
+            "sango_sub_offset_test_{}_{}",
+            std::process::id(),
+            timeutil::now_unix_millis()
+        ));
+        std::fs::create_dir_all(tmp.join("data")).unwrap();
+
+        let key = sanitize_sub_offset_key("spirited-away", "ep01", "").expect("valid key");
+        assert_eq!(key, "spirited-away/ep01");
+        assert!(sanitize_sub_offset_key("../evil", "ep01", "").is_none());
+
+        let saved = set_platform_sub_offset(&tmp, &key, 27.0).expect("save +27.0s");
+        assert!((saved - 27.0).abs() < 1e-6);
+        assert_eq!(get_platform_sub_offset(&tmp, &key), Some(27.0));
+
+        // Simulate fresh process reload by clearing in-memory cache entry and reading back from data/sub_offsets.json
+        platform_sub_offsets_cache().lock().unwrap().remove(&tmp);
+        assert_eq!(get_platform_sub_offset(&tmp, &key), Some(27.0));
+
+        // Clamp extreme input
+        let clamped = set_platform_sub_offset(&tmp, &key, 9999.0).expect("clamp");
+        assert!((clamped - 600.0).abs() < 1e-6);
+
+        // Reset to 0.0 removes entry cleanly
+        let reset = set_platform_sub_offset(&tmp, &key, 0.0).expect("reset");
+        assert_eq!(reset, 0.0);
+        platform_sub_offsets_cache().lock().unwrap().remove(&tmp);
+        assert_eq!(get_platform_sub_offset(&tmp, &key), None);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

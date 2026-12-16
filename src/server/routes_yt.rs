@@ -697,10 +697,9 @@ pub(super) fn handle(
 
         let (fav_genres, dismissed_ids) = {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&caller_acct_id);
             let mut invalidate_cache = false;
-            {
-                let t = &mut st.user_mut(&caller_acct_id).data.config.yt_taste;
+            let out = match st.mutate_account_data(&caller_acct_id, |data| {
+                let t = &mut data.config.yt_taste;
                 match action {
                     "more_like_this" => {
                         if !channel_id.is_empty() {
@@ -764,13 +763,15 @@ pub(super) fn handle(
                     }
                     _ => {}
                 }
-            }
+                (t.favorite_genres.clone(), t.dismissed_video_ids.clone())
+            }) {
+                Ok(res) => res,
+                Err(e) => return respond_err(req, 500, &format!("Failed to persist account data: {}", e)),
+            };
             if invalidate_cache {
                 st.user_mut(&caller_acct_id).yt_cat_cache.clear();
             }
-            st.save_account(&caller_acct_id);
-            let t = &st.user_ref(&caller_acct_id).data.config.yt_taste;
-            (t.favorite_genres.clone(), t.dismissed_video_ids.clone())
+            out
         };
 
         respond_json(
@@ -1114,30 +1115,32 @@ pub(super) fn handle(
         }
         let (saved, list) = {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&caller_acct_id);
-            let list = &mut st.user_mut(&caller_acct_id).data.config.yt_watch_later;
-            let saved = if let Some(pos) = list.iter().position(|x| x.id == vid) {
-                list.remove(pos);
-                false
-            } else {
-                list.insert(
-                    0,
-                    YtWatchLaterItem {
-                        id: vid,
-                        title: v["title"].as_str().unwrap_or("").trim().to_string(),
-                        channel: v["channel"].as_str().unwrap_or("").trim().to_string(),
-                        channel_id: v["channel_id"].as_str().unwrap_or("").trim().to_string(),
-                        channel_pfp: v["channel_pfp"].as_str().unwrap_or("").trim().to_string(),
-                        duration: v["duration"].as_str().unwrap_or("").trim().to_string(),
-                        duration_secs: v["duration_secs"].as_u64().unwrap_or(0),
-                        added_at: timeutil::now_utc_rfc3339(),
-                    },
-                );
-                true
-            };
-            let out = list.clone();
-            st.save_account(&caller_acct_id);
-            (saved, out)
+            match st.mutate_account_data(&caller_acct_id, |data| {
+                let list = &mut data.config.yt_watch_later;
+                let saved = if let Some(pos) = list.iter().position(|x| x.id == vid) {
+                    list.remove(pos);
+                    false
+                } else {
+                    list.insert(
+                        0,
+                        YtWatchLaterItem {
+                            id: vid,
+                            title: v["title"].as_str().unwrap_or("").trim().to_string(),
+                            channel: v["channel"].as_str().unwrap_or("").trim().to_string(),
+                            channel_id: v["channel_id"].as_str().unwrap_or("").trim().to_string(),
+                            channel_pfp: v["channel_pfp"].as_str().unwrap_or("").trim().to_string(),
+                            duration: v["duration"].as_str().unwrap_or("").trim().to_string(),
+                            duration_secs: v["duration_secs"].as_u64().unwrap_or(0),
+                            added_at: timeutil::now_utc_rfc3339(),
+                        },
+                    );
+                    true
+                };
+                (saved, list.clone())
+            }) {
+                Ok(res) => res,
+                Err(e) => return respond_err(req, 500, &format!("Failed to persist account data: {}", e)),
+            }
         };
         respond_json(req, 200, &serde_json::json!({ "ok": true, "saved": saved, "watch_later": list }));
         return;
@@ -1159,26 +1162,28 @@ pub(super) fn handle(
         }
         let (subscribed, subs) = {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&caller_acct_id);
-            let list = &mut st.user_mut(&caller_acct_id).data.config.yt_subscriptions;
-            let subscribed = if let Some(pos) = list.iter().position(|x| x.channel_id == ch_id) {
-                list.remove(pos);
-                false
-            } else {
-                list.insert(
-                    0,
-                    YtSubscription {
-                        channel_id: ch_id,
-                        name: v["name"].as_str().unwrap_or("Channel").trim().to_string(),
-                        pfp: v["pfp"].as_str().unwrap_or("").trim().to_string(),
-                        subscribed_at: timeutil::now_utc_rfc3339(),
-                    },
-                );
-                true
-            };
-            let out = list.clone();
-            st.save_account(&caller_acct_id);
-            (subscribed, out)
+            match st.mutate_account_data(&caller_acct_id, |data| {
+                let list = &mut data.config.yt_subscriptions;
+                let subscribed = if let Some(pos) = list.iter().position(|x| x.channel_id == ch_id) {
+                    list.remove(pos);
+                    false
+                } else {
+                    list.insert(
+                        0,
+                        YtSubscription {
+                            channel_id: ch_id,
+                            name: v["name"].as_str().unwrap_or("Channel").trim().to_string(),
+                            pfp: v["pfp"].as_str().unwrap_or("").trim().to_string(),
+                            subscribed_at: timeutil::now_utc_rfc3339(),
+                        },
+                    );
+                    true
+                };
+                (subscribed, list.clone())
+            }) {
+                Ok(res) => res,
+                Err(e) => return respond_err(req, 500, &format!("Failed to persist account data: {}", e)),
+            }
         };
         respond_json(req, 200, &serde_json::json!({ "ok": true, "subscribed": subscribed, "subscriptions": subs }));
         return;
@@ -1203,35 +1208,37 @@ pub(super) fn handle(
         let ch_name_lc = ch_name.to_ascii_lowercase();
         let (blocked_now, blocked_list, subs_list) = {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&caller_acct_id);
             let matches_entry = |id: &str, name: &str| -> bool {
                 (!ch_id.is_empty() && !id.is_empty() && id == ch_id)
                     || (!ch_name_lc.is_empty() && !name.is_empty() && name.trim().to_ascii_lowercase() == ch_name_lc)
             };
-            if unblock {
-                st.user_mut(&caller_acct_id).data.config.yt_blocked_channels.retain(|b| !matches_entry(&b.channel_id, &b.name));
-            } else {
-                if !st.user_ref(&caller_acct_id).data.config.yt_blocked_channels.iter().any(|b| matches_entry(&b.channel_id, &b.name)) {
-                    st.user_mut(&caller_acct_id).data.config.yt_blocked_channels.insert(
-                        0,
-                        YtBlockedChannel {
-                            channel_id: ch_id.clone(),
-                            name: if ch_name.is_empty() { ch_id.clone() } else { ch_name.clone() },
-                            blocked_at: timeutil::now_utc_rfc3339(),
-                        },
-                    );
+            let out = match st.mutate_account_data(&caller_acct_id, |data| {
+                if unblock {
+                    data.config.yt_blocked_channels.retain(|b| !matches_entry(&b.channel_id, &b.name));
+                } else {
+                    if !data.config.yt_blocked_channels.iter().any(|b| matches_entry(&b.channel_id, &b.name)) {
+                        data.config.yt_blocked_channels.insert(
+                            0,
+                            YtBlockedChannel {
+                                channel_id: ch_id.clone(),
+                                name: if ch_name.is_empty() { ch_id.clone() } else { ch_name.clone() },
+                                blocked_at: timeutil::now_utc_rfc3339(),
+                            },
+                        );
+                    }
+                    // Also remove from subscriptions & OAuth taste so it never leaks back into feeds!
+                    data.config.yt_subscriptions.retain(|s| !matches_entry(&s.channel_id, &s.name));
+                    if !ch_id.is_empty() {
+                        data.config.yt_oauth_taste.liked_channel_ids.retain(|id| id != &ch_id);
+                    }
                 }
-                // Also remove from subscriptions & OAuth taste so it never leaks back into feeds!
-                st.user_mut(&caller_acct_id).data.config.yt_subscriptions.retain(|s| !matches_entry(&s.channel_id, &s.name));
-                if !ch_id.is_empty() {
-                    st.user_mut(&caller_acct_id).data.config.yt_oauth_taste.liked_channel_ids.retain(|id| id != &ch_id);
-                }
-            }
+                (!unblock, data.config.yt_blocked_channels.clone(), data.config.yt_subscriptions.clone())
+            }) {
+                Ok(res) => res,
+                Err(e) => return respond_err(req, 500, &format!("Failed to persist account data: {}", e)),
+            };
             st.user_mut(&caller_acct_id).yt_cat_cache.clear();
-            let bl = st.user_ref(&caller_acct_id).data.config.yt_blocked_channels.clone();
-            let sl = st.user_ref(&caller_acct_id).data.config.yt_subscriptions.clone();
-            st.save_account(&caller_acct_id);
-            (!unblock, bl, sl)
+            out
         };
         trigger_cloud_sync_async(&state_arc, &caller_acct_id);
         respond_json(
@@ -1403,14 +1410,14 @@ pub(super) fn handle(
             let _ = h.join();
         }
         let evaluated = results.lock().unwrap().clone();
-        let mut added_list: Vec<String> = Vec::new();
-        let mut skipped_non_jp = 0usize;
         let now = timeutil::now_utc_rfc3339();
-        let subs_after = {
+        let (added_list, skipped_non_jp, subs_after) = {
             let mut st = state_arc.lock().unwrap();
             let _ = st.switch_account(&import_acct_id);
-            {
-                let list = &mut st.user_mut(&caller_acct_id).data.config.yt_subscriptions;
+            match st.mutate_account_data(&caller_acct_id, |data| {
+                let mut added_list: Vec<String> = Vec::new();
+                let mut skipped_non_jp = 0usize;
+                let list = &mut data.config.yt_subscriptions;
                 for (cid, name, is_jp) in evaluated {
                     if !is_jp {
                         skipped_non_jp += 1;
@@ -1426,9 +1433,11 @@ pub(super) fn handle(
                         added_list.push(name);
                     }
                 }
+                (added_list, skipped_non_jp, list.clone())
+            }) {
+                Ok(res) => res,
+                Err(e) => return respond_err(req, 500, &format!("Failed to persist account data: {}", e)),
             }
-            st.save_account(&caller_acct_id);
-            st.user_ref(&caller_acct_id).data.config.yt_subscriptions.clone()
         };
         respond_json(req, 200, &serde_json::json!({
             "ok": true,
@@ -1949,7 +1958,17 @@ pub(super) fn handle(
         } else {
             Vec::new()
         };
-        respond_json(req, 200, &serde_json::json!({ "cues": rich_cues }));
+        let yt_off_key = format!("yt/{}", video_id);
+        let yt_platform_off = routes_library_session::get_platform_sub_offset(&app_root, &yt_off_key);
+        respond_json(
+            req,
+            200,
+            &serde_json::json!({
+                "cues": rich_cues,
+                "offset_secs": yt_platform_off.unwrap_or(0.0),
+                "has_platform_offset": yt_platform_off.is_some(),
+            }),
+        );
         return;
     }
 

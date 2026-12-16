@@ -119,9 +119,11 @@ function setTab(t) {
     if (ytCurrentVideo) pauseYtMediaForSwitch();
     if (currentTrack) activeMediaSource = 'local';
   } else if (t === 'yt' && activeMediaSource === 'local' && !localAudioOnly) {
-    pauseLocalMediaForSwitch();
+    const keepLive = window.SangOS && typeof window.SangOS.shouldPreservePlayback === 'function' && window.SangOS.shouldPreservePlayback(t);
+    if (!keepLive) pauseLocalMediaForSwitch();
   } else if (t === 'anime' && activeMediaSource === 'yt' && !ytAudioOnly) {
-    pauseYtMediaForSwitch();
+    const keepLive = window.SangOS && typeof window.SangOS.shouldPreservePlayback === 'function' && window.SangOS.shouldPreservePlayback(t);
+    if (!keepLive) pauseYtMediaForSwitch();
   } else if (t === 'cards') {
     const keepLive = window.SangOS && typeof window.SangOS.shouldPreservePlayback === 'function' && window.SangOS.shouldPreservePlayback(t);
     if (!keepLive) {
@@ -2042,6 +2044,8 @@ function playNextLocalEpisode() {
 }
 
 function syncNextEpBtn() {
+  const epCount = currentTrack?.anime?.episodes?.length || 0;
+  const singleEp = epCount <= 1;
   const nextEp = getNextLocalEpisode();
   const cleanNext = nextEp
     ? ((nextEp.title || '').replace(/\./g, ' ').replace(/\s*(1080p|720p|2160p|WEB-DL|BluRay|NF|DUAL|H\s*264|AAC.*|MSubs.*).*/i, '').trim() || `Episode ${pad(nextEp.number)}`)
@@ -2049,12 +2053,19 @@ function syncNextEpBtn() {
   const titleStr = nextEp ? `Next: EP ${pad(nextEp.number)} · ${cleanNext}` : 'No next episode';
   const btn = $('#lc-next-ep');
   if (btn) {
+    btn.hidden = singleEp;
     btn.disabled = !nextEp;
     btn.title = titleStr;
   }
+  const epsBtn = $('#lc-eps');
+  if (epsBtn) epsBtn.hidden = singleEp;
+  const subEpsBtn = $('#sub-eps-btn');
+  if (subEpsBtn) subEpsBtn.hidden = singleEp;
+  const fsEpsBtn = $('#fs-overlay-local [data-fs-eps]');
+  if (fsEpsBtn) fsEpsBtn.hidden = singleEp;
   const fsBtn = $('#fs-overlay-local [data-fs-next]');
   if (fsBtn) {
-    fsBtn.hidden = !nextEp;
+    fsBtn.hidden = singleEp || !nextEp;
     fsBtn.title = titleStr;
   }
 }

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::path::Path;
 
 use crate::models::{HistoryEntry, Playlist, UserProfile};
@@ -81,31 +82,298 @@ fn parse_http_response_with_headers(raw: &str) -> HttpJsonResp {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedOutboundUrl {
+    pub scheme: String,
+    pub host: String,
+    pub port: u16,
+    pub path_and_query: String,
+    pub origin: String,
+}
+
+/// Returns `true` for any IP address that MUST NEVER be contacted by server-side outbound fetches
+/// (loopback, RFC1918 private, link-local / cloud metadata, unspecified, broadcast, multicast,
+/// documentation, CGNAT, benchmarking, reserved, IPv6 ULA/link-local/site-local, and IPv4-mapped/NAT64 forms).
+pub fn is_disallowed_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let oct = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                || oct[0] == 0
+                || (oct[0] == 100 && (oct[1] & 0b1100_0000) == 64) // 100.64.0.0/10 CGNAT
+                || (oct[0] == 198 && (oct[1] & 0xfe) == 18)        // 198.18.0.0/15 benchmark
+                || oct[0] >= 240                                   // 240.0.0.0/4 reserved
+        }
+        IpAddr::V6(v6) => {
+            let segs = v6.segments();
+            // IPv4-mapped ::ffff:a.b.c.d
+            if segs[0] == 0
+                && segs[1] == 0
+                && segs[2] == 0
+                && segs[3] == 0
+                && segs[4] == 0
+                && segs[5] == 0xffff
+            {
+                let v4 = Ipv4Addr::new(
+                    (segs[6] >> 8) as u8,
+                    (segs[6] & 0xff) as u8,
+                    (segs[7] >> 8) as u8,
+                    (segs[7] & 0xff) as u8,
+                );
+                return is_disallowed_ip(IpAddr::V4(v4));
+            }
+            // NAT64 well-known prefix 64:ff9b::/96
+            if segs[0] == 0x0064
+                && segs[1] == 0xff9b
+                && segs[2] == 0
+                && segs[3] == 0
+                && segs[4] == 0
+                && segs[5] == 0
+            {
+                let v4 = Ipv4Addr::new(
+                    (segs[6] >> 8) as u8,
+                    (segs[6] & 0xff) as u8,
+                    (segs[7] >> 8) as u8,
+                    (segs[7] & 0xff) as u8,
+                );
+                return is_disallowed_ip(IpAddr::V4(v4));
+            }
+            // ::, ::1, and deprecated IPv4-compatible ::a.b.c.d
+            if segs[0] == 0
+                && segs[1] == 0
+                && segs[2] == 0
+                && segs[3] == 0
+                && segs[4] == 0
+                && segs[5] == 0
+            {
+                return true;
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (segs[0] & 0xfe00) == 0xfc00 // fc00::/7 unique local
+                || (segs[0] & 0xffc0) == 0xfe80 // fe80::/10 link-local
+                || (segs[0] & 0xffc0) == 0xfec0 // fec0::/10 site-local
+                || (segs[0] == 0x2001 && segs[1] == 0x0db8) // documentation
+        }
+    }
+}
+
+/// Syntactically parses and validates an outbound `http://` or `https://` URL against SSRF targets:
+/// rejects non-http(s) schemes, credentials (`@`), control chars, internal/local hostnames,
+/// obfuscated numeric IPv4 literals, and all disallowed IP ranges.
+pub fn validate_outbound_public_url(raw: &str) -> Result<ParsedOutboundUrl, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("URL must not be empty".into());
+    }
+    if trimmed.len() > 2048 {
+        return Err("URL is too long".into());
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("URL contains invalid control or whitespace characters".into());
+    }
+    let (scheme, default_port, rest) = if trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("https://") {
+        ("https".to_string(), 443u16, &trimmed[8..])
+    } else if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("http://") {
+        ("http".to_string(), 80u16, &trimmed[7..])
+    } else {
+        return Err("URL must start with http:// or https://".into());
+    };
+
+    let split_idx = rest
+        .find(|c| c == '/' || c == '?' || c == '#')
+        .unwrap_or(rest.len());
+    let authority = &rest[..split_idx];
+    let after_auth = &rest[split_idx..];
+    let without_frag = after_auth.split('#').next().unwrap_or("");
+    let path_and_query = if without_frag.is_empty() {
+        "/".to_string()
+    } else if without_frag.starts_with('?') {
+        format!("/{}", without_frag)
+    } else {
+        without_frag.to_string()
+    };
+
+    if authority.is_empty() {
+        return Err("URL is missing a host".into());
+    }
+    if authority.contains('@') || authority.contains('\\') {
+        return Err("URL authority must not contain credentials or backslashes".into());
+    }
+
+    let (host, port, origin_host) = if authority.starts_with('[') {
+        let Some(end_bracket) = authority.find(']') else {
+            return Err("Invalid IPv6 host literal".into());
+        };
+        let ip_str = &authority[1..end_bracket];
+        let tail = &authority[end_bracket + 1..];
+        let port = if tail.is_empty() {
+            default_port
+        } else if let Some(p_str) = tail.strip_prefix(':') {
+            let p = p_str.parse::<u16>().map_err(|_| "Invalid URL port".to_string())?;
+            if p == 0 {
+                return Err("Invalid URL port 0".into());
+            }
+            p
+        } else {
+            return Err("Invalid authority suffix after IPv6 literal".into());
+        };
+        let v6: Ipv6Addr = ip_str
+            .parse()
+            .map_err(|_| "Invalid IPv6 address literal".to_string())?;
+        if is_disallowed_ip(IpAddr::V6(v6)) {
+            return Err("Blocked loopback, private, or link-local IPv6 destination".into());
+        }
+        let canon = v6.to_string();
+        let origin_h = format!("[{}]", canon);
+        (canon, port, origin_h)
+    } else {
+        let (host_raw, port) = if let Some((h, p_str)) = authority.rsplit_once(':') {
+            if h.contains(':') {
+                return Err("Unbracketed IPv6 literal is not allowed".into());
+            }
+            let p = p_str.parse::<u16>().map_err(|_| "Invalid URL port".to_string())?;
+            if p == 0 {
+                return Err("Invalid URL port 0".into());
+            }
+            (h, p)
+        } else {
+            (authority, default_port)
+        };
+        let host = host_raw.trim_end_matches('.').to_ascii_lowercase();
+        if host.is_empty()
+            || host.starts_with('.')
+            || host.contains("..")
+            || host.starts_with('-')
+            || host.ends_with('-')
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+        {
+            return Err("Invalid hostname".into());
+        }
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            if is_disallowed_ip(ip) {
+                return Err("Blocked loopback, private, or link-local IP destination".into());
+            }
+        } else {
+            if host == "localhost"
+                || host.ends_with(".localhost")
+                || host.ends_with(".local")
+                || host.ends_with(".internal")
+                || host.ends_with(".home.arpa")
+                || host.ends_with(".localdomain")
+            {
+                return Err("Blocked local or internal hostname".into());
+            }
+            if !host.contains('.') {
+                return Err("Host must be a public domain name or public IP".into());
+            }
+            // Reject octal/hex/shortened IPv4 forms like 0177.0.0.1, 127.1, 0x7f.0.0.1:
+            // every valid public DNS TLD begins with an ASCII letter (including punycode `xn--`).
+            let tld = host.rsplit('.').next().unwrap_or("");
+            if tld.is_empty() || !tld.as_bytes()[0].is_ascii_alphabetic() {
+                return Err("Blocked non-public or numeric hostname".into());
+            }
+        }
+        let origin_h = host.clone();
+        (host, port, origin_h)
+    };
+
+    let origin = if port == default_port {
+        format!("{}://{}", scheme, origin_host)
+    } else {
+        format!("{}://{}:{}", scheme, origin_host, port)
+    };
+    Ok(ParsedOutboundUrl {
+        scheme,
+        host,
+        port,
+        path_and_query,
+        origin,
+    })
+}
+
+/// Validates an outbound public URL AND resolves DNS via `ToSocketAddrs`, rejecting the request
+/// if DNS fails or if ANY resolved IP belongs to a loopback, private, link-local, multicast,
+/// broadcast, unspecified, or reserved range.
+pub fn resolve_and_validate_outbound_public_url(raw: &str) -> Result<(ParsedOutboundUrl, Vec<IpAddr>), String> {
+    let parsed = validate_outbound_public_url(raw)?;
+    if let Ok(ip) = parsed.host.parse::<IpAddr>() {
+        if is_disallowed_ip(ip) {
+            return Err("Blocked loopback, private, or link-local IP destination".into());
+        }
+        return Ok((parsed, vec![ip]));
+    }
+    let addrs = (parsed.host.as_str(), parsed.port)
+        .to_socket_addrs()
+        .map_err(|e| format!("Failed resolving host '{}': {}", parsed.host, e))?;
+    let mut ips: Vec<IpAddr> = Vec::new();
+    for sa in addrs {
+        let ip = sa.ip();
+        if is_disallowed_ip(ip) {
+            return Err(format!(
+                "Host '{}' resolved to disallowed IP address {}",
+                parsed.host, ip
+            ));
+        }
+        if !ips.contains(&ip) {
+            ips.push(ip);
+        }
+    }
+    if ips.is_empty() {
+        return Err(format!("Host '{}' resolved to no addresses", parsed.host));
+    }
+    Ok((parsed, ips))
+}
+
+/// Canonical `scheme://host[:port]` origin for a valid public outbound URL.
+pub fn url_origin(raw: &str) -> Option<String> {
+    validate_outbound_public_url(raw).ok().map(|p| p.origin)
+}
+
+/// Returns `host_secret.trim()` ONLY when `target_url` is a valid public URL whose canonical origin
+/// matches `host_cloud_sync_url`'s canonical origin; otherwise returns `""`.
+pub fn secret_for_origin<'a>(target_url: &str, host_cloud_sync_url: &str, host_secret: &'a str) -> &'a str {
+    let sec = host_secret.trim();
+    if sec.is_empty() {
+        return "";
+    }
+    match (url_origin(target_url), url_origin(host_cloud_sync_url)) {
+        (Some(t), Some(h)) if t == h => sec,
+        _ => "",
+    }
+}
+
+/// Builds a `curl --resolve host:port:ip` argument pinning a validated resolved IP (defeating DNS rebinding).
+pub fn curl_resolve_arg(parsed: &ParsedOutboundUrl, ips: &[IpAddr]) -> Option<String> {
+    if parsed.host.parse::<IpAddr>().is_ok() {
+        return None;
+    }
+    let ip = ips
+        .iter()
+        .copied()
+        .find(|ip| ip.is_ipv4())
+        .or_else(|| ips.first().copied())?;
+    match ip {
+        IpAddr::V4(v4) => Some(format!("{}:{}:{}", parsed.host, parsed.port, v4)),
+        IpAddr::V6(v6) => Some(format!("{}:{}:[{}]", parsed.host, parsed.port, v6)),
+    }
+}
+
 /// Clean URL parser for `https://host[:port]/base_path` (no external crates).
 fn parse_https_url(raw: &str) -> Result<(String, u16, String, bool), String> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    let (secure, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
-        (true, r)
-    } else if let Some(r) = trimmed.strip_prefix("http://") {
-        (false, r)
-    } else {
-        return Err("Cloud Sync URL must start with https://".into());
-    };
-    let (host_port, base_path) = match rest.split_once('/') {
-        Some((h, p)) => (h, format!("/{}", p.trim_end_matches('/'))),
-        None => (rest, String::new()),
-    };
-    let (host, port) = match host_port.split_once(':') {
-        Some((h, p)) => (
-            h.to_string(),
-            p.parse::<u16>().unwrap_or(if secure { 443 } else { 80 }),
-        ),
-        None => (host_port.to_string(), if secure { 443 } else { 80 }),
-    };
-    if host.is_empty() {
-        return Err("Invalid Cloud Sync host".into());
-    }
-    Ok((host, port, base_path, secure))
+    let parsed = validate_outbound_public_url(raw)?;
+    let base_path = parsed.path_and_query.trim_end_matches('/').to_string();
+    let base_path = if base_path == "/" { String::new() } else { base_path };
+    Ok((parsed.host, parsed.port, base_path, parsed.scheme == "https"))
 }
 
 #[cfg(windows)]
@@ -134,6 +402,7 @@ fn winhttp_json_req_ex(
         }
     }
 
+    let (_parsed, _resolved_ips) = resolve_and_validate_outbound_public_url(base_url)?;
     let (host_s, port, base_path, secure) = parse_https_url(base_url)?;
     let full_path = format!("{}{}", base_path, subpath);
 
@@ -285,21 +554,19 @@ fn winhttp_json_req_ex(
     use std::io::Write;
     use std::process::{Command, Stdio};
 
-    let (host, port, base_path, secure) = parse_https_url(base_url)?;
-    let scheme = if secure { "https" } else { "http" };
-    let default_port = if secure { 443 } else { 80 };
-    let port_part = if port == default_port {
-        String::new()
-    } else {
-        format!(":{}", port)
-    };
-    let url = format!("{}{}{}{}{}", scheme, "://", host, port_part, format!("{}{}", base_path, subpath));
+    let (parsed, resolved_ips) = resolve_and_validate_outbound_public_url(base_url)?;
+    let (_host, _port, base_path, _secure) = parse_https_url(base_url)?;
+    let url = format!("{}{}{}", parsed.origin, base_path, subpath);
 
     let mut cmd = Command::new("/usr/bin/curl");
     cmd.args([
         "-sS",
         "-i",
         "--http1.1",
+        "--proto",
+        "=http,https",
+        "--max-redirs",
+        "0",
         "--max-time",
         "20",
         "-X",
@@ -311,6 +578,9 @@ fn winhttp_json_req_ex(
         "-H",
         "User-Agent: kiku-jp-immersion/0.1",
     ]);
+    if let Some(res_arg) = curl_resolve_arg(&parsed, &resolved_ips) {
+        cmd.args(["--resolve", &res_arg]);
+    }
     if !secret.trim().is_empty() {
         cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
     }
@@ -837,6 +1107,7 @@ pub fn delete_remote_media(base_url: &str, secret: &str, key: &str) -> Result<()
 pub fn head_remote_media(base_url: &str, secret: &str, key: &str) -> Result<Option<u64>, String> {
     #[cfg(not(windows))]
     {
+        let (parsed, resolved_ips) = resolve_and_validate_outbound_public_url(base_url)?;
         let rest = key.trim_start_matches('/');
         let encoded_path: String = rest
             .split('/')
@@ -846,7 +1117,21 @@ pub fn head_remote_media(base_url: &str, secret: &str, key: &str) -> Result<Opti
         let base = base_url.trim().trim_end_matches('/');
         let url = format!("{}/{}", base, encoded_path);
         let mut cmd = std::process::Command::new("/usr/bin/curl");
-        cmd.args(["-sS", "--http1.1", "-g", "-I", "--max-time", "15"]);
+        cmd.args([
+            "-sS",
+            "--http1.1",
+            "--proto",
+            "=http,https",
+            "--max-redirs",
+            "0",
+            "-g",
+            "-I",
+            "--max-time",
+            "15",
+        ]);
+        if let Some(res_arg) = curl_resolve_arg(&parsed, &resolved_ips) {
+            cmd.args(["--resolve", &res_arg]);
+        }
         if !secret.trim().is_empty() {
             cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
         }
@@ -903,10 +1188,15 @@ pub fn check_remote_media_header(
     let url = format!("{}/{}", base, encoded_path);
     #[cfg(not(windows))]
     {
+        let (parsed, resolved_ips) = resolve_and_validate_outbound_public_url(base_url)?;
         let mut cmd = std::process::Command::new("/usr/bin/curl");
         cmd.args([
             "-sS",
             "--http1.1",
+            "--proto",
+            "=http,https",
+            "--max-redirs",
+            "0",
             "-g",
             "--max-time",
             "12",
@@ -914,6 +1204,9 @@ pub fn check_remote_media_header(
             "0-15",
             "-f",
         ]);
+        if let Some(res_arg) = curl_resolve_arg(&parsed, &resolved_ips) {
+            cmd.args(["--resolve", &res_arg]);
+        }
         if !secret.trim().is_empty() {
             cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
         }
@@ -955,6 +1248,7 @@ pub fn upload_media_file(
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
 
+    let (parsed, resolved_ips) = resolve_and_validate_outbound_public_url(base_url)?;
     let file_size = std::fs::metadata(local_path)
         .map_err(|e| format!("Stat failed: {}", e))?
         .len();
@@ -977,6 +1271,10 @@ pub fn upload_media_file(
             cmd.args([
                 "-sS",
                 "--http1.1",
+                "--proto",
+                "=http,https",
+                "--max-redirs",
+                "0",
                 "-g",
                 "--max-time",
                 "300",
@@ -991,6 +1289,9 @@ pub fn upload_media_file(
                 "-w",
                 "\n%{http_code}",
             ]);
+            if let Some(res_arg) = curl_resolve_arg(&parsed, &resolved_ips) {
+                cmd.args(["--resolve", &res_arg]);
+            }
             if !secret.trim().is_empty() {
                 cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
             }
@@ -1083,6 +1384,10 @@ pub fn upload_media_file(
             cmd.args([
                 "-sS",
                 "--http1.1",
+                "--proto",
+                "=http,https",
+                "--max-redirs",
+                "0",
                 "-g",
                 "--max-time",
                 "300",
@@ -1097,6 +1402,9 @@ pub fn upload_media_file(
                 "-w",
                 "\n%{http_code}",
             ]);
+            if let Some(res_arg) = curl_resolve_arg(&parsed, &resolved_ips) {
+                cmd.args(["--resolve", &res_arg]);
+            }
             if !secret.trim().is_empty() {
                 cmd.args(["-H", &format!("Authorization: Bearer {}", secret.trim())]);
             }
@@ -1199,6 +1507,7 @@ pub fn upload_media_file(
     }
 
     let bytes = std::fs::read(local_path).map_err(|e| format!("Read failed: {}", e))?;
+    let (_parsed, _resolved_ips) = resolve_and_validate_outbound_public_url(base_url)?;
     let (host_s, port, base_path, secure) = parse_https_url(base_url)?;
     let full_path = format!(
         "{}/media/{}/{}",
@@ -1477,5 +1786,140 @@ mod tests {
         assert_eq!(parsed.etag.as_deref(), Some("\"rev-7\""));
         assert_eq!(parsed.cloud_revision, Some(7));
         assert_eq!(parsed.body, "{\"conflict\":true,\"revision\":7}");
+    }
+
+    #[test]
+    fn test_sec001_and_sec003_ssrf_ip_and_url_validator() {
+        // Blocked IP literals (loopback, RFC1918, link-local, ULA, unspecified, broadcast, multicast, CGNAT, v4-mapped)
+        for blocked in [
+            "127.0.0.1",
+            "127.255.255.254",
+            "10.0.0.1",
+            "172.16.0.1",
+            "172.31.255.254",
+            "192.168.1.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "255.255.255.255",
+            "224.0.0.1",
+            "100.64.0.1",
+            "::1",
+            "::",
+            "fc00::1",
+            "fd12:3456::1",
+            "fe80::1",
+            "ff02::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.5",
+            "::ffff:169.254.169.254",
+            "64:ff9b::127.0.0.1",
+        ] {
+            let ip: IpAddr = blocked.parse().unwrap();
+            assert!(is_disallowed_ip(ip), "expected IP {} to be disallowed", blocked);
+        }
+        // Allowed public IPs
+        for allowed in ["1.1.1.1", "8.8.8.8", "93.184.216.34", "2606:4700:4700::1111"] {
+            let ip: IpAddr = allowed.parse().unwrap();
+            assert!(!is_disallowed_ip(ip), "expected public IP {} to be allowed", allowed);
+        }
+
+        // Blocked URLs
+        for bad_url in [
+            "",
+            "file:///etc/passwd",
+            "ftp://example.com/a.png",
+            "gopher://127.0.0.1:70/",
+            "http://127.0.0.1:42172",
+            "http://[::1]:42172/profile",
+            "http://localhost:42172/profile",
+            "http://sub.localhost/x",
+            "http://printer.local/x",
+            "http://metadata.google.internal/computeMetadata/v1/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.1/secret",
+            "http://192.168.0.1/secret",
+            "http://172.16.1.2/secret",
+            "http://0.0.0.0:8080/",
+            "http://0177.0.0.1/",
+            "http://2130706433/",
+            "http://0x7f000001/",
+            "https://safe.example.com@127.0.0.1/",
+            "https://example.com\\@127.0.0.1/",
+            "https://example.com/\r\nX-Injected: 1",
+        ] {
+            assert!(
+                validate_outbound_public_url(bad_url).is_err(),
+                "expected URL '{}' to be rejected",
+                bad_url
+            );
+        }
+
+        // Allowed public URLs
+        let ok1 = validate_outbound_public_url("https://sango.n8kako-mingo.workers.dev/").unwrap();
+        assert_eq!(ok1.origin, "https://sango.n8kako-mingo.workers.dev");
+        let ok2 = validate_outbound_public_url("https://1.1.1.1/avatar.png").unwrap();
+        assert_eq!(ok2.origin, "https://1.1.1.1");
+
+        // Bearer secret origin guard
+        assert_eq!(
+            secret_for_origin(
+                "https://sango.example.workers.dev/profile/u1",
+                "https://sango.example.workers.dev",
+                "EXACT_HEAD_SENTINEL"
+            ),
+            "EXACT_HEAD_SENTINEL"
+        );
+        assert_eq!(
+            secret_for_origin(
+                "https://evil.example.com/profile/u1",
+                "https://sango.example.workers.dev",
+                "EXACT_HEAD_SENTINEL"
+            ),
+            ""
+        );
+        assert_eq!(
+            secret_for_origin(
+                "http://127.0.0.1:42172",
+                "http://127.0.0.1:42172",
+                "EXACT_HEAD_SENTINEL"
+            ),
+            ""
+        );
+    }
+
+    #[test]
+    fn test_sec001_pull_profile_never_connects_to_loopback_capture() {
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let hit = Arc::new(AtomicBool::new(false));
+        let hit_bg = Arc::clone(&hit);
+        let handle = std::thread::spawn(move || {
+            for _ in 0..20 {
+                if listener.accept().is_ok() {
+                    hit_bg.store(true, Ordering::SeqCst);
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        });
+
+        let err = pull_profile_with_rev(
+            &format!("http://127.0.0.1:{}", port),
+            "EXACT_HEAD_SENTINEL",
+            "default",
+        )
+        .unwrap_err();
+        assert!(
+            err.to_ascii_lowercase().contains("blocked") || err.to_ascii_lowercase().contains("loopback"),
+            "unexpected error: {}",
+            err
+        );
+        let _ = handle.join();
+        assert!(!hit.load(Ordering::SeqCst), "loopback capture must receive zero connections");
     }
 }

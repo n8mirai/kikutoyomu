@@ -1,5 +1,11 @@
 use super::*;
 
+const MAX_ACCOUNT_JSON_BYTES: usize = 8192;
+const MAX_DISPLAY_NAME_CHARS: usize = 64;
+const MAX_DISPLAY_NAME_BYTES: usize = 192;
+const MAX_USERNAME_CHARS: usize = 48;
+const MAX_ACCOUNTS_TOTAL: usize = 128;
+
 pub(super) fn matches(path_only: &str) -> bool {
     path_only == "/api/palette"
         || path_only == "/api/profiles/upload"
@@ -42,8 +48,17 @@ pub(super) fn handle(
                 if p.is_file() { return Some(p.to_string_lossy().to_string()); }
                 return None;
             }
+            if t.starts_with("/avatars/") {
+                let fname = safe_segment(t.trim_start_matches("/avatars/"))?;
+                let p = app_root.join("data").join("avatars").join(fname);
+                if p.is_file() { return Some(p.to_string_lossy().to_string()); }
+                return None;
+            }
             if t.starts_with("http://") || t.starts_with("https://") {
-                return Some(t.to_string());
+                // SEC-003: Enforce DNS + IP SSRF guard BEFORE ever attempting a remote fetch
+                if validate_safe_remote_image_url(t).is_ok() {
+                    return Some(t.to_string());
+                }
             }
             None
         };
@@ -267,16 +282,34 @@ pub(super) fn handle(
 
     // POST /api/accounts/register (Create new isolated user account + issue HMAC-signed session cookie)
     if method == Method::Post && path_only == "/api/accounts/register" {
-        let body = match read_body_string(&mut req) {
+        let body = match read_body_capped(&mut req, MAX_ACCOUNT_JSON_BYTES) {
             Ok(b) => b,
-            Err(e) => return respond_err(req, 400, &e),
+            Err(e) => return respond_err(req, e.status_code(), &e.message()),
         };
         let v: serde_json::Value = match serde_json::from_str(&body) {
             Ok(p) => p,
             Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
         };
         let display_name = v["display_name"].as_str().unwrap_or("").trim().to_string();
-        let raw_user = v["username"].as_str().unwrap_or(&display_name).trim().to_lowercase();
+        if display_name.is_empty() {
+            return respond_err(req, 400, "Enter a name (at least 2 letters/numbers)");
+        }
+        if display_name.chars().count() > MAX_DISPLAY_NAME_CHARS
+            || display_name.len() > MAX_DISPLAY_NAME_BYTES
+        {
+            return respond_err(
+                req,
+                400,
+                "Display name is too long (max 64 characters / 192 bytes)",
+            );
+        }
+        let explicit_user = v["username"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(eu) = explicit_user {
+            if eu.chars().count() > MAX_USERNAME_CHARS {
+                return respond_err(req, 400, "Username is too long (max 48 characters)");
+            }
+        }
+        let raw_user = explicit_user.unwrap_or(&display_name).to_lowercase();
         let username: String = raw_user
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
@@ -288,27 +321,31 @@ pub(super) fn handle(
             .filter(|s| s.starts_with('#') && s.len() <= 9)
             .unwrap_or("#F59E0B")
             .to_string();
-        let avatar_url = v["avatar_url"]
-            .as_str()
-            .map(|s| s.trim())
-            .filter(|s| s.is_empty() || s.starts_with("https://") || s.starts_with("http://") || s.starts_with('/'))
-            .unwrap_or("")
-            .to_string();
-        let background_url = v["background_url"]
-            .as_str()
-            .map(|s| s.trim())
-            .filter(|s| s.is_empty() || s.starts_with("https://") || s.starts_with("http://") || s.starts_with('/'))
-            .unwrap_or("")
-            .to_string();
+        let raw_avatar = v["avatar_url"].as_str().unwrap_or("").trim();
+        if let Err(e) = validate_safe_remote_image_url(raw_avatar) {
+            return respond_err(req, 400, &format!("Invalid avatar_url: {}", e));
+        }
+        let avatar_url = raw_avatar.to_string();
 
-        if display_name.is_empty() || username.len() < 2 {
+        let raw_bg = v["background_url"].as_str().unwrap_or("").trim();
+        if let Err(e) = validate_safe_remote_image_url(raw_bg) {
+            return respond_err(req, 400, &format!("Invalid background_url: {}", e));
+        }
+        let background_url = raw_bg.to_string();
+
+        if username.len() < 2 {
             return respond_err(req, 400, "Enter a name (at least 2 letters/numbers)");
         }
 
-        let res = {
+        let res: Result<String, (u16, String)> = {
             let mut st = state_arc.lock().unwrap();
-            if st.accounts.accounts.iter().any(|a| a.username == username) {
-                Err("That username already exists".to_string())
+            if st.accounts.accounts.len() >= MAX_ACCOUNTS_TOTAL {
+                Err((
+                    429,
+                    format!("Maximum account limit ({}) reached", MAX_ACCOUNTS_TOTAL),
+                ))
+            } else if st.accounts.accounts.iter().any(|a| a.username == username) {
+                Err((400, "That username already exists".to_string()))
             } else {
                 let id = format!("u-{}-{}", username, timeutil::now_unix_millis() % 100_000);
                 let pin_hash = hash_pin(&id, &pin);
@@ -324,7 +361,7 @@ pub(super) fn handle(
                     onboarded: false,
                 });
                 st.save_accounts();
-                st.switch_account(&id).map(|_| id)
+                st.switch_account(&id).map(|_| id).map_err(|e| (400, e))
             }
         };
         match res {
@@ -343,16 +380,16 @@ pub(super) fn handle(
                 };
                 respond_json_with_cookie(req, 200, &payload, &cookie);
             }
-            Err(e) => respond_err(req, 400, &e),
+            Err((code, e)) => respond_err(req, code, &e),
         }
         return;
     }
 
     // POST /api/accounts/login (Verify PIN + issue HMAC-signed HttpOnly session cookie)
     if method == Method::Post && path_only == "/api/accounts/login" {
-        let body = match read_body_string(&mut req) {
+        let body = match read_body_capped(&mut req, MAX_ACCOUNT_JSON_BYTES) {
             Ok(b) => b,
-            Err(e) => return respond_err(req, 400, &e),
+            Err(e) => return respond_err(req, e.status_code(), &e.message()),
         };
         let v: serde_json::Value = match serde_json::from_str(&body) {
             Ok(p) => p,
@@ -670,14 +707,52 @@ pub(super) fn handle(
         if !is_local_req && edit_id != caller_acct_id {
             return respond_err(req, 403, "You can only edit your own profile");
         }
-        let body = match read_body_string(&mut req) {
+        let body = match read_body_capped(&mut req, MAX_ACCOUNT_JSON_BYTES) {
             Ok(b) => b,
-            Err(e) => return respond_err(req, 400, &e),
+            Err(e) => return respond_err(req, e.status_code(), &e.message()),
         };
         let v: serde_json::Value = match serde_json::from_str(&body) {
             Ok(p) => p,
             Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
         };
+        // Validate fields (including DNS/IP SSRF guard on URLs) BEFORE acquiring SharedState lock!
+        let validated_display_name: Option<String> = if let Some(dn) = v["display_name"].as_str() {
+            let trimmed = dn.trim();
+            if trimmed.is_empty() {
+                return respond_err(req, 400, "Display name cannot be empty");
+            }
+            if trimmed.chars().count() > MAX_DISPLAY_NAME_CHARS
+                || trimmed.len() > MAX_DISPLAY_NAME_BYTES
+            {
+                return respond_err(
+                    req,
+                    400,
+                    "Display name is too long (max 64 characters / 192 bytes)",
+                );
+            }
+            Some(trimmed.to_string())
+        } else {
+            None
+        };
+        let validated_avatar_url: Option<String> = if let Some(av) = v["avatar_url"].as_str() {
+            let trimmed = av.trim();
+            if let Err(e) = validate_safe_remote_image_url(trimmed) {
+                return respond_err(req, 400, &format!("Invalid avatar_url: {}", e));
+            }
+            Some(trimmed.to_string())
+        } else {
+            None
+        };
+        let validated_background_url: Option<String> = if let Some(bg) = v["background_url"].as_str() {
+            let trimmed = bg.trim();
+            if let Err(e) = validate_safe_remote_image_url(trimmed) {
+                return respond_err(req, 400, &format!("Invalid background_url: {}", e));
+            }
+            Some(trimmed.to_string())
+        } else {
+            None
+        };
+
         let res: Result<serde_json::Value, (u16, String)> = {
             let mut st = state_arc.lock().unwrap();
             let Some(acc) = st.accounts.accounts.iter_mut().find(|a| a.id == edit_id) else {
@@ -692,28 +767,19 @@ pub(super) fn handle(
                     return respond_err(req, 401, "Incorrect PIN");
                 }
             }
-            if let Some(dn) = v["display_name"].as_str() {
-                let dn = dn.trim();
-                if !dn.is_empty() {
-                    acc.display_name = dn.chars().take(32).collect();
-                }
+            if let Some(dn) = validated_display_name {
+                acc.display_name = dn;
             }
             if let Some(col) = v["avatar_color"].as_str() {
                 if col.starts_with('#') && col.len() <= 9 {
                     acc.avatar_color = col.to_string();
                 }
             }
-            if let Some(av) = v["avatar_url"].as_str() {
-                let av = av.trim();
-                if av.is_empty() || av.starts_with("https://") || av.starts_with("http://") || av.starts_with('/') {
-                    acc.avatar_url = av.to_string();
-                }
+            if let Some(av) = validated_avatar_url {
+                acc.avatar_url = av;
             }
-            if let Some(bg) = v["background_url"].as_str() {
-                let bg = bg.trim();
-                if bg.is_empty() || bg.starts_with("https://") || bg.starts_with("http://") || bg.starts_with('/') {
-                    acc.background_url = bg.to_string();
-                }
+            if let Some(bg) = validated_background_url {
+                acc.background_url = bg;
             }
             if v["clear_pin"].as_bool() == Some(true) {
                 acc.pin_hash.clear();

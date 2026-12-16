@@ -545,16 +545,24 @@ pub(super) fn handle(
             if demote_a.is_some() || demote_b.is_some() || keep_known_a.is_some() || keep_known_b.is_some() {
                 let mut st = state_arc.lock().unwrap();
                 if demote_a.is_some() || keep_known_a.is_some() {
-                    let _ = st.ensure_loaded_account(from_a);
-                    if let Some(ref w) = demote_a { st.user_mut(from_a).vocab.set_status(w, "learning"); }
-                    if let Some(ref w) = keep_known_a { st.user_mut(from_a).vocab.set_status(w, "known"); }
-                    let _ = st.save_vocab_and_profile_for(from_a);
+                    if st.ensure_loaded_account(from_a) {
+                        if let Err(e) = st.edit_vocab(from_a, |u| {
+                            if let Some(ref w) = demote_a { u.vocab.set_status(w, "learning"); }
+                            if let Some(ref w) = keep_known_a { u.vocab.set_status(w, "known"); }
+                        }) {
+                            eprintln!("[sango] Poker vocab persist failed for {from_a}: {e}");
+                        }
+                    }
                 }
                 if demote_b.is_some() || keep_known_b.is_some() {
-                    let _ = st.ensure_loaded_account(to_a);
-                    if let Some(ref w) = demote_b { st.user_mut(to_a).vocab.set_status(w, "learning"); }
-                    if let Some(ref w) = keep_known_b { st.user_mut(to_a).vocab.set_status(w, "known"); }
-                    let _ = st.save_vocab_and_profile_for(to_a);
+                    if st.ensure_loaded_account(to_a) {
+                        if let Err(e) = st.edit_vocab(to_a, |u| {
+                            if let Some(ref w) = demote_b { u.vocab.set_status(w, "learning"); }
+                            if let Some(ref w) = keep_known_b { u.vocab.set_status(w, "known"); }
+                        }) {
+                            eprintln!("[sango] Poker vocab persist failed for {to_a}: {e}");
+                        }
+                    }
                 }
             }
 
@@ -1253,27 +1261,33 @@ pub(super) fn handle(
                     crate::vocab::canonicalize_word_safe(jm_g.as_ref(), &word)
                 };
                 let mut st = state_arc.lock().unwrap();
-                let _ = st.ensure_loaded_account(&cur_acct);
-                if now_checked {
-                    if target_w != word {
-                        st.user_mut(&caller_acct_id).vocab.set_status(&word, "unknown");
-                    }
-                    if !target_w.is_empty() && crate::vocab::has_jp_char(&target_w) {
-                        st.user_mut(&caller_acct_id).vocab.set_status(&target_w, "known");
-                    }
-                    if let Some(ref mut sess) = st.user_mut(&caller_acct_id).active_session {
-                        if !sess.known_words.contains(&target_w) {
-                            sess.known_words.push(target_w.clone());
-                            sess.words_marked_known = sess.known_words.len() as u32;
+                if !st.ensure_loaded_account(&caller_acct_id) {
+                    return respond_err(req, 500, "Failed to persist account data: account not found");
+                }
+                let rev = match st.edit_vocab(&caller_acct_id, |u| {
+                    if now_checked {
+                        if target_w != word {
+                            u.vocab.set_status(&word, "unknown");
+                        }
+                        if !target_w.is_empty() && crate::vocab::has_jp_char(&target_w) {
+                            u.vocab.set_status(&target_w, "known");
+                        }
+                        if let Some(ref mut sess) = u.active_session {
+                            if !sess.known_words.contains(&target_w) {
+                                sess.known_words.push(target_w.clone());
+                                sess.words_marked_known = sess.known_words.len() as u32;
+                            }
+                        }
+                    } else {
+                        u.vocab.set_status(&word, "unknown");
+                        if target_w != word {
+                            u.vocab.set_status(&target_w, "unknown");
                         }
                     }
-                } else {
-                    st.user_mut(&caller_acct_id).vocab.set_status(&word, "unknown");
-                    if target_w != word {
-                        st.user_mut(&caller_acct_id).vocab.set_status(&target_w, "unknown");
-                    }
-                }
-                let rev = st.save_vocab_and_profile_for(&caller_acct_id);
+                }) {
+                    Ok(r) => r,
+                    Err(e) => return respond_err(req, 500, &format!("Failed to persist account data: {}", e)),
+                };
                 st.dm_version = st.dm_version.saturating_add(1);
                 (st.dm_version, st.user_ref(&caller_acct_id).vocab.clone(), rev)
             };
@@ -1419,11 +1433,17 @@ pub(super) fn handle(
                         .collect()
                 };
                 let mut st = state_arc.lock().unwrap();
-                let _ = st.ensure_loaded_account(&cur_acct);
-                for target_w in &canon_words {
-                    st.user_mut(&caller_acct_id).vocab.set_status(target_w, "known");
+                if !st.ensure_loaded_account(&caller_acct_id) {
+                    return respond_err(req, 500, "Failed to persist account data: account not found");
                 }
-                let rev = st.save_vocab_and_profile_for(&caller_acct_id);
+                let rev = match st.edit_vocab(&caller_acct_id, |u| {
+                    for target_w in &canon_words {
+                        u.vocab.set_status(target_w, "known");
+                    }
+                }) {
+                    Ok(r) => r,
+                    Err(e) => return respond_err(req, 500, &format!("Failed to persist account data: {}", e)),
+                };
                 st.dm_version = st.dm_version.saturating_add(1);
                 (st.dm_version, st.user_ref(&caller_acct_id).vocab.clone(), rev)
             };
@@ -2931,10 +2951,13 @@ pub(super) fn handle(
                 .unwrap_or_default();
             let saved_targets = {
                 let mut st = state_arc.lock().unwrap();
-                let _ = st.ensure_loaded_account(&cur_acct);
-                st.user_mut(&caller_acct_id).data.config.dm_auto_share_to = targets.clone();
-                st.save_account(&caller_acct_id);
-                st.user_ref(&caller_acct_id).data.config.dm_auto_share_to.clone()
+                match st.mutate_account_data(&caller_acct_id, |data| {
+                    data.config.dm_auto_share_to = targets.clone();
+                    data.config.dm_auto_share_to.clone()
+                }) {
+                    Ok(saved) => saved,
+                    Err(e) => return respond_err(req, 500, &format!("Failed to persist account data: {}", e)),
+                }
             };
             respond_json(req, 200, &serde_json::json!({ "ok": true, "auto_share_to": saved_targets }));
             return;

@@ -5732,6 +5732,65 @@ button.btn-pill.pk-gold-btn:hover,
 :root[data-theme="washi"] .dg-span-wrap.is-peer-hover{
   background:rgba(124,58,237,.09);
 }
+/* Bidirectional Crimson <-> Lavender Bleed:
+   When an unknown word sits inside the bleed verb OR directly precedes a bleed grammar span
+   (e.g. 入隊[してくれない], 見過ごしてれ[ばいいのに]), taper its crimson underline cleanly into transparent
+   right where the lavender grammar underline fades in! */
+.sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child,
+.sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed),
+.dg-span-wrap.dg-span-curve.dg-span-bleed > .sango-tok.st-unknown:not(.has-pill):first-child,
+.sango-tok.st-unknown:not(.has-pill):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed){
+  position:relative;
+  box-shadow:none!important;
+}
+.sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
+.sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after,
+.dg-span-wrap.dg-span-curve.dg-span-bleed > .sango-tok.st-unknown:not(.has-pill):first-child::after,
+.sango-tok.st-unknown:not(.has-pill):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after{
+  content:"";
+  position:absolute;
+  left:0;
+  right:0;
+  bottom:0;
+  height:1.5px;
+  border-bottom-left-radius:6px;
+  pointer-events:none;
+  background:linear-gradient(
+    90deg,
+    rgba(238,71,102,.76) 0%,
+    rgba(238,71,102,.64) 62%,
+    transparent 100%
+  );
+}
+.fs-sub-dock .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
+.fs-sub-dock .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after,
+.stage-sub-dock .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
+.stage-sub-dock .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after,
+.pip-sub-line:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
+.pip-sub-line:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after{
+  height:2px;
+  background:linear-gradient(
+    90deg,
+    rgba(244,63,94,.86) 0%,
+    rgba(244,63,94,.72) 62%,
+    transparent 100%
+  );
+}
+:root[data-theme="washi"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
+:root[data-theme="washi"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after,
+:root[data-theme="washi"] .dg-span-wrap.dg-span-curve.dg-span-bleed > .sango-tok.st-unknown:not(.has-pill):first-child::after,
+:root[data-theme="washi"] .sango-tok.st-unknown:not(.has-pill):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after{
+  background:linear-gradient(
+    90deg,
+    rgba(225,29,72,.68) 0%,
+    rgba(225,29,72,.52) 62%,
+    transparent 100%
+  );
+}
+body.no-unk-ul .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:first-child::after,
+body.no-unk-ul .tok.st-unknown:has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after{
+  display:none!important;
+}
 
 /* Dual-Aware #dict-pop Compact Grammar Match Card (Native Liquid Glass hairline card, zero blue!) */
 .dict-grammar-card{

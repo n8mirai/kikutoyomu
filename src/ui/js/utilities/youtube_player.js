@@ -31,6 +31,72 @@ let ytPollTimer = 0;
 let ytLastProgSaveMs = 0;
 let ytSessionRunning = false;
 let ytFlipTimer = 0;
+let ytSessionSeq = 0;
+let ytSessionVideoId = '';
+let ytSessionWatchedSecs = 0;
+let ytSessionLastTickPos = -1;
+let ytSessionLastTickMs = 0;
+let ytSessionCompleted = false;
+let ytSessionCompletionKey = '';
+
+function resetYtPlaySession(videoId = '') {
+  ytSessionSeq += 1;
+  ytSessionVideoId = String(videoId || '');
+  ytSessionWatchedSecs = 0;
+  ytSessionLastTickPos = -1;
+  ytSessionLastTickMs = 0;
+  ytSessionCompleted = false;
+  ytSessionCompletionKey = ytSessionVideoId ? `${ytSessionVideoId}:${ytSessionSeq}:${Date.now()}` : '';
+}
+
+function ytRequiredWatchSecs(dur) {
+  const d = Number(dur) || 0;
+  if (d <= 0) return 10;
+  if (d < 60) return Math.min(d * 0.85, Math.max(4, d * 0.60));
+  return Math.min(30, d * 0.50);
+}
+
+function trackYtWatchTick(nowMs = Date.now(), opts = {}) {
+  if (!ytCurrentVideo) return;
+  const vid = String(ytCurrentVideo.id || '');
+  if (!vid) return;
+  if (vid !== ytSessionVideoId) {
+    resetYtPlaySession(vid);
+  }
+  const pos = ytAdapter.getTime();
+  const dur = ytAdapter.getDuration() || ytCurrentVideo.duration_secs || 0;
+  const playing = ytAdapter.isPlaying();
+
+  // Genuine replay detection: after a prior completion, restarting near the beginning starts a new play session.
+  if (ytSessionCompleted && dur > 0 && pos < Math.min(15, dur * 0.15)) {
+    resetYtPlaySession(vid);
+  }
+
+  const allowFlush = Boolean(opts && opts.allowEndedFlush);
+  if (!playing && !allowFlush) {
+    ytSessionLastTickPos = -1;
+    ytSessionLastTickMs = 0;
+    return;
+  }
+
+  if (ytSessionLastTickPos >= 0 && ytSessionLastTickMs > 0) {
+    const dtPos = pos - ytSessionLastTickPos;
+    const dtWall = Math.max(0, (nowMs - ytSessionLastTickMs) / 1000);
+    // Credit only continuous forward playback (reject jumps/seeks).
+    const maxPlausibleDelta = Math.max(0.6, Math.min(3.5, dtWall * 2.5 + 0.6));
+    if (dtPos > 0 && dtPos <= maxPlausibleDelta && dtWall <= 5.0) {
+      ytSessionWatchedSecs += dtPos;
+    }
+  }
+
+  if (playing) {
+    ytSessionLastTickPos = pos;
+    ytSessionLastTickMs = nowMs;
+  } else {
+    ytSessionLastTickPos = -1;
+    ytSessionLastTickMs = 0;
+  }
+}
 
 // Clean VideoAdapter interface — YouTube IFrame now, mpv JSON-IPC plugs into this exact interface later!
 const ytAdapter = {
@@ -55,29 +121,52 @@ const ytAdapter = {
     } catch {}
   },
   toggle() { if (this.isPlaying()) this.pause(); else this.play(); },
-  seek(sec) { try { if (ytPlayer?.seekTo) ytPlayer.seekTo(Math.max(0, sec), true); } catch (e) {} }
+  seek(sec) {
+    ytSessionLastTickPos = -1;
+    ytSessionLastTickMs = 0;
+    try { if (ytPlayer?.seekTo) ytPlayer.seekTo(Math.max(0, sec), true); } catch (e) {}
+  }
 };
 
 async function saveYtProgress(forceCompleted = false, useBeacon = false) {
   if (!ytCurrentVideo) return;
+  const vid = String(ytCurrentVideo.id || '');
+  if (vid && vid !== ytSessionVideoId) {
+    resetYtPlaySession(vid);
+  }
+  trackYtWatchTick(Date.now(), { allowEndedFlush: Boolean(forceCompleted) });
+
   const pos = ytAdapter.getTime();
   const dur = ytAdapter.getDuration() || ytCurrentVideo.duration_secs || 0;
   if (!forceCompleted && pos < 2) return;
+
   const nearEnd = dur > 20 && (pos >= dur - 12 || (pos / dur) >= 0.95);
+  const reachedEnd = Boolean(forceCompleted || nearEnd);
+  const hasWatchedEnough = ytSessionWatchedSecs >= ytRequiredWatchSecs(dur);
+  const shouldComplete = Boolean(!ytSessionCompleted && reachedEnd && hasWatchedEnough);
+  let completionKey = '';
+  if (shouldComplete) {
+    ytSessionCompleted = true;
+    completionKey = ytSessionCompletionKey || `${vid}:${ytSessionSeq}:${Date.now()}`;
+  }
+
   const payload = {
     anime_id: 'yt',
     episode_id: ytCurrentVideo.id,
-    position_secs: (forceCompleted || nearEnd) ? 0 : pos,
+    position_secs: reachedEnd ? 0 : pos,
     duration_secs: dur,
-    completed: forceCompleted || nearEnd
+    completed: shouldComplete
   };
+  if (completionKey) {
+    payload.completion_key = completionKey;
+  }
   if (!state.progress) state.progress = {};
   const key = progressKey('yt', ytCurrentVideo.id);
   const prev = state.progress[key] || { position_secs: 0, duration_secs: dur, completions: 0, last_played_at: '' };
   state.progress[key] = {
     position_secs: payload.position_secs,
     duration_secs: dur || prev.duration_secs,
-    completions: prev.completions + (payload.completed ? 1 : 0),
+    completions: prev.completions + (shouldComplete ? 1 : 0),
     last_played_at: new Date().toISOString()
   };
   if (typeof maybeSendYtWatchSignal === 'function') {
@@ -699,6 +788,8 @@ function mountYtIframeFallback(videoId, startSecs = 0) {
             }
           } else if (e.data === 2 || e.data === 0) {
             saveYtProgress(e.data === 0, false);
+            ytSessionLastTickPos = -1;
+            ytSessionLastTickMs = 0;
             if (ytSessionRunning) {
               ytSessionRunning = false;
               stopBackendSession(true);
@@ -775,6 +866,9 @@ function attachStageAmbientSampler(videoEl, canvasId, fallbackThumbUrl = '') {
 if ($('#audio')) attachStageAmbientSampler($('#audio'), 'local-ambient-canvas');
 
 function mountYtPlayer(videoId, startSecs = 0) {
+  if (String(videoId || '') !== ytSessionVideoId) {
+    resetYtPlaySession(videoId);
+  }
   ytPendingId = videoId;
   ytPendingStart = Math.floor(Math.max(0, startSecs || 0));
   try { if (ytPlayer && typeof ytPlayer.destroy === 'function') ytPlayer.destroy(); } catch {}
@@ -817,6 +911,8 @@ function mountYtPlayer(videoId, startSecs = 0) {
   };
   const onPauseOrEnd = (ended) => {
     saveYtProgress(ended, false);
+    ytSessionLastTickPos = -1;
+    ytSessionLastTickMs = 0;
     if (ytSessionRunning) {
       ytSessionRunning = false;
       stopBackendSession(true);
@@ -2629,6 +2725,7 @@ function trackYtAttentionProgress(t, active) {
 function syncYtSubtitles(force = false) {
   const onYtTab = curTab === 'yt-play';
   if (!onYtTab && !(ytCurrentVideo && ytAdapter.isPlaying())) return;
+  trackYtWatchTick();
   // Periodically cache YT watch timestamp every 4s for seamless resume!
   if (ytCurrentVideo && ytAdapter.isPlaying() && Date.now() - ytLastProgSaveMs >= 4000) {
     ytLastProgSaveMs = Date.now();
@@ -2676,6 +2773,7 @@ async function openYtVideo(video, prefetchedCues = null) {
   // Keep any loaded Anime episode in paused standby so returning to Anime resumes right where the user left off!
   if (currentTrack) pauseLocalMediaForSwitch();
   ytCurrentVideo = video;
+  resetYtPlaySession(video?.id || '');
   activeMediaSource = 'yt';
   ytCues = prefetchedCues || [];
   ytCueIdx = -1;
@@ -2717,6 +2815,10 @@ async function openYtVideo(video, prefetchedCues = null) {
       } else {
         const res = await api(`/api/yt/${encodeURIComponent(video.id)}/subtitles`);
         ytCues = res.cues || [];
+        if (res.has_platform_offset && Number.isFinite(Number(res.offset_secs))) {
+          ytOffset = Math.round(Number(res.offset_secs) * 100) / 100;
+          saveTrackOffset(`sango.ytoff.v1.${video.id}`, ytOffset);
+        }
       }
     } catch (e) { ytCues = []; }
   }
@@ -3569,7 +3671,12 @@ $$('[data-font-family-sel]').forEach(sel => {
 function applyLiveSubOffsetDelta(delta) {
   if (curTab === 'yt-play') {
     ytOffset = delta === null ? 0 : Math.round((ytOffset + delta) * 10) / 10;
-    if (ytCurrentVideo?.id) saveTrackOffset(`sango.ytoff.v1.${ytCurrentVideo.id}`, ytOffset);
+    if (ytCurrentVideo?.id) {
+      saveTrackOffset(`sango.ytoff.v1.${ytCurrentVideo.id}`, ytOffset);
+      if (typeof persistPlatformTrackOffset === 'function') {
+        persistPlatformTrackOffset('yt', ytCurrentVideo.id, ytOffset, delta === null);
+      }
+    }
     updateYtHeadUI();
     syncYtSubtitles(true);
     if (typeof updateSubChainUI === 'function') updateSubChainUI('youtube');
@@ -3577,6 +3684,9 @@ function applyLiveSubOffsetDelta(delta) {
     subOffset = delta === null ? 0 : Math.round((subOffset + delta) * 10) / 10;
     if (currentTrack?.anime?.id && currentTrack?.ep?.id) {
       saveTrackOffset(`sango.suboff.v1.${currentTrack.anime.id}/${currentTrack.ep.id}`, subOffset);
+      if (typeof persistPlatformTrackOffset === 'function') {
+        persistPlatformTrackOffset(currentTrack.anime.id, currentTrack.ep.id, subOffset, delta === null);
+      }
     }
     updateSubHeadUI();
     syncSubtitleToAudio(true);
@@ -3627,7 +3737,12 @@ function snapSubtitleToPlayhead(dir) {
   const nextOff = Math.round(((Number(targetCue.start) || 0) - playhead) * 100) / 100;
   if (isYt) {
     ytOffset = nextOff;
-    if (ytCurrentVideo?.id) saveTrackOffset(`sango.ytoff.v1.${ytCurrentVideo.id}`, ytOffset);
+    if (ytCurrentVideo?.id) {
+      saveTrackOffset(`sango.ytoff.v1.${ytCurrentVideo.id}`, ytOffset);
+      if (typeof persistPlatformTrackOffset === 'function') {
+        persistPlatformTrackOffset('yt', ytCurrentVideo.id, ytOffset, true);
+      }
+    }
     updateYtHeadUI();
     syncYtSubtitles(true);
     if (typeof updateSubChainUI === 'function') updateSubChainUI('youtube');
@@ -3635,6 +3750,9 @@ function snapSubtitleToPlayhead(dir) {
     subOffset = nextOff;
     if (currentTrack?.anime?.id && currentTrack?.ep?.id) {
       saveTrackOffset(`sango.suboff.v1.${currentTrack.anime.id}/${currentTrack.ep.id}`, subOffset);
+      if (typeof persistPlatformTrackOffset === 'function') {
+        persistPlatformTrackOffset(currentTrack.anime.id, currentTrack.ep.id, subOffset, true);
+      }
     }
     updateSubHeadUI();
     syncSubtitleToAudio(true);

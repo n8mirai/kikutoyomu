@@ -3832,48 +3832,48 @@ body:not(.no-purple-hl) .pip-sub-line.t3 .tok.st-unknown.likely:not(.star-muted)
 /* UNIFIED PORTRAIT & MOBILE NATIVE SCROLLING FOR CARD CREATOR (#v-cards) & DICTIONARY STUDIO (#v-books)
    Placed last in stylesheet so NO earlier rule can trap document scroll — matches #v-anime & #v-profile 1:1! */
 @media (max-width:900px), (orientation:portrait){
-  html:has(body.cards-mode),html:has(body.dict-mode){
+  html:has(body.cards-mode:not(.sangos-on)),html:has(body.dict-mode:not(.sangos-on)){
     height:auto!important;overflow:visible!important;
   }
-  body.cards-mode,body.dict-mode{
+  body.cards-mode:not(.sangos-on),body.dict-mode:not(.sangos-on){
     overflow-y:visible!important;overflow-x:clip!important;
     height:auto!important;min-height:100vh!important;
     padding-bottom:0!important;
   }
-  body.cards-mode main,body.dict-mode main{
+  body.cards-mode:not(.sangos-on) main,body.dict-mode:not(.sangos-on) main{
     display:block!important;height:auto!important;min-height:100vh!important;
     overflow:visible!important;max-width:100%!important;
     padding:calc(12px + env(safe-area-inset-top,0px)) 12px calc(92px + env(safe-area-inset-bottom,0px))!important;
   }
-  #v-cards,#v-books{
+  body:not(.sangos-on) #v-cards,body:not(.sangos-on) #v-books{
     height:auto!important;flex:none!important;overflow:visible!important;
   }
-  .ds-port-search{display:flex!important;align-items:center;position:relative;margin-bottom:12px}
-  .ds-port-search input{
+  body:not(.sangos-on) .ds-port-search{display:flex!important;align-items:center;position:relative;margin-bottom:12px}
+  body:not(.sangos-on) .ds-port-search input{
     width:100%;padding:10px 36px 10px 14px;border-radius:16px;font-size:14px;color:#fff;outline:none;
     background-clip:padding-box;
     background:linear-gradient(155deg, rgba(255,255,255,.13), rgba(16,18,30,.72));
     border:1px solid rgba(255,255,255,.22);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.28);
   }
-  .ds-port-search input::placeholder{color:rgba(255,255,255,.58)}
-  .ds-rail .ds-search-box{display:none!important}
-  .cs-shell,.ds-shell{
+  body:not(.sangos-on) .ds-port-search input::placeholder{color:rgba(255,255,255,.58)}
+  body:not(.sangos-on) .ds-rail .ds-search-box{display:none!important}
+  body:not(.sangos-on) .cs-shell,body:not(.sangos-on) .ds-shell{
     display:flex!important;flex-direction:column!important;gap:14px!important;
     height:auto!important;min-height:0!important;overflow:visible!important;
   }
-  .cs-editor,.ds-stage{
+  body:not(.sangos-on) .cs-editor,body:not(.sangos-on) .ds-stage{
     order:0!important;height:auto!important;max-height:none!important;flex:none!important;overflow:hidden!important;
   }
-  .cs-form,.cs-body,.ds-entry-view,.ds-scroll{
+  body:not(.sangos-on) .cs-form,body:not(.sangos-on) .cs-body,body:not(.sangos-on) .ds-entry-view,body:not(.sangos-on) .ds-scroll{
     height:auto!important;max-height:none!important;flex:none!important;overflow:visible!important;
   }
-  .cs-shot{flex:none!important;height:210px!important;min-height:180px!important;max-height:240px!important}
-  .cs-rail,.ds-rail{
+  body:not(.sangos-on) .cs-shot{flex:none!important;height:210px!important;min-height:180px!important;max-height:240px!important}
+  body:not(.sangos-on) .cs-rail,body:not(.sangos-on) .ds-rail{
     order:1!important;position:static!important;height:auto!important;max-height:none!important;
     flex:none!important;overflow:hidden!important;
   }
-  .cs-rail .cs-rail-list,.ds-rail .cs-rail-list{
+  body:not(.sangos-on) .cs-rail .cs-rail-list,body:not(.sangos-on) .ds-rail .cs-rail-list{
     max-height:360px!important;overflow-y:auto!important;
     -webkit-overflow-scrolling:touch;overscroll-behavior:auto;padding-bottom:6px;
   }

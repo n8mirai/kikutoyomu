@@ -688,7 +688,9 @@ impl SharedState {
         }
 
         let initial_loaded_id = accounts.active_account_id.clone();
-        let host_cloud_sync_url = if !data.config.cloud_sync_url.trim().is_empty() {
+        let host_cloud_sync_url = if initial_loaded_id == "default"
+            && !data.config.cloud_sync_url.trim().is_empty()
+        {
             data.config.cloud_sync_url.trim().to_string()
         } else {
             fs::read_to_string(&default_profile_file)
@@ -1011,7 +1013,17 @@ impl SharedState {
         self.accounts
             .accounts
             .iter()
-            .map(PublicAccount::from)
+            .map(|a| {
+                let mut pa = PublicAccount::from(a);
+                if pa.display_name.chars().count() > 64 {
+                    pa.display_name = pa.display_name.chars().take(64).collect();
+                }
+                if pa.avatar_url.len() > MAX_PROFILE_IMAGE_URL_BYTES {
+                    pa.avatar_url.clear();
+                }
+                pa.background_url.clear();
+                pa
+            })
             .collect()
     }
 
@@ -1405,7 +1417,11 @@ impl SharedState {
         }
         pc.gemini_cli_installed = gcli_installed;
         pc.gemini_cli_signed_in = gcli_signed_in;
-        pc.cloud_sync_url = cfg.cloud_sync_url.clone();
+        pc.cloud_sync_url = if acct_id == "default" {
+            self.cloud_sync_url()
+        } else {
+            String::new()
+        };
         pc.has_cloud_sync_secret = !self.cloud_sync_secret.trim().is_empty();
         pc.has_jimaku_key = !self.jimaku_api_key.trim().is_empty();
         pc.has_ai_auth = pc.has_gemini_key || oauth_ok;
@@ -2290,6 +2306,16 @@ fn sync_cloud_profile_with_transport(
     Err("Cloud sync conflict: exceeded maximum retry attempts".into())
 }
 
+/// Returns `true` ONLY when the caller is the host owner (`default`) on local loopback or with Engine unlocked.
+/// Only the host owner may configure or mutate the host-global Cloudflare Worker URL or bearer secret (SEC-001).
+pub(super) fn is_cloud_sync_host_owner(
+    caller_acct_id: &str,
+    is_local_req: bool,
+    engine_unlocked: bool,
+) -> bool {
+    caller_acct_id == "default" && (is_local_req || engine_unlocked)
+}
+
 fn sync_cloud_profile_internal(
     state_arc: &Arc<Mutex<SharedState>>,
     account_id: &str,
@@ -2304,11 +2330,11 @@ fn sync_cloud_profile_internal(
     let sync_lock = cloud_sync_lock_for(&target_id);
     let _sync_guard = sync_lock.lock().unwrap();
 
-    let (url, secret, is_corrupt) = {
+    // SEC-001: Always use the strictly host-owned Worker URL (`st.cloud_sync_url()`), NEVER a per-account URL!
+    let (url, raw_secret, is_corrupt) = {
         let st = state_arc.lock().unwrap();
-        let prof = st.get_profile_live(&target_id);
         (
-            prof.config.cloud_sync_url.trim().to_string(),
+            st.cloud_sync_url(),
             st.cloud_sync_secret.trim().to_string(),
             st.corrupt_accounts.contains(&target_id),
         )
@@ -2319,13 +2345,16 @@ fn sync_cloud_profile_internal(
     if url.is_empty() {
         return Err("Enter your Cloudflare Worker URL in Settings first".into());
     }
+    // SEC-001: Reject loopback/private/link-local/internal URLs before any outbound request or secret attachment
+    cloud_sync::resolve_and_validate_outbound_public_url(&url)?;
+    let secret = cloud_sync::secret_for_origin(&url, &url, &raw_secret);
     let transport = HttpCloudTransport {
         url: &url,
-        secret: &secret,
+        secret,
     };
     let _rev = sync_cloud_profile_with_transport(state_arc, &target_id, pull_merge, &transport)?;
     // Also refresh remote R2 media listing so offloaded episodes appear across all devices!
-    if let Ok(remote_files) = cloud_sync::list_remote_media(&url, &secret) {
+    if let Ok(remote_files) = cloud_sync::list_remote_media(&url, secret) {
         let mut st = state_arc.lock().unwrap();
         st.remote_media = remote_files;
         st.rescan();
@@ -2345,7 +2374,7 @@ fn trigger_cloud_sync_async(state_arc: &Arc<Mutex<SharedState>>, account_id: &st
     };
     let has_url = {
         let st = state_arc.lock().unwrap();
-        !st.get_profile_live(&target_id).config.cloud_sync_url.trim().is_empty()
+        !st.cloud_sync_url().is_empty()
     };
     if !has_url {
         return;
@@ -4158,7 +4187,16 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
     }
 
     if routes_media_stream::matches(path_only) {
-        routes_media_stream::handle(req, method, path_only, query, state_arc);
+        routes_media_stream::handle(
+            req,
+            method,
+            path_only,
+            query,
+            caller_acct_id,
+            is_local_req,
+            verified_cookie_acct.is_some(),
+            state_arc,
+        );
         return;
     }
 
@@ -4242,7 +4280,16 @@ fn handle_request(mut req: Request, state_arc: Arc<Mutex<SharedState>>) {
     }
 
     if routes_seeder_oauth::matches(path_only) {
-        routes_seeder_oauth::handle(req, method, path_only, query, caller_acct_id, state_arc);
+        routes_seeder_oauth::handle(
+            req,
+            method,
+            path_only,
+            query,
+            caller_acct_id,
+            is_local_req,
+            engine_unlocked,
+            state_arc,
+        );
         return;
     }
     respond_err(req, 404, "Not found");
@@ -6156,6 +6203,492 @@ mod wave1_audit_regression_tests {
         assert_eq!(retry3.duration_secs, 120);
         assert_eq!(state_arc.lock().unwrap().user_ref("default").data.history[0].duration_secs, 120);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sec001_cloud_sync_host_owner_isolation_and_no_secret_leak() {
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let dir = fresh_temp_dir("sango_sec001");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        let (attacker_cookie, owner_cookie) = {
+            let mut st = state_arc.lock().unwrap();
+            st.cloud_sync_secret = "EXACT_HEAD_SENTINEL".to_string();
+            st.accounts.accounts.push(AccountRecord {
+                id: "u-attacker".into(),
+                username: "attacker".into(),
+                display_name: "Attacker".into(),
+                avatar_color: "#F59E0B".into(),
+                avatar_url: String::new(),
+                background_url: String::new(),
+                pin_hash: String::new(),
+                created_at: timeutil::now_utc_rfc3339(),
+                onboarded: true,
+            });
+            st.save_accounts();
+            let _ = st.ensure_loaded_account("default");
+            let _ = st.ensure_loaded_account("u-attacker");
+            let att_tok = st.session_signer.sign("u-attacker");
+            let own_tok = st.session_signer.sign("default");
+            (
+                format!("{}={}", auth::SESSION_COOKIE_NAME, att_tok),
+                format!("{}={}", auth::SESSION_COOKIE_NAME, own_tok),
+            )
+        };
+
+        let capture = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cap_port = capture.local_addr().unwrap().port();
+        capture.set_nonblocking(true).unwrap();
+        let cap_hit = Arc::new(AtomicBool::new(false));
+        let cap_hit_bg = Arc::clone(&cap_hit);
+        let cap_thread = thread::spawn(move || {
+            for _ in 0..40 {
+                if capture.accept().is_ok() {
+                    cap_hit_bg.store(true, Ordering::SeqCst);
+                    break;
+                }
+                thread::sleep(std::time::Duration::from_millis(10));
+            }
+        });
+
+        let (port, server) = run_server(0, Arc::clone(&state_arc)).expect("bind test server");
+        let st_srv = Arc::clone(&state_arc);
+        thread::spawn(move || {
+            for req in server.incoming_requests() {
+                handle_request(req, Arc::clone(&st_srv));
+            }
+        });
+
+        // 1. Non-owner attacker tries to pass capture URL to POST /api/cloud/sync -> 403 Forbidden
+        let evil_body = format!(r#"{{"url":"http://127.0.0.1:{}"}}"#, cap_port);
+        let (code, _) = http_raw_request(
+            port,
+            "POST",
+            "/api/cloud/sync",
+            &[
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-Host", "public.test"),
+                ("Cookie", &attacker_cookie),
+            ],
+            &evil_body,
+        );
+        assert_eq!(code, 403, "non-owner must not configure custom cloud sync URL");
+
+        // 2. Non-owner attacker tries to overwrite global cloud_sync_secret -> 403 Forbidden
+        let (code2, _) = http_raw_request(
+            port,
+            "POST",
+            "/api/cloud/sync",
+            &[
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-Host", "public.test"),
+                ("Cookie", &attacker_cookie),
+            ],
+            r#"{"secret":"ATTACKER_SECRET"}"#,
+        );
+        assert_eq!(code2, 403, "non-owner must not mutate global cloud_sync_secret");
+        assert_eq!(
+            state_arc.lock().unwrap().cloud_sync_secret,
+            "EXACT_HEAD_SENTINEL",
+            "global secret must remain untouched"
+        );
+
+        // 3. Even owner on loopback cannot configure a loopback SSRF URL -> 400 Bad Request
+        let (code3, _) = http_raw_request(
+            port,
+            "POST",
+            "/api/cloud/sync",
+            &[
+                ("Content-Type", "application/json"),
+                ("Cookie", &owner_cookie),
+            ],
+            &evil_body,
+        );
+        assert_eq!(code3, 400, "loopback cloud sync URL must be rejected");
+
+        // 4. Even if attacker's per-account config somehow had a loopback URL, sync_cloud_profile_internal ignores it
+        {
+            let mut st = state_arc.lock().unwrap();
+            st.user_mut("u-attacker").data.config.cloud_sync_url =
+                format!("http://127.0.0.1:{}", cap_port);
+        }
+        let sync_err = sync_cloud_profile_internal(&state_arc, "u-attacker", true).unwrap_err();
+        assert!(sync_err.contains("Cloudflare Worker URL"), "unexpected sync err: {}", sync_err);
+
+        let _ = cap_thread.join();
+        assert!(
+            !cap_hit.load(Ordering::SeqCst),
+            "capture server must receive ZERO requests with owner bearer secret"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sec002_card_media_cross_account_idor_blocked() {
+        let dir = fresh_temp_dir("sango_sec002");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        let (owner_cookie, bob_cookie) = {
+            let mut st = state_arc.lock().unwrap();
+            st.accounts.accounts.push(AccountRecord {
+                id: "u-bob".into(),
+                username: "bob".into(),
+                display_name: "Bob".into(),
+                avatar_color: "#38BDF8".into(),
+                avatar_url: String::new(),
+                background_url: String::new(),
+                pin_hash: String::new(),
+                created_at: timeutil::now_utc_rfc3339(),
+                onboarded: true,
+            });
+            st.save_accounts();
+            let own_tok = st.session_signer.sign("default");
+            let bob_tok = st.session_signer.sign("u-bob");
+            (
+                format!("{}={}", auth::SESSION_COOKIE_NAME, own_tok),
+                format!("{}={}", auth::SESSION_COOKIE_NAME, bob_tok),
+            )
+        };
+
+        let def_media = dir.join("data").join("cards").join("default").join("media");
+        let bob_media = dir.join("data").join("cards").join("u-bob").join("media");
+        fs::create_dir_all(&def_media).unwrap();
+        fs::create_dir_all(&bob_media).unwrap();
+        fs::write(def_media.join("private.jpg"), b"OWNER_PRIVATE_BYTES").unwrap();
+        fs::write(bob_media.join("mine.jpg"), b"BOB_PRIVATE_BYTES").unwrap();
+
+        let (port, server) = run_server(0, Arc::clone(&state_arc)).expect("bind test server");
+        let st_srv = Arc::clone(&state_arc);
+        thread::spawn(move || {
+            for req in server.incoming_requests() {
+                handle_request(req, Arc::clone(&st_srv));
+            }
+        });
+
+        // 1. Public mode without cookie -> 401
+        let (code_unauth, _) = http_raw_request(
+            port,
+            "GET",
+            "/card-media/default/private.jpg",
+            &[("X-Forwarded-Host", "public.test")],
+            "",
+        );
+        assert_eq!(code_unauth, 401);
+
+        // 2. Public mode with Bob's cookie requesting default's card media -> 403 Forbidden
+        let (code_idor, body_idor) = http_raw_request(
+            port,
+            "GET",
+            "/card-media/default/private.jpg",
+            &[("X-Forwarded-Host", "public.test"), ("Cookie", &bob_cookie)],
+            "",
+        );
+        assert_eq!(code_idor, 403);
+        assert!(!body_idor.contains("OWNER_PRIVATE_BYTES"));
+
+        // 3. Public mode with Bob's cookie requesting Bob's own card media -> 200 OK
+        let (code_bob_ok, body_bob_ok) = http_raw_request(
+            port,
+            "GET",
+            "/card-media/u-bob/mine.jpg",
+            &[("X-Forwarded-Host", "public.test"), ("Cookie", &bob_cookie)],
+            "",
+        );
+        assert_eq!(code_bob_ok, 200);
+        assert_eq!(body_bob_ok, "BOB_PRIVATE_BYTES");
+
+        // 4. Public mode with Owner's cookie requesting Owner's card media -> 200 OK
+        let (code_own_ok, body_own_ok) = http_raw_request(
+            port,
+            "GET",
+            "/card-media/default/private.jpg",
+            &[("X-Forwarded-Host", "public.test"), ("Cookie", &owner_cookie)],
+            "",
+        );
+        assert_eq!(code_own_ok, 200);
+        assert_eq!(body_own_ok, "OWNER_PRIVATE_BYTES");
+
+        // 5. Loopback WITH signed Bob cookie requesting default's card media -> 403 Forbidden
+        let (code_local_idor, _) = http_raw_request(
+            port,
+            "GET",
+            "/card-media/default/private.jpg",
+            &[("Cookie", &bob_cookie)],
+            "",
+        );
+        assert_eq!(code_local_idor, 403);
+
+        // 6. Loopback unauthenticated single-user desktop mode -> 200 OK
+        let (code_local_ok, body_local_ok) = http_raw_request(
+            port,
+            "GET",
+            "/card-media/default/private.jpg",
+            &[],
+            "",
+        );
+        assert_eq!(code_local_ok, 200);
+        assert_eq!(body_local_ok, "OWNER_PRIVATE_BYTES");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sec003_palette_ssrf_blocked_on_update_and_fetch() {
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        // Direct unit tests for validate_safe_remote_image_url
+        assert!(validate_safe_remote_image_url("").is_ok());
+        assert!(validate_safe_remote_image_url("/profile-media/fw_shinpei.jpg").is_ok());
+        assert!(validate_safe_remote_image_url("/avatars/hero.png").is_ok());
+        assert!(validate_safe_remote_image_url("https://1.1.1.1/avatar.png").is_ok());
+        for bad in [
+            "http://127.0.0.1:42172/palette-ssrf",
+            "http://[::1]:42172/palette-ssrf",
+            "http://localhost:42172/palette-ssrf",
+            "http://10.0.0.1/x.png",
+            "http://172.16.0.1/x.png",
+            "http://192.168.1.1/x.png",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[fc00::1]/x.png",
+            "http://[fe80::1]/x.png",
+            "http://0.0.0.0/x.png",
+            "file:///etc/passwd",
+            "/etc/passwd",
+            "//127.0.0.1/x.png",
+            "/profile-media/../secrets.json",
+        ] {
+            assert!(
+                validate_safe_remote_image_url(bad).is_err(),
+                "expected '{}' to be rejected by SSRF guard",
+                bad
+            );
+        }
+
+        let dir = fresh_temp_dir("sango_sec003");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        let bob_cookie = {
+            let mut st = state_arc.lock().unwrap();
+            st.accounts.accounts.push(AccountRecord {
+                id: "u-bob".into(),
+                username: "bob".into(),
+                display_name: "Bob".into(),
+                avatar_color: "#38BDF8".into(),
+                avatar_url: String::new(),
+                background_url: String::new(),
+                pin_hash: String::new(),
+                created_at: timeutil::now_utc_rfc3339(),
+                onboarded: true,
+            });
+            st.save_accounts();
+            format!("{}={}", auth::SESSION_COOKIE_NAME, st.session_signer.sign("u-bob"))
+        };
+
+        let capture = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cap_port = capture.local_addr().unwrap().port();
+        capture.set_nonblocking(true).unwrap();
+        let cap_hit = Arc::new(AtomicBool::new(false));
+        let cap_hit_bg = Arc::clone(&cap_hit);
+        let cap_thread = thread::spawn(move || {
+            for _ in 0..40 {
+                if capture.accept().is_ok() {
+                    cap_hit_bg.store(true, Ordering::SeqCst);
+                    break;
+                }
+                thread::sleep(std::time::Duration::from_millis(10));
+            }
+        });
+
+        let (port, server) = run_server(0, Arc::clone(&state_arc)).expect("bind test server");
+        let st_srv = Arc::clone(&state_arc);
+        thread::spawn(move || {
+            for req in server.incoming_requests() {
+                handle_request(req, Arc::clone(&st_srv));
+            }
+        });
+
+        // 1. PUT /api/accounts/u-bob with loopback avatar_url -> rejected 400
+        let ssrf_url = format!("http://127.0.0.1:{}/palette-ssrf", cap_port);
+        let put_body = serde_json::json!({ "avatar_url": ssrf_url }).to_string();
+        let (code_put, _) = http_raw_request(
+            port,
+            "PUT",
+            "/api/accounts/u-bob",
+            &[
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-Host", "public.test"),
+                ("Cookie", &bob_cookie),
+            ],
+            &put_body,
+        );
+        assert_eq!(code_put, 400, "loopback avatar_url must be rejected on PUT /api/accounts/<id>");
+
+        // 2. Even if a loopback avatar_url already exists on disk/state, GET /api/palette makes ZERO requests!
+        {
+            let mut st = state_arc.lock().unwrap();
+            if let Some(a) = st.accounts.accounts.iter_mut().find(|a| a.id == "u-bob") {
+                a.avatar_url = ssrf_url.clone();
+            }
+        }
+        let (code_pal, _) = http_raw_request(
+            port,
+            "GET",
+            "/api/palette",
+            &[("X-Forwarded-Host", "public.test"), ("Cookie", &bob_cookie)],
+            "",
+        );
+        assert_eq!(code_pal, 200);
+
+        let _ = cap_thread.join();
+        assert!(
+            !cap_hit.load(Ordering::SeqCst),
+            "loopback capture must receive ZERO requests from GET /api/palette"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sec005_register_capped_body_validation_and_account_limit() {
+        // 1. Direct unit test of capped reader (Content-Length check + streaming take cap)
+        let exact = read_reader_capped(std::io::Cursor::new(b"abcd"), Some(4), 4).unwrap();
+        assert_eq!(exact, "abcd");
+        let err_cl = read_reader_capped(std::io::Cursor::new(b""), Some(9000), 8192).unwrap_err();
+        assert_eq!(err_cl, BodyReadError::TooLarge(8192));
+        assert_eq!(err_cl.status_code(), 413);
+        let err_stream = read_reader_capped(std::io::Cursor::new(vec![b'x'; 20]), None, 16).unwrap_err();
+        assert_eq!(err_stream, BodyReadError::TooLarge(16));
+
+        let dir = fresh_temp_dir("sango_sec005");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        let accounts_path = dir.join("profile").join("accounts.json");
+        let initial_size = fs::metadata(&accounts_path).map(|m| m.len()).unwrap_or(0);
+
+        let (port, server) = run_server(0, Arc::clone(&state_arc)).expect("bind test server");
+        let st_srv = Arc::clone(&state_arc);
+        thread::spawn(move || {
+            for req in server.incoming_requests() {
+                handle_request(req, Arc::clone(&st_srv));
+            }
+        });
+
+        // 2. Oversized 1 MiB registration body -> HTTP 413 Payload Too Large, accounts.json unchanged!
+        let huge_name = "A".repeat(1024 * 1024);
+        let huge_body = serde_json::json!({
+            "display_name": huge_name,
+            "username": "biguser01"
+        })
+        .to_string();
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let req_hdr = format!(
+            "POST /api/accounts/register HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Forwarded-Host: public.test\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+            port,
+            huge_body.len()
+        );
+        let _ = stream.write_all(req_hdr.as_bytes());
+        let _ = stream.write_all(huge_body.as_bytes());
+        let mut raw_resp = String::new();
+        let _ = stream.read_to_string(&mut raw_resp);
+        let status_413 = raw_resp
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(0);
+        assert_eq!(status_413, 413, "oversized registration must return 413, got: {}", raw_resp);
+
+        // 3. Over-limit display_name (> 64 chars) within small body -> 400 Bad Request
+        let long_name = "B".repeat(65);
+        let bad_name_body = serde_json::json!({
+            "display_name": long_name,
+            "username": "longname1"
+        })
+        .to_string();
+        let (code_400, _) = http_raw_request(
+            port,
+            "POST",
+            "/api/accounts/register",
+            &[
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-Host", "public.test"),
+            ],
+            &bad_name_body,
+        );
+        assert_eq!(code_400, 400);
+
+        // Verify accounts.json size stayed constant (neither attack persisted)
+        let after_size = fs::metadata(&accounts_path).map(|m| m.len()).unwrap_or(0);
+        assert_eq!(after_size, initial_size);
+
+        // 4. Account count cap (128 accounts) -> returns 429
+        {
+            let mut st = state_arc.lock().unwrap();
+            while st.accounts.accounts.len() < 128 {
+                let idx = st.accounts.accounts.len();
+                st.accounts.accounts.push(AccountRecord {
+                    id: format!("u-cap-{}", idx),
+                    username: format!("cap{}", idx),
+                    display_name: format!("Cap {}", idx),
+                    avatar_color: "#F59E0B".into(),
+                    avatar_url: String::new(),
+                    background_url: String::new(),
+                    pin_hash: String::new(),
+                    created_at: timeutil::now_utc_rfc3339(),
+                    onboarded: false,
+                });
+            }
+        }
+        let ok_body = r#"{"display_name":"Extra User","username":"extrauser"}"#;
+        let (code_429, _) = http_raw_request(
+            port,
+            "POST",
+            "/api/accounts/register",
+            &[
+                ("Content-Type", "application/json"),
+                ("X-Forwarded-Host", "public.test"),
+            ],
+            ok_body,
+        );
+        assert_eq!(code_429, 429, "account registration beyond 128 cap must return 429");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_reg001_routes_seeder_oauth_mutate_rollback_on_io_failure() {
+        let dir = fresh_temp_dir("sango_reg001_oauth");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        {
+            let mut st = state_arc.lock().unwrap();
+            st.google_oauth.access_token = "KEEP_TOKEN".to_string();
+            st.google_oauth.email = "owner@example.com".to_string();
+        }
+        // Make default profile.json unwritable by replacing it with a directory so write_profile fails!
+        let prof_path = dir.join("profile").join("profile.json");
+        let _ = fs::remove_file(&prof_path);
+        fs::create_dir_all(&prof_path).unwrap();
+
+        let (port, server) = run_server(0, Arc::clone(&state_arc)).expect("bind test server");
+        let st_srv = Arc::clone(&state_arc);
+        thread::spawn(move || {
+            for req in server.incoming_requests() {
+                handle_request(req, Arc::clone(&st_srv));
+            }
+        });
+
+        let (code, _) = http_raw_request(port, "POST", "/api/oauth/google/disconnect", &[], "");
+        assert_eq!(code, 500, "failed profile write must return HTTP 500");
+        {
+            let st = state_arc.lock().unwrap();
+            assert_eq!(
+                st.google_oauth.access_token, "KEEP_TOKEN",
+                "in-memory google_oauth must roll back on failed write"
+            );
+            assert_eq!(st.google_oauth.email, "owner@example.com");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

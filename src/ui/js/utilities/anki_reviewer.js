@@ -206,11 +206,132 @@ function s2aBuildTransToggleHtml(transHtml, extraCls = '') {
   return `<details class="${cls}"><summary class="sg-trans-eye" title="Show/hide sentence translation (T)" aria-label="Toggle sentence translation"><span class="sg-eye-ic sg-eye-off" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg></span><span class="sg-eye-ic sg-eye-on" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></span><span class="sg-trans-lbl">Translation</span></summary><div class="sg-trans-body">${transHtml}</div></details>`;
 }
 
+function s2aSanitizeCss(cssText) {
+  return String(cssText || '')
+    .replace(/<\/style/gi, '')
+    .replace(/@import\b[^;]*(?:;|$)/gi, '')
+    .replace(/expression\s*\(/gi, 'blocked(')
+    .replace(/-moz-binding\s*:/gi, 'blocked:')
+    .replace(/behavior\s*:/gi, 'blocked:')
+    .replace(/(?:javascript|vbscript)\s*:/gi, 'blocked:')
+    .replace(/data\s*:\s*(?:text\/html|application\/xhtml|image\/svg\+xml)/gi, 'blocked:');
+}
+
+function s2aIsDangerousUrl(rawVal) {
+  const decoded = String(rawVal || '')
+    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#(\d+);?/g, (_m, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/[\u0000-\u0020]+/g, '')
+    .toLowerCase();
+  return /^(?:javascript|vbscript|file):/.test(decoded)
+    || /^data:(?:text\/html|application\/xhtml|image\/svg\+xml)/.test(decoded);
+}
+
+const S2A_SCRIPT_BLOCK_RE = /<script\b[^>]*>[\s\S]*?(?:<\/script\s*>|$)/gi;
+const S2A_PAIRED_BLOCKED_TAGS_RE = /<(iframe|object|applet|frameset|foreignobject)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+const S2A_BLOCKED_SINGLE_TAGS_RE = /<\/?(?:script|iframe|object|embed|applet|base|meta|link|frame|frameset|foreignobject)\b[^>]*>/gi;
+const S2A_URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'poster', 'data', 'background']);
+
+function s2aSanitizeTagAttrs(tagStr) {
+  return tagStr.replace(
+    /^<([a-zA-Z][a-zA-Z0-9:-]*)(\s[\s\S]*?)?(\/?)>$/,
+    (_full, tagName, attrBlob, selfClose) => {
+      if (!attrBlob) return `<${tagName}${selfClose}>`;
+      const kept = [];
+      const attrRe = /([^\s"'=<>`/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+      let m;
+      while ((m = attrRe.exec(attrBlob)) !== null) {
+        const rawName = m[1];
+        const name = rawName.toLowerCase();
+        if (/^on/.test(name) || name === 'srcdoc' || name === 'action' || name === 'formaction') {
+          continue;
+        }
+        const hasVal = m[2] !== undefined || m[3] !== undefined || m[4] !== undefined;
+        if (!hasVal) {
+          kept.push(rawName);
+          continue;
+        }
+        let val = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : m[4]);
+        if (name === 'style') {
+          val = s2aSanitizeCss(val);
+        } else if (S2A_URL_ATTRS.has(name) && s2aIsDangerousUrl(val)) {
+          continue;
+        }
+        const escapedVal = String(val).replace(/"/g, '&quot;');
+        kept.push(`${rawName}="${escapedVal}"`);
+      }
+      const attrsOut = kept.length ? ` ${kept.join(' ')}` : '';
+      return `<${tagName}${attrsOut}${selfClose}>`;
+    }
+  );
+}
+
+function s2aSanitizeAnkiHtml(html) {
+  let out = String(html || '');
+  // 1. Pre-strip dangerous executable / container / navigation-hijack tags before DOM parsing
+  let prev;
+  do {
+    prev = out;
+    out = out
+      .replace(S2A_SCRIPT_BLOCK_RE, '')
+      .replace(S2A_PAIRED_BLOCKED_TAGS_RE, '')
+      .replace(S2A_BLOCKED_SINGLE_TAGS_RE, '');
+  } while (out !== prev);
+
+  // Sanitize CSS inside <style> blocks
+  out = out.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi, (_m, open, css, close) => {
+    return `${s2aSanitizeTagAttrs(open)}${s2aSanitizeCss(css)}${close}`;
+  });
+
+  // 2. Authoritative DOMParser pass in browser environments (inert document: zero script execution or network loads)
+  if (typeof DOMParser !== 'undefined') {
+    try {
+      const doc = new DOMParser().parseFromString(`<!doctype html><html><head></head><body>${out}</body></html>`, 'text/html');
+      const blockedSel = 'script, iframe, object, embed, applet, base, meta, link, frame, frameset, foreignobject';
+      doc.body.querySelectorAll(blockedSel).forEach(el => el.remove());
+      doc.body.querySelectorAll('*').forEach(el => {
+        const tag = (el.tagName || '').toLowerCase();
+        if (tag === 'style') {
+          el.textContent = s2aSanitizeCss(el.textContent || '');
+        }
+        const attrs = Array.from(el.attributes || []);
+        for (const attr of attrs) {
+          const name = String(attr.name || '').toLowerCase();
+          if (/^on/.test(name) || name === 'srcdoc' || name === 'action' || name === 'formaction') {
+            el.removeAttribute(attr.name);
+            continue;
+          }
+          if (name === 'style') {
+            el.setAttribute(attr.name, s2aSanitizeCss(attr.value || ''));
+            continue;
+          }
+          if (S2A_URL_ATTRS.has(name) && s2aIsDangerousUrl(attr.value || '')) {
+            el.removeAttribute(attr.name);
+          }
+        }
+      });
+      return doc.body.innerHTML;
+    } catch {
+      // Fall through to pure attribute sanitizer below
+    }
+  }
+
+  // 3. Deterministic pure sanitizer fallback (Node / non-DOM environments)
+  return out.replace(/<[a-zA-Z][a-zA-Z0-9:-]*(?:\s[^<>]*?)?\/?>/g, tag => s2aSanitizeTagAttrs(tag));
+}
+
 function s2aEnsureTransToggleHtml(html, card) {
   const src = String(html || '');
   // If the Anki card template already rendered <details class="sg-trans-toggle">, keep it untouched
   if (/<details\b[^>]*\bsg-trans-toggle\b/i.test(src)) return src;
-  const transHtml = s2aExtractSentenceTranslation(card);
+  const rawTransHtml = s2aExtractSentenceTranslation(card);
+  const transHtml = rawTransHtml ? s2aSanitizeAnkiHtml(rawTransHtml) : '';
   if (!transHtml) return src;
 
   const isSangoCard = /<div\b[^>]*class=["'][^"']*\bsg-(?:answer|sent|wrap)\b/i.test(src)
@@ -249,6 +370,7 @@ function s2aBuildCardIframeDoc(card, showAnswer) {
   if (showAnswer) {
     rewritten = s2aEnsureTransToggleHtml(rewritten, card);
   }
+  rewritten = s2aSanitizeAnkiHtml(rewritten);
   const isWashi = document.documentElement.dataset.theme === 'washi';
   const isRounded = document.documentElement.getAttribute('data-corners') === 'rounded';
   const cardOrd = Number(card.ord || 0) + 1;
@@ -265,6 +387,7 @@ function s2aBuildCardIframeDoc(card, showAnswer) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; base-uri 'none';">
 <style>
   html { height: 100%; margin: 0; padding: 0; overflow-x: hidden; }
   body { margin: 0; min-height: 100%; box-sizing: border-box; overflow-x: hidden; }
@@ -327,34 +450,42 @@ ${rewritten}
   html, body.card { min-height: 100% !important; height: auto !important; box-sizing: border-box !important; }
   #qa { ${qaPad} box-sizing: border-box; }
 </style>
-<script>
-  document.addEventListener('click', function(ev) {
-    var btn = ev.target && ev.target.closest ? ev.target.closest('[data-s2a-sound]') : null;
-    if (btn) {
-      ev.preventDefault();
-      window.parent.postMessage({ type: 's2a-play-sound', file: btn.getAttribute('data-s2a-sound') }, '*');
-    }
-  });
-  document.addEventListener('keydown', function(ev) {
-    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-    var tag = (ev.target && ev.target.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea') return;
-    if (ev.key === 't' || ev.key === 'T') {
-      var det = document.querySelector('details.sg-trans-toggle');
-      if (det) {
-        ev.preventDefault();
-        det.open = !det.open;
-        return;
-      }
-    }
-    if ([' ', 'Enter', '1', '2', '3', '4', 'r', 'R', 'z', 'Z', 'Escape'].indexOf(ev.key) >= 0) {
-      ev.preventDefault();
-      window.parent.postMessage({ type: 's2a-key', key: ev.key }, '*');
-    }
-  });
-${'<'}/script>
 </body>
 </html>`;
+}
+
+function s2aBindCardFrameListeners(frame) {
+  if (!frame || frame._s2aBound) return;
+  frame._s2aBound = true;
+  frame.addEventListener('load', () => {
+    const doc = frame.contentDocument;
+    if (!doc) return;
+    doc.addEventListener('click', (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('[data-s2a-sound]') : null;
+      if (btn) {
+        ev.preventDefault();
+        const file = btn.getAttribute('data-s2a-sound');
+        if (file) s2aPlayAudioQueue([String(file)]);
+      }
+    });
+    doc.addEventListener('keydown', (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      const tag = (ev.target && /** @type {HTMLElement} */ (ev.target).tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea') return;
+      if (ev.key === 't' || ev.key === 'T') {
+        const det = doc.querySelector('details.sg-trans-toggle');
+        if (det) {
+          ev.preventDefault();
+          /** @type {HTMLDetailsElement} */ (det).open = !(/** @type {HTMLDetailsElement} */ (det).open);
+          return;
+        }
+      }
+      if ([' ', 'Enter', '1', '2', '3', '4', 'r', 'R', 'z', 'Z', 'Escape'].includes(ev.key)) {
+        ev.preventDefault();
+        s2aHandleReviewKey(ev.key);
+      }
+    });
+  });
 }
 
 function s2aUpdateTopBarUI() {
@@ -731,10 +862,11 @@ function s2aRenderActiveCard() {
   dock.hidden = false;
   let frame = /** @type {HTMLIFrameElement | null} */ ($('#s2a-card-frame'));
   if (!frame) {
-    frameShell.innerHTML = '<iframe id="s2a-card-frame" class="s2a-card-frame" sandbox="allow-scripts allow-same-origin" title="Anki Card"></iframe>';
+    frameShell.innerHTML = '<iframe id="s2a-card-frame" class="s2a-card-frame" sandbox="allow-same-origin" title="Anki Card"></iframe>';
     frame = /** @type {HTMLIFrameElement | null} */ ($('#s2a-card-frame'));
   }
   if (frame) {
+    s2aBindCardFrameListeners(frame);
     frame.srcdoc = s2aBuildCardIframeDoc(card, s2aState.showAnswer);
   }
 
@@ -1283,16 +1415,6 @@ function s2aHandleReviewKey(key) {
   };
   if ($('#s2a-modal-rotate')) $('#s2a-modal-rotate').onclick = () => s2aEnsureToken(true);
   if ($('#s2a-modal-ping')) $('#s2a-modal-ping').onclick = () => s2aRefreshAll(false);
-
-  window.addEventListener('message', (ev) => {
-    const d = ev && ev.data;
-    if (!d || typeof d !== 'object') return;
-    if (d.type === 's2a-play-sound' && d.file) {
-      s2aPlayAudioQueue([String(d.file)]);
-    } else if (d.type === 's2a-key' && d.key) {
-      s2aHandleReviewKey(String(d.key));
-    }
-  });
 
   document.addEventListener('keydown', (ev) => {
     if (curTab !== 'anki' || ev.metaKey || ev.ctrlKey || ev.altKey) return;

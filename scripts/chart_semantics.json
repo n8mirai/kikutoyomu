@@ -29,7 +29,8 @@
       { "file": "scripts/verify/suites/08_sandbox_writes.mjs", "role": "Tier 8: Ephemeral Sandbox Write E2E" },
       { "file": "scripts/verify/suites/09_ux_aesthetic.mjs", "role": "Tier 9: UI/UX Aesthetic & App-Wide JP Brain Gate" },
       { "file": "scripts/verify/test_harness_honesty.mjs", "role": "Wave 1 Verification Harness Honesty Unit Tests (SG-028..SG-032)" },
-      { "file": "scripts/verify/test_frontend_wave1.mjs", "role": "Wave 1 Frontend Identity, Anki & Watch Session Tests" }
+      { "file": "scripts/verify/test_frontend_wave1.mjs", "role": "Wave 1 Frontend Identity, Anki & Watch Session Tests" },
+      { "file": "scripts/verify/test_frontend_wave2.mjs", "role": "Wave 2 Security, SangOS & Playback Tests (SEC-004, UI-001, UI-002)" }
     ],
     "dbs": []
   },

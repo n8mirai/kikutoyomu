@@ -316,23 +316,13 @@ body::before{
 .sub-jump-btn svg{transition:transform .24s var(--smooth)}
 #v-subs.audio-only .sub-jump-btn svg,#v-yt-play.audio-only .sub-jump-btn svg{transform:rotate(180deg)}
 
-/* Ambient Idle Subtitle Veil (gradually blurs background & reveals live subs when inactive) */
-#idle-veil{
-  position:fixed;inset:0;z-index:33;pointer-events:none;
-  display:flex;align-items:center;justify-content:center;
-  padding:48px 28px 108px;
-  --idle-p:0;--idle-sub-op:0;
-  backdrop-filter:blur(calc(var(--idle-p) * 18px));
-  -webkit-backdrop-filter:blur(calc(var(--idle-p) * 18px));
-  background:color-mix(in srgb,var(--bg) calc(var(--idle-p) * 72%),transparent);
-  visibility:hidden;
-}
-#idle-veil.active{visibility:visible}
+/* Archived: Ambient Idle Subtitle Veil permanently hidden */
+#idle-veil{display:none!important}
 .idle-stage{
   width:100%;max-width:720px;display:flex;flex-direction:column;align-items:stretch;
-  opacity:var(--idle-sub-op);
-  transform:scale(calc(.97 + var(--idle-sub-op) * .03));
-  filter:blur(calc((1 - var(--idle-sub-op)) * 3px));
+  opacity:var(--idle-sub-op, 0);
+  transform:scale(calc(.97 + var(--idle-sub-op, 0) * .03));
+  filter:blur(calc((1 - var(--idle-sub-op, 0)) * 3px));
   will-change:opacity,transform,filter;
 }
 .idle-row{

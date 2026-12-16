@@ -44,6 +44,7 @@ let dgCinemaCache = null;
 let dgCinemaBeat = 1;
 let dgCinemaAutoPlayedId = '';
 let dgCinemaAutoPlay = false;
+let dgCinemaAutoStepTimer = 0;
 let dgCinemaAutoTimer = 0;
 let dgModeSwapTimer = 0;
 const DG_POPCORN_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11h16v7.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V11z"/><path d="M4 11L3.35 7.9a1.2 1.2 0 0 1 .93-1.42L18.1 3.7a1.2 1.2 0 0 1 1.42.93l.65 3.1L4 11z"/><line x1="7.9" y1="6.85" x2="10.1" y2="9.75"/><line x1="12.9" y1="5.8" x2="15.1" y2="8.7"/><polygon points="10.2 13.4 15.2 15.8 10.2 18.2" fill="currentColor" stroke="none"/></svg>`;
@@ -259,7 +260,9 @@ function dgSyncAutoPlayBtn() {
 
 function dgStopCinemaAutoPlay() {
   clearTimeout(dgCinemaAutoTimer);
+  clearTimeout(dgCinemaAutoStepTimer);
   dgCinemaAutoTimer = 0;
+  dgCinemaAutoStepTimer = 0;
   if (dgCinemaAutoPlay) {
     dgCinemaAutoPlay = false;
     dgSyncAutoPlayBtn();
@@ -293,10 +296,22 @@ function dgCinemaAutoDelayMs() {
 
 function dgScheduleCinemaAutoStep() {
   clearTimeout(dgCinemaAutoTimer);
-  if (!dgCinemaAutoPlay || dgMode !== 'grammar' || dgMapOpen || dgViewMode !== 'cinema') return;
+  clearTimeout(dgCinemaAutoStepTimer);
+  dgCinemaAutoTimer = 0;
+  dgCinemaAutoStepTimer = 0;
+  const booksEl = document.getElementById('v-books');
+  if (!dgCinemaAutoPlay || dgMode !== 'grammar' || dgMapOpen || dgViewMode !== 'cinema' || (booksEl && booksEl.hidden)) {
+    if (booksEl && booksEl.hidden && dgCinemaAutoPlay) dgStopCinemaAutoPlay();
+    return;
+  }
   const delay = dgCinemaAutoDelayMs();
   dgCinemaAutoTimer = setTimeout(() => {
-    if (!dgCinemaAutoPlay || dgMode !== 'grammar' || dgMapOpen || dgViewMode !== 'cinema') return;
+    dgCinemaAutoTimer = 0;
+    const bEl = document.getElementById('v-books');
+    if (!dgCinemaAutoPlay || dgMode !== 'grammar' || dgMapOpen || dgViewMode !== 'cinema' || (bEl && bEl.hidden)) {
+      if (bEl && bEl.hidden && dgCinemaAutoPlay) dgStopCinemaAutoPlay();
+      return;
+    }
     const detents = dgCinemaTimeline.detents || [];
     if (!detents.length) { dgStopCinemaAutoPlay(); return; }
     const p = dgCinemaAnim ? dgCinemaAnim.to : dgCinemaTargetP;
@@ -312,14 +327,16 @@ function dgScheduleCinemaAutoStep() {
       return;
     }
     dgAnimateCinemaToP(detents[nextIdx], 560);
-    setTimeout(() => {
+    dgCinemaAutoStepTimer = setTimeout(() => {
+      dgCinemaAutoStepTimer = 0;
       if (dgCinemaAutoPlay) dgScheduleCinemaAutoStep();
     }, 620);
   }, delay);
 }
 
 function dgStartCinemaAutoPlay() {
-  if (dgMode !== 'grammar' || dgMapOpen || dgViewMode !== 'cinema') return;
+  const booksEl = document.getElementById('v-books');
+  if (dgMode !== 'grammar' || dgMapOpen || dgViewMode !== 'cinema' || (booksEl && booksEl.hidden)) return;
   dgUserGestured = true;
   dgCinemaAutoPlay = true;
   dgSyncAutoPlayBtn();
@@ -1729,12 +1746,18 @@ function dgMeasureCameraTarget() {
   const fr = frameBox.getBoundingClientRect();
   if (!fr.width || !fr.height) return;
 
+  // Normalize out any parent transform scale (e.g. b45El at scale(0.968) on Beat 1!)
+  const rawW = frameBox.offsetWidth || fr.width;
+  const rawH = frameBox.offsetHeight || fr.height;
+  const scaleX = rawW > 0 ? (fr.width / rawW) : 1;
+  const scaleY = rawH > 0 ? (fr.height / rawH) : 1;
+
   // Measure at neutral camera transform (scale 1, translate 0) so target coordinates stay rock-solid
   const prevT = subRig.style.transform;
   subRig.style.transform = 'none';
-  const hls = [...subRig.querySelectorAll('.dg-ex-jp .dg-hl')];
+  const hls = [...subRig.querySelectorAll('.dg-ex-jp .dg-hl-group, .dg-ex-jp .dg-hl')];
   let cx = fr.left + fr.width * 0.5;
-  let cy = fr.bottom - 52;
+  let cy = fr.bottom - 52 * scaleY;
   if (hls.length) {
     let minL = Infinity, maxR = -Infinity, minT = Infinity, maxB = -Infinity;
     for (const el of hls) {
@@ -1754,17 +1777,24 @@ function dgMeasureCameraTarget() {
     const subEl = subRig.querySelector('.dg-ex-jp');
     if (subEl) {
       const r = subEl.getBoundingClientRect();
-      cx = r.left + r.width * 0.5;
-      cy = r.top + r.height * 0.5;
+      if (r.width > 0 && r.height > 0) {
+        cx = r.left + r.width * 0.5;
+        cy = r.top + r.height * 0.5;
+      }
     }
   }
   subRig.style.transform = prevT;
 
+  const dx = (cx - (fr.left + fr.width * 0.5)) / Math.max(0.25, scaleX);
+  const rawDy = (cy - (fr.top + fr.height * 0.5)) / Math.max(0.25, scaleY);
+  // Subtitle lives in bottom dock: guard against stale 0/negative measurement so Beat 5 always lifts into upper third!
+  const dy = Math.max(rawH * 0.24, rawDy);
+
   dgCinemaCamTarget = {
-    dx: cx - (fr.left + fr.width * 0.5),
-    dy: cy - (fr.top + fr.height * 0.5),
-    frameW: fr.width,
-    frameH: fr.height,
+    dx,
+    dy,
+    frameW: rawW,
+    frameH: rawH,
     measured: true,
   };
 }
@@ -2491,6 +2521,10 @@ function dgRenderStream() {
       dgBuildCinemaCache();
       dgFitCinemaSingleLines();
       dgApplyCinemaFrame(dgCinemaRenderP);
+      // Cinema Mode defaults to autoplay cleanly on entry / lesson load
+      if (dgMode === 'grammar' && !dgMapOpen && dgViewMode === 'cinema') {
+        dgStartCinemaAutoPlay();
+      }
     });
     dgApplyCinemaFrame(dgCinemaRenderP);
   } else {
@@ -2916,7 +2950,9 @@ function dgApplyCinemaFrame(pIn) {
   }
 
   // Beat 5: TRUE 2D CAMERA ZOOM & PAN ONTO TARGET GRAMMAR PARTICLE -> HOLD -> ZOOM OUT!
-  if (!dgCinemaCamTarget.measured && b45Op > 0.05) {
+  const frameBoxNow = vp.querySelector('.dg-cinema-frame-box');
+  const liveW = frameBoxNow ? frameBoxNow.offsetWidth : 0;
+  if (b45Op > 0.05 && (!dgCinemaCamTarget.measured || (liveW > 120 && Math.abs(liveW - dgCinemaCamTarget.frameW) > 12))) {
     dgFitCinemaSingleLines();
   }
   const zoomIn = dgEase(dgRamp(p, tl.b4End, tl.zoomInEnd));
@@ -2924,10 +2960,10 @@ function dgApplyCinemaFrame(pIn) {
   const focusAmt = zoomIn * (1 - zoomOut);
   const isMob = dgIsMobileFlow();
 
-  const S = 1 + (isMob ? 0.36 : 0.54) * focusAmt;
+  const S = 1 + (isMob ? 0.34 : 0.48) * focusAmt;
   const { dx, dy, frameW, frameH } = dgCinemaCamTarget;
-  // On desktop, lift zoomed target into upper half above the overlaid Oracle; on mobile, center dead-middle of the 16:9 box!
-  const targetY = isMob ? 0 : -frameH * 0.17;
+  // On desktop, lift zoomed target cleanly into the UPPER THIRD (~25% from top) well clear of the Oracle stage below!
+  const targetY = isMob ? 0 : -frameH * 0.25;
   const subTx = (-S * dx) * focusAmt;
   const subTy = (targetY - S * dy) * focusAmt;
 
@@ -4312,7 +4348,9 @@ function initGrammarBookBindings() {
     streamEl.addEventListener('wheel', () => { dgStopCinemaAutoPlay(); clearTimeout(dgCinemaSnapTimer); dgCinemaAnim = null; }, { passive: true });
     let dgTouchX = 0, dgTouchY = 0;
     streamEl.addEventListener('touchstart', ev => {
-      dgStopCinemaAutoPlay();
+      if (!ev.target || !ev.target.closest('[data-dg-autoplay-toggle]')) {
+        dgStopCinemaAutoPlay();
+      }
       clearTimeout(dgCinemaSnapTimer);
       dgCinemaAnim = null;
       if (ev.touches && ev.touches.length === 1) {

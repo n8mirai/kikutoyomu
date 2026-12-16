@@ -23,12 +23,15 @@ fn invalidate_pipeline_jobs_cache() {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn handle(
     mut req: Request,
     method: Method,
     path_only: &str,
     query: &str,
     caller_acct_id: String,
+    is_local_req: bool,
+    engine_unlocked: bool,
     state_arc: Arc<Mutex<SharedState>>,
 ) {
     if method != Method::Get
@@ -299,31 +302,81 @@ pub(super) fn handle(
 
     // POST /api/cloud/sync (pull remote profile -> union-merge -> save -> push merged profile to Cloudflare Worker)
     if method == Method::Post && path_only == "/api/cloud/sync" {
-        let body = read_body_string(&mut req).unwrap_or_default();
+        let body = match read_body_capped(&mut req, 8192) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, e.status_code(), &e.message()),
+        };
         let parsed: CloudSyncReq = serde_json::from_str(&body).unwrap_or(CloudSyncReq {
             url: None,
             secret: None,
         });
-        {
-            let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&caller_acct_id);
-            let mut changed = false;
-            if let Some(u) = parsed.url {
-                let clean = u.trim().trim_end_matches('/').to_string();
-                if !clean.is_empty() && st.user_ref(&caller_acct_id).data.config.cloud_sync_url != clean {
-                    st.user_mut(&caller_acct_id).data.config.cloud_sync_url = clean;
-                    changed = true;
-                }
+        let new_url = parsed
+            .url
+            .map(|u| u.trim().trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty());
+        let new_secret = parsed
+            .secret
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        // SEC-001: Cloud Sync Worker URL and global bearer secret are strictly host-owner managed.
+        // Non-owner accounts MUST NOT redirect sync traffic or mutate host-global credentials.
+        let can_edit_host_cloud =
+            is_cloud_sync_host_owner(&caller_acct_id, is_local_req, engine_unlocked);
+        if !can_edit_host_cloud && (new_url.is_some() || new_secret.is_some()) {
+            return respond_err(
+                req,
+                403,
+                "Only the host owner can configure Cloud Sync URL or secret",
+            );
+        }
+        if let Some(ref u) = new_url {
+            if let Err(e) = cloud_sync::resolve_and_validate_outbound_public_url(u) {
+                return respond_err(req, 400, &format!("Invalid Cloud Sync URL: {}", e));
             }
-            if let Some(s) = parsed.secret {
-                let clean = s.trim().to_string();
-                if !clean.is_empty() && st.cloud_sync_secret != clean {
-                    st.cloud_sync_secret = clean;
-                    changed = true;
+        }
+        if can_edit_host_cloud && (new_url.is_some() || new_secret.is_some()) {
+            let save_res: std::io::Result<()> = {
+                let mut st = state_arc.lock().unwrap();
+                let _ = st.ensure_loaded_account(&caller_acct_id);
+                let prev_host_url = st.host_cloud_sync_url.clone();
+                let prev_secret = st.cloud_sync_secret.clone();
+                let mut changed = false;
+                if let Some(ref clean_u) = new_url {
+                    if st.host_cloud_sync_url != *clean_u
+                        || st.user_ref(&caller_acct_id).data.config.cloud_sync_url != *clean_u
+                    {
+                        st.host_cloud_sync_url = clean_u.clone();
+                        changed = true;
+                    }
                 }
-            }
-            if changed {
-                st.save_account(&caller_acct_id);
+                if let Some(ref clean_s) = new_secret {
+                    if st.cloud_sync_secret != *clean_s {
+                        st.cloud_sync_secret = clean_s.clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    let res = st.mutate_account_data(&caller_acct_id, |data| {
+                        if let Some(ref clean_u) = new_url {
+                            data.config.cloud_sync_url = clean_u.clone();
+                        }
+                    });
+                    if res.is_err() {
+                        st.host_cloud_sync_url = prev_host_url;
+                        st.cloud_sync_secret = prev_secret;
+                    }
+                    res
+                } else {
+                    Ok(())
+                }
+            };
+            if let Err(e) = save_res {
+                return respond_err(
+                    req,
+                    500,
+                    &format!("Failed saving Cloud Sync settings: {}", e),
+                );
             }
         }
         match sync_cloud_profile_internal(&state_arc, &caller_acct_id, true) {
@@ -367,6 +420,8 @@ pub(super) fn handle(
 
         let (client_id, auth_url) = {
             let mut st = state_arc.lock().unwrap();
+            let prev_oauth = st.google_oauth.clone();
+            let prev_pending = st.pending_oauth.clone();
             if let Some(cid) = parsed.client_id {
                 if !cid.trim().is_empty() {
                     st.google_oauth.client_id = cid.trim().to_string();
@@ -379,11 +434,17 @@ pub(super) fn handle(
             }
             let cid = st.google_oauth.client_id.trim().to_string();
             if cid.is_empty() {
+                st.google_oauth = prev_oauth;
+                st.pending_oauth = prev_pending;
                 return respond_err(req, 400, "Enter your Google Desktop OAuth Client ID first");
             }
             let (pending, url) = oauth::start_google_pkce(&cid, &redirect_uri);
             st.pending_oauth = Some(pending);
-            st.save_account(&caller_acct_id);
+            if let Err(e) = st.mutate_account_data(&caller_acct_id, |_| ()) {
+                st.google_oauth = prev_oauth;
+                st.pending_oauth = prev_pending;
+                return respond_err(req, 500, &format!("Failed saving OAuth state: {}", e));
+            }
             (cid, url)
         };
         respond_json(
@@ -456,10 +517,31 @@ pub(super) fn handle(
         match oauth::exchange_google_code(&mut oauth_sec, &code, &pending) {
             Ok(()) => {
                 let email = oauth_sec.email.clone();
-                {
+                let save_res: std::io::Result<()> = {
                     let mut st = state_arc.lock().unwrap();
+                    let save_acct = if caller_acct_id.is_empty() {
+                        "default"
+                    } else {
+                        caller_acct_id.as_str()
+                    };
+                    let prev_oauth = st.google_oauth.clone();
                     st.google_oauth = oauth_sec;
-                    st.save_account(&caller_acct_id);
+                    let res = st.mutate_account_data(save_acct, |_| ());
+                    if res.is_err() {
+                        st.google_oauth = prev_oauth;
+                    }
+                    res
+                };
+                if let Err(e) = save_res {
+                    let resp = Response::from_string(html_page(
+                        false,
+                        "OAuth save failed",
+                        &format!("Failed saving OAuth credentials: {}", e),
+                    ))
+                    .with_status_code(StatusCode(500))
+                    .with_header(Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap());
+                    let _ = req.respond(resp);
+                    return;
                 }
                 let msg = if email.is_empty() {
                     "Google OAuth connected. You can close this tab.".to_string()
@@ -483,12 +565,18 @@ pub(super) fn handle(
     if method == Method::Post && path_only == "/api/oauth/google/disconnect" {
         let pub_cfg = {
             let mut st = state_arc.lock().unwrap();
+            let prev_oauth = st.google_oauth.clone();
+            let prev_pending = st.pending_oauth.clone();
             st.google_oauth.access_token.clear();
             st.google_oauth.refresh_token.clear();
             st.google_oauth.expires_at_unix = 0;
             st.google_oauth.email.clear();
             st.pending_oauth = None;
-            st.save_account(&caller_acct_id);
+            if let Err(e) = st.mutate_account_data(&caller_acct_id, |_| ()) {
+                st.google_oauth = prev_oauth;
+                st.pending_oauth = prev_pending;
+                return respond_err(req, 500, &format!("Failed disconnecting Google OAuth: {}", e));
+            }
             st.public_config_for(&caller_acct_id)
         };
         respond_json(req, 200, &serde_json::json!({ "config": pub_cfg }));
@@ -527,6 +615,8 @@ pub(super) fn handle(
 
         let (client_id, auth_url) = {
             let mut st = state_arc.lock().unwrap();
+            let prev_oauth = st.google_oauth.clone();
+            let prev_yt_pending = st.pending_yt_oauth.clone();
             if let Some(cid) = parsed.client_id {
                 if !cid.trim().is_empty() {
                     st.google_oauth.client_id = cid.trim().to_string();
@@ -539,6 +629,8 @@ pub(super) fn handle(
             }
             let cid = st.google_oauth.client_id.trim().to_string();
             if cid.is_empty() {
+                st.google_oauth = prev_oauth;
+                st.pending_yt_oauth = prev_yt_pending;
                 return respond_err(req, 400, "Host Google OAuth Client ID is not configured yet");
             }
             let acct_id = caller_acct_id.clone();
@@ -554,7 +646,11 @@ pub(super) fn handle(
                     st.pending_yt_oauth.remove(&old_k);
                 }
             }
-            st.save_account(&caller_acct_id);
+            if let Err(e) = st.mutate_account_data(&caller_acct_id, |_| ()) {
+                st.google_oauth = prev_oauth;
+                st.pending_yt_oauth = prev_yt_pending;
+                return respond_err(req, 500, &format!("Failed saving YouTube OAuth state: {}", e));
+            }
             (cid, url)
         };
         respond_json(
@@ -632,15 +728,38 @@ pub(super) fn handle(
                 } else {
                     pending.account_id.clone()
                 };
-                {
+                let save_res: std::io::Result<()> = {
                     let mut st = state_arc.lock().unwrap();
+                    let prev_tok = st.profile_yt_oauth.get(&acct_id).cloned();
                     if toks.refresh_token.is_empty() {
-                        if let Some(prev) = st.profile_yt_oauth.get(&acct_id) {
+                        if let Some(ref prev) = prev_tok {
                             toks.refresh_token = prev.refresh_token.clone();
                         }
                     }
-                    st.profile_yt_oauth.insert(acct_id, toks);
-                    st.save_account(&caller_acct_id);
+                    st.profile_yt_oauth.insert(acct_id.clone(), toks);
+                    let res = st.mutate_account_data(&acct_id, |_| ());
+                    if res.is_err() {
+                        match prev_tok {
+                            Some(prev) => {
+                                st.profile_yt_oauth.insert(acct_id, prev);
+                            }
+                            None => {
+                                st.profile_yt_oauth.remove(&acct_id);
+                            }
+                        }
+                    }
+                    res
+                };
+                if let Err(e) = save_res {
+                    let resp = Response::from_string(html_page(
+                        false,
+                        "YouTube OAuth Save Failed",
+                        &format!("Failed saving YouTube OAuth token: {}", e),
+                    ))
+                    .with_status_code(StatusCode(500))
+                    .with_header(Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap());
+                    let _ = req.respond(resp);
+                    return;
                 }
                 let msg = if email.is_empty() {
                     "YouTube connected! Syncing your Japanese subscriptions & fresh recommendations…".to_string()
@@ -680,10 +799,26 @@ pub(super) fn handle(
             if let Err(e) = oauth::refresh_youtube_token(&cid, &csec, &mut toks) {
                 return respond_err(req, 401, &e);
             }
-            let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&acct_id);
-            st.profile_yt_oauth.insert(acct_id.clone(), toks.clone());
-            st.save_account(&caller_acct_id);
+            let save_res: std::io::Result<()> = {
+                let mut st = state_arc.lock().unwrap();
+                let prev_tok = st.profile_yt_oauth.get(&acct_id).cloned();
+                st.profile_yt_oauth.insert(acct_id.clone(), toks.clone());
+                let res = st.mutate_account_data(&caller_acct_id, |_| ());
+                if res.is_err() {
+                    match prev_tok {
+                        Some(prev) => {
+                            st.profile_yt_oauth.insert(acct_id.clone(), prev);
+                        }
+                        None => {
+                            st.profile_yt_oauth.remove(&acct_id);
+                        }
+                    }
+                }
+                res
+            };
+            if let Err(e) = save_res {
+                return respond_err(req, 500, &format!("Failed saving refreshed YouTube token: {}", e));
+            }
         }
         let access_token = toks.access_token.clone();
         if toks.pfp_url.trim().is_empty() {
@@ -821,24 +956,26 @@ pub(super) fn handle(
 
         // 3. Filter Japanese channels & merge into profile's yt_subscriptions + yt_oauth_taste
         let total_scanned = raw_subs.len();
-        let mut added = 0usize;
-        let mut skipped_non_jp = 0usize;
         let now_rfc = timeutil::now_utc_rfc3339();
-        let (pub_cfg, subs_after) = {
+        let (added, skipped_non_jp, pub_cfg, subs_after) = {
             let mut st = state_arc.lock().unwrap();
-            // CRITICAL: Re-select the requesting user's account before writing & returning public_config!
-            // Another user's background poll (e.g. /api/dms/poll) may have switched current_loaded_id during the YouTube API fetch.
-            let _ = st.switch_account(&acct_id);
-            {
-                let blocked_snap = st.user_ref(&caller_acct_id).data.config.yt_blocked_channels.clone();
-                let list = &mut st.user_mut(&caller_acct_id).data.config.yt_subscriptions;
+            let _ = st.ensure_loaded_account(&caller_acct_id);
+            let prev_synced_at = st.profile_yt_oauth.get(&acct_id).map(|t| t.synced_at.clone());
+            if let Some(t) = st.profile_yt_oauth.get_mut(&acct_id) {
+                t.synced_at = now_rfc.clone();
+            }
+            let mut added_local = 0usize;
+            let mut skipped_local = 0usize;
+            let save_res = st.mutate_account_data(&caller_acct_id, |data| {
+                let blocked_snap = data.config.yt_blocked_channels.clone();
+                let list = &mut data.config.yt_subscriptions;
                 for (ch_id, title, desc, pfp) in raw_subs {
                     let t_lc = title.trim().to_ascii_lowercase();
                     if blocked_snap.iter().any(|b| {
                         (!ch_id.is_empty() && b.channel_id == ch_id)
                             || (!t_lc.is_empty() && b.name.trim().to_ascii_lowercase() == t_lc)
                     }) {
-                        skipped_non_jp += 1;
+                        skipped_local += 1;
                         continue;
                     }
                     let is_jp = if !filter_jp {
@@ -851,7 +988,7 @@ pub(super) fn handle(
                         false
                     };
                     if !is_jp {
-                        skipped_non_jp += 1;
+                        skipped_local += 1;
                         continue;
                     }
                     if let Some(existing) = list.iter_mut().find(|x| x.channel_id == ch_id) {
@@ -868,22 +1005,29 @@ pub(super) fn handle(
                             pfp,
                             subscribed_at: now_rfc.clone(),
                         });
-                        added += 1;
+                        added_local += 1;
                     }
                 }
-            }
-            st.user_mut(&caller_acct_id).data.config.yt_oauth_taste = crate::models::YtOAuthTaste {
-                liked_video_ids: liked_jp_ids.clone(),
-                liked_channel_ids: liked_ch_ids.clone(),
-                taste_keywords: taste_keywords.clone(),
-                synced_at: now_rfc.clone(),
-            };
-            if let Some(t) = st.profile_yt_oauth.get_mut(&acct_id) {
-                t.synced_at = now_rfc.clone();
+                data.config.yt_oauth_taste = crate::models::YtOAuthTaste {
+                    liked_video_ids: liked_jp_ids.clone(),
+                    liked_channel_ids: liked_ch_ids.clone(),
+                    taste_keywords: taste_keywords.clone(),
+                    synced_at: now_rfc.clone(),
+                };
+            });
+            if let Err(e) = save_res {
+                if let (Some(t), Some(prev)) = (st.profile_yt_oauth.get_mut(&acct_id), prev_synced_at) {
+                    t.synced_at = prev;
+                }
+                return respond_err(req, 500, &format!("Failed saving YouTube sync: {}", e));
             }
             st.user_mut(&caller_acct_id).yt_cat_cache.clear();
-            st.save_account(&caller_acct_id);
-            (st.public_config_for(&caller_acct_id), st.user_ref(&caller_acct_id).data.config.yt_subscriptions.clone())
+            (
+                added_local,
+                skipped_local,
+                st.public_config_for(&caller_acct_id),
+                st.user_ref(&caller_acct_id).data.config.yt_subscriptions.clone(),
+            )
         };
 
         respond_json(req, 200, &serde_json::json!({
@@ -903,12 +1047,17 @@ pub(super) fn handle(
     if method == Method::Post && path_only == "/api/oauth/youtube/disconnect" {
         let pub_cfg = {
             let mut st = state_arc.lock().unwrap();
-            let _ = st.ensure_loaded_account(&caller_acct_id);
             let id = caller_acct_id.clone();
-            st.profile_yt_oauth.remove(&id);
-            st.user_mut(&caller_acct_id).data.config.yt_oauth_taste = crate::models::YtOAuthTaste::default();
+            let prev_yt = st.profile_yt_oauth.remove(&id);
+            if let Err(e) = st.mutate_account_data(&caller_acct_id, |data| {
+                data.config.yt_oauth_taste = crate::models::YtOAuthTaste::default();
+            }) {
+                if let Some(prev) = prev_yt {
+                    st.profile_yt_oauth.insert(id, prev);
+                }
+                return respond_err(req, 500, &format!("Failed disconnecting YouTube OAuth: {}", e));
+            }
             st.user_mut(&caller_acct_id).yt_cat_cache.clear();
-            st.save_account(&caller_acct_id);
             st.public_config_for(&caller_acct_id)
         };
         respond_json(req, 200, &serde_json::json!({ "ok": true, "config": pub_cfg }));
@@ -948,17 +1097,20 @@ pub(super) fn handle(
                 // Persist token + default workspace if none set yet
                 let pub_cfg = {
                     let mut st = state_arc.lock().unwrap();
-                    let _ = st.ensure_loaded_account(&caller_acct_id);
-                    st.user_mut(&caller_acct_id).data.config.toggl_api_token = token.trim().to_string();
-                    if st.user_ref(&caller_acct_id).data.config.toggl_workspace_id.is_none() {
-                        if let Some(wid) = res.default_workspace_id {
-                            st.user_mut(&caller_acct_id).data.config.toggl_workspace_id = Some(wid);
-                            if let Some(w) = res.workspaces.iter().find(|w| w.id == wid) {
-                                st.user_mut(&caller_acct_id).data.config.toggl_workspace_name = w.name.clone();
+                    let clean_tok = token.trim().to_string();
+                    if let Err(e) = st.mutate_account_data(&caller_acct_id, |data| {
+                        data.config.toggl_api_token = clean_tok;
+                        if data.config.toggl_workspace_id.is_none() {
+                            if let Some(wid) = res.default_workspace_id {
+                                data.config.toggl_workspace_id = Some(wid);
+                                if let Some(w) = res.workspaces.iter().find(|w| w.id == wid) {
+                                    data.config.toggl_workspace_name = w.name.clone();
+                                }
                             }
                         }
+                    }) {
+                        return respond_err(req, 500, &format!("Failed saving Toggl config: {}", e));
                     }
-                    st.save_account(&caller_acct_id);
                     st.public_config_for(&caller_acct_id)
                 };
                 respond_json(

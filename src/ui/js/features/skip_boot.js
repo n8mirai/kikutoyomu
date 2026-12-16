@@ -703,27 +703,13 @@ setInterval(async () => {
   }
 }, 2500);
 
-/* ================= AMBIENT IDLE SUBTITLE VEIL ================= */
-const IDLE_START_MS = 7000;   // Begin gradual blur after 7s of inactivity
-const IDLE_RAMP_MS  = 15000;  // Smoothly reach full ambient subtitles by 22s
-let lastActivityMs = Date.now();
-let lastPtrX = -1, lastPtrY = -1;
-let idleP = 0;                // Current visual blend [0..1]
+/* ================= ARCHIVED: AMBIENT IDLE SUBTITLE VEIL =================
+ * Archived per user request: AFK ambient screensaver disabled permanently.
+ * `liveCueIndexFor` is retained for media player / mini-pip cue lookup.
+ * `idleP`, `idleRenderedIdx`, and `renderIdleSubtitles` remain no-op stubs.
+ */
+let idleP = 0;
 let idleRenderedIdx = -2;
-let idleRafId = 0;
-let idleLastFrameMs = 0;
-
-function isIdleEligible() {
-  if (window.innerWidth <= 680 || isTouchMobile()) return false;
-  const hasLocal = !!(currentTrack && !audio.paused && subCues.length && !subGenerating);
-  const hasYt = !!(ytCurrentVideo && ytAdapter.isPlaying() && ytCues.length);
-  if (!hasLocal && !hasYt) return false;
-  if (curTab === 'subs' || curTab === 'yt-play') return false;
-  if (!$('#mini-pip')?.hidden) return false;
-  if (popOpen || shiftHeld) return false;
-  if (!$('#bulk-modal').hidden || !$('#add-modal').hidden || !$('#acct-modal').hidden || !$('#fb-modal').hidden) return false;
-  return true;
-}
 
 function liveCueIndexFor(cues, t, maxLingerSecs = SUB_LINGER_SECS) {
   let active = -1;
@@ -736,130 +722,7 @@ function liveCueIndexFor(cues, t, maxLingerSecs = SUB_LINGER_SECS) {
   return active;
 }
 
-function renderIdleSubtitles(force = false) {
-  const useYt = !!(activeMediaSource === 'yt' && ytCurrentVideo && ytAdapter.isPlaying() && ytCues.length);
-  const cues = useYt ? ytCues : subCues;
-  const liveT = useYt ? (ytAdapter.getTime() + ytOffset) : ((audio.currentTime || 0) + subOffset);
-  const showIdx = liveCueIndexFor(cues, liveT, Infinity);
-  if (useYt && showIdx >= 0) {
-    ytCueIdx = showIdx;
-    ytMaxSeen = showIdx;
-  } else if (!useYt && showIdx >= 0) {
-    subCueIdx = showIdx;
-    subMaxSeen = showIdx;
-  }
-  const key = (useYt ? 'yt:' : 'loc:') + showIdx;
-  if (!force && key === String(idleRenderedIdx)) return;
-  idleRenderedIdx = key;
-  const stage = $('#idle-stage');
-  if (showIdx < 0 || !cues[showIdx]) { stage.innerHTML = ''; return; }
-
-  // Show ONLY the current subtitle rising gently to the surface (浮かぶ)
-  const cue = cues[showIdx];
-  stage.innerHTML = '';
-  const row = document.createElement('div');
-  row.className = 'idle-row cur';
-  const { html, unknownCount: n, annotOnly } = renderCueTokensHtml(cue, true);
-  if (annotOnly) row.classList.add('is-annot-only');
-  if (n === 1) row.classList.add('t1');
-  else if (n === 2) row.classList.add('t2');
-  else if (n === 3) row.classList.add('t3');
-  row.innerHTML = `<div class="idle-line">${html}</div>`;
-  stage.appendChild(row);
-}
-
-function applyIdleVisual() {
-  const veil = $('#idle-veil');
-  if (idleP <= 0.002) {
-    idleP = 0;
-    veil.classList.remove('active');
-    veil.style.setProperty('--idle-p', '0');
-    veil.style.setProperty('--idle-sub-op', '0');
-    return;
-  }
-  veil.classList.add('active');
-  // Smoothstep for backdrop blur; reveal current subtitle ahead of blur so there is ZERO readability downtime!
-  const smooth = idleP * idleP * (3 - 2 * idleP);
-  const subOp = Math.min(1, Math.pow(smooth, 0.55) * 1.45);
-  veil.style.setProperty('--idle-p', smooth.toFixed(4));
-  veil.style.setProperty('--idle-sub-op', subOp.toFixed(4));
-  if (subOp > 0.01) renderIdleSubtitles(false);
-}
-
-function tickIdleVeil(now) {
-  idleRafId = 0;
-  const dt = idleLastFrameMs ? Math.min(120, now - idleLastFrameMs) : 16;
-  idleLastFrameMs = now;
-
-  let target = 0;
-  if (isIdleEligible()) {
-    const idleMs = Date.now() - lastActivityMs;
-    if (idleMs > IDLE_START_MS) {
-      target = Math.min(1, (idleMs - IDLE_START_MS) / IDLE_RAMP_MS);
-    }
-  }
-
-  if (target > idleP) {
-    // Gradual organic drift in
-    idleP = Math.min(target, idleP + dt / IDLE_RAMP_MS);
-  } else if (target < idleP) {
-    // Crisp ~240ms snap-back wake when user moves/clicks/scrolls!
-    idleP = Math.max(target, idleP - dt / 240);
-  }
-
-  applyIdleVisual();
-
-  if (idleP > 0 || target > 0) {
-    idleRafId = requestAnimationFrame(tickIdleVeil);
-  } else {
-    idleLastFrameMs = 0;
-  }
-}
-
-function noteUserActivity() {
-  const wasAmbient = idleP > 0.08;
-  lastActivityMs = Date.now();
-  // When snapping out of ambience on the Reader, land directly on the live current subtitle!
-  if (wasAmbient && curTab === 'subs' && subCues.length) {
-    scrollSubsToBottom(false);
-  }
-  if (idleP > 0 && !idleRafId) {
-    idleLastFrameMs = performance.now();
-    idleRafId = requestAnimationFrame(tickIdleVeil);
-  }
-}
-
-// Only break ambience when actively interacting INSIDE Kiku!
-// Passing the cursor over an unfocused Kiku window while working in other apps will NOT break ambience.
-window.addEventListener('pointermove', e => {
-  if (!document.hasFocus()) return;
-  if (lastPtrX >= 0 && Math.hypot(e.clientX - lastPtrX, e.clientY - lastPtrY) < 6) return;
-  lastPtrX = e.clientX; lastPtrY = e.clientY;
-  noteUserActivity();
-}, { passive: true });
-['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev => {
-  window.addEventListener(ev, noteUserActivity, { passive: true, capture: true });
-});
-// Keep advancing smoothly even while Kiku is unfocused on a side monitor
-setInterval(() => {
-  if (document.visibilityState === 'hidden') return;
-  if (!idleRafId) {
-    const eligible = isIdleEligible();
-    const idleMs = Date.now() - lastActivityMs;
-    if (eligible && idleMs >= IDLE_START_MS) {
-      const target = Math.min(1, (idleMs - IDLE_START_MS) / IDLE_RAMP_MS);
-      if (idleP < target) {
-        idleP = Math.min(target, idleP + 250 / IDLE_RAMP_MS);
-        applyIdleVisual();
-      }
-      idleLastFrameMs = performance.now();
-      idleRafId = requestAnimationFrame(tickIdleVeil);
-    } else if (idleP > 0 && !eligible) {
-      idleLastFrameMs = performance.now();
-      idleRafId = requestAnimationFrame(tickIdleVeil);
-    }
-  }
-}, 250);
+function renderIdleSubtitles() {}
 
 // Restore saved theme, Liquid Glass mode & subtitle font size before first paint (then server per-account prefs override on loadState)
 try { applyTheme(localStorage.getItem('kiku.theme') || 'washi'); } catch (e) { applyTheme('washi'); }

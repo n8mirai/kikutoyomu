@@ -179,6 +179,74 @@ pub(super) fn respond_err(req: Request, status: u16, msg: &str) {
     respond_json(req, status, &serde_json::json!({ "error": msg }));
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum BodyReadError {
+    TooLarge(usize),
+    Io(String),
+}
+
+impl BodyReadError {
+    pub(super) fn status_code(&self) -> u16 {
+        match self {
+            Self::TooLarge(_) => 413,
+            Self::Io(_) => 400,
+        }
+    }
+
+    pub(super) fn message(&self) -> String {
+        match self {
+            Self::TooLarge(limit) => format!("Request body too large (max {} bytes)", limit),
+            Self::Io(e) => format!("Failed reading request body: {}", e),
+        }
+    }
+}
+
+pub(super) fn read_reader_capped<R: Read>(
+    reader: R,
+    content_length_hint: Option<u64>,
+    max_bytes: usize,
+) -> Result<String, BodyReadError> {
+    if let Some(cl) = content_length_hint {
+        if cl > max_bytes as u64 {
+            return Err(BodyReadError::TooLarge(max_bytes));
+        }
+    }
+    let cap = content_length_hint
+        .map(|n| (n as usize).min(max_bytes))
+        .unwrap_or(0)
+        .min(64 * 1024);
+    let mut buf: Vec<u8> = Vec::with_capacity(cap);
+    reader
+        .take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| BodyReadError::Io(e.to_string()))?;
+    if buf.len() > max_bytes {
+        return Err(BodyReadError::TooLarge(max_bytes));
+    }
+    String::from_utf8(buf).map_err(|e| BodyReadError::Io(format!("Invalid UTF-8: {}", e)))
+}
+
+pub(super) fn read_body_capped(req: &mut Request, max_bytes: usize) -> Result<String, BodyReadError> {
+    let cl_header = req
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Content-Length"))
+        .map(|h| h.value.as_str().trim());
+    let cl_hint: Option<u64> = match cl_header {
+        Some(raw) => match raw.parse::<u64>() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                if !raw.is_empty() && raw.chars().all(|c| c.is_ascii_digit()) {
+                    return Err(BodyReadError::TooLarge(max_bytes));
+                }
+                None
+            }
+        },
+        None => None,
+    };
+    read_reader_capped(req.as_reader(), cl_hint, max_bytes)
+}
+
 pub(super) fn read_body_string(req: &mut Request) -> Result<String, String> {
     let mut s = String::new();
     req.as_reader()
@@ -326,16 +394,318 @@ pub(super) fn is_spa_page_route(path: &str) -> bool {
 }
 
 
-pub(super) fn sample_vibrant_palette(src: &str) -> Option<(String, String)> {
-    let out = Command::new("ffmpeg")
+pub(super) const MAX_PROFILE_IMAGE_URL_BYTES: usize = 1024;
+pub(super) const MAX_REMOTE_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+
+struct TempFileGuard(PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn next_palette_tmp_path(suffix: &str) -> PathBuf {
+    static PALETTE_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = PALETTE_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "sango_palette_{}_{}.{}",
+        std::process::id(),
+        seq,
+        suffix
+    ))
+}
+
+pub(super) fn is_valid_image_magic(bytes: &[u8]) -> bool {
+    if bytes.len() < 6 {
+        return false;
+    }
+    // PNG
+    if bytes.len() >= 8 && bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return true;
+    }
+    // JPEG
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return true;
+    }
+    // GIF87a / GIF89a
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return true;
+    }
+    // WebP (RIFF....WEBP)
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return true;
+    }
+    // BMP
+    if bytes.starts_with(b"BM") {
+        return true;
+    }
+    // AVIF / HEIF ISO BMFF
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        return true;
+    }
+    false
+}
+
+/// Validates a user-supplied profile image URL (`avatar_url` / `background_url`) against SSRF:
+/// allows empty string, safe local relative `/profile-media/<file>` or `/avatars/<file>` paths,
+/// or public `http://`/`https://` URLs whose DNS resolution contains zero private/loopback/link-local IPs.
+pub(super) fn validate_safe_remote_image_url(raw: &str) -> Result<(), String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(());
+    }
+    if t.len() > MAX_PROFILE_IMAGE_URL_BYTES {
+        return Err(format!(
+            "Image URL is too long (max {} bytes)",
+            MAX_PROFILE_IMAGE_URL_BYTES
+        ));
+    }
+    if t.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Image URL contains invalid control or whitespace characters".into());
+    }
+    if t.starts_with('/') {
+        if t.starts_with("//") {
+            return Err("Protocol-relative image URLs are not allowed".into());
+        }
+        if let Some(rest) = t.strip_prefix("/profile-media/") {
+            if safe_segment(rest).is_some() {
+                return Ok(());
+            }
+            return Err("Invalid /profile-media/ path".into());
+        }
+        if let Some(rest) = t.strip_prefix("/avatars/") {
+            if safe_segment(rest).is_some() {
+                return Ok(());
+            }
+            return Err("Invalid /avatars/ path".into());
+        }
+        return Err("Relative image URL must start with /profile-media/ or /avatars/".into());
+    }
+    let _ = cloud_sync::resolve_and_validate_outbound_public_url(t)?;
+    Ok(())
+}
+
+fn resolve_redirect_url(base: &cloud_sync::ParsedOutboundUrl, location: &str) -> Option<String> {
+    let loc = location.trim();
+    if loc.is_empty() || loc.len() > 2048 || loc.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    if loc.starts_with("http://") || loc.starts_with("https://") {
+        return Some(loc.to_string());
+    }
+    if loc.starts_with("//") {
+        return Some(format!("{}:{}", base.scheme, loc));
+    }
+    if loc.starts_with('/') {
+        return Some(format!("{}{}", base.origin, loc));
+    }
+    None
+}
+
+fn parse_curl_response_headers(raw_hdrs: &str) -> (u16, Option<String>, Option<String>) {
+    let mut status: u16 = 0;
+    let mut location: Option<String> = None;
+    let mut content_type: Option<String> = None;
+    for line in raw_hdrs.lines() {
+        let l = line.trim_end_matches('\r');
+        if l.starts_with("HTTP/") {
+            status = l
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<u16>().ok())
+                .unwrap_or(0);
+            location = None;
+            content_type = None;
+            continue;
+        }
+        if let Some((k, v)) = l.split_once(':') {
+            let kl = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            if kl == "location" && !val.is_empty() {
+                location = Some(val.to_string());
+            } else if kl == "content-type" && !val.is_empty() {
+                content_type = Some(val.to_ascii_lowercase());
+            }
+        }
+    }
+    (status, location, content_type)
+}
+
+/// Downloads a remote raster image safely with per-hop DNS/IP SSRF validation, IP pinning,
+/// redirect cap, hard wall-clock timeout, hard byte ceiling, Content-Type check, and magic-byte verification.
+pub(super) fn download_safe_remote_image(
+    url: &str,
+    timeout: std::time::Duration,
+    max_bytes: usize,
+) -> Option<Vec<u8>> {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    const MAX_REDIRECTS: usize = 5;
+    let deadline = Instant::now() + timeout;
+    let mut current_url = url.trim().to_string();
+    let curl_bin = if cfg!(windows) { "curl.exe" } else { "/usr/bin/curl" };
+
+    for _hop in 0..=MAX_REDIRECTS {
+        let now = Instant::now();
+        if now >= deadline {
+            return None;
+        }
+        let rem_secs = (deadline - now).as_secs().clamp(1, 5);
+        let connect_secs = rem_secs.min(3);
+
+        let (parsed, ips) = cloud_sync::resolve_and_validate_outbound_public_url(&current_url).ok()?;
+        let hdr_guard = TempFileGuard(next_palette_tmp_path("hdr"));
+
+        let mut cmd = Command::new(curl_bin);
+        cmd.args([
+            "-sS",
+            "--http1.1",
+            "--proto",
+            "=http,https",
+            "--max-redirs",
+            "0",
+            "--connect-timeout",
+            &connect_secs.to_string(),
+            "--max-time",
+            &rem_secs.to_string(),
+            "--max-filesize",
+            &max_bytes.to_string(),
+            "-A",
+            "Sango/1.0",
+            "-D",
+        ]);
+        cmd.arg(&hdr_guard.0);
+        if let Some(res_arg) = cloud_sync::curl_resolve_arg(&parsed, &ips) {
+            cmd.args(["--resolve", &res_arg]);
+        }
+        cmd.arg("--")
+            .arg(&current_url)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        let mut child = cmd.spawn().ok()?;
+        let mut body_bytes: Vec<u8> = Vec::new();
+        if let Some(stdout) = child.stdout.take() {
+            let _ = stdout
+                .take((max_bytes as u64).saturating_add(1))
+                .read_to_end(&mut body_bytes);
+        }
+        if body_bytes.len() > max_bytes {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        let exit_ok = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break st.success(),
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+        };
+        if !exit_ok {
+            return None;
+        }
+
+        let raw_hdrs = fs::read_to_string(&hdr_guard.0).unwrap_or_default();
+        let (status, location, content_type) = parse_curl_response_headers(&raw_hdrs);
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let next_loc = location?;
+            current_url = resolve_redirect_url(&parsed, &next_loc)?;
+            continue;
+        }
+        if status != 200 {
+            return None;
+        }
+        if let Some(ct) = content_type {
+            let mime = ct.split(';').next().unwrap_or("").trim();
+            if mime == "image/svg+xml"
+                || (!mime.starts_with("image/") && mime != "application/octet-stream")
+            {
+                return None;
+            }
+        }
+        if body_bytes.len() > max_bytes || !is_valid_image_magic(&body_bytes) {
+            return None;
+        }
+        return Some(body_bytes);
+    }
+    None
+}
+
+pub(super) fn sample_vibrant_palette_from_local_file(local_path: &Path) -> Option<(String, String)> {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let mut f = File::open(local_path).ok()?;
+    let mut head = [0u8; 16];
+    let n = f.read(&mut head).ok()?;
+    if !is_valid_image_magic(&head[..n]) {
+        return None;
+    }
+
+    let mut child = Command::new("ffmpeg")
         .args([
-            "-v", "error", "-i", src,
-            "-vframes", "1", "-vf", "scale=24:24:flags=area",
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+            "-v",
+            "error",
+            "-i",
         ])
-        .output()
+        .arg(local_path)
+        .args([
+            "-vframes",
+            "1",
+            "-vf",
+            "scale=24:24:flags=area",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .ok()?;
-    if !out.status.success() || out.stdout.len() < 3 * 16 {
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    let mut stdout_bytes = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        let _ = stdout.take(4096).read_to_end(&mut stdout_bytes);
+    }
+    if stdout_bytes.len() < 3 * 16 {
         return None;
     }
     let rgb_to_hsl = |r: f32, g: f32, b: f32| -> (f32, f32, f32) {
@@ -377,7 +747,7 @@ pub(super) fn sample_vibrant_palette(src: &str) -> Option<(String, String)> {
     let mut bucket_s = [0.0f32; 18];
     let mut bucket_l = [0.0f32; 18];
     let mut bucket_h = [0.0f32; 18];
-    for px in out.stdout.chunks_exact(3) {
+    for px in stdout_bytes.chunks_exact(3) {
         let (r, g, b) = (px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0);
         let (h, s, l) = rgb_to_hsl(r, g, b);
         if s < 0.14 || l < 0.12 || l > 0.90 {
@@ -413,4 +783,22 @@ pub(super) fn sample_vibrant_palette(src: &str) -> Option<(String, String)> {
         hsl_to_hex((h1 + 42.0) % 360.0, s1.clamp(0.46, 0.78), (l1 - 0.04).clamp(0.44, 0.58))
     };
     Some((c1, c2))
+}
+
+pub(super) fn sample_vibrant_palette(src: &str) -> Option<(String, String)> {
+    let trimmed = src.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        let bytes = download_safe_remote_image(
+            trimmed,
+            std::time::Duration::from_secs(5),
+            MAX_REMOTE_IMAGE_BYTES,
+        )?;
+        let tmp_guard = TempFileGuard(next_palette_tmp_path("img"));
+        fs::write(&tmp_guard.0, &bytes).ok()?;
+        return sample_vibrant_palette_from_local_file(&tmp_guard.0);
+    }
+    sample_vibrant_palette_from_local_file(Path::new(trimmed))
 }

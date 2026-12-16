@@ -349,6 +349,7 @@ struct CompiledPattern {
     text: String,
     char_len: usize,
     bleed_ok: bool,
+    require_clause_end: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -419,11 +420,13 @@ fn compile_rules(corpus: &GrammarCorpus) -> Vec<CompiledGrammarRule> {
         if skip_set.contains(entry.id.as_str()) {
             continue;
         }
-        let mut raw_variants: Vec<String> = Vec::new();
+        let mut raw_variants: Vec<(String, bool)> = Vec::new();
         for &v in extra_curated_variants(&entry.id) {
-            raw_variants.push(v.to_string());
+            raw_variants.push((v.to_string(), false));
         }
         for p in &entry.matchers.patterns {
+            let trimmed_raw = p.trim();
+            let req_clause_end = trimmed_raw.ends_with(['。', '！', '？', '!', '?']);
             let cleaned = clean_variant_str(p);
             if cleaned.is_empty() {
                 continue;
@@ -434,13 +437,13 @@ fn compile_rules(corpus: &GrammarCorpus) -> Vec<CompiledGrammarRule> {
             if is_shadowed_parent_pattern(&entry.id, &cleaned) {
                 continue;
             }
-            raw_variants.push(cleaned);
+            raw_variants.push((cleaned, req_clause_end));
         }
 
         // Deduplicate & enforce length / ambiguity floor
-        let mut seen: HashSet<String> = HashSet::new();
+        let mut seen_idx: HashMap<String, usize> = HashMap::new();
         let mut variants: Vec<CompiledPattern> = Vec::new();
-        for v in raw_variants {
+        for (v, req_clause_end) in raw_variants {
             let clen = v.chars().count();
             if clen < 2 {
                 continue;
@@ -460,12 +463,17 @@ fn compile_rules(corpus: &GrammarCorpus) -> Vec<CompiledGrammarRule> {
                     continue;
                 }
             }
-            if seen.insert(v.clone()) {
+            if let Some(&existing_i) = seen_idx.get(&v) {
+                // If an explicit non-sentence-final variant also exists, relax require_clause_end
+                variants[existing_i].require_clause_end &= req_clause_end;
+            } else {
                 let bleed_ok = allows_verb_bleed(&v);
+                seen_idx.insert(v.clone(), variants.len());
                 variants.push(CompiledPattern {
                     text: v,
                     char_len: clen,
                     bleed_ok,
+                    require_clause_end: req_clause_end,
                 });
             }
         }
@@ -535,9 +543,33 @@ fn is_verb_or_adj_tok(tk: &MorphToken) -> bool {
     matches!(tk.pos.as_str(), "動詞" | "形容詞" | "助動詞")
 }
 
+fn is_clause_end_after(tokens: &[MorphToken], end_tok: usize) -> bool {
+    let mut i = end_tok;
+    while i < tokens.len() && tokens[i].surface.trim().is_empty() {
+        i += 1;
+    }
+    let Some(next) = tokens.get(i) else {
+        return true; // End of subtitle cue
+    };
+    if is_sentence_break_tok(next) {
+        return true;
+    }
+    // Allow sentence-final particles immediately following copula (e.g., ことだよ / ことだね / ことだぞ)
+    if next.sub_pos == "終助詞"
+        || matches!(
+            next.surface.as_str(),
+            "よ" | "ね" | "な" | "わ" | "ぞ" | "ぜ" | "さ" | "か" | "っけ" | "かな" | "よね" | "なぁ"
+        )
+    {
+        return true;
+    }
+    false
+}
+
 /// Hard linguistic precision guards preventing known false positives on literal nouns/verbs.
 fn passes_precision_guard(
     rule: &CompiledGrammarRule,
+    var: &CompiledPattern,
     tokens: &[MorphToken],
     first_tok: usize,
     end_tok: usize,
@@ -546,6 +578,21 @@ fn passes_precision_guard(
     match_byte_start: usize,
     match_byte_end: usize,
 ) -> bool {
+    // 0a. Preserve sentence/clause-final anchor when the corpus matcher explicitly ended in `。/！/？`
+    if var.require_clause_end && !is_clause_end_after(tokens, end_tok) {
+        return false;
+    }
+
+    // 0b. Never slice across the particle `だって` ("even / also") as `[...だ] + [って]`!
+    let matched = &line_text[match_byte_start..match_byte_end];
+    if matched.ends_with('だ') {
+        if let Some(next_tok) = tokens.get(end_tok) {
+            if next_tok.surface.starts_with("って") {
+                return false;
+            }
+        }
+    }
+
     // 1. Curated corpus negative guards overlapping the local window
     if !rule.negative_guards.is_empty() {
         // Check a small window around the match (12 bytes on each side, UTF-8 char-aligned)
@@ -576,7 +623,21 @@ fn passes_precision_guard(
 
     // 3. Per-grammar morphological disambiguation
     let gid = rule.grammar_id.as_str();
-    let matched = &line_text[match_byte_start..match_byte_end];
+
+    // `〜ことだ (Core Advice)` attaches ONLY to Verb/Adj/Aux (`する/しない + ことだ`),
+    // NEVER to possessive `の + こと` (`この男のことだって`) or demonstrative `この/その/あの + こと`!
+    if gid == "g_koto_da_advice" {
+        if first_tok == 0 {
+            return false;
+        }
+        if let Some(prev) = tokens.get(first_tok - 1) {
+            if !is_verb_or_adj_tok(prev)
+                || matches!(prev.surface.as_str(), "の" | "この" | "その" | "あの" | "どの" | "そんな" | "こんな" | "あんな" | "どんな")
+            {
+                return false;
+            }
+        }
+    }
 
     // `〜わけだ` must NEVER fire on literal object noun `訳を聞く` / `訳がわからない`
     if gid == "g_wake_da" {
@@ -796,6 +857,7 @@ pub fn detect_grammar_spans(tokens: &[MorphToken], corpus: &GrammarCorpus) -> Ve
 
                 if !passes_precision_guard(
                     rule,
+                    var,
                     tokens,
                     start_tok,
                     end_tok,
@@ -1299,5 +1361,58 @@ mod tests {
 
         let neg2 = match_selection_grammar("魔法帝", "", &corpus, &prog, None, Some(&analyzer), jmdict.as_ref(), None);
         assert!(neg2.is_none(), "ordinary noun 魔法帝 must not trigger a grammar card");
+    }
+
+    #[test]
+    fn test_koto_da_clause_end_and_noun_no_guard() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let corpus = grammar::load_corpus(&root);
+        let analyzer = crate::morph::MorphAnalyzer::load_from_sudachi(&root.join("data/sudachi/system_full.dic")).unwrap();
+        let jmdict = crate::dict::LocalJmDict::load_from_file(&root.join("data/jmdict-eng.json")).ok();
+
+        // Negative 1: `でもこの男のことだって信用できないし` -> `男のこと` + `だって` (NEVER Core Advice!)
+        let toks_neg1 = analyzer.tokenize_line_full(
+            "でもこの男のことだって信用できないし",
+            jmdict.as_ref(),
+            None,
+            None,
+        );
+        let spans_neg1 = detect_grammar_spans(&toks_neg1, &corpus);
+        assert!(
+            !spans_neg1.iter().any(|s| s.grammar_id == "g_koto_da_advice"),
+            "この男のことだって must NEVER match g_koto_da_advice: {:?}",
+            spans_neg1
+        );
+
+        // Negative 2: `それは君のことだから任せるよ` -> `君のこと` + `だから` (NEVER Core Advice!)
+        let toks_neg2 = analyzer.tokenize_line_full(
+            "それは君のことだから任せるよ",
+            jmdict.as_ref(),
+            None,
+            None,
+        );
+        let spans_neg2 = detect_grammar_spans(&toks_neg2, &corpus);
+        assert!(
+            !spans_neg2.iter().any(|s| s.grammar_id == "g_koto_da_advice"),
+            "君のことだから must NEVER match g_koto_da_advice: {:?}",
+            spans_neg2
+        );
+
+        // Positive: `毎日聴き続けることだ。` and `焦らずに一歩ずつ進むことだ` -> genuine Verb + ことだ Core Advice!
+        let toks_pos1 = analyzer.tokenize_line_full("毎日聴き続けることだ。", jmdict.as_ref(), None, None);
+        let spans_pos1 = detect_grammar_spans(&toks_pos1, &corpus);
+        assert!(
+            spans_pos1.iter().any(|s| s.grammar_id == "g_koto_da_advice"),
+            "毎日聴き続けることだ。 must match g_koto_da_advice: {:?}",
+            spans_pos1
+        );
+
+        let toks_pos2 = analyzer.tokenize_line_full("焦らずに一歩ずつ進むことだ", jmdict.as_ref(), None, None);
+        let spans_pos2 = detect_grammar_spans(&toks_pos2, &corpus);
+        assert!(
+            spans_pos2.iter().any(|s| s.grammar_id == "g_koto_da_advice"),
+            "clause-end 焦らずに一歩ずつ進むことだ must match g_koto_da_advice: {:?}",
+            spans_pos2
+        );
     }
 }
