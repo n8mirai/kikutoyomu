@@ -668,26 +668,33 @@ test('UI-001: SangOS whole-tile smart-snap drag & dock reorder clean up cleanly 
   assert.equal(ctx.document.body.classList.contains('sangos-suppress-dock'), false);
   assert.equal(JSON.stringify(ctx.SangOS.getState().tree), treeBefore, 'blur-cancelled drag must NOT commit a drop');
 
-  // 2) Law A + Bottom 6-Icon Dock invariants:
-  //    - default dockEdge='bottom', bare wallpaper (null tree), single-box dock (no #sangos-dock-hover)
-  //    - 4 core apps (stage [Watch], books, cards [Cards & Anki], profile) + 1 single Presets cycle button + Settings
+  // 2) Sangoland Default Mode + Sculptural Bottom Dock invariants:
+  //    - Sangoland is ON by default on desktop, dockEdge='bottom', bare wallpaper (null tree)
+  //    - Profile PFP floats freely on the left OUTSIDE #sangos-dock (no box!)
+  //    - #sangos-dock holds 3 pure daily immersion apps: Watch (Naruto swirl), Dictionary, Cards
+  //    - #sangos-dock-side sits OUTSIDE #sangos-dock with stacked Preset (top) & Settings (bottom)
   //    - + splits an Empty tile, Dock click pours into Empty & always splits without overwriting
-  //    - free-floating dock icon drag cleans up floater & restores order on blur
   const freshCtx = createSandbox({ autoCreateElements: true });
   loadScript(freshCtx, 'src/ui/js/features/sangos_desk.js');
   freshCtx._flushTimers();
-  if (!freshCtx.SangOS.isOn()) freshCtx.SangOS.toggleEnabled(true);
+  assert.equal(freshCtx.SangOS.isOn(), true, 'Sangoland must be enabled by default on desktop');
   assert.equal(freshCtx.SangOS.getState().dockEdge, 'bottom', 'Dock must default to bottom edge');
   assert.equal(freshCtx.SangOS.getState().tree, null, 'Law A: fresh Sangoland must default to bare wallpaper (null tree)');
   assert.equal(freshCtx.document.body.classList.contains('sangos-desktop-empty'), true, 'body must carry sangos-desktop-empty on 0 windows');
 
-  const fDock = freshCtx.document.getElementById('sangos-dock-zone').querySelector('#sangos-dock');
+  const fZone = freshCtx.document.getElementById('sangos-dock-zone');
+  const fCluster = fZone.querySelector('#sangos-dock-cluster');
+  const fDock = fZone.querySelector('#sangos-dock');
   assert.equal(fDock.querySelector('#sangos-dock-hover'), null, 'single-box dock must not render #sangos-dock-hover');
+  const fPfp = fCluster.children.find(ch => ch.id === 'sangos-dock-pfp');
+  assert.ok(fPfp && fCluster.children[0] === fPfp, 'free circular Profile PFP must sit on the left OUTSIDE #sangos-dock');
   const fCore = fDock.querySelector('.sangos-dock-core');
-  assert.deepEqual(fCore.children.map(ch => ch.dataset.dockAtom), ['stage', 'books', 'cards', 'profile'], 'core dock must have exactly 4 consolidated daily apps');
+  assert.deepEqual(fCore.children.map(ch => ch.dataset.dockAtom), ['stage', 'books', 'cards'], 'dock pill must hold the 3 core daily immersion apps');
 
-  const presetBtn = fDock.children.find(ch => ch.id === 'sangos-dock-presets');
-  assert.ok(presetBtn, 'single Presets cycle button must exist in dock');
+  const fSide = fCluster.children.find(ch => ch.id === 'sangos-dock-side');
+  assert.ok(fSide, 'stacked side boxes container must sit OUTSIDE #sangos-dock');
+  assert.deepEqual(fSide.children.map(ch => ch.id), ['sangos-dock-presets', 'sangos-dock-settings'], 'side stack must be Preset on top, Settings on bottom');
+  const presetBtn = fSide.children[0];
   presetBtn.dispatchEvent({ type: 'click', preventDefault() {} });
   assert.equal(freshCtx.SangOS.getState().activePreset, 1, 'clicking Presets from bare desktop loads Preset 1');
   assert.ok(freshCtx.SangOS.getState().tree !== null, 'Preset 1 must open tiles');

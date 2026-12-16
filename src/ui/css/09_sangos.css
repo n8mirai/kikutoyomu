@@ -2077,7 +2077,171 @@
     background: rgba(244, 63, 94, .92) !important;
   }
 
-  /* Unified Liquid Glass Capsule — specular multi-bevel rim, NEVER broken by child icons */
+  /* Sculptural Dock Assembly: [ Free PFP Circle (no box) ]  [ 3-App Glass Dock Pill ]  [ Stacked Preset / Settings ] */
+  #sangos-dock-cluster {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .20s ease, transform .26s cubic-bezier(.22, 1, .36, 1);
+  }
+  #sangos-dock-zone[data-edge="bottom"] #sangos-dock-cluster {
+    flex-direction: row;
+    transform: translate3d(0, 18px, 0) scale(.97);
+  }
+  #sangos-dock-zone[data-edge="left"] #sangos-dock-cluster {
+    flex-direction: column;
+    transform: translate3d(-18px, 0, 0) scale(.97);
+  }
+  #sangos-dock-zone.dock-open #sangos-dock-cluster,
+  #sangos-dock-zone.dock-pinned #sangos-dock-cluster,
+  body.sangos-on.sangos-desktop-empty #sangos-dock-zone #sangos-dock-cluster {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  body.sangos-suppress-dock #sangos-dock-zone:not(.dock-pinned) #sangos-dock-cluster {
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+
+  /* Pure Free-Floating Circular Profile PFP on the LEFT (no dock box!) */
+  .sangos-dock-pfp-btn {
+    position: relative;
+    appearance: none;
+    width: 50px;
+    height: 50px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    cursor: pointer;
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    user-select: none;
+    transition: transform .18s cubic-bezier(.22, 1, .36, 1);
+  }
+  .sangos-dock-pfp-btn:hover {
+    transform: scale(1.08);
+  }
+  .sangos-dock-pfp-btn:active {
+    transform: scale(.94);
+  }
+  .sangos-dock-pfp-btn .sangos-dock-avatar {
+    width: 50px;
+    height: 50px;
+    font-size: 18px;
+    box-shadow:
+      0 14px 32px rgba(0, 0, 0, .52),
+      0 2px 10px rgba(0, 0, 0, .34),
+      0 0 0 1.5px rgba(255, 255, 255, .28);
+    transition: box-shadow .16s ease;
+  }
+  .sangos-dock-pfp-btn:hover .sangos-dock-avatar {
+    box-shadow:
+      0 16px 36px rgba(0, 0, 0, .56),
+      0 0 0 2px rgba(255, 255, 255, .48);
+  }
+  .sangos-dock-pfp-btn.is-focused .sangos-dock-avatar {
+    box-shadow:
+      0 14px 32px rgba(0, 0, 0, .52),
+      0 0 0 2px rgba(244, 63, 94, .82),
+      0 0 18px rgba(244, 63, 94, .38);
+  }
+  :root[data-theme="washi"] .sangos-dock-pfp-btn .sangos-dock-avatar {
+    box-shadow: 0 10px 26px rgba(15, 23, 42, .20), 0 0 0 1.5px rgba(255, 255, 255, .90);
+  }
+  .sangos-dock-pfp-btn.is-open .sangos-dock-dot { opacity: 1; }
+  .sangos-dock-pfp-btn.is-focused .sangos-dock-dot {
+    opacity: 1;
+    background: #F43F5E;
+    box-shadow: 0 0 10px rgba(244, 63, 94, .82);
+  }
+  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-pfp-btn.is-focused .sangos-dock-dot {
+    width: 18px;
+    height: 3.5px;
+  }
+
+  /* Two Compact Liquid-Glass Boxes Stacked Vertically OUTSIDE the Dock (Preset on top, Settings below) */
+  #sangos-dock-side {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    height: 68px;
+    flex: none;
+  }
+  #sangos-dock-zone[data-edge="left"] #sangos-dock-side {
+    flex-direction: row;
+    width: 68px;
+    height: auto;
+  }
+  .sangos-side-box {
+    position: relative;
+    appearance: none;
+    width: 31px;
+    height: 31px;
+    padding: 0;
+    border-radius: 10px;
+    background: linear-gradient(
+      165deg,
+      rgba(255, 255, 255, .11) 0%,
+      rgba(16, 17, 27, .76) 36%,
+      rgba(10, 11, 18, .88) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, .17);
+    box-shadow:
+      0 10px 24px rgba(0, 0, 0, .46),
+      inset 0 1px 0 rgba(255, 255, 255, .26),
+      inset 0 -1px 0 rgba(0, 0, 0, .34);
+    backdrop-filter: blur(26px) saturate(190%);
+    -webkit-backdrop-filter: blur(26px) saturate(190%);
+    color: rgba(241, 245, 249, .86);
+    display: inline-grid;
+    place-items: center;
+    cursor: pointer;
+    flex: none;
+    user-select: none;
+    transition: transform .15s cubic-bezier(.22, 1, .36, 1), background .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease;
+  }
+  .sangos-side-box:hover {
+    color: #fff;
+    border-color: rgba(255, 255, 255, .32);
+    background: linear-gradient(165deg, rgba(255, 255, 255, .20) 0%, rgba(22, 24, 36, .84) 100%);
+    transform: scale(1.06);
+  }
+  .sangos-side-box:active {
+    transform: scale(.93);
+  }
+  .sangos-side-box.is-focused {
+    border-color: rgba(244, 63, 94, .54);
+    color: #fff;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, .48), 0 0 12px rgba(244, 63, 94, .30), inset 0 1px 0 rgba(255, 255, 255, .28);
+  }
+  .sangos-side-box svg {
+    width: 15px;
+    height: 15px;
+    display: block;
+    pointer-events: none;
+  }
+  .sangos-side-box .sangos-preset-num {
+    font-size: 14px;
+    font-weight: 750;
+  }
+  :root[data-theme="washi"] .sangos-side-box {
+    background: linear-gradient(165deg, rgba(255, 255, 255, .94) 0%, rgba(246, 244, 240, .86) 100%);
+    border-color: rgba(15, 23, 42, .14);
+    color: #18131A;
+    box-shadow: 0 8px 20px rgba(15, 23, 42, .14), inset 0 1px 0 rgba(255, 255, 255, .98);
+  }
+  :root[data-theme="washi"] .sangos-side-box:hover {
+    border-color: rgba(15, 23, 42, .26);
+    color: #0F172A;
+  }
+
+  /* Pure 3-App Liquid Glass Dock Capsule — specular multi-bevel rim, NEVER broken by child icons */
   #sangos-dock {
     position: relative;
     display: inline-flex;
@@ -2100,16 +2264,14 @@
       inset 0 -1px 0 rgba(0, 0, 0, .38);
     backdrop-filter: blur(28px) saturate(195%);
     -webkit-backdrop-filter: blur(28px) saturate(195%);
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity .20s ease, transform .26s cubic-bezier(.22, 1, .36, 1);
   }
   :root[data-theme="washi"] #sangos-dock {
     background: linear-gradient(165deg, rgba(255, 255, 255, .94) 0%, rgba(246, 244, 240, .86) 100%);
     border-color: rgba(15, 23, 42, .14);
     box-shadow: 0 20px 48px rgba(15, 23, 42, .16), 0 2px 10px rgba(15, 23, 42, .07), inset 0 1px 0 rgba(255, 255, 255, .98);
   }
-  :root[data-glass="off"] #sangos-dock {
+  :root[data-glass="off"] #sangos-dock,
+  :root[data-glass="off"] .sangos-side-box {
     background: var(--panel, #161722);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -2121,7 +2283,6 @@
     padding: 10px 8px;
     border-radius: 22px;
     box-sizing: border-box;
-    transform: translate3d(-18px, 0, 0) scale(.97);
   }
   #sangos-dock-zone[data-edge="bottom"] #sangos-dock {
     flex-direction: row;
@@ -2129,7 +2290,6 @@
     padding: 8px 10px;
     border-radius: 22px;
     box-sizing: border-box;
-    transform: translate3d(0, 18px, 0) scale(.97);
   }
   .sangos-dock-core {
     display: flex;
@@ -2142,22 +2302,11 @@
     flex-direction: row;
   }
 
-  #sangos-dock-zone.dock-open #sangos-dock,
-  #sangos-dock-zone.dock-pinned #sangos-dock,
-  body.sangos-on.sangos-desktop-empty #sangos-dock-zone #sangos-dock {
-    opacity: 1;
-    pointer-events: auto;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
   #sangos-dock-zone.dock-open .sangos-dock-hint,
   #sangos-dock-zone.dock-pinned .sangos-dock-hint,
   body.sangos-on.sangos-desktop-empty #sangos-dock-zone .sangos-dock-hint {
     opacity: 0;
     pointer-events: none;
-  }
-  body.sangos-suppress-dock #sangos-dock-zone:not(.dock-pinned) #sangos-dock {
-    opacity: 0 !important;
-    pointer-events: none !important;
   }
 
   .sangos-dock-div {
@@ -2444,13 +2593,27 @@
     transform: translate3d(-50%, 4px, 0);
   }
   .sangos-dock-btn:hover .sangos-dock-tip,
+  .sangos-dock-pfp-btn:hover .sangos-dock-tip,
+  .sangos-side-box:hover .sangos-dock-tip,
   .sangos-preset-btn:hover .sangos-dock-tip {
     opacity: 1;
     transform: translate3d(0, -50%, 0);
   }
   #sangos-dock-zone[data-edge="bottom"] .sangos-dock-btn:hover .sangos-dock-tip,
+  #sangos-dock-zone[data-edge="bottom"] .sangos-dock-pfp-btn:hover .sangos-dock-tip,
+  #sangos-dock-zone[data-edge="bottom"] .sangos-side-box:hover .sangos-dock-tip,
   #sangos-dock-zone[data-edge="bottom"] .sangos-preset-btn:hover .sangos-dock-tip {
     transform: translate3d(-50%, 0, 0);
+  }
+  /* Side stack boxes sit on the right of the dock -> show their tooltip cleanly to the right! */
+  #sangos-dock-zone[data-edge="bottom"] .sangos-side-box .sangos-dock-tip {
+    left: calc(100% + 10px);
+    top: 50%;
+    bottom: auto;
+    transform: translate3d(-4px, -50%, 0);
+  }
+  #sangos-dock-zone[data-edge="bottom"] .sangos-side-box:hover .sangos-dock-tip {
+    transform: translate3d(0, -50%, 0);
   }
 
   #sangos-classic-toggle { margin-top: 2px; }

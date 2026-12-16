@@ -27,8 +27,8 @@
   'use strict';
 
   const MIN_DESKTOP_W = 901;
-  const STORAGE_PREFIX = 'sango.land.v3.';
-  const LEGACY_STORAGE_PREFIX = 'sango.land.v2.';
+  const STORAGE_PREFIX = 'sango.land.v4.';
+  const LEGACY_STORAGE_PREFIX = 'sango.land.v3.';
 
   // All composable atomic tiles in Sangoland (plus dynamic `launcher:<n>` empty-tab slots!)
   // Unified Option 1 architecture:
@@ -76,13 +76,15 @@
     return ATOM_META[a]?.label || a;
   }
 
-  // Ultra-focused 6-icon Bottom Dock: 4 Core Daily Immersion Apps | Presets | Settings
-  // (Waterfall tears straight off the Watch player bar; Cards merges Studio + Anki Reps; Engine lives quietly in Settings!)
+  // Sculptural Bottom Dock Assembly:
+  //   Left (outside dock, NO box): Free circular Profile PFP reflecting active user avatar
+  //   Center (inside liquid-glass dock): 3 core daily immersion apps — Watch (Naruto swirl), Dictionary, Cards
+  //   Right (outside dock): Two compact stacked liquid-glass boxes — Presets (top) & Settings (bottom)
   const DOCK_ATOMS = [
     {
       atom: 'stage',
       title: 'Watch · Media & Player',
-      svg: `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M11 49.5 C21 57.5 43 57.5 53 49.5" stroke="#F43F5E" stroke-width="5.2" stroke-linecap="round"/><path d="M32 54 C32 45 31.5 39 26.5 32.5 C21.5 26 20 20 23.5 11.5" stroke="#FF6B6B" stroke-width="5.2" stroke-linecap="round"/><path d="M24 27.5 C19.5 24 16 21.5 13 19.5" stroke="#FF8559" stroke-width="4.9" stroke-linecap="round"/><path d="M27.5 33.5 C30 27 31.5 22 30.5 16" stroke="#FF6B6B" stroke-width="4.9" stroke-linecap="round"/><path d="M32 51 C33.5 42 36.5 36.5 41.5 31.5 C46 27 49 23.5 49.5 18.5" stroke="#F43F5E" stroke-width="5.2" stroke-linecap="round"/><path d="M39 33 C39 25 38.5 19.5 39.5 12" stroke="#FB7185" stroke-width="5.0" stroke-linecap="round"/></svg>`
+      svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.3 5.4L17.4 8.2C15.5 7.0 13.2 6.6 11.1 7.4C9.0 8.2 7.4 10.1 6.0 12.7L3.4 18.2L13.5 18.5C17.2 18.5 19.6 16.0 19.5 13.0C19.4 10.3 17.1 8.9 14.3 9.1C11.6 9.3 10.1 11.2 10.4 13.3C10.7 15.1 12.4 16.0 14.1 15.6C15.5 15.2 16.2 13.9 15.7 12.7C15.4 12.0 14.7 11.8 14.2 12.2"/><path d="M7.7 10.3C7.2 13.4 8.3 16.8 11.2 18.4"/></svg>`
     },
     {
       atom: 'books',
@@ -99,7 +101,8 @@
       atom: 'profile',
       title: 'Profile · DMs · Arena',
       badgeSrc: '#nav-notif-badge',
-      isAvatar: true
+      isAvatar: true,
+      isOutsideLeft: true
     },
     {
       atom: 'settings',
@@ -330,7 +333,7 @@
 
   /* ================= STATE ================= */
   const os = {
-    enabled: false,         // Default: Standard Classic Rail (Alt+O enters Sangoland)
+    enabled: true,          // Default: Sangoland Atomic Desktop (Alt+O or Settings switches to Classic Rail)
     dockEdge: 'bottom',     // Default: Bottom macOS Liquid Glass Dock
     dockPinned: false,
     focusMode: false,
@@ -352,7 +355,8 @@
     dockHideTimer: null,
     toastTimer: null,
     lastPipedWord: '',
-    lastBgUrl: ''
+    lastBgUrl: '',
+    lastAvatarKey: ''
   };
 
   let wallEl = null;
@@ -371,6 +375,7 @@
   const chromeSlots = new Map();
   let resizeHideTimer = null;
   let dockZoneEl = null;
+  let dockClusterEl = null;
   let dockEl = null;
   let dockPresetBtn = null;
   let presetMenuEl = null;
@@ -462,12 +467,7 @@
       btn.title = `Launch ${label}`;
       if (a === 'profile') {
         const av = btn.querySelector('.sangos-dock-avatar');
-        const srcPill = document.getElementById('b-acct');
-        const srcFace = document.getElementById('b-acct-face');
-        if (av && srcFace) {
-          if (srcPill && srcPill.style.background) av.style.background = srcPill.style.background;
-          av.innerHTML = srcFace.innerHTML;
-        }
+        if (av) applyAvatarToEl(av);
       }
     });
     const grid = inner.querySelector('.sangos-launcher-grid');
@@ -596,6 +596,39 @@
     os.toastTimer = setTimeout(() => {
       if (toastEl) toastEl.classList.remove('show');
     }, 1700);
+  }
+
+  /* ================= ACTIVE USER AVATAR (PFP) HELPER ================= */
+  function getActiveAvatarSpec() {
+    try {
+      const acc = (typeof state !== 'undefined' && state && (state.active_account || (state.accounts && state.accounts[0]))) || null;
+      if (acc) {
+        const bg = acc.avatar_color || '#F59E0B';
+        const init = ((acc.display_name || acc.username || 'N').trim()[0] || 'N').toUpperCase();
+        if (acc.avatar_url) {
+          const safeUrl = (typeof esc === 'function') ? esc(acc.avatar_url) : String(acc.avatar_url).replace(/"/g, '&quot;');
+          return { bg, html: `<img src="${safeUrl}" alt="" draggable="false">`, hasImg: true, key: `${bg}|${acc.avatar_url}` };
+        }
+        const safeInit = (typeof esc === 'function') ? esc(init) : init;
+        return { bg, html: safeInit, hasImg: false, key: `${bg}|${init}` };
+      }
+    } catch (_) {}
+    const srcPill = document.getElementById('b-acct');
+    const srcFace = document.getElementById('b-acct-face');
+    const bg = (srcPill && srcPill.style.background) ? srcPill.style.background : '#F59E0B';
+    const html = (srcFace && srcFace.innerHTML && srcFace.innerHTML.trim()) ? srcFace.innerHTML : 'N';
+    return { bg, html, hasImg: html.includes('<img'), key: `${bg}|${html}` };
+  }
+
+  function applyAvatarToEl(el) {
+    if (!el) return;
+    const spec = getActiveAvatarSpec();
+    el.style.background = spec.bg;
+    if (el.dataset.avKey !== spec.key) {
+      el.dataset.avKey = spec.key;
+      el.innerHTML = spec.html;
+    }
+    os.lastAvatarKey = spec.key;
   }
 
   /* ================= USER PROFILE WALLPAPER SYNC ================= */
@@ -1371,11 +1404,8 @@
     const app = DOCK_ATOMS.find(x => x.atom === a);
     if (!app) return EXTRA_ATOM_SVGS[a] || '';
     if (app.isAvatar) {
-      const srcPill = document.getElementById('b-acct');
-      const srcFace = document.getElementById('b-acct-face');
-      const bg = (srcPill && srcPill.style.background) ? srcPill.style.background : '#F59E0B';
-      const inner = srcFace ? srcFace.innerHTML : 'N';
-      return `<span class="sangos-dock-avatar" style="background:${bg}">${inner}</span>`;
+      const spec = getActiveAvatarSpec();
+      return `<span class="sangos-dock-avatar" style="background:${spec.bg}">${spec.html}</span>`;
     }
     return app.svg || '';
   }
@@ -2360,7 +2390,7 @@
     os.dockHideTimer = setTimeout(() => {
       if (dockEl?.classList.contains('is-reordering')) return;
       if (presetMenuEl && !presetMenuEl.hidden) return;
-      if (dockZoneEl && !os.dockPinned && !dockEl?.matches(':hover')) {
+      if (dockZoneEl && !os.dockPinned && !dockClusterEl?.matches(':hover')) {
         dockZoneEl.classList.remove('dock-open');
         resetDockSizes();
       }
@@ -2411,16 +2441,19 @@
       <div class="sangos-dock-sensor" aria-hidden="true"></div>
       <div class="sangos-dock-hint" title="Hover for Sangoland Dock"></div>
       <div id="sangos-preset-menu" role="menu" aria-label="Workspace Presets" hidden></div>
-      <div id="sangos-dock" role="toolbar" aria-label="Sangoland Dock"></div>
+      <div id="sangos-dock-cluster">
+        <div id="sangos-dock" role="toolbar" aria-label="Sangoland Dock"></div>
+      </div>
     `;
     document.body.appendChild(dockZoneEl);
     presetMenuEl = dockZoneEl.querySelector('#sangos-preset-menu');
+    dockClusterEl = dockZoneEl.querySelector('#sangos-dock-cluster');
     dockEl = dockZoneEl.querySelector('#sangos-dock');
 
     const sensor = dockZoneEl.querySelector('.sangos-dock-sensor');
     const hint = dockZoneEl.querySelector('.sangos-dock-hint');
 
-    [sensor, hint, dockEl, presetMenuEl].forEach(el => {
+    [sensor, hint, dockClusterEl, presetMenuEl].forEach(el => {
       el.addEventListener('pointerenter', openDock);
       el.addEventListener('pointerleave', () => scheduleCloseDock(280));
     });
@@ -2485,9 +2518,10 @@
       presetMenuEl.hidden = !presetMenuEl.hidden;
     });
 
-    // Reorderable Core App Icons (4 Daily Immersion Apps: Watch, Dictionary, Cards, Profile)
-    const coreApps = DOCK_ATOMS.filter(a => !a.isUtility);
-    const utilApps = DOCK_ATOMS.filter(a => a.isUtility);
+    // Core 3 Daily Immersion Apps inside the Liquid-Glass Dock pill: Watch (Naruto), Dictionary, Cards
+    const coreApps = DOCK_ATOMS.filter(a => !a.isUtility && !a.isOutsideLeft);
+    const profileApp = DOCK_ATOMS.find(a => a.isOutsideLeft);
+    const settingsApp = DOCK_ATOMS.find(a => a.atom === 'settings');
     const orderedCore = (() => {
       if (!Array.isArray(os.dockOrder) || !os.dockOrder.length) return coreApps;
       const byId = new Map(coreApps.map(a => [a.atom, a]));
@@ -2697,19 +2731,40 @@
       coreWrap.appendChild(makeAtomDockBtn(app, true));
     }
 
-    const div = document.createElement('span');
-    div.className = 'sangos-dock-div';
-    dockEl.appendChild(div);
+    // LEFT (outside the dock pill, NO box): Pure floating circular user Profile PFP!
+    if (profileApp) {
+      const pfpBtn = document.createElement('button');
+      pfpBtn.type = 'button';
+      pfpBtn.id = 'sangos-dock-pfp';
+      pfpBtn.className = 'sangos-dock-pfp-btn';
+      pfpBtn.dataset.dockAtom = 'profile';
+      pfpBtn.innerHTML = `
+        <span class="sangos-dock-avatar" id="sangos-dock-avatar">N</span>
+        <span class="sangos-dock-badge" hidden></span>
+        <span class="sangos-dock-dot" aria-hidden="true"></span>
+        <span class="sangos-dock-tip">${profileApp.title}</span>
+      `;
+      pfpBtn.addEventListener('click', (e) => {
+        openAtomFromDock('profile', e.shiftKey);
+      });
+      pfpBtn.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        openAtomSplit('profile');
+        showToast('Split · Profile');
+      });
+      dockClusterEl.insertBefore(pfpBtn, dockEl);
+    }
 
-    // 1 Single Numeric Presets Cycle Button (Glyph IS the preset number: 0 = Bare, 1-4 = Presets)
+    // RIGHT (outside the dock pill): Two compact liquid-glass boxes stacked vertically (Preset / Settings)!
+    const sideStack = document.createElement('div');
+    sideStack.id = 'sangos-dock-side';
+
     dockPresetBtn = document.createElement('button');
     dockPresetBtn.type = 'button';
-    dockPresetBtn.className = 'sangos-dock-btn';
+    dockPresetBtn.className = 'sangos-side-box';
     dockPresetBtn.id = 'sangos-dock-presets';
     dockPresetBtn.innerHTML = `
-      <span class="sangos-dock-glyph">
-        <span class="sangos-preset-num" aria-hidden="true">0</span>
-      </span>
+      <span class="sangos-preset-num" aria-hidden="true">0</span>
       <span class="sangos-dock-tip">Presets · Click to cycle · Right-click menu</span>
     `;
     dockPresetBtn.addEventListener('click', () => {
@@ -2722,11 +2777,30 @@
       renderPresetMenu();
       presetMenuEl.hidden = !presetMenuEl.hidden;
     });
-    dockEl.appendChild(dockPresetBtn);
+    sideStack.appendChild(dockPresetBtn);
 
-    for (const app of utilApps) {
-      dockEl.appendChild(makeAtomDockBtn(app, false));
+    if (settingsApp) {
+      const setBtn = document.createElement('button');
+      setBtn.type = 'button';
+      setBtn.className = 'sangos-side-box';
+      setBtn.id = 'sangos-dock-settings';
+      setBtn.dataset.dockAtom = 'settings';
+      setBtn.innerHTML = `
+        ${settingsApp.svg}
+        <span class="sangos-dock-tip">${settingsApp.title}</span>
+      `;
+      setBtn.addEventListener('click', (e) => {
+        openAtomFromDock('settings', e.shiftKey);
+      });
+      setBtn.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        openAtomSplit('settings');
+        showToast('Split · Settings');
+      });
+      sideStack.appendChild(setBtn);
     }
+
+    dockClusterEl.appendChild(sideStack);
   }
 
   function syncSettingsWorkspaceControls() {
@@ -2770,7 +2844,7 @@
     }
 
     for (const app of DOCK_ATOMS) {
-      const btn = dockEl.querySelector(`[data-dock-atom="${app.atom}"]`);
+      const btn = dockClusterEl?.querySelector(`[data-dock-atom="${app.atom}"]`);
       if (!btn) continue;
       btn.classList.toggle('is-open', openSet.has(app.atom));
       btn.classList.toggle('is-focused', app.atom === os.focusedAtom);
@@ -2786,13 +2860,8 @@
         }
       }
       if (app.isAvatar) {
-        const srcPill = document.getElementById('b-acct');
-        const srcFace = document.getElementById('b-acct-face');
         const dstAv = btn.querySelector('#sangos-dock-avatar');
-        if (srcPill && dstAv) {
-          if (srcPill.style.background) dstAv.style.background = srcPill.style.background;
-          if (srcFace) dstAv.innerHTML = srcFace.innerHTML;
-        }
+        if (dstAv) applyAvatarToEl(dstAv);
       }
     }
 
@@ -3168,8 +3237,10 @@
     let tries = 0;
     const bgPoller = setInterval(() => {
       syncWallpaper();
-      if (os.lastBgUrl || ++tries > 15) clearInterval(bgPoller);
-    }, 350);
+      const spec = getActiveAvatarSpec();
+      if (spec.key !== os.lastAvatarKey) syncDockUI();
+      if ((os.lastBgUrl && spec.hasImg) || ++tries > 24) clearInterval(bgPoller);
+    }, 300);
 
     window.addEventListener('resize', () => applyLayout());
   }
