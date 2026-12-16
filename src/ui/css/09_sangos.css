@@ -1976,12 +1976,13 @@
     box-shadow: none;
   }
 
-  /* Right-Click Compact Liquid Glass Preset & Dock Quick Menu */
-  #sangos-preset-menu {
+  /* Right-Click Compact Liquid Glass Preset & OS App Context Menus */
+  #sangos-preset-menu,
+  #sangos-dock-ctx {
     position: absolute;
     bottom: calc(100% + 12px);
     right: 0;
-    min-width: 224px;
+    min-width: 196px;
     padding: 6px;
     border-radius: 16px;
     background: linear-gradient(165deg, rgba(24, 26, 38, .95) 0%, rgba(12, 13, 21, .96) 100%);
@@ -1990,13 +1991,38 @@
     backdrop-filter: blur(26px) saturate(190%);
     -webkit-backdrop-filter: blur(26px) saturate(190%);
     pointer-events: auto;
-    z-index: 98;
+    z-index: 112;
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
-  #sangos-preset-menu[hidden] {
+  #sangos-dock-ctx {
+    position: fixed;
+    bottom: auto;
+    right: auto;
+  }
+  #sangos-preset-menu[hidden],
+  #sangos-dock-ctx[hidden] {
     display: none !important;
+  }
+  :root[data-theme="washi"] #sangos-dock-ctx {
+    background: rgba(255, 255, 255, .96);
+    border-color: rgba(15, 23, 42, .14);
+    box-shadow: 0 16px 40px rgba(15, 23, 42, .16), inset 0 1px 0 rgba(255, 255, 255, 1);
+  }
+  .sangos-pm-item.is-danger {
+    color: #FDA4AF;
+  }
+  .sangos-pm-item.is-danger:hover {
+    background: rgba(244, 63, 94, .22);
+    color: #fff;
+  }
+  :root[data-theme="washi"] .sangos-pm-item.is-danger {
+    color: #E11D48;
+  }
+  :root[data-theme="washi"] .sangos-pm-item.is-danger:hover {
+    background: rgba(225, 29, 72, .14);
+    color: #9F1239;
   }
   #sangos-dock-zone[data-edge="left"] #sangos-preset-menu {
     bottom: 10px;
@@ -2174,7 +2200,7 @@
     flex: none;
   }
   #sangos-dock-zone[data-edge="left"] #sangos-dock-side {
-    flex-direction: row;
+    flex-direction: row-reverse;
     width: 68px;
     height: auto;
   }
@@ -2664,6 +2690,7 @@ body:not(.sangos-on) .sangos-wf-tear-btn {
   #sangos-chrome-layer,
   #sangos-snap-ghost,
   #sangos-snap-bar,
+  #sangos-dock-ctx,
   #sangos-drag-chip,
   #sangos-empty-desktop,
   #sangos-toast,

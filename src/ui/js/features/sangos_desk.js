@@ -51,13 +51,20 @@
   function isLauncherAtom(atom) {
     return typeof atom === 'string' && atom.startsWith('launcher:');
   }
+  function isVoidAtom(atom) {
+    return typeof atom === 'string' && atom.startsWith('void:');
+  }
   function isValidAtom(atom) {
     const a = normalizeAtomId(atom);
-    return VALID_ATOMS.has(a) || isLauncherAtom(a);
+    return VALID_ATOMS.has(a) || isLauncherAtom(a) || isVoidAtom(a);
   }
   let _launcherSeq = 1;
   function nextLauncherAtom() {
     return `launcher:${_launcherSeq++}`;
+  }
+  let _voidSeq = 1;
+  function nextVoidAtom() {
+    return `void:${_voidSeq++}`;
   }
 
   const ATOM_META = {
@@ -379,6 +386,7 @@
   let dockEl = null;
   let dockPresetBtn = null;
   let presetMenuEl = null;
+  let dockCtxEl = null;
   let dockAutopilotBtn = null;
   let dockFocusBtn = null;
   let snapGhostEl = null;
@@ -1032,9 +1040,16 @@
       focusAtom(atom);
       return;
     }
-    const target = hasAtom(tree, os.focusedAtom) ? os.focusedAtom : collectAtoms(tree)[0];
+    const allOpen = collectAtoms(tree);
+    const target = hasAtom(tree, os.focusedAtom) ? os.focusedAtom : (allOpen.find(a => !isVoidAtom(a)) || allOpen[0]);
     if (isLauncherAtom(target) && !forceSplit) {
       launchAtomIntoSlot(target, atom);
+      return;
+    }
+    // If Windows 11 Snap Bar left transparent wallpaper void slots, fill the first void slot cleanly!
+    const firstVoid = !forceSplit ? allOpen.find(isVoidAtom) : null;
+    if (firstVoid) {
+      launchAtomIntoSlot(firstVoid, atom);
       return;
     }
     openAtomSplit(atom, target);
@@ -1090,9 +1105,12 @@
     let tree = activeTree();
     if (!tree) return;
     tree = removeAtomFromTree(tree, atom);
-    setActiveTree(tree); // null when empty -> pure desktop wallpaper!
-    const rem = collectAtoms(activeTree());
-    os.focusedAtom = rem[rem.length - 1] || null;
+    const remAll = collectAtoms(tree);
+    const remReal = remAll.filter(a => !isVoidAtom(a));
+    // If no real tiles remain (only empty snap voids), return cleanly to bare wallpaper!
+    if (remReal.length === 0) tree = null;
+    setActiveTree(tree);
+    os.focusedAtom = remReal[remReal.length - 1] || null;
     os.focusMode = false;
     savePrefs();
     applyLayout();
@@ -1430,6 +1448,7 @@
     clearTimeout(resizeHideTimer);
     const html = [];
     for (const atom of rectMap.keys()) {
+      if (isVoidAtom(atom)) continue;
       html.push(`
         <div class="sangos-resize-card" data-veil-atom="${atom}">
           <div class="sangos-resize-icon">
@@ -1734,12 +1753,13 @@
 
     const tree = activeTree();
     const openAtoms = collectAtoms(tree);
+    const realAtoms = openAtoms.filter(a => !isVoidAtom(a));
     const openSet = new Set(openAtoms);
     const isMulti = openAtoms.length > 1;
-    const isEmptyDesktop = openAtoms.length === 0;
+    const isEmptyDesktop = realAtoms.length === 0;
 
-    if (!isEmptyDesktop && !openSet.has(os.focusedAtom)) {
-      os.focusedAtom = openAtoms[0];
+    if (!isEmptyDesktop && (!openSet.has(os.focusedAtom) || isVoidAtom(os.focusedAtom))) {
+      os.focusedAtom = realAtoms[0];
     } else if (isEmptyDesktop) {
       os.focusedAtom = null;
     }
@@ -1897,7 +1917,7 @@
     const atom = normalizeAtomId(targetAtom);
     if (!isValidAtom(atom)) return;
 
-    const existing = collectAtoms(activeTree()).filter(a => a !== atom && !isLauncherAtom(a));
+    const existing = collectAtoms(activeTree()).filter(a => a !== atom && !isLauncherAtom(a) && !isVoidAtom(a));
     const slots = new Array(tpl.zones.length);
     slots[zoneIdx] = atom;
     let ei = 0;
@@ -1906,7 +1926,8 @@
       if (ei < existing.length) {
         slots[i] = existing[ei++];
       } else {
-        slots[i] = nextLauncherAtom();
+        // Leave unfilled snap slots as pure transparent desktop wallpaper voids (no empty-launcher spam!)
+        slots[i] = nextVoidAtom();
       }
     }
 
@@ -1921,7 +1942,7 @@
 
   function populateSnapBarIcons(activeAtom) {
     if (!snapBarEl) return;
-    const others = collectAtoms(activeTree()).filter(a => a !== activeAtom && !isLauncherAtom(a));
+    const others = collectAtoms(activeTree()).filter(a => a !== activeAtom && !isLauncherAtom(a) && !isVoidAtom(a));
     snapBarEl.querySelectorAll('.sangos-snap-tpl').forEach(tplEl => {
       const zones = tplEl.querySelectorAll('.sangos-snap-zone');
       zones.forEach((zEl, idx) => {
@@ -2390,6 +2411,7 @@
     os.dockHideTimer = setTimeout(() => {
       if (dockEl?.classList.contains('is-reordering')) return;
       if (presetMenuEl && !presetMenuEl.hidden) return;
+      if (dockCtxEl && !dockCtxEl.hidden) return;
       if (dockZoneEl && !os.dockPinned && !dockClusterEl?.matches(':hover')) {
         dockZoneEl.classList.remove('dock-open');
         resetDockSizes();
@@ -2422,6 +2444,53 @@
     if (presetMenuEl) presetMenuEl.hidden = true;
   }
 
+  function closeDockCtxMenu() {
+    if (dockCtxEl) dockCtxEl.hidden = true;
+  }
+
+  function openDockCtxMenu(atom, anchorEl) {
+    if (!dockCtxEl) return;
+    closePresetMenu();
+    const a = normalizeAtomId(atom);
+    const label = getAtomLabel(a);
+    const isOpen = hasAtom(activeTree(), a);
+    const isFocused = isOpen && os.focusedAtom === a;
+    const rows = [];
+    if (isOpen) {
+      rows.push(`<button type="button" class="sangos-pm-item${isFocused ? ' is-active' : ''}" data-ctx-act="focus" data-ctx-atom="${a}"><span class="sangos-pm-num">◎</span><span class="sangos-pm-name">Focus ${label}</span></button>`);
+      rows.push(`<button type="button" class="sangos-pm-item" data-ctx-act="full" data-ctx-atom="${a}"><span class="sangos-pm-num">⤢</span><span class="sangos-pm-name">${os.focusMode && isFocused ? 'Exit Fullscreen' : 'Fullscreen'}</span></button>`);
+      rows.push(`<button type="button" class="sangos-pm-item" data-ctx-act="snap-l" data-ctx-atom="${a}"><span class="sangos-pm-num">◧</span><span class="sangos-pm-name">Snap Left</span></button>`);
+      rows.push(`<button type="button" class="sangos-pm-item" data-ctx-act="snap-r" data-ctx-atom="${a}"><span class="sangos-pm-num">◨</span><span class="sangos-pm-name">Snap Right</span></button>`);
+      rows.push(`<div class="sangos-pm-sep"></div>`);
+      rows.push(`<button type="button" class="sangos-pm-item is-danger" data-ctx-act="close" data-ctx-atom="${a}"><span class="sangos-pm-num">✕</span><span class="sangos-pm-name">Close ${label}</span></button>`);
+    } else {
+      rows.push(`<button type="button" class="sangos-pm-item" data-ctx-act="open" data-ctx-atom="${a}"><span class="sangos-pm-num">↗</span><span class="sangos-pm-name">Open ${label}</span></button>`);
+      rows.push(`<button type="button" class="sangos-pm-item" data-ctx-act="split" data-ctx-atom="${a}"><span class="sangos-pm-num">⊞</span><span class="sangos-pm-name">Split Alongside</span></button>`);
+      rows.push(`<button type="button" class="sangos-pm-item" data-ctx-act="snap-l" data-ctx-atom="${a}"><span class="sangos-pm-num">◧</span><span class="sangos-pm-name">Snap Left</span></button>`);
+      rows.push(`<button type="button" class="sangos-pm-item" data-ctx-act="snap-r" data-ctx-atom="${a}"><span class="sangos-pm-num">◨</span><span class="sangos-pm-name">Snap Right</span></button>`);
+    }
+    dockCtxEl.innerHTML = `<div class="sangos-pm-head">${label}</div>${rows.join('')}`;
+    dockCtxEl.hidden = false;
+    // Position cleanly anchored to the clicked Dock icon
+    if (anchorEl) {
+      const r = anchorEl.getBoundingClientRect();
+      const mw = 196;
+      const mh = dockCtxEl.offsetHeight || 180;
+      if (os.dockEdge === 'left') {
+        const left = Math.min(window.innerWidth - mw - 12, r.right + 12);
+        const top = Math.max(12, Math.min(window.innerHeight - mh - 12, r.top + r.height / 2 - mh / 2));
+        dockCtxEl.style.left = `${Math.round(left)}px`;
+        dockCtxEl.style.top = `${Math.round(top)}px`;
+      } else {
+        const left = Math.max(12, Math.min(window.innerWidth - mw - 12, r.left + r.width / 2 - mw / 2));
+        const top = Math.max(12, r.top - mh - 12);
+        dockCtxEl.style.left = `${Math.round(left)}px`;
+        dockCtxEl.style.top = `${Math.round(top)}px`;
+      }
+    }
+    openDock();
+  }
+
   function setDockEdge(edge) {
     if (edge !== 'bottom' && edge !== 'left') return;
     if (os.dockEdge === edge) return;
@@ -2450,10 +2519,35 @@
     dockClusterEl = dockZoneEl.querySelector('#sangos-dock-cluster');
     dockEl = dockZoneEl.querySelector('#sangos-dock');
 
+    dockCtxEl = document.createElement('div');
+    dockCtxEl.id = 'sangos-dock-ctx';
+    dockCtxEl.setAttribute('role', 'menu');
+    dockCtxEl.setAttribute('aria-label', 'App Window Actions');
+    dockCtxEl.hidden = true;
+    document.body.appendChild(dockCtxEl);
+    dockCtxEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ctx-act]');
+      if (!btn) return;
+      e.stopPropagation();
+      const act = btn.dataset.ctxAct;
+      const atom = btn.dataset.ctxAtom;
+      closeDockCtxMenu();
+      if (act === 'focus') focusAtom(atom);
+      else if (act === 'open') openAtomFromDock(atom, false);
+      else if (act === 'split') openAtomSplit(atom);
+      else if (act === 'full') {
+        if (!hasAtom(activeTree(), atom)) openAtomFromDock(atom, false);
+        os.focusedAtom = atom;
+        toggleFocusMode();
+      } else if (act === 'snap-l') applySnapTemplate('halves', 0, atom);
+      else if (act === 'snap-r') applySnapTemplate('halves', 1, atom);
+      else if (act === 'close') closeAtom(atom);
+    });
+
     const sensor = dockZoneEl.querySelector('.sangos-dock-sensor');
     const hint = dockZoneEl.querySelector('.sangos-dock-hint');
 
-    [sensor, hint, dockClusterEl, presetMenuEl].forEach(el => {
+    [sensor, hint, dockClusterEl, presetMenuEl, dockCtxEl].forEach(el => {
       el.addEventListener('pointerenter', openDock);
       el.addEventListener('pointerleave', () => scheduleCloseDock(280));
     });
@@ -2507,6 +2601,15 @@
     document.addEventListener('pointerdown', (e) => {
       if (presetMenuEl && !presetMenuEl.hidden && !presetMenuEl.contains(e.target) && !dockPresetBtn?.contains(e.target)) {
         closePresetMenu();
+      }
+      if (dockCtxEl && !dockCtxEl.hidden && !dockCtxEl.contains(e.target)) {
+        closeDockCtxMenu();
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closePresetMenu();
+        closeDockCtxMenu();
       }
     });
 
@@ -2721,8 +2824,8 @@
       });
       btn.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        openAtomSplit(app.atom);
-        showToast(`Split · ${ATOM_META[app.atom]?.label || app.atom}`);
+        e.stopPropagation();
+        openDockCtxMenu(app.atom, btn);
       });
       return btn;
     };
@@ -2749,8 +2852,8 @@
       });
       pfpBtn.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        openAtomSplit('profile');
-        showToast('Split · Profile');
+        e.stopPropagation();
+        openDockCtxMenu('profile', pfpBtn);
       });
       dockClusterEl.insertBefore(pfpBtn, dockEl);
     }
@@ -2794,8 +2897,8 @@
       });
       setBtn.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        openAtomSplit('settings');
-        showToast('Split · Settings');
+        e.stopPropagation();
+        openDockCtxMenu('settings', setBtn);
       });
       sideStack.appendChild(setBtn);
     }
