@@ -1092,9 +1092,6 @@
       const chrome = document.createElement('div');
       chrome.className = 'sangos-tile-chrome';
       const label = getAtomLabel(atom);
-      const icHtml = isLauncherAtom(atom)
-        ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`
-        : getAtomIconHtml(atom);
 
       chrome.innerHTML = `
         <div class="sangos-mac-lights" role="group" aria-label="Tile window controls">
@@ -1109,9 +1106,8 @@
           </button>
         </div>
         <span class="sangos-chrome-sep" aria-hidden="true"></span>
-        <span class="sangos-tile-title" title="${label}">
+        <span class="sangos-tile-title" title="Drag ${label}">
           <span class="sangos-drag-grip" aria-hidden="true"><svg width="8" height="12" viewBox="0 0 8 12" fill="currentColor"><circle cx="2" cy="2.5" r="1.1"/><circle cx="6" cy="2.5" r="1.1"/><circle cx="2" cy="6" r="1.1"/><circle cx="6" cy="6" r="1.1"/><circle cx="2" cy="9.5" r="1.1"/><circle cx="6" cy="9.5" r="1.1"/></svg></span>
-          <span class="sangos-tile-ic">${icHtml}</span>
           <span class="sangos-tile-pipe"></span>
         </span>
         ${atom === 'books' ? `<button type="button" class="sangos-chrome-btn rail-btn" title="Toggle Index Rail"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg></button>` : ''}

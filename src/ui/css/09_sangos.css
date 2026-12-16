@@ -1310,6 +1310,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .sangos-tile-pipe:empty {
+    display: none;
+  }
   .sangos-chrome-btn {
     width: 22px;
     height: 22px;
