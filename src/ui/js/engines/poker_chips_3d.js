@@ -1,18 +1,21 @@
 /* ============================================================================
- * SANGO 3D POKER CHIP EXCHANGE ENGINE (Three.js r170 WebGL2)
- * - Sculpted clay-composite poker chips with 6 inlaid casino edge spots,
- *   metallic inner track, clearcoat sheen, and 2x-DPI CanvasTexture Japanese faces
- * - Real proportional 3D stacked chip towers for both players (feel the flex!)
- * - Table-slide deceleration + damped gyroscopic coin-wobble physics
+ * SANGO 3D WOODEN POKER TABLE & CHIP EXCHANGE ENGINE (Three.js r170 WebGL2)
+ * - Grounded on a procedural 3D Dark Walnut / Warm Hinoki beveled wooden table
+ * - True 1:1 linear proportional 3D stacked chip towers (feel the exact Flex gap!)
+ * - 2 staggered casino rows of up to 10 clay-composite chips with inlaid edge spots
+ * - Full physical 3D grab & fling: throw left into your pile (Yes), fling down off
+ *   table into trash or throw right back onto peer's pile (No), drop mid to wobble home
  * - Dual-theme Dark Obsidian & Washi Paper parity, off-tab GPU pause, zero leaks
  * ============================================================================ */
 
 const SangoPoker3D = (() => {
-  const CHIP_R = 0.94;
-  const CHIP_H = 0.175;
+  const CHIP_R = 0.86;
+  const CHIP_H = 0.182;
   const CHIP_SEG = 44;
-  const MAX_STACK_CHIPS = 88;
-  const REST_ROT_Y = Math.PI * 0.5; // Aligns CylinderGeometry top-cap UV upright toward camera!
+  const MAX_STACK_CHIPS = 160;
+  const ACTIVE_CHIP_SCALE = 1.26;
+  const REST_TILT_X = 0.38; // Angled clearly toward the user for effortless Japanese legibility!
+  const REST_ROT_Y = Math.PI * 0.5; // Aligns CylinderGeometry top-cap UV upright toward camera
 
   const st = {
     THREE: null,
@@ -35,16 +38,20 @@ const SangoPoker3D = (() => {
     peerCount: 0,
     meName: '',
     peerName: '',
+    halfVisW: 11.4,
+    tableSpanW: 26,
 
-    // Shared geometries & materials
+    // Shared geometries & caches
     chipGeom: null,
     shadowGeom: null,
     shadowTex: null,
+    tableMesh: null,
+    tableRimMesh: null,
+    woodTexCache: new Map(),
     sideTexCache: new Map(),
-    backTexCache: new Map(),
     faceTexCache: new Map(),
 
-    // 3D Stack Towers (InstancedMesh — 1 draw call per player pile!)
+    // 3D Stack Towers (InstancedMesh — 1 draw call per player!)
     meTowerGroup: null,
     peerTowerGroup: null,
     meInst: null,
@@ -60,13 +67,18 @@ const SangoPoker3D = (() => {
     meTowerRuffle: 0,
     peerTowerRuffle: 0,
 
-    // 6 active center table chips + flying claimed/skipped chips
-    slots: [],   // [{ word, sub, isKata, isLead, mesh, shadow, x,y,z, tx,ty,tz, vx,vy,vz, rotY, spinV, wobbleAmp, wobblePhase, lift, tiltX, tiltZ, entering }]
-    flyers: [],  // [{ mode, mesh, shadow, t, dur, sx,sy,sz, cx,cy,cz, ex,ey,ez, spinV, onDone }]
+    // Active center poker chips (up to 10 in 2 staggered rows!) + flying chips
+    slots: [],
+    flyers: [],
     hoverIdx: -1,
     hoverNx: 0,
     hoverNy: 0,
-    tableW: 12.8,
+
+    // Physical 3D Grab & Fling state
+    grab: null, // { word, slot, startClientX, startClientY, movedPx, targetX, targetZ, vx, vz, samples:[], zone: '' }
+    raycaster: null,
+    grabPlane: null,
+    ndcVec: null,
     disposed: false,
   };
 
@@ -105,9 +117,9 @@ const SangoPoker3D = (() => {
     cv.height = 128;
     const ctx = cv.getContext('2d');
     const g = ctx.createRadialGradient(64, 64, 10, 64, 64, 62);
-    g.addColorStop(0, 'rgba(0,0,0,0.62)');
-    g.addColorStop(0.55, 'rgba(0,0,0,0.34)');
-    g.addColorStop(0.84, 'rgba(0,0,0,0.10)');
+    g.addColorStop(0, 'rgba(0,0,0,0.68)');
+    g.addColorStop(0.55, 'rgba(0,0,0,0.38)');
+    g.addColorStop(0.84, 'rgba(0,0,0,0.12)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 128, 128);
@@ -115,6 +127,197 @@ const SangoPoker3D = (() => {
     tex.colorSpace = THREE.SRGBColorSpace;
     st.shadowTex = tex;
     return tex;
+  }
+
+  // Procedural seamless solid Warm Amber Mahogany (Dark) or Honey Hinoki (Washi) luxury tabletop — ZERO plank boards!
+  function getWoodTex(THREE, theme) {
+    if (st.woodTexCache.has(theme)) return st.woodTexCache.get(theme);
+    const W = 1024;
+    const H = 512;
+    const cv = document.createElement('canvas');
+    cv.width = W;
+    cv.height = H;
+    const ctx = cv.getContext('2d');
+    const isWashi = theme === 'washi';
+
+    // Seamless warm glowing mahogany / cherry wood slab base (warm tungsten lamp pool in center!)
+    const baseGrad = ctx.createRadialGradient(W * 0.5, H * 0.48, 30, W * 0.5, H * 0.5, W * 0.56);
+    if (isWashi) {
+      baseGrad.addColorStop(0, '#F3DAB0');
+      baseGrad.addColorStop(0.52, '#E5BF89');
+      baseGrad.addColorStop(0.85, '#CF9E64');
+      baseGrad.addColorStop(1, '#B8834B');
+    } else {
+      baseGrad.addColorStop(0, '#6A3116');
+      baseGrad.addColorStop(0.38, '#4E220E');
+      baseGrad.addColorStop(0.76, '#341509');
+      baseGrad.addColorStop(1, '#200C05');
+    }
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Continuous organic sweeping cathedral wood grain across the ENTIRE solid slab (zero seams, zero boards!)
+    const layers = 96;
+    for (let g = 0; g < layers; g++) {
+      const t = g / layers;
+      const baseY = t * H;
+      const waveA = 14 + Math.sin(g * 0.7) * 9;
+      const waveB = 5 + Math.cos(g * 1.3) * 4;
+      const phase = g * 0.31;
+      ctx.beginPath();
+      for (let x = 0; x <= W; x += 20) {
+        const nx = x / W;
+        // Subtle organic hardwood cathedral arch near center-left & center-right
+        const arch = Math.sin(nx * Math.PI * 2.2 + phase * 0.4) * waveA
+          + Math.sin(nx * Math.PI * 5.8 + phase) * waveB
+          + Math.cos((nx - 0.5) * 4.5) * 7 * (t - 0.5);
+        const wy = baseY + arch;
+        if (x === 0) ctx.moveTo(x, wy);
+        else ctx.lineTo(x, wy);
+      }
+      if (isWashi) {
+        ctx.strokeStyle = g % 3 === 0 ? 'rgba(138,76,28,0.14)' : 'rgba(180,112,50,0.08)';
+      } else {
+        ctx.strokeStyle = g % 4 === 0
+          ? 'rgba(18,5,1,0.30)'
+          : (g % 2 === 0 ? 'rgba(218,112,48,0.11)' : 'rgba(255,156,74,0.055)');
+      }
+      ctx.lineWidth = g % 5 === 0 ? 2.6 : 1.3;
+      ctx.stroke();
+    }
+
+    // Subtle warm inlaid poker-table betting oval hairline (adds authentic luxury poker table character!)
+    ctx.save();
+    const padX = W * 0.085;
+    const padY = H * 0.14;
+    const rx = (W - padX * 2) * 0.5;
+    const ry = (H - padY * 2) * 0.5;
+    ctx.beginPath();
+    ctx.ellipse(W * 0.5, H * 0.5, rx, ry, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = isWashi ? 'rgba(146,88,36,0.22)' : 'rgba(255,184,108,0.20)';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.restore();
+
+    // Warm orange tungsten overhead pool highlight
+    const lamp = ctx.createRadialGradient(W * 0.5, H * 0.48, 24, W * 0.5, H * 0.48, W * 0.46);
+    if (isWashi) {
+      lamp.addColorStop(0, 'rgba(255,244,218,0.34)');
+      lamp.addColorStop(0.65, 'rgba(255,220,165,0.08)');
+      lamp.addColorStop(1, 'rgba(140,80,30,0)');
+    } else {
+      lamp.addColorStop(0, 'rgba(255,164,76,0.26)');
+      lamp.addColorStop(0.55, 'rgba(220,104,34,0.08)');
+      lamp.addColorStop(1, 'rgba(0,0,0,0)');
+    }
+    ctx.fillStyle = lamp;
+    ctx.fillRect(0, 0, W, H);
+
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    st.woodTexCache.set(theme, tex);
+    return tex;
+  }
+
+  function makeStadiumShape(THREE, totalW, depth) {
+    const r = depth * 0.5;
+    const halfStraight = Math.max(0.5, totalW * 0.5 - r);
+    const shape = new THREE.Shape();
+    shape.moveTo(-halfStraight, -r);
+    shape.lineTo(halfStraight, -r);
+    shape.absarc(halfStraight, 0, r, -Math.PI * 0.5, Math.PI * 0.5, false);
+    shape.lineTo(-halfStraight, r);
+    shape.absarc(-halfStraight, 0, r, Math.PI * 0.5, Math.PI * 1.5, false);
+    return shape;
+  }
+
+  function buildWoodenTable(THREE) {
+    if (st.tableMesh) {
+      st.scene.remove(st.tableMesh);
+      st.tableMesh.traverse(o => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
+          else o.material.dispose();
+        }
+      });
+      st.tableMesh = null;
+    }
+    if (st.tableRimMesh) {
+      st.scene.remove(st.tableRimMesh);
+      st.tableRimMesh.geometry.dispose();
+      st.tableRimMesh.material.dispose();
+      st.tableRimMesh = null;
+    }
+
+    const isWashi = st.theme === 'washi';
+    const woodTex = getWoodTex(THREE, st.theme);
+    // Curved oval luxury poker table fits 100% INSIDE the viewport with smooth rounded ends — ZERO cut-offs, ZERO clipping!
+    const tableW = Math.max(19.2, Math.min(26.0, st.halfVisW * 1.94));
+    const tableD = 8.4;
+    const tableH = 0.44;
+    st.tableSpanW = tableW;
+
+    const group = new THREE.Group();
+
+    // 1. Sculpted beveled solid mahogany poker table slab (ExtrudeGeometry)
+    const shape = makeStadiumShape(THREE, tableW, tableD);
+    const extrudeGeom = new THREE.ExtrudeGeometry(shape, {
+      depth: tableH,
+      bevelEnabled: true,
+      bevelThickness: 0.14,
+      bevelSize: 0.16,
+      bevelSegments: 5,
+      curveSegments: 36,
+    });
+    // Normalize top planar UVs to [0..1] across tableW x tableD so the seamless wood grain maps cleanly!
+    const posAttr = extrudeGeom.attributes.position;
+    const uvAttr = extrudeGeom.attributes.uv;
+    for (let i = 0; i < posAttr.count; i++) {
+      const px = posAttr.getX(i);
+      const py = posAttr.getY(i);
+      uvAttr.setXY(i, (px + tableW * 0.5) / tableW, (py + tableD * 0.5) / tableD);
+    }
+    uvAttr.needsUpdate = true;
+
+    const topMat = new THREE.MeshPhysicalMaterial({
+      map: woodTex,
+      roughness: isWashi ? 0.58 : 0.54,
+      metalness: 0.03,
+      clearcoat: isWashi ? 0.12 : 0.16,
+      clearcoatRoughness: 0.44,
+      envMapIntensity: 0.48,
+    });
+    const edgeMat = new THREE.MeshPhysicalMaterial({
+      color: isWashi ? 0xAE7E49 : 0x2A1107,
+      roughness: 0.56,
+      metalness: 0.08,
+      clearcoat: 0.22,
+      clearcoatRoughness: 0.36,
+      envMapIntensity: 0.42,
+    });
+    const slab = new THREE.Mesh(extrudeGeom, [topMat, edgeMat]);
+    // Rotate flat onto XZ plane with top surface resting cleanly at y = -0.005 (flush beneath every chip!)
+    slab.rotation.x = Math.PI * 0.5;
+    slab.position.set(0, -0.145, 0.42);
+    group.add(slab);
+
+    // 2. Soft grounded ambient shadow underneath the curved poker table
+    const shMat = new THREE.MeshBasicMaterial({
+      map: getShadowTex(THREE),
+      transparent: true,
+      opacity: isWashi ? 0.24 : 0.58,
+      depthWrite: false,
+    });
+    const underSh = new THREE.Mesh(st.shadowGeom, shMat);
+    underSh.rotation.x = -Math.PI * 0.5;
+    underSh.scale.set(tableW * 1.08, tableD * 1.18, 1);
+    underSh.position.set(0, -tableH - 0.32, 0.55);
+    group.add(underSh);
+
+    st.scene.add(group);
+    st.tableMesh = group;
   }
 
   // Procedural casino clay side-edge texture: 6 alternating inlaid stripes + subtle milled grip
@@ -132,30 +335,22 @@ const SangoPoker3D = (() => {
     ctx.fillStyle = baseCol;
     ctx.fillRect(0, 0, 512, 64);
 
-    // Subtle vertical clay-composite edge milling lines
     ctx.fillStyle = isWashi ? 'rgba(15,23,42,0.06)' : 'rgba(255,255,255,0.045)';
-    for (let x = 0; x < 512; x += 6) {
-      ctx.fillRect(x, 0, 2, 64);
-    }
+    for (let x = 0; x < 512; x += 6) ctx.fillRect(x, 0, 2, 64);
 
-    // 6 bold radial inlaid casino edge stripes (classic Monte Carlo / Paulson pattern)
     const spots = 6;
     const step = 512 / spots;
     for (let i = 0; i < spots; i++) {
       const cx = i * step + step * 0.5;
-      // Wide main color clay inlay
       ctx.fillStyle = accentHex;
       ctx.fillRect(cx - 19, 0, 38, 64);
-      // Crisp twin ivory/platinum micro-pins flanking center
       ctx.fillStyle = pinCol;
       ctx.fillRect(cx - 5, 0, 10, 64);
-      // Hairline bevel shadows on inlay seams
       ctx.fillStyle = 'rgba(0,0,0,0.28)';
       ctx.fillRect(cx - 20, 0, 1.5, 64);
       ctx.fillRect(cx + 19, 0, 1.5, 64);
     }
 
-    // Top & bottom chamfer specular bands
     const topGrad = ctx.createLinearGradient(0, 0, 0, 12);
     topGrad.addColorStop(0, 'rgba(255,255,255,0.42)');
     topGrad.addColorStop(1, 'rgba(255,255,255,0)');
@@ -176,7 +371,6 @@ const SangoPoker3D = (() => {
     return tex;
   }
 
-  // Procedural luxury top face texture for stacked & active chips
   function createFaceTex(THREE, word, subTag, accentHex, isKata, isLead, theme, isStackCap = false) {
     const key = `${word}|${subTag}|${accentHex}|${isKata ? 1 : 0}|${isLead ? 1 : 0}|${theme}|${isStackCap ? 1 : 0}`;
     if (st.faceTexCache.has(key)) return st.faceTexCache.get(key);
@@ -190,7 +384,6 @@ const SangoPoker3D = (() => {
     const R = S * 0.495;
     const isWashi = theme === 'washi';
 
-    // 1. Outer molded clay body
     ctx.save();
     ctx.beginPath();
     ctx.arc(c, c, R, 0, Math.PI * 2);
@@ -209,7 +402,6 @@ const SangoPoker3D = (() => {
     ctx.fillStyle = bodyGrad;
     ctx.fillRect(0, 0, S, S);
 
-    // 2. 6 Radial Casino Edge Spots wrapping onto the top rim (aligned with side stripes!)
     const spots = 6;
     for (let i = 0; i < spots; i++) {
       const a0 = (i / spots) * Math.PI * 2;
@@ -221,7 +413,6 @@ const SangoPoker3D = (() => {
       ctx.fillStyle = accentHex;
       ctx.fill();
 
-      // Inner white/platinum center pinstripe
       ctx.beginPath();
       ctx.moveTo(c, c);
       ctx.arc(c, c, R + 2, a0 - 0.055, a0 + 0.055);
@@ -230,14 +421,12 @@ const SangoPoker3D = (() => {
       ctx.fill();
     }
 
-    // 3. Outer molded lip bevel ring
     ctx.beginPath();
     ctx.arc(c, c, R * 0.96, 0, Math.PI * 2);
     ctx.strokeStyle = isWashi ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.22)';
     ctx.lineWidth = S * 0.012;
     ctx.stroke();
 
-    // 4. Recessed Center Medallion (covers the inner portion of edge spots cleanly)
     const medR = R * 0.775;
     ctx.beginPath();
     ctx.arc(c, c, medR, 0, Math.PI * 2);
@@ -254,7 +443,6 @@ const SangoPoker3D = (() => {
     ctx.fillStyle = medGrad;
     ctx.fill();
 
-    // Recessed rim inner shadow + subtle metallic collar
     ctx.lineWidth = S * 0.016;
     ctx.strokeStyle = isWashi ? 'rgba(15,23,42,0.16)' : 'rgba(0,0,0,0.62)';
     ctx.stroke();
@@ -269,22 +457,17 @@ const SangoPoker3D = (() => {
         : (isWashi ? 'rgba(15,23,42,0.20)' : 'rgba(255,255,255,0.22)'));
     ctx.stroke();
 
-    // 5. Fine Dashed Casino Micro-Track Inside Medallion
     ctx.save();
     ctx.beginPath();
     ctx.arc(c, c, medR * 0.875, 0, Math.PI * 2);
     ctx.setLineDash([S * 0.022, S * 0.022]);
     ctx.lineWidth = S * 0.0055;
-    ctx.strokeStyle = isWashi
-      ? 'rgba(15,23,42,0.18)'
-      : mixHex('#FFFFFF', accentHex, 0.45);
+    ctx.strokeStyle = isWashi ? 'rgba(15,23,42,0.18)' : mixHex('#FFFFFF', accentHex, 0.45);
     ctx.globalAlpha = isWashi ? 0.55 : 0.36;
     ctx.stroke();
     ctx.restore();
 
-    // 6. Crisp Typography or Stack Emblem
     if (isStackCap) {
-      // Elegant minimalist Sango diamond + coral crest on stack caps
       ctx.save();
       ctx.translate(c, c);
       ctx.rotate(Math.PI / 4);
@@ -328,20 +511,17 @@ const SangoPoker3D = (() => {
       }
     }
 
-    // Subtle specular sheen across upper-left arc
     const gloss = ctx.createLinearGradient(0, 0, S * 0.72, S * 0.72);
     gloss.addColorStop(0, isWashi ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.12)');
     gloss.addColorStop(0.45, 'rgba(255,255,255,0)');
     ctx.fillStyle = gloss;
     ctx.fillRect(0, 0, S, S);
-
     ctx.restore();
 
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
-    // Cap cache size cleanly so memory stays bounded during marathon sessions
-    if (st.faceTexCache.size > 160) {
+    if (st.faceTexCache.size > 180) {
       const firstKey = st.faceTexCache.keys().next().value;
       const old = st.faceTexCache.get(firstKey);
       if (old) old.dispose();
@@ -367,89 +547,97 @@ const SangoPoker3D = (() => {
       new THREE.MeshPhysicalMaterial({ map: faceTex, ...common }),
       new THREE.MeshPhysicalMaterial({ map: backTex, ...common }),
     ];
-    const mesh = new THREE.Mesh(st.chipGeom, mats);
-    return mesh;
+    return new THREE.Mesh(st.chipGeom, mats);
   }
 
   function disposeChipMesh(mesh) {
     if (!mesh) return;
-    if (Array.isArray(mesh.material)) {
-      mesh.material.forEach(m => m.dispose());
-    } else if (mesh.material) {
-      mesh.material.dispose();
-    }
+    if (Array.isArray(mesh.material)) mesh.material.forEach(m => m.dispose());
+    else if (mesh.material) mesh.material.dispose();
   }
 
   function makeShadowMesh(THREE, radiusMul = 1.28) {
     const mat = new THREE.MeshBasicMaterial({
       map: getShadowTex(THREE),
       transparent: true,
-      opacity: st.theme === 'washi' ? 0.24 : 0.62,
+      opacity: st.theme === 'washi' ? 0.30 : 0.68,
       depthWrite: false,
     });
     const m = new THREE.Mesh(st.shadowGeom, mat);
     m.rotation.x = -Math.PI / 2;
     m.scale.setScalar(CHIP_R * 2 * radiusMul);
-    m.position.y = 0.004;
+    m.position.y = 0.005;
     return m;
   }
 
-  // Compute organic multi-column poker chip tower layout reflecting real count magnitude!
-  function computeTowerLayout(count, side) {
-    const n = Math.max(0, Number(count) || 0);
-    // Dramatic visual Flex scaling: 20 -> 11 chips, 278 -> 49 chips, 712 -> 84 chips!
-    const total = n === 0 ? 0 : Math.max(3, Math.min(MAX_STACK_CHIPS, Math.round(Math.pow(n, 0.56) * 2.12)));
+  // TRUE 1:1 LINEAR FLEX RATIO!
+  // Leader gets up to 144 chips across 6 towering stacks (up to 28 chips high);
+  // Trailing player gets strictly linear `leaderChips * (myCount / maxCount)` AND proportional height cap!
+  function computeProportionalChipCounts() {
+    const meN = Math.max(0, Number(st.meCount) || 0);
+    const peerN = Math.max(0, Number(st.peerCount) || 0);
+    const maxN = Math.max(meN, peerN, 1);
+    const leaderBudget = Math.min(144, Math.max(18, Math.round(Math.pow(maxN, 0.64) * 2.15)));
+    const meVis = meN <= 0 ? 0 : Math.max(2, Math.min(MAX_STACK_CHIPS, Math.round(leaderBudget * (meN / maxN))));
+    const peerVis = peerN <= 0 ? 0 : Math.max(2, Math.min(MAX_STACK_CHIPS, Math.round(leaderBudget * (peerN / maxN))));
+    return { meVis, peerVis };
+  }
+
+  const TOWER_COL_OFFSETS = [
+    { x: 0.0,   z: 0.10,  w: 1.00 }, // Primary hero column
+    { x: -1.10, z: -0.95, w: 0.90 }, // Back-outer tall column
+    { x: 0.92,  z: -1.18, w: 0.80 }, // Back-inner column
+    { x: -1.85, z: 0.35,  w: 0.72 }, // Far-outer column
+    { x: -0.45, z: 1.48,  w: 0.62 }, // Front splash stack
+    { x: -1.95, z: -1.45, w: 0.68 }, // Deep empire column (for huge stacks!)
+  ];
+
+  function computeTowerLayout(totalChips, side) {
+    const total = Math.max(0, Math.min(MAX_STACK_CHIPS, Number(totalChips) || 0));
     const sign = side === 'me' ? -1 : 1;
 
-    // Cluster anchor positions (up to 5 tight high-roller poker columns in a full-width semi-cluster!)
-    const colOffsets = [
-      { x: 0.0,   z: 0.15,  maxH: 22 }, // Hero front-inner tower
-      { x: -1.15, z: -0.95, maxH: 20 }, // Back-outer tall tower
-      { x: 0.92,  z: -1.25, maxH: 17 }, // Back-inner tower
-      { x: -1.85, z: 0.45,  maxH: 15 }, // Far-outer front tower
-      { x: -0.35, z: 1.55,  maxH: 10 }, // Low front splash stack
-    ];
+    // Proportional height cap ensures a 3x smaller count is visibly MUCH SHORTER as well as narrower!
+    const heroCap = Math.max(5, Math.min(24, Math.round(Math.pow(total, 0.65) * 0.96)));
+    const colCaps = TOWER_COL_OFFSETS.map(o => Math.max(3, Math.round(heroCap * o.w)));
+    const colCounts = TOWER_COL_OFFSETS.map(() => 0);
 
-    const colCounts = colOffsets.map(() => 0);
     let rem = total;
-    // Distribute in weighted rounds so larger counts visibly spawn taller AND more towers!
     let guard = 0;
-    while (rem > 0 && guard < 200) {
+    while (rem > 0 && guard < 260) {
       guard++;
-      for (let c = 0; c < colOffsets.length && rem > 0; c++) {
-        // Only unlock outer towers once inner towers have real height
-        if (c === 1 && colCounts[0] < 7) continue;
-        if (c === 2 && colCounts[1] < 6) continue;
-        if (c === 3 && colCounts[2] < 5) continue;
-        if (c === 4 && colCounts[3] < 4) continue;
-        if (colCounts[c] < colOffsets[c].maxH) {
+      for (let c = 0; c < TOWER_COL_OFFSETS.length && rem > 0; c++) {
+        if (c === 1 && colCounts[0] < Math.min(6, colCaps[0])) continue;
+        if (c === 2 && colCounts[1] < Math.min(6, colCaps[1])) continue;
+        if (c === 3 && colCounts[2] < Math.min(5, colCaps[2])) continue;
+        if (c === 4 && colCounts[3] < Math.min(5, colCaps[3])) continue;
+        if (c === 5 && colCounts[4] < Math.min(5, colCaps[4])) continue;
+        if (colCounts[c] < colCaps[c]) {
           colCounts[c]++;
           rem--;
         }
       }
       if (guard > 60 && rem > 0) {
-        // Fill any remaining capacity
-        for (let c = 0; c < colOffsets.length && rem > 0; c++) {
-          if (colCounts[c] < colOffsets[c].maxH) { colCounts[c]++; rem--; }
+        for (let c = 0; c < TOWER_COL_OFFSETS.length && rem > 0; c++) {
+          if (colCounts[c] < 32) { colCounts[c]++; rem--; }
         }
       }
     }
 
-    const baseX = sign * 7.65;
+    // Nestle stacks cleanly inside the curved left & right oval wings of the mahogany poker table!
+    const baseX = sign * Math.max(6.8, Math.min(9.6, st.halfVisW * 0.67));
     const items = [];
-    // Deterministic seeded jitter per chip so stacks look hand-stacked (never robotic!)
     const hash = (a, b) => {
       const s = Math.sin(a * 127.1 + b * 311.7 + (side === 'me' ? 11.3 : 47.9)) * 43758.5453;
       return s - Math.floor(s);
     };
 
-    for (let c = 0; c < colOffsets.length; c++) {
+    for (let c = 0; c < TOWER_COL_OFFSETS.length; c++) {
       const h = colCounts[c];
-      const cx = baseX + colOffsets[c].x * (sign === -1 ? 1 : -1) * 0.92;
-      const cz = colOffsets[c].z * 0.88 - 0.15;
+      const cx = baseX + TOWER_COL_OFFSETS[c].x * (sign === -1 ? 1 : -1) * 0.88;
+      const cz = TOWER_COL_OFFSETS[c].z * 0.86 - 0.10;
       for (let layer = 0; layer < h; layer++) {
-        const jx = (hash(c, layer) - 0.5) * 0.055;
-        const jz = (hash(c + 7, layer) - 0.5) * 0.055;
+        const jx = (hash(c, layer) - 0.5) * 0.05;
+        const jz = (hash(c + 7, layer) - 0.5) * 0.05;
         const ry = hash(c + 19, layer) * Math.PI * 2;
         items.push({
           col: c,
@@ -464,25 +652,17 @@ const SangoPoker3D = (() => {
     return { items, colCounts, baseX };
   }
 
-  function buildTowerMesh(THREE, side, accentHex, count) {
+  function buildTowerMesh(THREE, side, accentHex, totalChips) {
     const group = new THREE.Group();
-    const layout = computeTowerLayout(count, side);
-
-    // Base soft contact shadow under each populated column
-    const colOffsets = [
-      { x: 0.0,   z: 0.15 },
-      { x: -1.15, z: -0.95 },
-      { x: 0.92,  z: -1.25 },
-      { x: -1.85, z: 0.45 },
-      { x: -0.35, z: 1.55 },
-    ];
+    const layout = computeTowerLayout(totalChips, side);
     const sign = side === 'me' ? -1 : 1;
+
     layout.colCounts.forEach((h, idx) => {
       if (h <= 0) return;
-      const sh = makeShadowMesh(THREE, 1.34);
-      sh.position.x = layout.baseX + colOffsets[idx].x * (sign === -1 ? 1 : -1) * 0.92;
-      sh.position.z = colOffsets[idx].z * 0.88 - 0.15;
-      sh.material.opacity = (st.theme === 'washi' ? 0.22 : 0.58) * Math.min(1, 0.55 + h * 0.03);
+      const sh = makeShadowMesh(THREE, 1.38);
+      sh.position.x = layout.baseX + TOWER_COL_OFFSETS[idx].x * (sign === -1 ? 1 : -1) * 0.88;
+      sh.position.z = TOWER_COL_OFFSETS[idx].z * 0.86 - 0.10;
+      sh.material.opacity = (st.theme === 'washi' ? 0.28 : 0.68) * Math.min(1, 0.58 + h * 0.028);
       group.add(sh);
     });
 
@@ -508,10 +688,8 @@ const SangoPoker3D = (() => {
   }
 
   function updateTowerMatrices(inst, layout, visibleCount, bounce, ruffle, nowSec) {
-    if (!inst) return;
-    const THREE = st.THREE;
-    if (!THREE) return;
-    const dummy = new THREE.Object3D();
+    if (!inst || !st.THREE) return;
+    const dummy = new st.THREE.Object3D();
     const count = Math.min(visibleCount, layout.length);
     inst.count = count;
     const topIdx = count - 1;
@@ -520,16 +698,15 @@ const SangoPoker3D = (() => {
       let dy = 0;
       let rx = 0;
       let rz = 0;
-      // Top 4 chips respond to landing impact bounce & playful hover ruffle!
       const distFromTop = topIdx - i;
-      if (distFromTop <= 3 && (bounce > 0.002 || ruffle > 0.002)) {
-        const w = 1 - distFromTop * 0.24;
-        dy += bounce * w * 0.22 + ruffle * w * (0.08 + Math.sin(nowSec * 9 - distFromTop * 0.9) * 0.04);
+      if (distFromTop <= 4 && (bounce > 0.002 || ruffle > 0.002)) {
+        const w = 1 - distFromTop * 0.20;
+        dy += bounce * w * 0.24 + ruffle * w * (0.10 + Math.sin(nowSec * 9.5 - distFromTop * 0.9) * 0.045);
         rx += Math.sin(nowSec * 18 + i) * bounce * w * 0.16;
         rz += Math.cos(nowSec * 16 + i) * bounce * w * 0.14;
       }
       dummy.position.set(it.x, it.y + dy, it.z);
-      dummy.rotation.set(rx, it.ry + ruffle * (distFromTop === 0 ? 0.28 : 0), rz);
+      dummy.rotation.set(rx, it.ry + ruffle * (distFromTop === 0 ? 0.32 : 0), rz);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
@@ -537,14 +714,28 @@ const SangoPoker3D = (() => {
     inst.instanceMatrix.needsUpdate = true;
   }
 
+  // 2 spacious staggered casino rows — larger, closer, angled toward the user!
   function getSlotCoords(idx, totalSlots) {
     const n = Math.max(1, totalSlots);
-    // Generous, crisp casino crescent across the full center table with clean separation from both towers!
-    const spreadW = 10.6;
-    const step = n > 1 ? spreadW / (n - 1) : 0;
-    const x = -spreadW / 2 + idx * step;
-    const u = n > 1 ? (idx / (n - 1)) * 2 - 1 : 0; // -1..1
-    const z = 1.05 - (1 - u * u) * 0.55;
+    const centerClearW = Math.max(7.8, Math.min(11.6, st.halfVisW * 0.88));
+    if (n <= 5) {
+      const step = n > 1 ? centerClearW / (n - 1) : 0;
+      const x = -centerClearW / 2 + idx * step;
+      const u = n > 1 ? (idx / (n - 1)) * 2 - 1 : 0;
+      return { x, y: CHIP_H * 0.5, z: 1.55 - (1 - u * u) * 0.30 };
+    }
+    const frontN = Math.ceil(n / 2);
+    const backN = n - frontN;
+    const isFront = idx < frontN;
+    const rowIdx = isFront ? idx : (idx - frontN);
+    const rowCount = isFront ? frontN : backN;
+    const rowW = isFront ? centerClearW : (centerClearW * 0.88);
+    const step = rowCount > 1 ? rowW / (rowCount - 1) : 0;
+    const x = -rowW / 2 + rowIdx * step;
+    const u = rowCount > 1 ? (rowIdx / (rowCount - 1)) * 2 - 1 : 0;
+    const z = isFront
+      ? (2.42 - (1 - u * u) * 0.30)
+      : (0.05 - (1 - u * u) * 0.22);
     return { x, y: CHIP_H * 0.5, z };
   }
 
@@ -555,13 +746,13 @@ const SangoPoker3D = (() => {
       const top = layout[Math.min(vis - 1, layout.length - 1)];
       return { x: top.x, y: top.y + CHIP_H * 1.1, z: top.z };
     }
-    return { x: (side === 'me' ? -1 : 1) * 7.65, y: 0.4, z: 0 };
+    return { x: (side === 'me' ? -1 : 1) * Math.max(6.8, Math.min(9.6, st.halfVisW * 0.67)), y: 0.4, z: 0 };
   }
 
   function setupEnvironment(THREE, renderer, scene) {
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(st.theme === 'washi' ? 0xEAE6DE : 0x0B0E1A);
+    envScene.background = new THREE.Color(st.theme === 'washi' ? 0xF3E6D3 : 0x1A0C06);
     const addPanel = (x, y, z, w, h, col) => {
       const p = new THREE.Mesh(
         new THREE.PlaneGeometry(w, h),
@@ -571,10 +762,11 @@ const SangoPoker3D = (() => {
       p.lookAt(0, 0, 0);
       envScene.add(p);
     };
-    addPanel(0, 12, 4, 18, 10, st.theme === 'washi' ? 0xFFFFFF : 0xDCE8FF);
-    addPanel(-10, 6, 8, 8, 6, 0xFFF3D6);
-    addPanel(10, 6, 8, 8, 6, 0xBAE6FD);
-    addPanel(0, 4, -10, 14, 5, 0xA5B4FC);
+    // Pure warm amber-orange lounge softboxes (ZERO cold blue panels!)
+    addPanel(0, 12, 4, 22, 10, st.theme === 'washi' ? 0xFFF7E8 : 0xFFD9A6);
+    addPanel(-12, 6, 8, 10, 6, 0xFFBC70);
+    addPanel(12, 6, 8, 10, 6, 0xFF9C54);
+    addPanel(0, 5, -10, 16, 5, 0xFF833A);
     const rt = pmrem.fromScene(envScene, 0.04);
     pmrem.dispose();
     if (st.pmremTex) st.pmremTex.dispose();
@@ -582,11 +774,13 @@ const SangoPoker3D = (() => {
     scene.environment = st.pmremTex;
   }
 
+  function degToRad(d) { return (d * Math.PI) / 180; }
+
   function resizeRenderer() {
     if (!st.renderer || !st.canvas || !st.camera) return;
     const rect = st.canvas.getBoundingClientRect();
     const w = Math.max(300, Math.round(rect.width));
-    const h = Math.max(180, Math.round(rect.height));
+    const h = Math.max(220, Math.round(rect.height));
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     if (st.canvas.width !== Math.round(w * dpr) || st.canvas.height !== Math.round(h * dpr)) {
       st.renderer.setPixelRatio(dpr);
@@ -594,45 +788,165 @@ const SangoPoker3D = (() => {
     }
     const aspect = w / h;
     st.camera.aspect = aspect;
-    // Dynamically adapt framing so wide ultrawides AND narrow split tiles frame both 22-chip towers + all 6 chips with zero top clipping!
-    const targetHalfW = 10.6;
-    const fovRad = THREE_DEG2RAD(st.camera.fov);
+
+    // Bring camera closer & angled so the 10 chips look BIG & chunky while keeping the ENTIRE
+    // curved mahogany oval table AND every chip of the tallest 28-chip tower 100% unclipped!
+    const fovRad = degToRad(st.camera.fov);
     const tanHalfH = Math.tan(fovRad / 2);
     const tanHalfW = tanHalfH * aspect;
-    const distForW = targetHalfW / Math.max(0.45, tanHalfW) + 1.2;
-    const distForH = 14.2;
-    const neededDist = Math.max(distForH, Math.min(23.5, distForW));
-    st.camera.position.set(0, neededDist * 0.56, neededDist * 0.86);
-    st.camera.lookAt(0, 1.05, 0.05);
+    const camDist = Math.max(14.8, Math.min(21.2, 11.4 / Math.max(0.45, tanHalfW) + 0.9));
+    st.camera.position.set(0, camDist * 0.64, camDist * 0.88);
+    st.camera.lookAt(0, 1.52, 0.22);
     st.camera.updateProjectionMatrix();
+
+    const prevHalf = st.halfVisW;
+    st.halfVisW = Math.max(9.0, Math.min(15.2, tanHalfW * camDist * 0.90));
+
+    if (st.scene && st.THREE && Math.abs(st.halfVisW - prevHalf) > 0.35) {
+      buildWoodenTable(st.THREE);
+      rebuildTowers();
+      const n = st.slots.length;
+      st.slots.forEach((s, i) => {
+        const pos = getSlotCoords(i, n);
+        s.tx = pos.x;
+        s.tz = pos.z;
+      });
+    }
   }
 
-  function THREE_DEG2RAD(d) { return (d * Math.PI) / 180; }
+  function clientToTablePos(clientX, clientY, planeY = 0.92) {
+    if (!st.canvas || !st.camera || !st.THREE) return null;
+    const rect = st.canvas.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return null;
+    if (!st.raycaster) st.raycaster = new st.THREE.Raycaster();
+    if (!st.ndcVec) st.ndcVec = new st.THREE.Vector2();
+    if (!st.grabPlane) st.grabPlane = new st.THREE.Plane(new st.THREE.Vector3(0, 1, 0), -planeY);
+    st.grabPlane.constant = -planeY;
+    st.ndcVec.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    st.raycaster.setFromCamera(st.ndcVec, st.camera);
+    const hit = new st.THREE.Vector3();
+    return st.raycaster.ray.intersectPlane(st.grabPlane, hit) ? hit : null;
+  }
 
   function syncHitTargets() {
-    if (!st.hitLayer || !st.camera || !st.canvas) return;
+    if (!st.hitLayer || !st.camera || !st.canvas || !st.THREE) return;
     const rect = st.canvas.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
-    const THREE = st.THREE;
-    if (!THREE) return;
-    const vCenter = new THREE.Vector3();
-    const vEdge = new THREE.Vector3();
+    const vCenter = new st.THREE.Vector3();
+    const vEdge = new st.THREE.Vector3();
 
     for (let i = 0; i < st.slots.length; i++) {
       const slot = st.slots[i];
       const el = st.hitLayer.querySelector(`.td-coin[data-cal-chip="${CSS.escape(slot.word)}"]`);
       if (!el) continue;
       vCenter.set(slot.x, slot.y + CHIP_H * 0.5, slot.z).project(st.camera);
-      vEdge.set(slot.x + CHIP_R, slot.y + CHIP_H * 0.5, slot.z).project(st.camera);
+      vEdge.set(slot.x + CHIP_R * ACTIVE_CHIP_SCALE, slot.y + CHIP_H * 0.5, slot.z).project(st.camera);
       const cx = (vCenter.x * 0.5 + 0.5) * rect.width;
       const cy = (-vCenter.y * 0.5 + 0.5) * rect.height;
       const rxPx = Math.abs((vEdge.x - vCenter.x) * 0.5 * rect.width);
-      const diam = Math.max(66, Math.min(126, Math.round(rxPx * 2.12)));
+      const diam = Math.max(72, Math.min(138, Math.round(rxPx * 2.12)));
       el.style.left = `${cx.toFixed(1)}px`;
       el.style.top = `${cy.toFixed(1)}px`;
       el.style.width = `${diam}px`;
-      el.style.height = `${Math.round(diam * 0.84)}px`;
+      el.style.height = `${Math.round(diam * 0.88)}px`;
     }
+  }
+
+  function setGrabZoneUi(zone) {
+    if (!st.host) return;
+    st.host.dataset.grabZone = zone || '';
+    st.meTowerHover = zone === 'claim';
+    st.peerTowerHover = zone === 'return';
+  }
+
+  function beginGrab(word, clientX, clientY) {
+    if (!st.renderer || !st.scene) return false;
+    const slot = st.slots.find(s => s.word === word);
+    if (!slot) return false;
+    const hit = clientToTablePos(clientX, clientY, 0.92);
+    st.grab = {
+      word,
+      slot,
+      startClientX: clientX,
+      startClientY: clientY,
+      movedPx: 0,
+      targetX: hit ? hit.x : slot.x,
+      targetZ: hit ? hit.z : slot.z,
+      vx: 0,
+      vz: 0,
+      samples: hit ? [{ x: hit.x, z: hit.z, t: performance.now() }] : [],
+      zone: '',
+    };
+    startLoop();
+    return true;
+  }
+
+  function moveGrab(clientX, clientY) {
+    const g = st.grab;
+    if (!g) return '';
+    g.movedPx = Math.max(g.movedPx, Math.hypot(clientX - g.startClientX, clientY - g.startClientY));
+    const hit = clientToTablePos(clientX, clientY, 0.92);
+    if (!hit) return g.zone;
+
+    const now = performance.now();
+    g.targetX = Math.max(-st.halfVisW * 0.96, Math.min(st.halfVisW * 0.96, hit.x));
+    g.targetZ = Math.max(-3.6, Math.min(5.2, hit.z));
+    g.samples.push({ x: g.targetX, z: g.targetZ, t: now });
+    while (g.samples.length > 6 && now - g.samples[0].t > 120) g.samples.shift();
+    if (g.samples.length >= 2) {
+      const first = g.samples[0];
+      const last = g.samples[g.samples.length - 1];
+      const dtS = Math.max(0.016, (last.t - first.t) / 1000);
+      g.vx = (last.x - first.x) / dtS;
+      g.vz = (last.z - first.z) / dtS;
+    }
+
+    // Evaluate live drop/fling zone!
+    const leftThresh = -st.halfVisW * 0.42;
+    const rightThresh = st.halfVisW * 0.42;
+    let zone = '';
+    if (g.movedPx >= 12) {
+      if (g.targetX < leftThresh || g.vx < -8.5) zone = 'claim';
+      else if (g.targetZ > 2.85 || g.vz > 7.5) zone = 'trash';
+      else if (g.targetX > rightThresh || g.vx > 8.5) zone = 'return';
+    }
+    if (zone !== g.zone) {
+      g.zone = zone;
+      setGrabZoneUi(zone);
+    }
+    return zone;
+  }
+
+  // Returns { action: 'click'|'claim'|'trash'|'return'|'cancel', word }
+  function endGrab() {
+    const g = st.grab;
+    st.grab = null;
+    setGrabZoneUi('');
+    if (!g) return { action: 'cancel', word: '' };
+    if (g.movedPx < 10) {
+      return { action: 'click', word: g.word };
+    }
+    const leftThresh = -st.halfVisW * 0.40;
+    const rightThresh = st.halfVisW * 0.40;
+    if (g.targetX < leftThresh || g.vx < -8.0) {
+      return { action: 'claim', word: g.word, vx: g.vx, vz: g.vz };
+    }
+    if (g.targetZ > 2.70 || g.vz > 7.0) {
+      return { action: 'trash', word: g.word, vx: g.vx, vz: g.vz };
+    }
+    if (g.targetX > rightThresh || g.vx > 8.0) {
+      return { action: 'return', word: g.word, vx: g.vx, vz: g.vz };
+    }
+    // Dropped in neutral center -> wobble gently back onto the wooden table!
+    if (g.slot) {
+      g.slot.wobbleAmp = 0.24;
+      g.slot.wobblePhase = 0;
+      g.slot.spinV = Math.max(-5, Math.min(5, g.vx * 0.4));
+    }
+    return { action: 'cancel', word: g.word };
   }
 
   function tick(now) {
@@ -651,98 +965,107 @@ const SangoPoker3D = (() => {
     st.lastTs = now;
     const nowSec = now * 0.001;
 
-    // Live theme switch check (Dark Obsidian <-> Washi Paper)
     const curTheme = getCurTheme();
     if (curTheme !== st.theme) {
       st.theme = curTheme;
       rebuildThemeVisuals();
     }
 
-    // 1. Update 6 Active Center Poker Chips (table-slide + gyroscopic wobble + hover lift & tilt!)
+    // 1. Update Active Center Poker Chips (grab tracking OR wooden-table slide + gyroscopic wobble!)
     for (let i = 0; i < st.slots.length; i++) {
       const s = st.slots[i];
-      const isHov = st.hoverIdx === i;
+      const isGrabbed = !!(st.grab && st.grab.slot === s && st.grab.movedPx >= 8);
+      const isHov = !st.grab && st.hoverIdx === i;
 
-      // Smooth damped slide toward target tabletop position
-      const kSlide = Math.min(1, dt * 11.5);
-      s.x += (s.tx - s.x) * kSlide;
-      s.z += (s.tz - s.z) * kSlide;
-
-      // Damped gyroscopic settle wobble (authentic clay chip nutation on felt!)
-      if (s.wobbleAmp > 0.0015) {
-        s.wobblePhase += dt * 18.5;
-        s.wobbleAmp *= Math.exp(-dt * 4.2);
-      } else {
+      if (isGrabbed) {
+        const kGrab = Math.min(1, dt * 22);
+        s.x += (st.grab.targetX - s.x) * kGrab;
+        s.z += (st.grab.targetZ - s.z) * kGrab;
+        s.lift += (0.98 - s.lift) * Math.min(1, dt * 18);
+        const velTiltZ = Math.max(-0.46, Math.min(0.46, -st.grab.vx * 0.036));
+        const velTiltX = Math.max(-0.34, Math.min(0.44, 0.28 + st.grab.vz * 0.028));
+        s.tiltX += (velTiltX - s.tiltX) * Math.min(1, dt * 16);
+        s.tiltZ += (velTiltZ - s.tiltZ) * Math.min(1, dt * 16);
         s.wobbleAmp = 0;
-      }
-
-      // Spin deceleration as chip settles onto the table
-      if (Math.abs(s.spinV) > 0.02) {
-        s.rotY += s.spinV * dt;
-        s.spinV *= Math.exp(-dt * 5.2);
-      } else {
-        // Gently ease face upright (REST_ROT_Y = PI/2) so Japanese text is always crisp & upright!
         const diff = s.rotY - REST_ROT_Y;
-        const rem = Math.atan2(Math.sin(diff), Math.cos(diff));
-        s.rotY -= rem * Math.min(1, dt * 8.5);
+        s.rotY -= Math.atan2(Math.sin(diff), Math.cos(diff)) * Math.min(1, dt * 10);
+      } else {
+        const kSlide = Math.min(1, dt * 11.5);
+        s.x += (s.tx - s.x) * kSlide;
+        s.z += (s.tz - s.z) * kSlide;
+
+        if (s.wobbleAmp > 0.0015) {
+          s.wobblePhase += dt * 18.5;
+          s.wobbleAmp *= Math.exp(-dt * 4.2);
+        } else {
+          s.wobbleAmp = 0;
+        }
+
+        if (Math.abs(s.spinV) > 0.02) {
+          s.rotY += s.spinV * dt;
+          s.spinV *= Math.exp(-dt * 5.2);
+        } else {
+          const diff = s.rotY - REST_ROT_Y;
+          const rem = Math.atan2(Math.sin(diff), Math.cos(diff));
+          s.rotY -= rem * Math.min(1, dt * 8.5);
+        }
+
+        const targetLift = isHov ? 0.62 : (s.isLead ? 0.30 : 0.22);
+        s.lift += (targetLift - s.lift) * Math.min(1, dt * 13);
+
+        const targetTiltX = isHov ? (0.54 + st.hoverNy * 0.18) : (s.isLead ? (REST_TILT_X + 0.05) : REST_TILT_X);
+        const targetTiltZ = isHov ? (-st.hoverNx * 0.24) : 0;
+        s.tiltX += (targetTiltX - s.tiltX) * Math.min(1, dt * 12);
+        s.tiltZ += (targetTiltZ - s.tiltZ) * Math.min(1, dt * 12);
       }
-
-      // Hover lift + responsive pointer tilt
-      const targetLift = isHov ? 0.52 : (s.isLead ? 0.14 : 0.02);
-      s.lift += (targetLift - s.lift) * Math.min(1, dt * 13);
-
-      const targetTiltX = isHov ? (0.44 + st.hoverNy * 0.22) : (s.isLead ? 0.24 : 0.18);
-      const targetTiltZ = isHov ? (-st.hoverNx * 0.24) : 0;
-      s.tiltX += (targetTiltX - s.tiltX) * Math.min(1, dt * 12);
-      s.tiltZ += (targetTiltZ - s.tiltZ) * Math.min(1, dt * 12);
 
       const wobX = Math.cos(s.wobblePhase) * s.wobbleAmp;
       const wobZ = Math.sin(s.wobblePhase) * s.wobbleAmp;
       const wobLift = Math.abs(Math.sin(s.wobblePhase * 0.5)) * s.wobbleAmp * 0.34;
-      const idleFloat = s.isLead && !isHov ? Math.sin(nowSec * 2.4 + i) * 0.03 : 0;
+      const idleFloat = s.isLead && !isHov && !isGrabbed ? Math.sin(nowSec * 2.4 + i) * 0.025 : 0;
 
       s.y = CHIP_H * 0.5 + s.lift + wobLift + idleFloat;
-
       s.mesh.position.set(s.x, s.y, s.z);
       s.mesh.rotation.set(s.tiltX + wobX, s.rotY, s.tiltZ + wobZ);
-      const hoverScale = isHov ? 1.12 : (s.isLead ? 1.07 : 1.03);
-      s.mesh.scale.setScalar(s.mesh.scale.x + (hoverScale - s.mesh.scale.x) * Math.min(1, dt * 12));
+      const targetSc = ACTIVE_CHIP_SCALE * (isGrabbed ? 1.14 : (isHov ? 1.10 : (s.isLead ? 1.04 : 1.0)));
+      s.mesh.scale.setScalar(s.mesh.scale.x + (targetSc - s.mesh.scale.x) * Math.min(1, dt * 14));
 
       if (s.shadow) {
-        s.shadow.position.set(s.x, 0.004, s.z + s.lift * 0.18);
-        const shScale = CHIP_R * 2 * (1.28 + s.lift * 0.42);
+        s.shadow.position.set(s.x, 0.006, s.z + s.lift * 0.16);
+        const shScale = CHIP_R * ACTIVE_CHIP_SCALE * 2 * (1.22 + s.lift * 0.28);
         s.shadow.scale.set(shScale, shScale, 1);
-        const baseOp = st.theme === 'washi' ? 0.24 : 0.62;
-        s.shadow.material.opacity = Math.max(0.08, baseOp * (1 - s.lift * 0.45));
+        const baseOp = st.theme === 'washi' ? 0.30 : 0.68;
+        s.shadow.material.opacity = Math.max(0.10, baseOp * (1 - s.lift * 0.35));
       }
     }
 
-    // 2. Update Flying Claimed / Skipped Chips (smooth curved table slide + spin + landing clack!)
+    // 2. Update Flying Claimed / Returned / Trashed Chips
     for (let i = st.flyers.length - 1; i >= 0; i--) {
       const f = st.flyers[i];
       f.t += dt / f.dur;
       const u = Math.min(1, f.t);
-      // Smooth cubic ease-out for claim slide, ease-in for skip flick
-      const e = f.mode === 'claim' ? (1 - Math.pow(1 - u, 3)) : (u * u);
+      const e = (f.mode === 'claim' || f.mode === 'return') ? (1 - Math.pow(1 - u, 3)) : (u * u);
       const inv = 1 - e;
-      // Quadratic Bezier arc across the table
       const px = inv * inv * f.sx + 2 * inv * e * f.cx + e * e * f.ex;
       const py = inv * inv * f.sy + 2 * inv * e * f.cy + e * e * f.ey;
       const pz = inv * inv * f.sz + 2 * inv * e * f.cz + e * e * f.ez;
 
       f.mesh.position.set(px, py, pz);
-      if (f.mode === 'claim') {
+      if (f.mode === 'claim' || f.mode === 'return') {
         const bank = Math.sin(u * Math.PI);
-        f.mesh.rotation.set(bank * 0.32, f.mesh.rotation.y + f.spinV * dt, bank * 0.48);
+        const dir = f.mode === 'claim' ? 1 : -1;
+        f.mesh.rotation.set(bank * 0.30, f.mesh.rotation.y + f.spinV * dt, dir * bank * 0.48);
       } else {
-        f.mesh.rotation.x += 7.5 * dt;
-        f.mesh.rotation.z += 5.2 * dt;
-        const fade = Math.max(0, 1 - u * 1.1);
+        // Tumbling off the wooden table lip into the trash!
+        f.mesh.rotation.x += 9.2 * dt;
+        f.mesh.rotation.z += 5.5 * dt;
+        const fade = Math.max(0, 1 - u * 1.15);
         f.mesh.scale.setScalar(0.55 + fade * 0.45);
       }
       if (f.shadow) {
-        f.shadow.position.set(px, 0.004, pz);
-        f.shadow.material.opacity = Math.max(0, (st.theme === 'washi' ? 0.20 : 0.50) * (1 - u * 0.7));
+        f.shadow.position.set(px, 0.005, pz);
+        f.shadow.visible = pz < 4.5;
+        f.shadow.material.opacity = Math.max(0, (st.theme === 'washi' ? 0.24 : 0.56) * (1 - u * 0.72));
       }
 
       if (u >= 1) {
@@ -757,7 +1080,7 @@ const SangoPoker3D = (() => {
       }
     }
 
-    // 3. Update Both Players' 3D Chip Stack Towers (impact bounce + playful hover ruffle!)
+    // 3. Update Both Players' 3D Chip Stack Towers
     st.meImpactBounce *= Math.exp(-dt * 8.5);
     st.peerImpactBounce *= Math.exp(-dt * 8.5);
     st.meTowerRuffle += ((st.meTowerHover ? 1 : 0) - st.meTowerRuffle) * Math.min(1, dt * 9);
@@ -819,14 +1142,15 @@ const SangoPoker3D = (() => {
   function rebuildTowers() {
     if (!st.scene || !st.THREE) return;
     clearTowers();
-    const meT = buildTowerMesh(st.THREE, 'me', st.meCol, st.meCount);
+    const { meVis, peerVis } = computeProportionalChipCounts();
+    const meT = buildTowerMesh(st.THREE, 'me', st.meCol, meVis);
     st.meTowerGroup = meT.group;
     st.meInst = meT.inst;
     st.meTowerLayout = meT.layout;
     st.meVisibleChips = meT.layout.length;
     st.scene.add(st.meTowerGroup);
 
-    const peerT = buildTowerMesh(st.THREE, 'peer', st.peerCol, st.peerCount);
+    const peerT = buildTowerMesh(st.THREE, 'peer', st.peerCol, peerVis);
     st.peerTowerGroup = peerT.group;
     st.peerInst = peerT.inst;
     st.peerTowerLayout = peerT.layout;
@@ -837,6 +1161,7 @@ const SangoPoker3D = (() => {
   function rebuildThemeVisuals() {
     if (!st.scene || !st.THREE || !st.renderer) return;
     setupEnvironment(st.THREE, st.renderer, st.scene);
+    buildWoodenTable(st.THREE);
     rebuildTowers();
     const saved = st.slots.map(s => ({
       word: s.word,
@@ -850,7 +1175,7 @@ const SangoPoker3D = (() => {
   function populateSlots(items, animateDeal = true) {
     if (!st.scene || !st.THREE) return;
     clearSlots();
-    const list = (items || []).slice(0, 6);
+    const list = (items || []).slice(0, 10);
     const peerSpawn = getTowerTopPos('peer');
 
     list.forEach((item, idx) => {
@@ -880,10 +1205,10 @@ const SangoPoker3D = (() => {
         tz: target.z,
         rotY: animateDeal ? REST_ROT_Y + (Math.random() - 0.5) * 1.4 : REST_ROT_Y,
         spinV: animateDeal ? (Math.random() > 0.5 ? 5.2 : -5.2) : 0,
-        wobbleAmp: animateDeal ? (0.24 + idx * 0.025) : 0.08,
-        wobblePhase: idx * 1.1,
+        wobbleAmp: animateDeal ? (0.24 + (idx % 5) * 0.025) : 0.08,
+        wobblePhase: idx * 0.9,
         lift: 0,
-        tiltX: 0.18,
+        tiltX: 0.14,
         tiltZ: 0,
       };
       mesh.position.set(slot.x, slot.y, slot.z);
@@ -893,11 +1218,29 @@ const SangoPoker3D = (() => {
 
   function dispose() {
     st.disposed = true;
+    st.grab = null;
     if (st.raf) { cancelAnimationFrame(st.raf); st.raf = 0; }
     if (st.ro) { try { st.ro.disconnect(); } catch {} st.ro = null; }
     if (st.io) { try { st.io.disconnect(); } catch {} st.io = null; }
     clearSlots();
     clearTowers();
+    if (st.tableMesh && st.scene) {
+      st.scene.remove(st.tableMesh);
+      st.tableMesh.traverse(o => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          if (Array.isArray(o.material)) o.material.forEach(m => m.dispose());
+          else o.material.dispose();
+        }
+      });
+      st.tableMesh = null;
+    }
+    if (st.tableRimMesh && st.scene) {
+      st.scene.remove(st.tableRimMesh);
+      st.tableRimMesh.geometry.dispose();
+      st.tableRimMesh.material.dispose();
+      st.tableRimMesh = null;
+    }
     st.flyers.forEach(f => {
       if (st.scene) {
         st.scene.remove(f.mesh);
@@ -925,10 +1268,7 @@ const SangoPoker3D = (() => {
     const hitLayer = document.getElementById('td-coin-lane');
     if (!canvas || !host || !hitLayer) return;
 
-    // Tear down any previous WebGL context cleanly before re-mounting on a new canvas
-    if (st.canvas !== canvas) {
-      dispose();
-    }
+    if (st.canvas !== canvas) dispose();
     st.disposed = false;
     st.canvas = canvas;
     st.host = host;
@@ -941,6 +1281,7 @@ const SangoPoker3D = (() => {
     st.meName = cfg.meName || '';
     st.peerName = cfg.peerName || '';
     st.hoverIdx = -1;
+    st.grab = null;
 
     let THREE;
     try {
@@ -960,7 +1301,7 @@ const SangoPoker3D = (() => {
       });
       renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.18;
+      renderer.toneMappingExposure = 1.20;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       st.renderer = renderer;
     } catch (err) {
@@ -969,30 +1310,30 @@ const SangoPoker3D = (() => {
     }
 
     st.scene = new THREE.Scene();
-    st.camera = new THREE.PerspectiveCamera(34, 16 / 6, 0.5, 80);
+    st.camera = new THREE.PerspectiveCamera(34, 16 / 6, 0.5, 90);
 
-    // Shared geometries (allocated once)
-    if (!st.chipGeom) {
-      st.chipGeom = new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, CHIP_SEG, 1, false);
-    }
-    if (!st.shadowGeom) {
-      st.shadowGeom = new THREE.PlaneGeometry(1, 1);
-    }
+    if (!st.chipGeom) st.chipGeom = new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, CHIP_SEG, 1, false);
+    if (!st.shadowGeom) st.shadowGeom = new THREE.PlaneGeometry(1, 1);
 
-    // Studio casino lighting: warm key + cool rim + soft zenith hemisphere
-    const hemi = new THREE.HemisphereLight(0xF8FAFC, 0x1E293B, 1.05);
+    // Warm amber-orange lounge pendant lighting (rich cozy poker room feel — ZERO cold blue glare!)
+    const hemi = new THREE.HemisphereLight(0xFFE7C8, 0x2A1208, 1.15);
     st.scene.add(hemi);
 
-    const key = new THREE.DirectionalLight(0xFFF9EE, 2.35);
-    key.position.set(-4.5, 11, 7.5);
+    const key = new THREE.DirectionalLight(0xFFB469, 2.85);
+    key.position.set(-2.5, 12.5, 7.5);
     st.scene.add(key);
 
-    const rim = new THREE.DirectionalLight(0xBAE6FD, 1.45);
-    rim.position.set(6.5, 6.5, -5.5);
-    st.scene.add(rim);
+    const warmFill = new THREE.DirectionalLight(0xFF7F3F, 1.35);
+    warmFill.position.set(7.5, 6.2, -4.5);
+    st.scene.add(warmFill);
+
+    const pointLamp = new THREE.PointLight(0xFF9F4A, 2.2, 26, 1.4);
+    pointLamp.position.set(0, 5.8, 1.2);
+    st.scene.add(pointLamp);
 
     setupEnvironment(THREE, st.renderer, st.scene);
     resizeRenderer();
+    buildWoodenTable(THREE);
     rebuildTowers();
     populateSlots(cfg.items || [], true);
 
@@ -1013,8 +1354,12 @@ const SangoPoker3D = (() => {
     startLoop();
   }
 
-  function shootChip(word, isClaim, replacementItem) {
+  // mode: 'claim' | 'trash' | 'return'
+  function shootChip(word, modeOrClaim, replacementItem) {
     if (!st.renderer || !st.scene || !st.THREE) return false;
+    const mode = typeof modeOrClaim === 'string'
+      ? modeOrClaim
+      : (modeOrClaim ? 'claim' : 'trash');
     const idx = st.slots.findIndex(s => s.word === word);
     if (idx < 0) return false;
     const slot = st.slots[idx];
@@ -1022,7 +1367,7 @@ const SangoPoker3D = (() => {
     if (st.hoverIdx === idx) st.hoverIdx = -1;
     else if (st.hoverIdx > idx) st.hoverIdx--;
 
-    if (isClaim) {
+    if (mode === 'claim') {
       st.meCount++;
       st.peerCount = Math.max(0, st.peerCount - 1);
       const dest = getTowerTopPos('me');
@@ -1033,44 +1378,51 @@ const SangoPoker3D = (() => {
         mesh: slot.mesh,
         shadow: slot.shadow,
         t: 0,
-        dur: 0.38,
+        dur: 0.36,
         sx: slot.x, sy: slot.y, sz: slot.z,
-        cx: midX, cy: Math.max(slot.y, dest.y) + 1.55, cz: midZ,
+        cx: midX, cy: Math.max(slot.y, dest.y) + 1.65, cz: midZ,
         ex: dest.x, ey: dest.y, ez: dest.z,
         spinV: 11.5,
         onDone: () => {
-          // Physically grow Nathan's 3D stack + impact clack wobble!
+          rebuildTowers();
           st.meImpactBounce = 1.0;
-          if (st.meVisibleChips < st.meTowerLayout.length) {
-            st.meVisibleChips++;
-          } else {
-            rebuildTowers();
-            st.meImpactBounce = 1.0;
-          }
         },
       });
-      // Peer pile nudges as a chip pops out
-      st.peerImpactBounce = 0.55;
-      if (st.peerVisibleChips > 1 && st.peerCount < 900) {
-        const expected = Math.max(1, Math.min(MAX_STACK_CHIPS, Math.round(Math.pow(Math.max(1, st.peerCount), 0.56) * 2.12)));
-        st.peerVisibleChips = Math.min(st.peerVisibleChips, expected);
-      }
-    } else {
-      // Flick off the near edge of the table with a tumble!
+      st.peerImpactBounce = 0.52;
+    } else if (mode === 'return') {
+      // Throw chip cleanly RIGHT back onto Peer's 3D stack ("keep it / no thanks")!
+      const dest = getTowerTopPos('peer');
+      const midX = (slot.x + dest.x) * 0.5;
+      const midZ = Math.min(slot.z, dest.z) - 0.45;
       st.flyers.push({
-        mode: 'skip',
+        mode: 'return',
         mesh: slot.mesh,
         shadow: slot.shadow,
         t: 0,
-        dur: 0.30,
+        dur: 0.34,
         sx: slot.x, sy: slot.y, sz: slot.z,
-        cx: slot.x * 1.06, cy: slot.y + 0.55, cz: slot.z + 2.2,
-        ex: slot.x * 1.15, ey: -1.6, ez: slot.z + 4.8,
-        spinV: 8,
+        cx: midX, cy: Math.max(slot.y, dest.y) + 1.45, cz: midZ,
+        ex: dest.x, ey: dest.y, ez: dest.z,
+        spinV: -10.5,
+        onDone: () => {
+          st.peerImpactBounce = 0.95;
+        },
+      });
+    } else {
+      // Fling chip cleanly DOWN off the front beveled wooden edge into the trash!
+      st.flyers.push({
+        mode: 'trash',
+        mesh: slot.mesh,
+        shadow: slot.shadow,
+        t: 0,
+        dur: 0.32,
+        sx: slot.x, sy: slot.y, sz: slot.z,
+        cx: slot.x * 1.04, cy: slot.y + 0.55, cz: Math.max(slot.z + 2.2, 4.4),
+        ex: slot.x * 1.08, ey: -2.6, ez: Math.max(slot.z + 4.8, 7.2),
+        spinV: 8.5,
       });
     }
 
-    // Deal replacement chip sliding & wobbling onto the table from Peer's towering stack!
     if (replacementItem && replacementItem.word) {
       const peerSpawn = getTowerTopPos('peer');
       const accent = replacementItem.isKata ? '#38BDF8' : st.peerCol;
@@ -1095,12 +1447,11 @@ const SangoPoker3D = (() => {
         wobbleAmp: 0.30,
         wobblePhase: 0,
         lift: 0,
-        tiltX: 0.18,
+        tiltX: 0.14,
         tiltZ: 0,
       });
     }
 
-    // Smoothly slide remaining chips left to fill the table arc & promote new lead chip
     const n = st.slots.length;
     st.slots.forEach((s, i) => {
       const pos = getSlotCoords(i, n);
@@ -1109,10 +1460,7 @@ const SangoPoker3D = (() => {
       s.tz = pos.z;
       const wasLead = s.isLead;
       s.isLead = i === 0;
-      if (!wasLead && s.isLead && st.THREE) {
-        // Subtle green shimmer bump when promoted to lead
-        s.wobbleAmp = Math.max(s.wobbleAmp, 0.16);
-      }
+      if (!wasLead && s.isLead) s.wobbleAmp = Math.max(s.wobbleAmp, 0.16);
     });
 
     startLoop();
@@ -1124,8 +1472,7 @@ const SangoPoker3D = (() => {
       st.hoverIdx = -1;
       return;
     }
-    const idx = st.slots.findIndex(s => s.word === word);
-    st.hoverIdx = idx;
+    st.hoverIdx = st.slots.findIndex(s => s.word === word);
     st.hoverNx = nx;
     st.hoverNy = ny;
     startLoop();
@@ -1141,6 +1488,9 @@ const SangoPoker3D = (() => {
     mount,
     dispose,
     shootChip,
+    beginGrab,
+    moveGrab,
+    endGrab,
     setHover,
     setTowerHover,
     startLoop,
@@ -1150,6 +1500,7 @@ const SangoPoker3D = (() => {
       meChips: st.meVisibleChips,
       peerChips: st.peerVisibleChips,
       flyers: st.flyers.length,
+      hasWoodTable: !!st.tableMesh,
     }),
   };
 })();

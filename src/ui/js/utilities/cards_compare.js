@@ -2391,7 +2391,7 @@ let cmpMeCardsLimit = 4;
 let cmpThemCardsLimit = 4;
 let cmpMeDeckIdx = 0;
 let cmpThemDeckIdx = 0;
-const CMP_COIN_LANE_SIZE = 6;
+const CMP_COIN_LANE_SIZE = 10;
 let _tdComboTimer = 0;
 let cmpFlexCursor = 0;            // Next index into wordList for ukabu replacement
 let cmpFlexShown = new Set();     // Currently surfaced words in counterpart Flex stage
@@ -2513,6 +2513,7 @@ function updateCmpOverlapCountsInPlace(w, newStatus) {
   }
   const peerPoolEl = shell.querySelector('[data-td-peer-pool]');
   if (peerPoolEl) peerPoolEl.textContent = (ov.only_them_count || 0).toLocaleString();
+  updateLiveKataPillCount();
   const pctEl = shell.querySelector('.cmp-ambient-pct');
   if (pctEl) {
     const prevPct = pctEl.textContent;
@@ -3225,6 +3226,8 @@ function renderStackedDeckHtml(cards, idx, side, themObj, ownerName, ownerCol, i
 }
 
 const _tdDeckAnimTimers = { me: 0, them: 0 };
+const _tdDeckPendingTop = { me: null, them: null };
+const _tdDeckLastRiffleMs = { me: 0, them: 0 };
 
 function riffleTradeDeck(side, delta) {
   if (!compareData) return;
@@ -3232,6 +3235,10 @@ function riffleTradeDeck(side, delta) {
   const cards = isThem ? (compareData.their_cards || []) : (compareData.my_cards || []);
   const total = cards.length;
   if (total <= 1) return;
+
+  const now = performance.now();
+  const isRapid = (now - (_tdDeckLastRiffleMs[side] || 0)) < 380;
+  _tdDeckLastRiffleMs[side] = now;
 
   const prevIdx = isThem ? cmpThemDeckIdx : cmpMeDeckIdx;
   const nextIdx = ((prevIdx + delta) % total + total) % total;
@@ -3248,8 +3255,12 @@ function riffleTradeDeck(side, delta) {
   const newTopCard = cards[nextIdx];
   const newPeekCard = cards[(nextIdx + 1) % total];
 
-  // Clear any in-flight card flyer cleanly before kicking off the next physical arc
+  // If an earlier pull-from-back animation was still pending commit, flush it first so front card NEVER freezes!
   clearTimeout(_tdDeckAnimTimers[side]);
+  if (_tdDeckPendingTop[side]) {
+    topSlot.innerHTML = renderTradeCardTile(_tdDeckPendingTop[side], side, them);
+    _tdDeckPendingTop[side] = null;
+  }
   stage.querySelectorAll('.td-deck-flyer').forEach(el => el.remove());
   stage.classList.remove('is-cycling');
   topSlot.classList.remove('is-promote-from-left', 'is-promote-from-right', 'is-settle-back');
@@ -3260,7 +3271,6 @@ function riffleTradeDeck(side, delta) {
   const posEl = col.querySelector('.td-deck-pos');
   if (posEl) posEl.textContent = `${nextIdx + 1} / ${total}`;
 
-  // Helper to update the peeking card cleanly
   const updatePeek = () => {
     const peekEl = stage.querySelector('.td-deck-peek');
     if (peekEl && newPeekCard) {
@@ -3283,7 +3293,6 @@ function riffleTradeDeck(side, delta) {
       flyer.innerHTML = renderTradeCardTile(cards[prevIdx], side, them);
     }
 
-    // Mount new top card immediately at 100% opacity, rising cleanly from underneath!
     topSlot.innerHTML = renderTradeCardTile(newTopCard, side, them);
     updatePeek();
     stage.appendChild(flyer);
@@ -3296,39 +3305,61 @@ function riffleTradeDeck(side, delta) {
       stage.classList.remove('is-cycling');
       topSlot.classList.remove('is-promote-from-left', 'is-promote-from-right');
     }, 530);
+  } else if (isRapid) {
+    // Rapid continuous scroll-up: update top card IMMEDIATELY on every tick with snappy crisp promote (zero freeze!)
+    topSlot.innerHTML = renderTradeCardTile(newTopCard, side, them);
+    updatePeek();
+    void topSlot.offsetWidth;
+    topSlot.classList.add(isThem ? 'is-promote-from-right' : 'is-promote-from-left');
+    _tdDeckAnimTimers[side] = setTimeout(() => {
+      topSlot.classList.remove('is-promote-from-left', 'is-promote-from-right');
+    }, 240);
   } else {
-    // Physically accurate PULL-FROM-BACK: incoming card slides out from behind the back slab (z-index: 1),
-    // arcs clear around the outer edge, promotes to z-index: 18 at the apex, and snaps onto the top!
+    // Deliberate single step back: physically accurate PULL-FROM-BACK arc out from behind back slab onto top!
+    _tdDeckPendingTop[side] = newTopCard;
     const flyer = document.createElement('div');
     flyer.className = `td-deck-flyer ${isThem ? 'is-pull-back-right' : 'is-pull-back-left'}`;
     flyer.innerHTML = renderTradeCardTile(newTopCard, side, them);
     stage.appendChild(flyer);
     stage.classList.add('is-cycling');
+    updatePeek();
     void topSlot.offsetWidth;
     topSlot.classList.add('is-settle-back');
 
     _tdDeckAnimTimers[side] = setTimeout(() => {
+      _tdDeckPendingTop[side] = null;
       topSlot.innerHTML = '';
       const landed = flyer.firstElementChild;
       if (landed) topSlot.appendChild(landed);
       else topSlot.innerHTML = renderTradeCardTile(newTopCard, side, them);
       flyer.remove();
-      updatePeek();
       stage.classList.remove('is-cycling');
       topSlot.classList.remove('is-settle-back');
     }, 520);
   }
 }
 
-function shootTradeCoinEl(coinEl, isClaim, fromDictSync = false) {
+function updateLiveKataPillCount() {
+  const kataBtn = document.querySelector('#cmp-shell [data-td-coin-sort="katakana"]');
+  if (!kataBtn || !compareData?.overlap) return;
+  const remKata = getCmpFlexEligibleList('only_them').filter(isKatakanaFlexItem).length;
+  if (compareData.trade_summary) compareData.trade_summary.katakana_for_me = remKata;
+  kataBtn.textContent = remKata > 0 ? `カタカナ · ${remKata}` : 'カタカナ';
+}
+
+function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
   if (!coinEl || coinEl.classList.contains('is-shot-claim') || coinEl.classList.contains('is-shot-skip')) return;
   const w = coinEl.dataset.calChip || coinEl.dataset.tdCoinClaim || '';
   if (!w) return;
+  const mode = typeof modeOrClaim === 'string'
+    ? modeOrClaim
+    : (modeOrClaim ? 'claim' : 'trash');
+  const isClaim = mode === 'claim';
+
   if (popOpen && popAnchorEl && coinEl.contains(popAnchorEl)) closeDictPop(false);
   cmpFlexDismissed.add(w);
   const lane = coinEl.parentElement;
 
-  // Pick next replacement token right away so the 3D poker engine deals it simultaneously!
   const eligible = filterCmpFlexItems(getCmpFlexEligibleList('only_them'), cmpThemFlexQuery);
   const replacement = eligible.find(cand => {
     const cw = typeof cand === 'string' ? cand : (cand.word || '');
@@ -3358,12 +3389,12 @@ function shootTradeCoinEl(coinEl, isClaim, fromDictSync = false) {
   } else {
     playTradeHaptic('token-skip');
     coinEl.classList.add('is-shot-skip');
+    updateLiveKataPillCount();
   }
 
-  // Drive live 3D WebGL poker chip flight + table-slide wobble deal!
   const used3d = !!(window.SangoPoker3D && window.SangoPoker3D.shootChip(
     w,
-    isClaim,
+    mode,
     replacement ? buildPokerChipDescriptor(replacement, 1) : null
   ));
 
@@ -3433,7 +3464,7 @@ function renderCompareView(preserveScroll = false) {
   const theirCardsAll = compareData.their_cards || [];
   const forMeI1 = Number(ts.for_me_i1 || 0);
   const forThemI1 = Number(ts.for_them_i1 || 0);
-  const kataForMe = Number(ts.katakana_for_me || 0);
+  const kataForMe = getCmpFlexEligibleList('only_them').filter(isKatakanaFlexItem).length;
 
   const meRk = me.rank || computeImmersionRank(me.known_count || 0);
   const thRk = them.rank || computeImmersionRank(them.known_count || 0);
@@ -3527,16 +3558,6 @@ function renderCompareView(preserveScroll = false) {
     </div>
 
     <div id="cmp-trade-body" class="cmp-trade-body"${curLens !== 'trade' ? ' hidden' : ''}>
-      <section class="td-section td-decks-section">
-        <div class="td-decks-row">
-          ${renderStackedDeckHtml(myCardsAll, cmpMeDeckIdx, 'me', them, me.display_name, meCol, forThemI1)}
-          <div class="td-decks-mid" aria-hidden="true">
-            <span class="td-decks-swap">⇄</span>
-          </div>
-          ${renderStackedDeckHtml(theirCardsAll, cmpThemDeckIdx, 'them', them, them.display_name, thCol, forMeI1)}
-        </div>
-      </section>
-
       <section class="td-section td-coin-shooter" style="--l-col:${esc(meCol)};--r-col:${esc(thCol)}">
         <div class="td-coin-hd">
           <div class="td-coin-sort-pills" role="tablist" aria-label="Token filter">
@@ -3547,9 +3568,12 @@ function renderCompareView(preserveScroll = false) {
           </div>
           <input type="search" id="cmp-them-flex-q" class="cmp-flex-q" value="${esc(cmpThemFlexQuery)}" placeholder="Filter…">
         </div>
-        <div class="td-poker-stage" id="td-poker-stage">
-          <canvas class="td-poker-canvas" id="td-poker-canvas" aria-label="3D Poker Chip Exchange"></canvas>
+        <div class="td-poker-stage" id="td-poker-stage" data-grab-zone="">
+          <canvas class="td-poker-canvas" id="td-poker-canvas" aria-label="3D Wooden Poker Chip Table"></canvas>
           <div class="td-coin-lane" id="td-coin-lane">${coinLaneHtml}</div>
+          <div class="td-poker-trash-cue" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          </div>
           <div class="td-poker-piles-bar">
             <button type="button" class="td-coin-pile" data-td-tower="me" data-open-known-explorer="${esc(me.id)}" title="Your unique tokens">
               <span class="td-pile-lbl">${esc(me.display_name)}</span>
@@ -3561,6 +3585,16 @@ function renderCompareView(preserveScroll = false) {
               <span class="td-pile-num" data-td-peer-pool="1" data-cmp-them-flex-cnt="1">${(ov.only_them_count || 0).toLocaleString()}</span>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section class="td-section td-decks-section td-decks-under-table">
+        <div class="td-decks-row">
+          ${renderStackedDeckHtml(myCardsAll, cmpMeDeckIdx, 'me', them, me.display_name, meCol, forThemI1)}
+          <div class="td-decks-mid" aria-hidden="true">
+            <span class="td-decks-swap">⇄</span>
+          </div>
+          ${renderStackedDeckHtml(theirCardsAll, cmpThemDeckIdx, 'them', them, them.display_name, thCol, forMeI1)}
         </div>
       </section>
     </div>`;
@@ -3591,8 +3625,10 @@ function renderCompareView(preserveScroll = false) {
 
 if ($('#cmp-shell')) {
   // Interactive 3D foil tilt + multi-layer parallax + horizontal pull/toss drag on 3D Stacked Decks
+  // PLUS physical 3D Poker Chip Grab & Fling (left = claim into your pile, down = trash, right = return to peer!)
   let _tdTiltedCard = null;
   let _tdDrag = null;
+  let _tdChipGrab = null;
   let _tdLastWheelMs = 0;
 
   $('#cmp-shell').addEventListener('wheel', e => {
@@ -3602,7 +3638,7 @@ if ($('#cmp-shell')) {
     if (Math.abs(mag) < 12) return;
     e.preventDefault();
     const now = Date.now();
-    if (now - _tdLastWheelMs < 150) return;
+    if (now - _tdLastWheelMs < 130) return;
     _tdLastWheelMs = now;
     riffleTradeDeck(stage.dataset.tdDeckStage, mag > 0 ? 1 : -1);
   }, { passive: false });
@@ -3610,6 +3646,18 @@ if ($('#cmp-shell')) {
   $('#cmp-shell').addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
     if (e.target.closest('button')) return;
+    // 1. Grab a 3D Poker Chip directly off the wooden table!
+    const coin = e.target.closest('.td-coin[data-td-coin-claim]');
+    if (coin && window.SangoPoker3D && document.getElementById('td-poker-stage')?.classList.contains('is-3d-ready')) {
+      const w = coin.dataset.calChip || coin.dataset.tdCoinClaim || '';
+      if (w && window.SangoPoker3D.beginGrab(w, e.clientX, e.clientY)) {
+        _tdChipGrab = { coin, word: w, shift: e.shiftKey };
+        document.body.classList.add('td-chip-grabbing');
+        e.preventDefault();
+        return;
+      }
+    }
+    // 2. Grab top card of a 3D Stacked Deck
     const card = e.target.closest('.td-deck-top .ca-card.td-card:not(.is-shielded)');
     if (!card) return;
     const stage = card.closest('[data-td-deck-stage]');
@@ -3625,6 +3673,10 @@ if ($('#cmp-shell')) {
   });
 
   window.addEventListener('pointermove', e => {
+    if (_tdChipGrab && window.SangoPoker3D) {
+      window.SangoPoker3D.moveGrab(e.clientX, e.clientY);
+      return;
+    }
     if (!_tdDrag) return;
     const dx = e.clientX - _tdDrag.startX;
     const dy = e.clientY - _tdDrag.startY;
@@ -3641,13 +3693,33 @@ if ($('#cmp-shell')) {
   });
 
   window.addEventListener('pointerup', () => {
+    if (_tdChipGrab && window.SangoPoker3D) {
+      const g = _tdChipGrab;
+      _tdChipGrab = null;
+      document.body.classList.remove('td-chip-grabbing');
+      const res = window.SangoPoker3D.endGrab();
+      if (g.coin) {
+        g.coin.dataset.justGrabbed = '1';
+        setTimeout(() => { if (g.coin) delete g.coin.dataset.justGrabbed; }, 120);
+      }
+      if (res.action === 'click') {
+        if (g.shift) openDictPop(g.coin);
+        else shootTradeCoinEl(g.coin, 'claim');
+      } else if (res.action === 'claim') {
+        shootTradeCoinEl(g.coin, 'claim');
+      } else if (res.action === 'trash') {
+        shootTradeCoinEl(g.coin, 'trash');
+      } else if (res.action === 'return') {
+        shootTradeCoinEl(g.coin, 'return');
+      }
+      return;
+    }
     if (!_tdDrag) return;
     const d = _tdDrag;
     _tdDrag = null;
     if (!d.moved) return;
     d.card.classList.remove('is-dragging-deck');
     d.card.style.transform = '';
-    // Suppress accidental click right after a drag gesture
     d.card.dataset.justDragged = '1';
     setTimeout(() => { delete d.card.dataset.justDragged; }, 80);
 
@@ -3801,14 +3873,15 @@ if ($('#cmp-shell')) {
     const coinSkip = e.target.closest('[data-td-coin-skip]');
     if (coinSkip) {
       e.stopPropagation();
-      shootTradeCoinEl(coinSkip.closest('.td-coin'), false);
+      shootTradeCoinEl(coinSkip.closest('.td-coin'), 'trash');
       return;
     }
     const coinClaim = e.target.closest('.td-coin[data-td-coin-claim]');
     if (coinClaim) {
       e.stopPropagation();
+      if (coinClaim.dataset.justGrabbed === '1') return;
       if (e.shiftKey) { openDictPop(coinClaim); return; }
-      shootTradeCoinEl(coinClaim, true);
+      shootTradeCoinEl(coinClaim, 'claim');
       return;
     }
     const offerBtn = e.target.closest('[data-td-offer-card]');

@@ -1727,6 +1727,26 @@ function positionDictPop(anchorEl) {
   const vTop = vv ? vv.offsetTop : 0;
   const r = anchorEl.getBoundingClientRect();
   const pw = Math.min(350, vw - 20);
+  const pokerStage = anchorEl.closest && anchorEl.closest('#td-poker-stage');
+  if (pokerStage) {
+    const sr = pokerStage.getBoundingClientRect();
+    let left = sr.left + sr.width / 2 - pw / 2;
+    left = Math.max(10, Math.min(left, vw - pw - 10));
+    pop.style.left = left + 'px';
+    // Sit snugly right above the visual back edge of the curved poker table!
+    const tableLipY = sr.top + Math.round(sr.height * 0.24);
+    const aboveSpace = tableLipY - vTop - 12;
+    if (aboveSpace >= 130) {
+      pop.style.top = 'auto';
+      pop.style.bottom = Math.max(12, (window.innerHeight - tableLipY) + 6) + 'px';
+      pop.style.maxHeight = Math.max(150, Math.min(340, aboveSpace - 6)) + 'px';
+    } else {
+      pop.style.top = Math.max(vTop + 12, sr.top + 8) + 'px';
+      pop.style.bottom = 'auto';
+      pop.style.maxHeight = '280px';
+    }
+    return;
+  }
   let left = r.left + r.width / 2 - pw / 2;
   left = Math.max(10, Math.min(left, vw - pw - 10));
   pop.style.left = left + 'px';
