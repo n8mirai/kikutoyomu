@@ -571,8 +571,8 @@ function renderProfileBento(pub) {
 
   hmCard.innerHTML = `
     <div class="prof-bento-hd">
-      <span class="prof-bento-title">6-Month Immersion Heatmap</span>
-      <span class="prof-bento-sub">${active90} active days · ${fmtHoursShort(st.week_secs || 0)} last 7d</span>
+      <span class="prof-bento-title">6 Months</span>
+      <span class="prof-bento-sub">${active90}d · ${fmtHoursShort(st.week_secs || 0)} 7d</span>
     </div>
     <div class="prof-hm-wrap">
       <div class="prof-hm-grid">
@@ -593,7 +593,7 @@ function renderProfileBento(pub) {
 
   grCard.innerHTML = `
     <div class="prof-bento-hd">
-      <span class="prof-bento-title">Weekly Immersion Score Grade</span>
+      <span class="prof-bento-title">Weekly Grade</span>
       <span class="prof-bento-sub" style="color:${esc(gr.color || '#F59E0B')}">${esc(gr.label || '')}</span>
     </div>
     <div class="prof-grade-top" style="--gr-c:${esc(gr.color || '#F59E0B')}">
@@ -626,8 +626,8 @@ function renderProfileBento(pub) {
     </div>
     <div class="prof-rhythm-box">
       <div class="prof-bento-hd">
-        <span class="prof-bento-title" style="font-size:11px">24-Hour Immersion Rhythm</span>
-        <span class="prof-bento-sub">Peak: ${fmtHour12(peakHr)}</span>
+        <span class="prof-bento-title" style="font-size:11px">Daily Rhythm</span>
+        <span class="prof-bento-sub">${fmtHour12(peakHr)}</span>
       </div>
       <div class="prof-hr-bars">
         ${hrs.map((v, hr) => {
@@ -1093,11 +1093,11 @@ function renderLivingTimelineSeed(pub) {
           </div>
         </div>
         <div class="prof-axes-list">
-          <button type="button" class="prof-axis-row${profActiveRing === 'input' ? ' on' : ''}" data-seed-ring="input">
+          <button type="button" class="prof-axis-row${profActiveRing === 'input' ? ' on' : ''}" data-seed-ring="input" title="${fmtHoursShort(st.total_secs || 0)} total">
             <span class="prof-axis-dot" style="background:#FB7185"></span>
             <span class="prof-axis-body">
               <span class="prof-axis-k">Input</span>
-              <span class="prof-axis-v">${fmtHoursShort(weekSecs)} <small>7d · ${Number(st.streak_days || 0)}d streak · ${fmtHoursShort(st.total_secs || 0)} total</small></span>
+              <span class="prof-axis-v">${fmtHoursShort(weekSecs)} <small>${Number(st.streak_days || 0)}d · ${fmtHoursShort(st.total_secs || 0)}</small></span>
             </span>
             <span class="prof-axis-chev">▾</span>
           </button>
@@ -1105,7 +1105,7 @@ function renderLivingTimelineSeed(pub) {
             <span class="prof-axis-dot" style="background:#38BDF8"></span>
             <span class="prof-axis-body">
               <span class="prof-axis-k">Absorption</span>
-              <span class="prof-axis-v">${knownN.toLocaleString()}語 <small>${Number(st.kanji_known || 0).toLocaleString()}字${gs.total ? ` · ${gs.settled}/${gs.total} grammar` : ''}</small></span>
+              <span class="prof-axis-v">${knownN.toLocaleString()}語 <small>${Number(st.kanji_known || 0).toLocaleString()}字${gs.total ? ` · ${gs.settled}/${gs.total}` : ''}</small></span>
             </span>
             <span class="prof-axis-chev">▾</span>
           </button>
@@ -1113,7 +1113,7 @@ function renderLivingTimelineSeed(pub) {
             <span class="prof-axis-dot" style="background:#34D399"></span>
             <span class="prof-axis-body">
               <span class="prof-axis-k">Retention</span>
-              <span class="prof-axis-v">${hasAnki ? `${Math.round(bd.retention_pct || 0)}% R` : `${gr.score || 0} pts`} <small>${hasAnki ? `${bd.reviews_7d || 0} reps 7d · ${Number(st.cards_count || 0)} cards` : `${Number(st.cards_count || 0)} cards · ${gr.label || 'Standing'}`}</small></span>
+              <span class="prof-axis-v">${hasAnki ? `${Math.round(bd.retention_pct || 0)}% R` : `${gr.score || 0}`} <small>${hasAnki ? `${bd.reviews_7d || 0} reps · ${Number(st.cards_count || 0)} cards` : `${Number(st.cards_count || 0)} cards`}</small></span>
             </span>
             <span class="prof-axis-chev">▾</span>
           </button>
@@ -1160,9 +1160,8 @@ function renderLivingTimelineSeed(pub) {
         </div>
         <div class="prof-tl-legend">
           <span><i style="background:#FB7185"></i>Anime</span>
-          <span><i style="background:#38BDF8"></i>ImmersionTube</span>
-          <span><i style="background:#34D399"></i>Anki Reps</span>
-          <span class="prof-tl-hint">Click any bar to slice ledger</span>
+          <span><i style="background:#38BDF8"></i>Tube</span>
+          <span><i style="background:#34D399"></i>Reps</span>
         </div>
       </div>
     </section>
@@ -1351,7 +1350,7 @@ function renderIconicLedger(pub, sliceHist = null, sliceReviews = 0) {
     const showGram = !q || 'grammar jlpt n5 n4 n3 n2 n1 cinema'.includes(q);
     const rows = [];
     if (showAnki) {
-      const rPct = bd.has_anki_data ? `${Math.round(bd.retention_pct || 0)}% retention` : 'Connect Anki to track retention';
+      const rPct = bd.has_anki_data ? `${Math.round(bd.retention_pct || 0)}% R` : 'Anki offline';
       const repsCount = sliceReviews || bd.reviews_7d || 0;
       rows.push(`
         <div class="prof-lg-row kind-study" data-study-jump="retention">
@@ -1401,18 +1400,17 @@ function renderIconicLedger(pub, sliceHist = null, sliceReviews = 0) {
         </div>`);
     }
     if (rows.length) {
-      studyHtml = `<div class="prof-lg-sec-hd">Study Modalities</div>${rows.join('')}`;
+      studyHtml = rows.join('');
     }
   }
 
   const emptyHtml = (!bodyHtml && !studyHtml)
-    ? `<div class="sub-empty-box">${profSelectedDay ? 'No immersion logged on this day — click another bar or clear the slice.' : (q ? `No study or watch entries matched “${esc(profLedgerQuery)}”.` : 'Start watching an episode or video to populate your Living Timeline.')}</div>`
+    ? `<div class="sub-empty-box">${profSelectedDay ? 'No entries on this day.' : (q ? `No matches for “${esc(profLedgerQuery)}”.` : 'No entries yet.')}</div>`
     : '';
 
   root.innerHTML = `
     <div class="prof-lg-bar">
       <div class="prof-lg-bar-l">
-        <span class="prof-lg-kicker">Ledger</span>
         <div class="prof-lg-seg" role="tablist" aria-label="Group entries by">
           <button type="button" class="prof-lg-seg-btn${profLedgerMode === 'title' ? ' on' : ''}" data-lg-mode="title">By Title</button>
           <button type="button" class="prof-lg-seg-btn${profLedgerMode === 'day' ? ' on' : ''}" data-lg-mode="day">By Day</button>
@@ -1424,7 +1422,7 @@ function renderIconicLedger(pub, sliceHist = null, sliceReviews = 0) {
           <button type="button" class="prof-lg-fbtn${profLedgerFilter === 'study' ? ' on' : ''}" data-lg-filter="study">Study</button>
         </div>
       </div>
-      <input id="prof-ledger-search" class="prof-deep-search" type="search" value="${esc(profLedgerQuery)}" placeholder="Filter shows, channels, study…" autocomplete="off">
+      <input id="prof-ledger-search" class="prof-deep-search" type="search" value="${esc(profLedgerQuery)}" placeholder="Filter…" autocomplete="off">
     </div>
     <div class="prof-lg-list">
       ${bodyHtml}

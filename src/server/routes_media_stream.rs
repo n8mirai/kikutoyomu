@@ -19,12 +19,48 @@ pub(super) fn matches(path_only: &str) -> bool {
         || path_only.starts_with("/api/clip/")
 }
 
+/// Checks whether `fname` inside `path_acct_id`'s card media belongs to a card that
+/// `caller_acct_id` is explicitly authorized to view:
+///   1. An official `anki_synced == true` card surfaced in Community Trade Desk / Card Exchange.
+///   2. A card attached to a DM message exchanged between `path_acct_id` and `caller_acct_id`.
+fn is_peer_shared_card_media(app_root: &Path, path_acct_id: &str, caller_acct_id: &str, fname: &str) -> bool {
+    let matches_fname = |url: &str| -> bool {
+        if url.is_empty() {
+            return false;
+        }
+        let clean = url.split('?').next().unwrap_or(url);
+        clean.rsplit('/').next().is_some_and(|seg| seg == fname)
+    };
+    // 1. Synced community cards (Card Exchange / Trade Desk)
+    let cards = routes_cards::load_cards_cached(app_root, path_acct_id);
+    if cards.iter().any(|c| {
+        c.anki_synced
+            && (matches_fname(&c.image_url) || matches_fname(&c.card_art_url) || matches_fname(&c.audio_url))
+    }) {
+        return true;
+    }
+    // 2. Cards explicitly shared via DM between path_acct_id and caller_acct_id
+    let dms_path = app_root.join("data").join("dms.json");
+    let msgs = routes_social::load_dms_cached(&dms_path);
+    msgs.iter().any(|m| {
+        let participants_match = (m.from_account == path_acct_id && m.to_account == caller_acct_id)
+            || (m.from_account == caller_acct_id && m.to_account == path_acct_id);
+        participants_match
+            && m.card.as_ref().is_some_and(|c| {
+                matches_fname(&c.image_url) || matches_fname(&c.card_art_url) || matches_fname(&c.audio_url)
+            })
+    })
+}
+
 /// Enforces SEC-002 ownership on `/card-media/<acct>/...`:
-/// - In public/proxied mode (`!is_local_req`): requires a signed session cookie (`401`) and exact account match (`403`).
-/// - Whenever a signed session cookie is active (even on loopback): requires exact account match (`403`).
+/// - In public/proxied mode (`!is_local_req`): requires a signed session cookie (`401`).
+/// - Cross-account access (`path_acct_id != caller_acct_id`): allowed ONLY for synced community cards
+///   or DM-shared cards; private/unsynced draft media always returns `403 Forbidden`.
 /// - Direct unauthenticated loopback single-user mode continues to work cleanly.
 pub(super) fn authorize_card_media_access(
+    app_root: &Path,
     path_acct_id: &str,
+    fname: &str,
     caller_acct_id: &str,
     is_local_req: bool,
     has_signed_session: bool,
@@ -32,8 +68,11 @@ pub(super) fn authorize_card_media_access(
     if !is_local_req && (!has_signed_session || caller_acct_id.is_empty()) {
         return Err((401, "Authentication required"));
     }
-    if (!is_local_req || has_signed_session) && path_acct_id != caller_acct_id {
-        return Err((403, "Forbidden: cannot access another account's card media"));
+    if (!is_local_req || has_signed_session)
+        && path_acct_id != caller_acct_id
+        && !is_peer_shared_card_media(app_root, path_acct_id, caller_acct_id, fname)
+    {
+        return Err((403, "Forbidden: cannot access another account's private card media"));
     }
     Ok(())
 }
@@ -58,15 +97,16 @@ pub(super) fn handle(
         let (Some(acct_id), Some(fname)) = (safe_segment(acct_raw), safe_segment(fname_raw)) else {
             return respond_err(req, 400, "Unsafe card media path");
         };
+        let app_root = {
+            let st = state_arc.lock().unwrap();
+            st.app_root.clone()
+        };
         if let Err((code, msg)) =
-            authorize_card_media_access(&acct_id, &caller_acct_id, is_local_req, has_signed_session)
+            authorize_card_media_access(&app_root, &acct_id, &fname, &caller_acct_id, is_local_req, has_signed_session)
         {
             return respond_err(req, code, msg);
         }
-        let p = {
-            let st = state_arc.lock().unwrap();
-            st.app_root.join("data").join("cards").join(&acct_id).join("media").join(&fname)
-        };
+        let p = app_root.join("data").join("cards").join(&acct_id).join("media").join(&fname);
         if p.is_file() {
             let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
             if matches!(ext.as_str(), "mp3" | "m4a" | "ogg" | "opus" | "wav") {

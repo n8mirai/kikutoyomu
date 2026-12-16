@@ -27,6 +27,10 @@
  *          #cs-rail-list like .is-autopilot must match vetted native .cs-deck-item height
  *          <=14px, radius <=4px, and compact icon buttons <=64px; zero #cs-ap-strip or
  *          .cs-ap-card monsters; #nav-autopilot-btn matches nav-rail siblings <=2px)
+ *   UX-10 — Profile & Trade Desk Open-Canvas, Zero Box-Nesting, Terse Chrome & Peer Card
+ *          Media Integrity (zero frosted boxes/4-sided borders on hero/timeline/columns/ledger,
+ *          zero .td-card-slot/.td-badge wrappers around .ca-card, zero tutorial/AI-filler prose,
+ *          and every peer card thumbnail returns HTTP 200 with naturalWidth > 0)
  */
 import { sleep } from '../lib/http.mjs';
 
@@ -1191,11 +1195,27 @@ export async function runUxAestheticSuite(ctx) {
       }
     }
 
-    // 3. Nav-rail toggle parity: #nav-autopilot-btn must exist in #main-nav and match sibling nav buttons within <= 2px
+    // 3. Nav-rail / Sangoland Dock sibling parity (within <= 2px)
     const nav = document.getElementById('main-nav') || document.querySelector('nav');
     const navAp = document.getElementById('nav-autopilot-btn');
+    const isSangos = document.body.classList.contains('sangos-on');
     let navMatched = false, navDetail = 'missing';
-    if (!navAp || !nav || !nav.contains(navAp) || !isVisible(navAp)) {
+    if (isSangos && (!nav || !isVisible(nav))) {
+      const dockBtns = [...document.querySelectorAll('#sangos-dock .sangos-dock-btn')].filter(isVisible);
+      if (dockBtns.length < 2) {
+        issues.push('Sangoland #sangos-dock missing visible app icons (' + dockBtns.length + ')');
+      } else {
+        const refR = dockBtns[0].getBoundingClientRect();
+        let maxD = 0;
+        for (let i = 1; i < dockBtns.length; i++) {
+          const r = dockBtns[i].getBoundingClientRect();
+          maxD = Math.max(maxD, Math.abs(r.width - refR.width), Math.abs(r.height - refR.height));
+        }
+        navMatched = maxD <= 2;
+        navDetail = 'sangos-dock ' + dockBtns.length + ' icons (' + Math.round(refR.width) + 'x' + Math.round(refR.height) + ', delta=' + maxD.toFixed(1) + 'px)';
+        if (!navMatched) issues.push('Sangoland dock icon size mismatch (delta=' + maxD.toFixed(1) + 'px > 2px)');
+      }
+    } else if (!navAp || !nav || !nav.contains(navAp) || !isVisible(navAp)) {
       issues.push('#nav-autopilot-btn missing or hidden in #main-nav');
     } else {
       const apR = navAp.getBoundingClientRect();
@@ -1430,6 +1450,122 @@ export async function runUxAestheticSuite(ctx) {
     lgAudit.issues.push(...wordOverlapCheck);
   }
 
+  // ==========================================================================
+  // UX-10: Profile & Trade Desk Open-Canvas, Zero Box-Nesting, Terse Chrome & Peer Card Media
+  // ==========================================================================
+  await cdp.setTheme('dark');
+  await cdp.setViewport(1280, 760, 2);
+  await cdp.gotoView('profile', 'stats');
+  await cdp.waitFor(`!!document.querySelector('#prof-seed-root .prof-orbital-hero')`, 6000);
+  await sleep(260);
+
+  const profileAudit = await cdp.eval(`(async () => {
+    ${BROWSER_HELPERS}
+    const issues = [];
+    const BANNED_PROSE = /Click any bar|Engine-matched|What You Bring|What .+ Brings|Study Modalities|Golden i\\+1|Exact i\\+1|Seen Show|Explore Known Lists|Spoiler Shield/i;
+
+    const checkNoFrostedBox = (root, selectors, labelPrefix) => {
+      for (const sel of selectors) {
+        const els = [...root.querySelectorAll(sel)].filter(isVisible);
+        for (const el of els.slice(0, 8)) {
+          const hb = hasHardBoxBorder(el);
+          if (hb.hard) {
+            issues.push(labelPrefix + ' ' + sel + ' has hard box border: ' + hb.reason);
+          }
+          const bg = parseRgba(getComputedStyle(el).backgroundColor);
+          if (bg.a >= 0.04) {
+            issues.push(labelPrefix + ' ' + sel + ' has frosted/opaque box fill (alpha=' + bg.a.toFixed(2) + ')');
+          }
+        }
+      }
+    };
+
+    const profRoot = document.getElementById('v-profile');
+    if (!profRoot) return { issues: ['#v-profile missing'], peerChecked: false, cardImgsChecked: 0 };
+
+    // 1. Personal Profile open-canvas check
+    checkNoFrostedBox(profRoot, ['.prof-orbital-hero', '.prof-timeline-card', '.prof-axis-row', '.prof-lg-row', '.prof-bento-card'], 'personal');
+    const personalTxt = (profRoot.innerText || '').trim();
+    const pHit = personalTxt.match(BANNED_PROSE);
+    if (pHit) issues.push('personal profile leaked filler prose: "' + pHit[0] + '"');
+    const pNeon = auditNeonShadows(profRoot, '.prof-orbital-hero, .prof-timeline-card, .prof-axis-row, .prof-lg-row');
+    for (const o of pNeon) issues.push('personal neon: ' + o);
+
+    // 2. Peer Profile & Trade Desk check
+    const stObj = typeof state !== 'undefined' ? state : (window.state || null);
+    const accounts = Array.isArray(stObj?.accounts) ? stObj.accounts : [];
+    const meId = stObj?.active_account?.id || '';
+    const peer = accounts.find(a => a.id === 'u-schoenin-17163') || accounts.find(a => a.id && a.id !== meId);
+    let peerChecked = false;
+    let cardImgsChecked = 0;
+    if (peer && typeof openPeerProfile === 'function') {
+      openPeerProfile(peer.id);
+      const deadline = Date.now() + 6500;
+      while (Date.now() < deadline) {
+        if (document.querySelector('#cmp-trade-body .td-two-col')) break;
+        await new Promise(r => setTimeout(r, 120));
+      }
+      await new Promise(r => setTimeout(r, 260));
+      const cmpShell = document.getElementById('cmp-shell');
+      const tradeBody = document.getElementById('cmp-trade-body');
+      if (cmpShell && tradeBody) {
+        peerChecked = true;
+        checkNoFrostedBox(cmpShell, ['.cmp-hero-unified', '.td-col', '.cmp-flex-wing'], 'peer');
+        if (tradeBody.querySelector('.td-card-slot, .td-card-meta, .td-badge')) {
+          issues.push('Trade Desk still mounts forbidden box-in-box wrapper (.td-card-slot/.td-card-meta/.td-badge)');
+        }
+        const tdCards = [...tradeBody.querySelectorAll('.ca-card.td-card')];
+        for (const c of tdCards) {
+          if (!c.parentElement || !c.parentElement.classList.contains('td-cards-stack')) {
+            issues.push('Trade Desk .ca-card is wrapped in an extra parent box instead of floating bare in .td-cards-stack');
+            break;
+          }
+        }
+        const peerTxt = (cmpShell.innerText || '').trim();
+        const tHit = peerTxt.match(BANNED_PROSE);
+        if (tHit) issues.push('peer Trade Desk leaked filler prose: "' + tHit[0] + '"');
+
+        const tdNeon = auditNeonShadows(cmpShell, '.cmp-hero-unified, .td-col, .ca-card.td-card, .cmp-flex-wing');
+        for (const o of tdNeon) issues.push('peer neon: ' + o);
+
+        // Verify every rendered peer card thumbnail URL returns 200 OK and visible unshielded ones load with naturalWidth > 0
+        const peerCol = tradeBody.querySelector('.td-col.is-peer');
+        if (peerCol) {
+          const imgs = [...peerCol.querySelectorAll('.ca-card.td-card img.ca-art-top')];
+          for (const img of imgs.slice(0, 4)) {
+            const src = img.getAttribute('src') || '';
+            if (!src) continue;
+            cardImgsChecked++;
+            try {
+              const resp = await fetch(src, { credentials: 'include' });
+              if (!resp.ok) {
+                issues.push('peer card thumbnail HTTP ' + resp.status + ': ' + src);
+              }
+            } catch (e) {
+              issues.push('peer card thumbnail fetch error: ' + src);
+            }
+            const card = img.closest('.ca-card');
+            if (card && !card.classList.contains('is-shielded')) {
+              img.loading = 'eager';
+              img.scrollIntoView({ block: 'center' });
+              const t0 = Date.now();
+              while ((!img.complete || img.naturalWidth === 0) && Date.now() - t0 < 2500) {
+                await new Promise(r => setTimeout(r, 80));
+              }
+              if (!img.complete || img.naturalWidth === 0) {
+                issues.push('peer card thumbnail blank (naturalWidth=0): ' + src);
+              }
+            }
+          }
+        }
+      }
+      // Restore back to personal profile cleanly
+      if (typeof viewingProfileId !== 'undefined') viewingProfileId = '';
+      if (typeof renderMyProfilePane === 'function') renderMyProfilePane();
+    }
+    return { issues, peerChecked, cardImgsChecked };
+  })()`);
+
   // Restore pristine state for downstream tiers
   await cdp.setTheme('dark');
   await cdp.eval(`if (typeof applyRoundedEdges === 'function') applyRoundedEdges(${!!initialRounded}); else if (${!!initialRounded}) document.documentElement.setAttribute('data-corners', 'rounded'); else document.documentElement.removeAttribute('data-corners');`);
@@ -1473,6 +1609,13 @@ export async function runUxAestheticSuite(ctx) {
       lgAudit.issues.length ? lgAudit.issues.join(' | ') : `sumi --acc=${lgAudit.accVal}, ${lgAudit.rowCount} spine rows with glass checkmarks, 0 top-right clutter`,
     );
   }
+  reporter.check(
+    'UX-10: Profile & Trade Desk Open-Canvas (0 frosted structural boxes, 0 card wrappers/badge strips, 0 filler prose, peer card thumbnails HTTP 200 + naturalWidth > 0)',
+    profileAudit.issues.length === 0,
+    profileAudit.issues.length
+      ? profileAudit.issues.slice(0, 4).join(' | ')
+      : `open-canvas verified (peerChecked=${profileAudit.peerChecked}, peerCardImgs=${profileAudit.cardImgsChecked})`,
+  );
   reporter.check(
     'UX-6b: Zero JS exceptions across all UX aesthetic, viewport, Shift+Hover & theme checks',
     cdp.jsExceptions.length === 0,

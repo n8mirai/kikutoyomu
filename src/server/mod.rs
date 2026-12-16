@@ -6356,7 +6356,49 @@ mod wave1_audit_regression_tests {
         fs::create_dir_all(&def_media).unwrap();
         fs::create_dir_all(&bob_media).unwrap();
         fs::write(def_media.join("private.jpg"), b"OWNER_PRIVATE_BYTES").unwrap();
+        fs::write(def_media.join("shared.jpg"), b"OWNER_SYNCED_CARD_BYTES").unwrap();
         fs::write(bob_media.join("mine.jpg"), b"BOB_PRIVATE_BYTES").unwrap();
+
+        // Persist one synced community card referencing shared.jpg and one unsynced private draft referencing private.jpg
+        let mk_card = |id: &str, img: &str, synced: bool| MingoCard {
+            id: id.into(),
+            created_at: timeutil::now_utc_rfc3339(),
+            source_kind: "anime".into(),
+            source_id: "show-1".into(),
+            source_title: "Test Show".into(),
+            episode_id: "ep1".into(),
+            start_secs: 1.0,
+            end_secs: 3.0,
+            sentence: "テスト文です。".into(),
+            sentence_translation: String::new(),
+            target_word: "テスト".into(),
+            target_reading: "てすと".into(),
+            target_pitch: Vec::new(),
+            definitions: Vec::new(),
+            image_url: img.into(),
+            card_art_url: String::new(),
+            audio_url: String::new(),
+            notes: String::new(),
+            anki_synced: synced,
+            anki_note_id: if synced { Some(9001) } else { None },
+            anki_interval_days: 0,
+            anki_reps: 0,
+            anki_lapses: 0,
+            anki_mature: false,
+            anki_audio_needs_patch: false,
+            card_mode: "reading".into(),
+            card_scope: "sentence".into(),
+        };
+        let def_cards_path = dir.join("data").join("cards").join("default").join("cards.json");
+        fs::write(
+            &def_cards_path,
+            serde_json::to_string_pretty(&vec![
+                mk_card("c-priv", "/card-media/default/private.jpg", false),
+                mk_card("c-shared", "/card-media/default/shared.jpg", true),
+            ])
+            .unwrap(),
+        )
+        .unwrap();
 
         let (port, server) = run_server(0, Arc::clone(&state_arc)).expect("bind test server");
         let st_srv = Arc::clone(&state_arc);
@@ -6366,7 +6408,7 @@ mod wave1_audit_regression_tests {
             }
         });
 
-        // 1. Public mode without cookie -> 401
+        // 1. Public mode without cookie -> 401 (even for synced community card media)
         let (code_unauth, _) = http_raw_request(
             port,
             "GET",
@@ -6375,8 +6417,16 @@ mod wave1_audit_regression_tests {
             "",
         );
         assert_eq!(code_unauth, 401);
+        let (code_unauth_shared, _) = http_raw_request(
+            port,
+            "GET",
+            "/card-media/default/shared.jpg",
+            &[("X-Forwarded-Host", "public.test")],
+            "",
+        );
+        assert_eq!(code_unauth_shared, 401);
 
-        // 2. Public mode with Bob's cookie requesting default's card media -> 403 Forbidden
+        // 2. Public mode with Bob's cookie requesting default's unsynced private card media -> 403 Forbidden
         let (code_idor, body_idor) = http_raw_request(
             port,
             "GET",
@@ -6386,6 +6436,17 @@ mod wave1_audit_regression_tests {
         );
         assert_eq!(code_idor, 403);
         assert!(!body_idor.contains("OWNER_PRIVATE_BYTES"));
+
+        // 2b. Public mode with Bob's cookie requesting default's SYNCED community card media -> 200 OK (Peer Trade Desk!)
+        let (code_shared_ok, body_shared_ok) = http_raw_request(
+            port,
+            "GET",
+            "/card-media/default/shared.jpg",
+            &[("X-Forwarded-Host", "public.test"), ("Cookie", &bob_cookie)],
+            "",
+        );
+        assert_eq!(code_shared_ok, 200);
+        assert_eq!(body_shared_ok, "OWNER_SYNCED_CARD_BYTES");
 
         // 3. Public mode with Bob's cookie requesting Bob's own card media -> 200 OK
         let (code_bob_ok, body_bob_ok) = http_raw_request(
@@ -6409,7 +6470,7 @@ mod wave1_audit_regression_tests {
         assert_eq!(code_own_ok, 200);
         assert_eq!(body_own_ok, "OWNER_PRIVATE_BYTES");
 
-        // 5. Loopback WITH signed Bob cookie requesting default's card media -> 403 Forbidden
+        // 5. Loopback WITH signed Bob cookie requesting default's private card media -> 403 Forbidden
         let (code_local_idor, _) = http_raw_request(
             port,
             "GET",
@@ -6418,6 +6479,17 @@ mod wave1_audit_regression_tests {
             "",
         );
         assert_eq!(code_local_idor, 403);
+
+        // 5b. Loopback WITH signed Bob cookie requesting default's synced community card media -> 200 OK
+        let (code_local_shared, body_local_shared) = http_raw_request(
+            port,
+            "GET",
+            "/card-media/default/shared.jpg",
+            &[("Cookie", &bob_cookie)],
+            "",
+        );
+        assert_eq!(code_local_shared, 200);
+        assert_eq!(body_local_shared, "OWNER_SYNCED_CARD_BYTES");
 
         // 6. Loopback unauthenticated single-user desktop mode -> 200 OK
         let (code_local_ok, body_local_ok) = http_raw_request(
