@@ -444,7 +444,7 @@ function updateCardPitchPreview() {
   let col = 'var(--cool2)';
   if (!isNaN(downstep)) {
     if (downstep === 0) col = '#60A5FA';
-    else if (downstep === 1) col = '#FB7185';
+    else if (downstep === 1) col = '#F472B6';
     else if (downstep >= moraeCount) col = '#34D399';
     else col = '#FBBF24';
   }

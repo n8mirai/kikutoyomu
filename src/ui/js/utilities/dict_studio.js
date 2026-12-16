@@ -123,7 +123,7 @@ function dsRenderStarsHtml(starsVal) {
   for (let i = 0; i < 5; i++) {
     if (i < full) html += '<span style="color:#FBBF24">★</span>';
     else if (i === full && half) html += '<span style="color:#C084FC">★</span>';
-    else html += '<span style="color:rgba(255,255,255,.22)">★</span>';
+    else html += '<span style="color:var(--sg-star-empty,rgba(255,255,255,.22))">★</span>';
   }
   html += '</span>';
   return html;

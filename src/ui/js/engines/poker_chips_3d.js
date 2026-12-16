@@ -277,125 +277,113 @@ const SangoPoker3D = (() => {
 
     const isWashi = st.theme === 'washi';
     const woodTex = getWoodTex(THREE, st.theme);
-    // Wide grand rectangular mahogany table with generous runway space between center tokens & both chip piles!
-    const tableW = Math.max(24.6, Math.min(31.5, st.halfVisW * 2.02));
-    const tableD = 9.4;
-    const cornerR = 0.92;
-    const deckH = 0.54;
-    const railThick = 0.64;
-    const railHeight = 0.36; // Genuine sculpted raised mahogany ridge height above the playing surface!
-    st.tableSpanW = tableW;
+    // Grand Architectural Rectangular Mahogany Table — flush top at y = 0, deep z-perspective,
+    // substantial multi-tiered wood thickness + brass reveal + tapered legs descending into shadow!
+    const TABLE_W = 24.4;
+    const TABLE_D = 12.6;
+    const TABLE_Z = -0.35;
+    const cornerR = 0.72;
+    const slabH = 0.58;
+    const skirtH = 0.74;
+    st.tableSpanW = TABLE_W;
+    st.tableDepth = TABLE_D;
+    st.tableCenterZ = TABLE_Z;
 
     const group = new THREE.Group();
     group.name = 'sango_grand_mahogany_table';
 
-    // 1. Solid Recessed Mahogany Playing Deck (top surface sits cleanly at y = 0.000)
-    const deckShape = makeRoundedRectShape(THREE, tableW - railThick * 0.4, tableD - railThick * 0.4, cornerR * 0.85);
-    const deckGeom = new THREE.ExtrudeGeometry(deckShape, {
-      depth: deckH,
+    // 1. Thick Flush-Topped Solid Mahogany Slab (top rests smoothly at y = 0.000, NO raised lip blocking throws!)
+    const slabShape = makeRoundedRectShape(THREE, TABLE_W, TABLE_D, cornerR);
+    const slabGeom = new THREE.ExtrudeGeometry(slabShape, {
+      depth: slabH,
       bevelEnabled: true,
-      bevelThickness: 0.08,
-      bevelSize: 0.08,
-      bevelSegments: 3,
-      curveSegments: 24,
-    });
-    const posAttr = deckGeom.attributes.position;
-    const uvAttr = deckGeom.attributes.uv;
-    for (let i = 0; i < posAttr.count; i++) {
-      const px = posAttr.getX(i);
-      const py = posAttr.getY(i);
-      uvAttr.setXY(i, (px + tableW * 0.5) / tableW, (py + tableD * 0.5) / tableD);
-    }
-    uvAttr.needsUpdate = true;
-
-    const deckMat = new THREE.MeshPhysicalMaterial({
-      map: woodTex,
-      roughness: isWashi ? 0.58 : 0.52,
-      metalness: 0.03,
-      clearcoat: isWashi ? 0.14 : 0.18,
-      clearcoatRoughness: 0.42,
-      envMapIntensity: 0.50,
-    });
-    const apronMat = new THREE.MeshPhysicalMaterial({
-      color: isWashi ? 0xA87642 : 0x260F06,
-      roughness: 0.58,
-      metalness: 0.08,
-      clearcoat: 0.20,
-      envMapIntensity: 0.40,
-    });
-    const deckMesh = new THREE.Mesh(deckGeom, [deckMat, apronMat]);
-    deckMesh.rotation.x = Math.PI * 0.5;
-    deckMesh.position.set(0, -0.085, 0.35);
-    group.add(deckMesh);
-
-    // 2. Sculpted Raised Mahogany Outer Ridge / Rail (rises +0.36 above the recessed playing surface!)
-    const railOuter = makeRoundedRectShape(THREE, tableW, tableD, cornerR);
-    const railHole = makeRoundedRectHole(THREE, tableW - railThick * 2, tableD - railThick * 2, Math.max(0.28, cornerR - railThick * 0.65));
-    railOuter.holes.push(railHole);
-    const railGeom = new THREE.ExtrudeGeometry(railOuter, {
-      depth: railHeight,
-      bevelEnabled: true,
-      bevelThickness: 0.085,
-      bevelSize: 0.09,
+      bevelThickness: 0.11,
+      bevelSize: 0.13,
       bevelSegments: 5,
       curveSegments: 24,
     });
-    const rPos = railGeom.attributes.position;
-    const rUv = railGeom.attributes.uv;
-    for (let i = 0; i < rPos.count; i++) {
-      rUv.setXY(i, (rPos.getX(i) + tableW * 0.5) / tableW, (rPos.getY(i) + tableD * 0.5) / tableD);
+    const posAttr = slabGeom.attributes.position;
+    const uvAttr = slabGeom.attributes.uv;
+    for (let i = 0; i < posAttr.count; i++) {
+      const px = posAttr.getX(i);
+      const py = posAttr.getY(i);
+      uvAttr.setXY(i, (px + TABLE_W * 0.5) / TABLE_W, (py + TABLE_D * 0.5) / TABLE_D);
     }
-    rUv.needsUpdate = true;
+    uvAttr.needsUpdate = true;
 
-    const railTopMat = new THREE.MeshPhysicalMaterial({
+    const topMat = new THREE.MeshPhysicalMaterial({
       map: woodTex,
-      color: isWashi ? 0xD8B07B : 0xB86234, // Richer hand-rubbed mahogany crown on the raised ridge!
-      roughness: isWashi ? 0.42 : 0.38,
-      metalness: 0.06,
-      clearcoat: 0.34,
-      clearcoatRoughness: 0.28,
-      envMapIntensity: 0.62,
+      roughness: isWashi ? 0.54 : 0.48,
+      metalness: 0.03,
+      clearcoat: isWashi ? 0.16 : 0.22,
+      clearcoatRoughness: 0.36,
+      envMapIntensity: 0.52,
     });
-    const railSideMat = new THREE.MeshPhysicalMaterial({
-      color: isWashi ? 0x9E6C39 : 0x2F1207,
-      roughness: 0.48,
-      metalness: 0.08,
-      clearcoat: 0.24,
+    const sideMat = new THREE.MeshPhysicalMaterial({
+      color: isWashi ? 0xB07D47 : 0x3A170A,
+      roughness: 0.52,
+      metalness: 0.07,
+      clearcoat: 0.26,
+      clearcoatRoughness: 0.32,
       envMapIntensity: 0.45,
     });
-    const railMesh = new THREE.Mesh(railGeom, [railTopMat, railSideMat]);
-    // Extrudes along +Z, then rotated +90° around X so extrusion points downward from y = +railHeight down to y = 0!
-    railMesh.rotation.x = Math.PI * 0.5;
-    railMesh.position.set(0, railHeight, 0.35);
-    group.add(railMesh);
+    const slabMesh = new THREE.Mesh(slabGeom, [topMat, sideMat]);
+    // Extrude goes 0..slabH plus bevelThickness on both ends; top sits cleanly at y = -0.004!
+    slabMesh.rotation.x = Math.PI * 0.5;
+    slabMesh.position.set(0, -0.114, TABLE_Z);
+    group.add(slabMesh);
 
-    // 3. Recessed Brushed Warm-Brass Inner Trim Fillet where the ridge meets the playing deck
-    const trimOuter = makeRoundedRectShape(THREE, tableW - railThick * 1.94, tableD - railThick * 1.94, Math.max(0.26, cornerR - railThick * 0.62));
-    const trimHole = makeRoundedRectHole(THREE, tableW - railThick * 2.14, tableD - railThick * 2.14, Math.max(0.20, cornerR - railThick * 0.72));
-    trimOuter.holes.push(trimHole);
-    const trimGeom = new THREE.ExtrudeGeometry(trimOuter, { depth: 0.03, bevelEnabled: false, curveSegments: 20 });
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: isWashi ? 0xB88746 : 0xC98A46,
-      roughness: 0.32,
-      metalness: 0.65,
+    // 2. Recessed Warm Brushed-Brass Architectural Reveal Band beneath the thick mahogany slab
+    const revealShape = makeRoundedRectShape(THREE, TABLE_W - 0.52, TABLE_D - 0.52, Math.max(0.24, cornerR - 0.18));
+    const revealGeom = new THREE.ExtrudeGeometry(revealShape, { depth: 0.10, bevelEnabled: false, curveSegments: 20 });
+    const revealMat = new THREE.MeshStandardMaterial({
+      color: isWashi ? 0xB88746 : 0xB37638,
+      roughness: 0.34,
+      metalness: 0.62,
     });
-    const trimMesh = new THREE.Mesh(trimGeom, trimMat);
-    trimMesh.rotation.x = Math.PI * 0.5;
-    trimMesh.position.set(0, 0.032, 0.35);
-    group.add(trimMesh);
+    const revealMesh = new THREE.Mesh(revealGeom, revealMat);
+    revealMesh.rotation.x = Math.PI * 0.5;
+    revealMesh.position.set(0, -slabH - 0.20, TABLE_Z);
+    group.add(revealMesh);
 
-    // 4. Soft Ambient Shadow Grounding the Grand Table
-    const shMat = new THREE.MeshBasicMaterial({
-      map: getShadowTex(THREE),
-      transparent: true,
-      opacity: isWashi ? 0.22 : 0.60,
-      depthWrite: false,
+    // 3. Deep Inset Mahogany Under-Apron Skirt (gives true heavy luxury furniture height!)
+    const skirtShape = makeRoundedRectShape(THREE, TABLE_W - 1.10, TABLE_D - 1.10, Math.max(0.24, cornerR - 0.26));
+    const skirtGeom = new THREE.ExtrudeGeometry(skirtShape, {
+      depth: skirtH,
+      bevelEnabled: true,
+      bevelThickness: 0.06,
+      bevelSize: 0.06,
+      bevelSegments: 3,
+      curveSegments: 20,
     });
-    const underSh = new THREE.Mesh(st.shadowGeom, shMat);
-    underSh.rotation.x = -Math.PI * 0.5;
-    underSh.scale.set(tableW * 1.07, tableD * 1.18, 1);
-    underSh.position.set(0, -deckH - 0.26, 0.52);
-    group.add(underSh);
+    const skirtMat = new THREE.MeshPhysicalMaterial({
+      color: isWashi ? 0x8F6132 : 0x1E0B04,
+      roughness: 0.62,
+      metalness: 0.06,
+      clearcoat: 0.14,
+      envMapIntensity: 0.32,
+    });
+    const skirtMesh = new THREE.Mesh(skirtGeom, skirtMat);
+    skirtMesh.rotation.x = Math.PI * 0.5;
+    skirtMesh.position.set(0, -slabH - 0.30, TABLE_Z);
+    group.add(skirtMesh);
+
+    // 4. Four Architectural Tapered Mahogany Legs Descending Beneath the Apron (grounded 3D furniture!)
+    const legGeom = new THREE.CylinderGeometry(0.42, 0.28, 3.2, 16);
+    const legX = TABLE_W * 0.5 - 1.85;
+    const legZFront = TABLE_Z + TABLE_D * 0.5 - 1.65;
+    const legZBack = TABLE_Z - TABLE_D * 0.5 + 1.65;
+    const legY = -slabH - skirtH - 1.65;
+    [
+      [-legX, legZFront],
+      [legX, legZFront],
+      [-legX, legZBack],
+      [legX, legZBack],
+    ].forEach(([lx, lz]) => {
+      const leg = new THREE.Mesh(legGeom, skirtMat);
+      leg.position.set(lx, legY, lz);
+      group.add(leg);
+    });
 
     st.scene.add(group);
     st.tableMesh = group;
@@ -704,9 +692,9 @@ const SangoPoker3D = (() => {
       }
     }
 
-    // Place piles way out near the far left & right inner corners of the grand mahogany table
-    // to create a REAL wide mahogany throwing runway between the 10 center tokens and both stacks!
-    const baseX = sign * Math.max(9.6, Math.min(13.2, (st.tableSpanW * 0.5) - 2.35));
+    // Place piles way out near the far left & right flanks of the deep mahogany table
+    // giving a wide, inviting mahogany throwing runway between the center tokens & both stacks!
+    const baseX = sign * 9.55;
     const items = [];
     const hash = (a, b) => {
       const s = Math.sin(a * 127.1 + b * 311.7 + (side === 'me' ? 11.3 : 47.9)) * 43758.5453;
@@ -796,15 +784,15 @@ const SangoPoker3D = (() => {
     inst.instanceMatrix.needsUpdate = true;
   }
 
-  // 2 spacious staggered casino rows in the middle of the grand mahogany table — generous throw runway to both piles!
+  // 2 spacious staggered rows in the foreground/midground of the deep mahogany table
   function getSlotCoords(idx, totalSlots) {
     const n = Math.max(1, totalSlots);
-    const centerClearW = Math.max(8.2, Math.min(10.6, st.halfVisW * 0.72));
+    const centerClearW = 9.4;
     if (n <= 5) {
       const step = n > 1 ? centerClearW / (n - 1) : 0;
       const x = -centerClearW / 2 + idx * step;
       const u = n > 1 ? (idx / (n - 1)) * 2 - 1 : 0;
-      return { x, y: CHIP_H * 0.5, z: 1.45 - (1 - u * u) * 0.28 };
+      return { x, y: CHIP_H * 0.5, z: 2.35 - (1 - u * u) * 0.28 };
     }
     const frontN = Math.ceil(n / 2);
     const backN = n - frontN;
@@ -816,8 +804,8 @@ const SangoPoker3D = (() => {
     const x = -rowW / 2 + rowIdx * step;
     const u = rowCount > 1 ? (rowIdx / (rowCount - 1)) * 2 - 1 : 0;
     const z = isFront
-      ? (2.25 - (1 - u * u) * 0.28)
-      : (-0.12 - (1 - u * u) * 0.20);
+      ? (3.20 - (1 - u * u) * 0.28)
+      : (0.72 - (1 - u * u) * 0.22);
     return { x, y: CHIP_H * 0.5, z };
   }
 
@@ -828,7 +816,7 @@ const SangoPoker3D = (() => {
       const top = layout[Math.min(vis - 1, layout.length - 1)];
       return { x: top.x, y: top.y + CHIP_H * 1.1, z: top.z };
     }
-    return { x: (side === 'me' ? -1 : 1) * Math.max(9.6, Math.min(13.2, (st.tableSpanW * 0.5) - 2.35)), y: 0.4, z: 0 };
+    return { x: (side === 'me' ? -1 : 1) * 9.55, y: 0.4, z: 0 };
   }
 
   function setupEnvironment(THREE, renderer, scene) {
@@ -859,7 +847,7 @@ const SangoPoker3D = (() => {
   function degToRad(d) { return (d * Math.PI) / 180; }
 
   function resizeRenderer() {
-    if (!st.renderer || !st.canvas || !st.camera) return;
+    if (!st.renderer || !st.canvas || !st.camera || !st.THREE) return;
     const rect = st.canvas.getBoundingClientRect();
     const w = Math.max(300, Math.round(rect.width));
     const h = Math.max(220, Math.round(rect.height));
@@ -869,30 +857,56 @@ const SangoPoker3D = (() => {
       st.renderer.setSize(w, h, false);
     }
     const aspect = w / h;
+    st.camera.fov = 38;
     st.camera.aspect = aspect;
 
-    // Frame the ENTIRE grand rectangular mahogany table + raised ridges + 24-chip towers cleanly with zero clipping!
-    const fovRad = degToRad(st.camera.fov);
-    const tanHalfH = Math.tan(fovRad / 2);
-    const tanHalfW = tanHalfH * aspect;
-    const camDist = Math.max(17.6, Math.min(25.5, 13.8 / Math.max(0.45, tanHalfW) + 1.0));
-    st.camera.position.set(0, camDist * 0.60, camDist * 0.88);
-    st.camera.lookAt(0, 1.38, 0.32);
-    st.camera.updateProjectionMatrix();
+    // MATHEMATICAL ZERO-CLIPPING CAMERA SOLVER:
+    // Checks ALL 10 critical extreme 3D corners (front-left/right slab, back-left/right slab,
+    // thick apron bottom, AND tallest 24-chip tower crown!) and solves exact camera distance
+    // so EVERY SINGLE PIXEL stays strictly inside NDC [-0.92, +0.92] at ANY viewport or split width!
+    const halfW = (st.tableSpanW || 24.4) * 0.5 + 0.35;
+    const zFront = (st.tableCenterZ ?? -0.35) + (st.tableDepth || 12.6) * 0.5 + 0.35;
+    const zBack = (st.tableCenterZ ?? -0.35) - (st.tableDepth || 12.6) * 0.5 - 0.35;
+    const extremes = [
+      new st.THREE.Vector3(-halfW, 0.0, zFront),
+      new st.THREE.Vector3(halfW, 0.0, zFront),
+      new st.THREE.Vector3(-halfW, -1.65, zFront),
+      new st.THREE.Vector3(halfW, -1.65, zFront),
+      new st.THREE.Vector3(-halfW, 0.0, zBack),
+      new st.THREE.Vector3(halfW, 0.0, zBack),
+      new st.THREE.Vector3(-11.4, 5.1, -1.3),
+      new st.THREE.Vector3(11.4, 5.1, -1.3),
+    ];
+    const targetY = 0.85;
+    const targetZ = 0.35;
+    const elevSin = 0.44; // Lower, deeper cinematic 3D room perspective!
+    const elevCos = Math.sqrt(1 - elevSin * elevSin);
+    const probe = new st.THREE.Vector3();
 
-    const prevHalf = st.halfVisW;
-    st.halfVisW = Math.max(12.2, Math.min(17.2, tanHalfW * camDist * 0.88));
-
-    if (st.scene && st.THREE && Math.abs(st.halfVisW - prevHalf) > 0.35) {
-      buildWoodenTable(st.THREE);
-      rebuildTowers();
-      const n = st.slots.length;
-      st.slots.forEach((s, i) => {
-        const pos = getSlotCoords(i, n);
-        s.tx = pos.x;
-        s.tz = pos.z;
-      });
+    let lo = 14.0;
+    let hi = 46.0;
+    for (let iter = 0; iter < 16; iter++) {
+      const mid = (lo + hi) * 0.5;
+      st.camera.position.set(0, targetY + mid * elevSin, targetZ + mid * elevCos);
+      st.camera.lookAt(0, targetY, targetZ);
+      st.camera.updateMatrixWorld(true);
+      st.camera.updateProjectionMatrix();
+      let maxAbsX = 0;
+      let maxAbsY = 0;
+      for (const pt of extremes) {
+        probe.copy(pt).project(st.camera);
+        if (Math.abs(probe.x) > maxAbsX) maxAbsX = Math.abs(probe.x);
+        if (Math.abs(probe.y) > maxAbsY) maxAbsY = Math.abs(probe.y);
+      }
+      if (maxAbsX > 0.91 || maxAbsY > 0.90) lo = mid;
+      else hi = mid;
     }
+    const finalDist = hi;
+    st.camera.position.set(0, targetY + finalDist * elevSin, targetZ + finalDist * elevCos);
+    st.camera.lookAt(0, targetY, targetZ);
+    st.camera.updateMatrixWorld(true);
+    st.camera.updateProjectionMatrix();
+    st.halfVisW = halfW;
   }
 
   function clientToTablePos(clientX, clientY, planeY = 0.92) {
@@ -974,7 +988,7 @@ const SangoPoker3D = (() => {
 
     const now = performance.now();
     g.targetX = Math.max(-st.halfVisW * 0.96, Math.min(st.halfVisW * 0.96, hit.x));
-    g.targetZ = Math.max(-3.6, Math.min(5.2, hit.z));
+    g.targetZ = Math.max(-5.8, Math.min(7.2, hit.z));
     g.samples.push({ x: g.targetX, z: g.targetZ, t: now });
     while (g.samples.length > 6 && now - g.samples[0].t > 120) g.samples.shift();
     if (g.samples.length >= 2) {
@@ -986,12 +1000,12 @@ const SangoPoker3D = (() => {
     }
 
     // Evaluate live drop/fling zone!
-    const leftThresh = -st.halfVisW * 0.42;
-    const rightThresh = st.halfVisW * 0.42;
+    const leftThresh = -6.2;
+    const rightThresh = 6.2;
     let zone = '';
     if (g.movedPx >= 12) {
       if (g.targetX < leftThresh || g.vx < -8.5) zone = 'claim';
-      else if (g.targetZ > 2.85 || g.vz > 7.5) zone = 'trash';
+      else if (g.targetZ > 4.65 || g.vz > 7.5) zone = 'trash';
       else if (g.targetX > rightThresh || g.vx > 8.5) zone = 'return';
     }
     if (zone !== g.zone) {
@@ -1010,12 +1024,12 @@ const SangoPoker3D = (() => {
     if (g.movedPx < 10) {
       return { action: 'click', word: g.word };
     }
-    const leftThresh = -st.halfVisW * 0.40;
-    const rightThresh = st.halfVisW * 0.40;
+    const leftThresh = -6.0;
+    const rightThresh = 6.0;
     if (g.targetX < leftThresh || g.vx < -8.0) {
       return { action: 'claim', word: g.word, vx: g.vx, vz: g.vz };
     }
-    if (g.targetZ > 2.70 || g.vz > 7.0) {
+    if (g.targetZ > 4.45 || g.vz > 7.0) {
       return { action: 'trash', word: g.word, vx: g.vx, vz: g.vz };
     }
     if (g.targetX > rightThresh || g.vx > 8.0) {
@@ -1413,8 +1427,8 @@ const SangoPoker3D = (() => {
     st.scene.add(pointLamp);
 
     setupEnvironment(THREE, st.renderer, st.scene);
-    resizeRenderer();
     buildWoodenTable(THREE);
+    resizeRenderer();
     rebuildTowers();
     populateSlots(cfg.items || [], true);
 

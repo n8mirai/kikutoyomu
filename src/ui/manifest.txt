@@ -8,6 +8,7 @@ css/06_anki_rep.css
 css/07_grammar_shizumu.css
 css/08_engine_forge.css
 css/09_sangos.css
+css/10_canonical_ui.css
 body.html
 js/engines/core_vocab.js
 js/utilities/subtitles_dict.js

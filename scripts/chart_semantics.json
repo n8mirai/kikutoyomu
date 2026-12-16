@@ -96,6 +96,7 @@
       "what": "Hardware-accelerated WebGL2 rendering engine powering Mt. Fuji, procedural Oni mask geometry, moon/eclipse shaders, pillars & orbit camera.",
       "uiFiles": [
         { "file": "src/ui/js/engines/arena3d.js", "role": "Three.js r170 3D World & Shaders" },
+        { "file": "src/ui/js/engines/poker_chips_3d.js", "role": "Three.js r170 3D Mahogany Poker Table & Tactile Flex Token Physics" },
         { "file": "src/ui/css/05_arena.css", "role": "Arena HUD & NASDAQ Ticker CSS" }
       ],
       "rustFiles": [
@@ -219,6 +220,7 @@
         { "file": "src/ui/css/01_tokens_glass.css", "role": "Design Tokens, Glass & Washi Theme" },
         { "file": "src/ui/css/03_dock_yt_apps.css", "role": "Dock, Engine & App Shell CSS" },
         { "file": "src/ui/css/09_sangos.css", "role": "SangOS Sharp Hyprland Tiling, Frosted Resize Veil & Left-Edge Liquid Glass Dock CSS" },
+        { "file": "src/ui/css/10_canonical_ui.css", "role": "Canonical UI Design System Tokens & Platform Primitive Unification (Orbs, Bars, Pills, Washi)" },
         { "file": "src/ui/js/features/sangos_desk.js", "role": "SangOS Hyprland Tiling Engine, Magnetic Dock & Right-Click Dictionary Pipe" },
         { "file": "src/ui/js/features/accounts_onboarding.js", "role": "Accounts, PIN Lock, Profile Editor & Onboarding" },
         { "file": "src/ui/js/features/profile_notifs.js", "role": "Profile Bento, Friends Roster & Notifications" },

@@ -1,0 +1,1062 @@
+/* ==========================================================================
+   SANGO CANONICAL UI DESIGN SYSTEM (`src/ui/css/10_canonical_ui.css`)
+   Single Source of Truth for every UI primitive across the entire platform.
+   Mirrors the Figma Platform UI Audit Board 1:1 (CAT 01..09) and is enforced
+   automatically by `scripts/verify/lib/static_analysis.mjs` (Rule J) and
+   `scripts/verify/suites/09_ux_aesthetic.mjs` (UX-11).
+
+   Structure:
+     01 · Canonical Geometry, Material, Motion & Semantic Tokens (`--sg-*`)
+     02 · Circles, Orbs & Round Controls (`.sg-orb` — 4 sizes + 1 glass law)
+     03 · Bars, Progress Rails, Sliders & Continuum (`.sg-rail`, `.sg-scrub`)
+     04 · Segmented Switchers & Tab Bars (`.sg-seg` — 3 heights, 1 active law)
+     05 · Buttons, Pills, Toggles & Checkboxes (`.sg-btn`, `.sw`, `.sg-check`)
+     06 · Inputs, Search Fields & Dropdowns (`.sg-in` — 2 heights + Washi fix)
+     07 · Badges, Unread Red, Ranks, Stars & Highlight Tokens
+     08 · Open-Canvas Surfaces, Settings Unboxing & Washi Porcelain Unification
+     09 · Chrome, Popovers, Modals, IDE Tiles & Glass-Off Parity
+   ========================================================================== */
+
+/* ==========================================================================
+   01 · CANONICAL DESIGN TOKENS (`--sg-*`)
+   ========================================================================== */
+:root {
+  /* Canonical Orb Diameter Ladder (28 scattered variants -> 4 strict sizes + stage XL) */
+  --sg-orb-micro: 22px;
+  --sg-orb-xs: 24px;
+  --sg-orb-sm: 30px;
+  --sg-orb-md: 34px;
+  --sg-orb-lg: 44px;
+  --sg-orb-xl: 62px;
+
+  /* Canonical Bar, Control & Input Heights */
+  --sg-rail-h: 3px;
+  --sg-scrub-h: 4px;
+  --sg-scrub-h-hover: 6px;
+  --sg-cont-h: 36px;
+  --sg-ctl-sm: 30px;
+  --sg-ctl-md: 34px;
+  --sg-ctl-lg: 44px;
+  --sg-in-sm: 32px;
+  --sg-in-md: 38px;
+
+  /* Canonical Radii (14 scattered radii -> 4 strict stops + pill) */
+  --sg-r-sm: 8px;
+  --sg-r-md: 14px;
+  --sg-r-lg: 22px;
+  --sg-r-pill: 999px;
+
+  /* Canonical Hover & Press Scales (11 scattered scales -> 2 stops) */
+  --sg-hover-btn: 1.04;
+  --sg-hover-orb: 1.08;
+  --sg-press: 0.94;
+
+  /* Canonical Unread / Notification Red (4 scattered reds -> 1 token) */
+  --sg-unread: #F43F5E;
+  --sg-unread-glow: rgba(244, 63, 94, .56);
+  --sg-slider-accent: var(--acc);
+
+  /* Canonical Obsidian Dark Glass Material */
+  --sg-orb-bg: linear-gradient(155deg, rgba(255, 255, 255, .20) 0%, rgba(255, 255, 255, .06) 52%, rgba(16, 18, 32, .54) 100%);
+  --sg-orb-bg-hover: linear-gradient(155deg, rgba(255, 255, 255, .30) 0%, rgba(255, 255, 255, .10) 52%, rgba(20, 24, 42, .60) 100%);
+  --sg-orb-border: rgba(255, 255, 255, .28);
+  --sg-orb-border-hover: rgba(255, 255, 255, .54);
+  --sg-orb-shadow: inset 0 1px 0 rgba(255, 255, 255, .42), 0 6px 18px rgba(0, 0, 0, .34);
+  --sg-orb-blur: blur(18px) saturate(185%);
+  --sg-orb-ink: #FFFFFF;
+
+  --sg-seg-bg: linear-gradient(155deg, rgba(255, 255, 255, .11) 0%, rgba(16, 18, 30, .44) 100%);
+  --sg-seg-border: rgba(255, 255, 255, .16);
+  --sg-seg-shadow: inset 0 1px 0 rgba(255, 255, 255, .20), 0 4px 16px rgba(0, 0, 0, .20);
+  --sg-seg-active-bg: linear-gradient(155deg, rgba(255, 255, 255, .26) 0%, rgba(255, 255, 255, .10) 100%);
+  --sg-seg-active-border: rgba(255, 255, 255, .40);
+  --sg-seg-active-ink: #FFFFFF;
+  --sg-seg-active-shadow: inset 0 1.5px 1px rgba(255, 255, 255, .52), 0 4px 14px rgba(0, 0, 0, .24);
+  --sg-seg-muted: rgba(255, 255, 255, .68);
+
+  --sg-btn-bg: linear-gradient(155deg, rgba(255, 255, 255, .11) 0%, rgba(16, 18, 30, .44) 100%);
+  --sg-btn-border: rgba(255, 255, 255, .18);
+  --sg-btn-ink: #F5F7FB;
+  --sg-btn-pri-bg: linear-gradient(155deg, rgba(255, 255, 255, .26) 0%, rgba(255, 255, 255, .10) 100%);
+  --sg-btn-pri-border: rgba(255, 255, 255, .42);
+  --sg-btn-pri-ink: #FFFFFF;
+
+  --sg-in-bg: rgba(255, 255, 255, .065);
+  --sg-in-bg-focus: rgba(255, 255, 255, .105);
+  --sg-in-border: rgba(255, 255, 255, .16);
+  --sg-in-border-focus: rgba(255, 255, 255, .42);
+  --sg-in-ink: var(--text);
+  --sg-in-ph: rgba(203, 213, 225, .56);
+
+  --sg-rail-track: rgba(255, 255, 255, .14);
+  --sg-pop-bg: linear-gradient(155deg, rgba(255, 255, 255, .12) 0%, rgba(16, 18, 30, .78) 54%, rgba(10, 12, 22, .90) 100%);
+  --sg-pop-border: rgba(255, 255, 255, .20);
+  --sg-pop-shadow: inset 0 1px 0 rgba(255, 255, 255, .30), 0 22px 54px rgba(0, 0, 0, .52);
+  --sg-pop-ink: #F5F7FB;
+
+  --sg-divider: rgba(255, 255, 255, .09);
+  --sg-star-empty: rgba(255, 255, 255, .24);
+  --sg-select-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23E2E8F0' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+}
+
+/* Cool Washi Porcelain — Zero Warm-Beige (#F6F1E8 / #1C1917) Contamination */
+:root[data-theme="washi"] {
+  --sg-unread: #E11D48;
+  --sg-unread-glow: rgba(225, 29, 72, .32);
+
+  --sg-orb-bg: linear-gradient(155deg, rgba(255, 255, 255, .94) 0%, rgba(241, 245, 249, .86) 100%);
+  --sg-orb-bg-hover: linear-gradient(155deg, #FFFFFF 0%, #EEF2F7 100%);
+  --sg-orb-border: rgba(15, 23, 42, .13);
+  --sg-orb-border-hover: rgba(15, 23, 42, .26);
+  --sg-orb-shadow: inset 0 1px 0 rgba(255, 255, 255, .98), 0 6px 18px rgba(15, 23, 42, .10);
+  --sg-orb-ink: #0F172A;
+
+  --sg-seg-bg: linear-gradient(155deg, rgba(255, 255, 255, .92) 0%, rgba(238, 242, 247, .88) 100%);
+  --sg-seg-border: rgba(15, 23, 42, .12);
+  --sg-seg-shadow: inset 0 1px 0 rgba(255, 255, 255, .98), 0 4px 14px rgba(15, 23, 42, .07);
+  --sg-seg-active-bg: #0F172A;
+  --sg-seg-active-border: #0F172A;
+  --sg-seg-active-ink: #FFFFFF;
+  --sg-seg-active-shadow: 0 4px 12px rgba(15, 23, 42, .18);
+  --sg-seg-muted: #475569;
+
+  --sg-btn-bg: rgba(255, 255, 255, .90);
+  --sg-btn-border: rgba(15, 23, 42, .14);
+  --sg-btn-ink: #0F172A;
+  --sg-btn-pri-bg: linear-gradient(155deg, #1E293B 0%, #0F172A 100%);
+  --sg-btn-pri-border: #0F172A;
+  --sg-btn-pri-ink: #FFFFFF;
+
+  --sg-in-bg: rgba(255, 255, 255, .94);
+  --sg-in-bg-focus: #FFFFFF;
+  --sg-in-border: rgba(15, 23, 42, .14);
+  --sg-in-border-focus: rgba(15, 23, 42, .38);
+  --sg-in-ink: #0F172A;
+  --sg-in-ph: #64748B;
+
+  --sg-rail-track: rgba(15, 23, 42, .11);
+  --sg-pop-bg: linear-gradient(155deg, rgba(255, 255, 255, .96) 0%, rgba(244, 246, 250, .93) 100%);
+  --sg-pop-border: rgba(15, 23, 42, .12);
+  --sg-pop-shadow: inset 0 1px 0 rgba(255, 255, 255, .99), 0 18px 44px rgba(15, 23, 42, .13);
+  --sg-pop-ink: #0F172A;
+
+  --sg-divider: rgba(15, 23, 42, .10);
+  --sg-star-empty: rgba(15, 23, 42, .22);
+  --sg-select-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%230F172A' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+}
+
+/* Pure Matte Glass-Off Parity */
+:root[data-glass="off"] {
+  --sg-orb-bg: var(--bg2);
+  --sg-orb-bg-hover: var(--bg3);
+  --sg-orb-border: var(--line2);
+  --sg-orb-border-hover: var(--line3);
+  --sg-orb-shadow: none;
+  --sg-orb-blur: none;
+  --sg-orb-ink: var(--text);
+
+  --sg-seg-bg: var(--bg1);
+  --sg-seg-border: var(--line2);
+  --sg-seg-shadow: none;
+  --sg-seg-active-bg: var(--acc);
+  --sg-seg-active-border: var(--acc);
+  --sg-seg-active-ink: var(--onacc);
+  --sg-seg-active-shadow: none;
+
+  --sg-btn-bg: var(--bg2);
+  --sg-btn-border: var(--line2);
+  --sg-btn-ink: var(--text);
+  --sg-btn-pri-bg: var(--acc);
+  --sg-btn-pri-border: var(--acc);
+  --sg-btn-pri-ink: var(--onacc);
+
+  --sg-pop-bg: var(--bg1);
+  --sg-pop-border: var(--line2);
+  --sg-pop-shadow: 0 14px 36px rgba(0, 0, 0, .38);
+}
+
+/* Global Light-Mode Primitives (Scrollbars, Selection, Shelf Edge Vignettes) */
+:root[data-theme="washi"] ::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, .20);
+}
+:root[data-theme="washi"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, .36);
+}
+:root[data-theme="washi"] ::selection {
+  background: rgba(225, 29, 72, .16);
+  color: #0F172A;
+}
+:root[data-theme="washi"] .shelf-edge.left {
+  background: linear-gradient(90deg, rgba(244, 246, 250, .94) 0%, rgba(244, 246, 250, 0) 100%);
+  color: #0F172A;
+}
+:root[data-theme="washi"] .shelf-edge.right {
+  background: linear-gradient(270deg, rgba(244, 246, 250, .94) 0%, rgba(244, 246, 250, 0) 100%);
+  color: #0F172A;
+}
+
+
+/* ==========================================================================
+   02 · CIRCLES, ORBS & ROUND CONTROLS (`.sg-orb` + Platform Unification)
+   4 Strict Sizes: XS (24px) · SM (30px) · MD (34px) · LG (44px) + XL (62px)
+   + Micro (22px) strictly inside 42px spine rows & poker chip corner skip.
+   ========================================================================== */
+.sg-orb {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border-radius: var(--sg-r-pill);
+  border: 1px solid var(--sg-orb-border);
+  background: var(--sg-orb-bg);
+  color: var(--sg-orb-ink);
+  backdrop-filter: var(--sg-orb-blur);
+  -webkit-backdrop-filter: var(--sg-orb-blur);
+  box-shadow: var(--sg-orb-shadow);
+  cursor: pointer;
+  flex: none;
+  transition: transform .18s var(--spring), background .18s ease, border-color .18s ease, box-shadow .18s ease, color .18s ease;
+}
+.sg-orb:hover {
+  background: var(--sg-orb-bg-hover);
+  border-color: var(--sg-orb-border-hover);
+  transform: scale(var(--sg-hover-orb));
+}
+.sg-orb:active {
+  transform: scale(var(--sg-press));
+}
+.sg-orb-xs { width: var(--sg-orb-xs); height: var(--sg-orb-xs); min-width: var(--sg-orb-xs); }
+.sg-orb-sm { width: var(--sg-orb-sm); height: var(--sg-orb-sm); min-width: var(--sg-orb-sm); }
+.sg-orb-md { width: var(--sg-orb-md); height: var(--sg-orb-md); min-width: var(--sg-orb-md); }
+.sg-orb-lg { width: var(--sg-orb-lg); height: var(--sg-orb-lg); min-width: var(--sg-orb-lg); }
+.sg-orb-xl { width: var(--sg-orb-xl); height: var(--sg-orb-xl); min-width: var(--sg-orb-xl); }
+
+/* Micro (22px) — Fix Grammar rail r:9px square impostor to match Words rail circle */
+#v-books .ds-rail-acts .cs-ic-btn,
+#v-books .dg-spine-acts .cs-ic-btn,
+.dg-spine-chk,
+.ds-rail-chk,
+.td-coin-skip,
+.prof-tl-clear {
+  width: var(--sg-orb-micro);
+  height: var(--sg-orb-micro);
+  min-width: var(--sg-orb-micro);
+  border-radius: var(--sg-r-pill) !important;
+}
+
+/* XS (24px) — Subtitle mine, ledger/DM jump orbs, mini close orbs (fix .pip-dict-close r:6px) */
+.sub-card-btn,
+.stage-sub-mine,
+.fs-sub-mine,
+.prof-lg-play,
+.prof-dm-peer-prof,
+.dm-tray-close,
+.sub-chain-clear-btn,
+.pip-mine-btn,
+.wa-ic,
+.pip-dict-close,
+.sdict-del,
+.cs-deck-acts .cs-ic-btn {
+  width: var(--sg-orb-xs);
+  height: var(--sg-orb-xs);
+  min-width: var(--sg-orb-xs);
+  border-radius: var(--sg-r-pill) !important;
+}
+.sub-card-btn:hover,
+.stage-sub-mine:hover,
+.fs-sub-mine:hover,
+.prof-lg-play:hover,
+.prof-dm-peer-prof:hover,
+.dm-tray-close:hover {
+  transform: scale(var(--sg-hover-orb));
+}
+
+/* SM (30px) — Rail icon orbs, Books rail toggle (fixes r:9px square!), Dict pop orbs, Deck riffle, YT card orbs, Modals close */
+#books-rail-toggle-btn,
+.ds-rail-icon-btn,
+.dict-orb,
+.td-riffle-btn,
+.td-shield-btn,
+.yt-card-orb,
+.ep-pop-play-orb,
+.sub-jump-btn,
+.modal-x,
+.ef-tray-close,
+.sango-orb.sm {
+  width: var(--sg-orb-sm) !important;
+  height: var(--sg-orb-sm) !important;
+  min-width: var(--sg-orb-sm) !important;
+  padding: 0 !important;
+  border-radius: var(--sg-r-pill) !important;
+  transition: transform .18s var(--spring), background .18s ease, border-color .18s ease, box-shadow .18s ease, color .18s ease;
+}
+#books-rail-toggle-btn:hover,
+.ds-rail-icon-btn:hover,
+.dict-orb:hover,
+.td-riffle-btn:hover,
+.td-shield-btn:hover,
+.yt-card-orb:hover,
+.sub-jump-btn:hover,
+.modal-x:hover,
+.ef-tray-close:hover {
+  transform: scale(var(--sg-hover-orb));
+}
+
+/* MD (34px) — Canonical primary action orb across Watch, Dict, Grammar, Cards Studio, Trade Desk, DMs, WordMap */
+.sango-orb:not(.sm):not(.clip-side-orb),
+.sub-head .icon-btn,
+.sub-head .sub-mini-btn,
+#wm-back,
+.ca-play,
+.ca-clone-orb,
+.ca-jump-ep,
+.dg-step-btn,
+.dg-side-btn,
+.cs-gear-icon,
+.cs-shot-dm-btn,
+.cs-shot-back-btn,
+.dg-top-acts .dg-act-btn,
+.dm-plus-btn,
+.dm-send-orb,
+.td-poker-trash-cue,
+.pip-sub-step-btn,
+#v-anime .card.poster-card .card-play-fab,
+.dock-ctrls .icon-btn.pri {
+  width: var(--sg-orb-md) !important;
+  height: var(--sg-orb-md) !important;
+  min-width: var(--sg-orb-md) !important;
+  padding: 0 !important;
+  border-radius: var(--sg-r-pill) !important;
+}
+.sango-orb:not(.sm):hover,
+.sub-head .icon-btn:hover,
+.ca-play:hover,
+.ca-clone-orb:hover,
+.dg-step-btn:hover,
+.cs-gear-icon:hover,
+.cs-shot-dm-btn:hover,
+.cs-shot-back-btn:hover,
+.dg-top-acts .dg-act-btn:hover,
+.dm-plus-btn:hover,
+.dm-send-orb:hover {
+  transform: scale(var(--sg-hover-orb));
+}
+
+/* Fix CIR-20: Reset .card-play-fab base left:50%/top:48% on poster cards so it locks cleanly at bottom-right */
+#v-anime .card.poster-card .card-play-fab {
+  left: auto !important;
+  top: auto !important;
+  bottom: 10px !important;
+  right: 10px !important;
+  transform: scale(.92);
+}
+#v-anime .card.poster-card:hover .card-play-fab {
+  opacity: 1;
+  transform: scale(1);
+}
+#v-anime .card.poster-card .card-play-fab:hover {
+  transform: scale(var(--sg-hover-orb)) !important;
+}
+
+/* Fix CIR-18: Bring solid-accent play circles onto Liquid Glass when glass is active */
+:root:not([data-glass="off"]) .dock-ctrls .icon-btn.pri,
+:root:not([data-glass="off"]) .cw-play-ov,
+:root:not([data-glass="off"]) .to-btn.pri {
+  background: linear-gradient(155deg, color-mix(in srgb, var(--acc) 76%, #fff) 0%, color-mix(in srgb, var(--acc) 88%, #0a0b12) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, .42) !important;
+  backdrop-filter: blur(14px) saturate(180%);
+  -webkit-backdrop-filter: blur(14px) saturate(180%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .48), 0 8px 22px rgba(0, 0, 0, .38) !important;
+  color: #FFFFFF !important;
+}
+
+/* LG (44px) — Top-level floating hero / fold-bar / channel / audio-ring orbs (unifies 40/42/44/46/48/52px -> 44px) */
+.prof-hero-orb,
+#v-yt .yt-top-back,
+#v-yt .yt-save-orb,
+#v-yt .yt-auth-btn.connected,
+.yt-ch-orb-btn,
+.hero-info-btn,
+.cs-sent-play-btn,
+.pip-center-play,
+.clip-side-orb,
+.dg-cinema-hero-orb-btn {
+  width: var(--sg-orb-lg) !important;
+  height: var(--sg-orb-lg) !important;
+  min-width: var(--sg-orb-lg) !important;
+  border-radius: var(--sg-r-pill) !important;
+}
+.prof-hero-orb:hover,
+#v-yt .yt-top-back:hover,
+#v-yt .yt-save-orb:hover,
+.yt-ch-orb-btn:hover,
+.hero-info-btn:hover,
+.cs-sent-play-btn:hover,
+.pip-center-play:hover,
+.clip-side-orb:hover {
+  transform: scale(var(--sg-hover-orb));
+}
+
+/* XL (62px) — Video stage center play orb */
+.local-center-play {
+  width: var(--sg-orb-xl);
+  height: var(--sg-orb-xl);
+  border-radius: var(--sg-r-pill);
+}
+
+/* Color Swatch Unity (20px everywhere) */
+.swatch,
+.fs-sw,
+.dm-dcol {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--sg-r-pill);
+}
+
+/* Mobile responsive orb comfort */
+@media (max-width: 680px) {
+  .prof-hero-orb,
+  #v-yt .yt-top-back,
+  #v-yt .yt-save-orb,
+  #v-yt .yt-auth-btn.connected,
+  .yt-ch-orb-btn,
+  .pip-center-play {
+    width: 40px !important;
+    height: 40px !important;
+    min-width: 40px !important;
+  }
+  .dict-orb {
+    width: 34px !important;
+    height: 34px !important;
+    min-width: 34px !important;
+  }
+}
+
+
+/* ==========================================================================
+   03 · BARS, PROGRESS RAILS, SLIDERS & CONTINUUM (`.sg-rail`, `.sg-scrub`)
+   Every progress rail shares 3px pill geometry; scrubbers share 4px->6px;
+   all native range sliders share one accent; both continuum bars share glass.
+   ========================================================================== */
+.sg-rail,
+.ad-comp-rail,
+.prof-lg-meter,
+.ep-pop-prog,
+.yt-prog-track,
+.yt-rail-prog,
+.cw-prog-wrap,
+.to-prog-wrap,
+.ingest-bar-wrap,
+.dg-jlpt-bar,
+.dg-ch-card-bar,
+.dg-idx-overall-bar,
+.rank-bar-track,
+.prof-seed-rk-track,
+.prof-gb-track {
+  height: var(--sg-rail-h) !important;
+  border-radius: var(--sg-r-pill) !important;
+  background: var(--sg-rail-track);
+  overflow: hidden;
+}
+.sg-rail > *,
+.ad-comp-fill,
+.prof-lg-meter > span,
+.ep-pop-prog-fill,
+.yt-prog-fill,
+.yt-rail-prog-fill,
+.cw-prog,
+.to-prog,
+.ingest-bar,
+.dg-jlpt-fill,
+.dg-ch-card-bar > span,
+.dg-idx-overall-bar > span,
+.rank-bar-fill,
+.prof-seed-rk-fill,
+.prof-gb-fill {
+  height: 100%;
+  border-radius: var(--sg-r-pill) !important;
+}
+.r-prog {
+  height: var(--sg-rail-h) !important;
+  border-radius: var(--sg-r-pill) !important;
+}
+
+/* Interactive Media Scrubbers (Cinema Bar + Audio Dock aligned) */
+.yc-scrub-track,
+.dock-scrub {
+  height: var(--sg-scrub-h);
+  border-radius: var(--sg-r-pill);
+  background: rgba(255, 255, 255, .20);
+}
+.yc-scrub:hover .yc-scrub-track,
+.dock-scrub:hover {
+  height: var(--sg-scrub-h-hover);
+}
+.yc-scrub-fill,
+.dock-scrub-fill {
+  border-radius: var(--sg-r-pill);
+}
+
+/* Native Range Sliders — Single Accent Token across Player, Gear, Settings & Dev Lab */
+.yc-vol,
+.size-slider,
+.fs-style-row input[type="range"],
+.adev-range,
+#cr-crop-zoom {
+  accent-color: var(--sg-slider-accent);
+}
+
+/* Fused Word & Grammar Continuum Parity (both get Liquid Glass + circular ignore orb) */
+.dict-cont-bar.is-fused .dict-cont-track,
+.dg-cont-bar.is-fused .dg-cont-track {
+  border-radius: var(--sg-r-pill);
+  backdrop-filter: blur(16px) saturate(170%);
+  -webkit-backdrop-filter: blur(16px) saturate(170%);
+}
+/* Fix BAR-12: #dict-pop ignore orb was 38x36px oval -> strict 36x36px circle */
+.dict-status-bar.is-fused-bar .vtag-ic.ignore,
+#ds-status-bar.is-fused-bar .ds-st-side[data-ds-st="ignore"],
+.dg-status-bar.is-fused-bar .dg-side-btn.is-ign {
+  flex: 0 0 36px !important;
+  width: 36px !important;
+  height: 36px !important;
+  min-width: 36px !important;
+  border-radius: var(--sg-r-pill) !important;
+}
+/* Keep Cinema dock ignore orb matched to 34px .dg-step-btn / .dg-cont-bar */
+.dg-step-arrows .dg-side-btn.is-ign {
+  flex: 0 0 var(--sg-orb-md) !important;
+  width: var(--sg-orb-md) !important;
+  height: var(--sg-orb-md) !important;
+  min-width: var(--sg-orb-md) !important;
+}
+
+
+/* ==========================================================================
+   04 · SEGMENTED SWITCHERS & TAB BARS (`.sg-seg` — 1 Active Pill Language)
+   SM (30px) · MD (34px) · LG (44px) — always r:999px, porcelain in Washi.
+   ========================================================================== */
+.sg-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--sg-r-pill);
+  background: var(--sg-seg-bg);
+  border: 1px solid var(--sg-seg-border);
+  box-shadow: var(--sg-seg-shadow);
+  backdrop-filter: var(--sg-orb-blur);
+  -webkit-backdrop-filter: var(--sg-orb-blur);
+}
+.sg-seg > button {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: var(--sg-r-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--sg-seg-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+.sg-seg > button.on,
+.sg-seg > button[aria-selected="true"] {
+  background: var(--sg-seg-active-bg);
+  border-color: var(--sg-seg-active-border);
+  color: var(--sg-seg-active-ink);
+  box-shadow: var(--sg-seg-active-shadow);
+}
+
+/* LG (44px) — Match 44px LG orbs beside Watch Hub & Profile Fold Bar */
+.fr-layout-pills {
+  height: var(--sg-ctl-lg);
+  padding: 4px;
+  border-radius: var(--sg-r-pill);
+}
+.fr-layout-btn {
+  height: 34px;
+  border-radius: var(--sg-r-pill);
+}
+
+/* Unify SM/MD segmented tracks onto canonical glass + porcelain Washi */
+.prof-lg-seg,
+.prof-lg-filters,
+.td-coin-sort-pills,
+.prof-tl-ranges,
+.rk-scale-seg,
+.prof-notifs-filters,
+.prof-deep-tabs,
+.ad-season-pills,
+.sangos-srs-pills,
+.set-tabs,
+.seg-row,
+.ef-triage-tabs {
+  border-radius: var(--sg-r-pill);
+  background: var(--sg-seg-bg);
+  border: 1px solid var(--sg-seg-border);
+  box-shadow: var(--sg-seg-shadow);
+}
+.prof-lg-seg-btn,
+.prof-lg-fbtn,
+.prof-tl-rbtn,
+.rk-scale-btn,
+.prof-nf-pill,
+.prof-deep-tab,
+.ad-season-pill,
+.sangos-srs-btn,
+.set-tab,
+.seg-btn,
+.ef-triage-tab {
+  border-radius: var(--sg-r-pill);
+  border: 1px solid transparent;
+}
+.prof-lg-seg-btn.on,
+.prof-lg-fbtn.on,
+.prof-tl-rbtn.on,
+.rk-scale-btn.on,
+.prof-nf-pill.on,
+.prof-deep-tab.on,
+.ad-season-pill.on,
+.sangos-srs-btn.on,
+.ef-triage-tab.on {
+  background: var(--sg-seg-active-bg);
+  border-color: var(--sg-seg-active-border);
+  color: var(--sg-seg-active-ink);
+  box-shadow: var(--sg-seg-active-shadow);
+}
+
+/* Sub-gear weight/star pills & YT Channel tabs -> canonical pill language */
+.sg-wt-btn,
+.sg-star-btn,
+.yt-ch-tab-pill {
+  border-radius: var(--sg-r-pill) !important;
+}
+:root[data-theme="washi"] .sg-wt-btn.on,
+:root[data-theme="washi"] .sg-star-btn.on {
+  background: var(--sg-seg-active-bg) !important;
+  border-color: var(--sg-seg-active-border) !important;
+  color: var(--sg-seg-active-ink) !important;
+}
+:root:not([data-theme="washi"]):not([data-glass="off"]) .yt-ch-tab-pill.on {
+  background: var(--sg-seg-active-bg);
+  border-color: var(--sg-seg-active-border);
+  color: var(--sg-seg-active-ink);
+  box-shadow: var(--sg-seg-active-shadow);
+}
+/* Restore semantic Tube / Anime tints on CW filter pills clobbered by 04:2757 */
+:root:not([data-theme="washi"]):not([data-glass="off"]) .cw-fbtn.on.tube {
+  background: linear-gradient(155deg, rgba(244, 63, 94, .34) 0%, rgba(225, 29, 72, .16) 100%) !important;
+  border-color: rgba(251, 113, 133, .56) !important;
+}
+:root:not([data-theme="washi"]):not([data-glass="off"]) .cw-fbtn.on.anime {
+  background: linear-gradient(155deg, rgba(129, 140, 248, .32) 0%, rgba(99, 102, 241, .16) 100%) !important;
+  border-color: rgba(165, 180, 252, .56) !important;
+}
+
+
+/* ==========================================================================
+   05 · BUTTONS, PILLS, TOGGLES & CHECKBOXES (`.sg-btn`, `.btn-pill`, `.sw`)
+   ========================================================================== */
+.btn-pill,
+.btn-sub,
+.ad-back-btn,
+.ad-util-btn,
+.ad-del-btn,
+.btn-danger,
+.prof-seed-act,
+.prof-nf-mark-all,
+.s2a-tool-btn,
+.s2a-study-btn {
+  border-radius: var(--sg-r-pill);
+  transition: transform .16s var(--spring), background .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease;
+}
+.btn-pill:hover,
+.btn-sub:hover,
+.ad-back-btn:hover,
+.prof-seed-act:hover,
+.prof-nf-mark-all:hover {
+  transform: scale(var(--sg-hover-btn));
+}
+
+/* Styled Liquid-Glass Checkboxes (replace raw browser checkboxes) */
+.chk input[type="checkbox"],
+.cs-opt-chk input[type="checkbox"],
+#v-settings input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  border-radius: 5px;
+  border: 1px solid var(--sg-in-border);
+  background: var(--sg-in-bg);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+.chk input[type="checkbox"]:checked,
+.cs-opt-chk input[type="checkbox"]:checked,
+#v-settings input[type="checkbox"]:checked {
+  background: var(--acc);
+  border-color: var(--acc);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%23FFFFFF' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 11px 11px;
+}
+
+
+/* ==========================================================================
+   06 · INPUTS, SEARCH FIELDS & DROPDOWNS (SM 32px / MD 38px + Washi Parity)
+   ========================================================================== */
+#ds-search-inp,
+#dg-search-inp,
+#cs-search,
+.prof-deep-search,
+.ke-search,
+.cmp-flex-q,
+.ke-sort,
+.yt-sort-sel,
+.sg-font-sel,
+.sub-ep-sel {
+  height: var(--sg-in-sm);
+  border-radius: var(--sg-r-pill) !important;
+}
+.sg-font-sel {
+  padding-left: 14px;
+  padding-right: 28px;
+}
+#dm-input,
+.ds-port-search input {
+  height: var(--sg-in-md);
+  border-radius: var(--sg-r-pill);
+}
+
+/* Fix INP-07 & INP-08: Washi light-mode inputs, selects & dark chevron SVG */
+:root[data-theme="washi"] #pop input[type="text"],
+:root[data-theme="washi"] #pop input[type="password"],
+:root[data-theme="washi"] #pop input[type="number"],
+:root[data-theme="washi"] #pop select,
+:root[data-theme="washi"] .modal input,
+:root[data-theme="washi"] .modal select,
+:root[data-theme="washi"] .modal textarea,
+:root[data-theme="washi"] #v-settings input[type="text"],
+:root[data-theme="washi"] #v-settings input[type="password"],
+:root[data-theme="washi"] #v-settings input[type="number"],
+:root[data-theme="washi"] #v-settings select,
+:root[data-theme="washi"] .cmp-flex-q,
+:root[data-theme="washi"] .ke-search,
+:root[data-theme="washi"] .ke-sort,
+:root[data-theme="washi"] .sg-font-sel {
+  background: var(--sg-in-bg) !important;
+  border: 1px solid var(--sg-in-border) !important;
+  color: var(--sg-in-ink) !important;
+  box-shadow: none !important;
+}
+:root[data-theme="washi"] #pop input:focus,
+:root[data-theme="washi"] #pop select:focus,
+:root[data-theme="washi"] .modal input:focus,
+:root[data-theme="washi"] .modal select:focus,
+:root[data-theme="washi"] #v-settings input:focus,
+:root[data-theme="washi"] #v-settings select:focus {
+  background: var(--sg-in-bg-focus) !important;
+  border-color: var(--sg-in-border-focus) !important;
+  box-shadow: 0 0 0 3px rgba(15, 23, 42, .08) !important;
+}
+.yt-sort-sel {
+  background-image: var(--sg-select-chev) !important;
+  background-repeat: no-repeat !important;
+  background-position: right 10px center !important;
+  background-size: 12px 12px !important;
+}
+
+
+/* ==========================================================================
+   07 · BADGES, SINGLE UNREAD RED, RANKS & SUBTITLE TOKENS
+   ========================================================================== */
+/* Single Source of Truth Unread Red (eliminates #FF4D63 / #F43F5E / #E11D48 / #EF4444 drift) */
+.prof-dm-pip,
+#b-notifs .nav-notif-badge,
+.cs-nav-badge,
+.dm-nav-badge,
+.fr-card-badge,
+.acct-unread-pip,
+.prof-dm-peer-badge,
+.sangos-srs-cnt,
+.sangos-dock-badge,
+.prof-nf-dot {
+  background: var(--sg-unread) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 0 10px var(--sg-unread-glow);
+}
+
+/* Unified Rank Pill & Dict Chip Radii (always pill r:999px) */
+.rank-pill,
+.prof-dm-peer-rk,
+.fr-rk-mini,
+.dict-flag-chip,
+.dict-comp-chip,
+.dict-jlpt,
+.dict-cand-pill {
+  border-radius: var(--sg-r-pill);
+}
+
+/* Fix BDG-12: Prevent WordMap chips from inheriting subtitle unknown red underline */
+.wm-chip.tok.st-unknown,
+.wm-chip.tok.st-learning {
+  box-shadow: none !important;
+}
+
+/* Fix BDG-09: Canonical Ocean Blue T1 in .sango-tok examples (matches subtitles!) */
+.sango-tok.hl-t1::before {
+  background: rgba(14, 165, 233, .26);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, .56);
+}
+:root[data-theme="washi"] .sango-tok.hl-t1::before {
+  background: rgba(2, 132, 199, .16);
+  box-shadow: inset 0 0 0 1px rgba(2, 132, 199, .45);
+}
+
+/* Fix ISS-04: Washi Waterfall Double-Highlight Collision — keep outer .tok transparent so ::before pill never wraps <rt>! */
+:root[data-theme="washi"] .sub-row.t1 .tok.st-unknown.likely,
+:root[data-theme="washi"] .sub-row.t2 .tok.st-unknown.likely,
+:root[data-theme="washi"] .sub-row.t3 .tok.st-unknown.likely,
+:root[data-theme="washi"] .sub-row .tok.st-unknown,
+:root[data-theme="washi"] .sub-row .tok.st-learning {
+  background: transparent !important;
+  border-radius: var(--sango-hl-radius, 7px);
+}
+:root[data-theme="washi"] .tok.priority {
+  color: #6D28D9 !important;
+  background: transparent !important;
+}
+
+
+/* ==========================================================================
+   08 · WASHI COOL PORCELAIN UNIFICATION & OPEN-CANVAS SURFACES
+   Purges every legacy warm-beige (#F6F1E8 / #1C1917) override in 04:2820+
+   ========================================================================== */
+:root[data-theme="washi"]:not([data-glass="off"]) .set-glass-card,
+:root[data-theme="washi"]:not([data-glass="off"]) .set-acct-banner,
+:root[data-theme="washi"]:not([data-glass="off"]) .modal,
+:root[data-theme="washi"]:not([data-glass="off"]) #dict-pop,
+:root[data-theme="washi"]:not([data-glass="off"]) #sub-gear-pop,
+:root[data-theme="washi"]:not([data-glass="off"]) #sub-ep-pop,
+:root[data-theme="washi"]:not([data-glass="off"]) #party-pop,
+:root[data-theme="washi"]:not([data-glass="off"]) #dm-share-pop,
+:root[data-theme="washi"]:not([data-glass="off"]) #cs-opts-pop,
+:root[data-theme="washi"]:not([data-glass="off"]) #dock,
+:root[data-theme="washi"]:not([data-glass="off"]) .yt-bar,
+:root[data-theme="washi"]:not([data-glass="off"]) .dm-rail,
+:root[data-theme="washi"]:not([data-glass="off"]) #v-settings.sangos-float-window {
+  background: var(--sg-pop-bg) !important;
+  border-color: var(--sg-pop-border) !important;
+  color: var(--sg-pop-ink) !important;
+  box-shadow: var(--sg-pop-shadow) !important;
+}
+
+/* Keep in-stage dark video popovers crisp white-on-dark even in Washi */
+:root[data-theme="washi"] #sub-gear-pop.in-stage,
+:root[data-theme="washi"] #sub-ep-pop.in-stage {
+  background: linear-gradient(155deg, rgba(255, 255, 255, .14) 0%, rgba(12, 14, 24, .88) 100%) !important;
+  border-color: rgba(255, 255, 255, .22) !important;
+  color: #F5F7FB !important;
+}
+
+/* Washi Cool Porcelain Buttons, Tabs, Switches (purges warm #1C1917 stone) */
+:root[data-theme="washi"]:not([data-glass="off"]) .btn-pill,
+:root[data-theme="washi"]:not([data-glass="off"]) .cs-foot-cta {
+  background: var(--sg-btn-pri-bg) !important;
+  color: var(--sg-btn-pri-ink) !important;
+  border-color: var(--sg-btn-pri-border) !important;
+}
+:root[data-theme="washi"]:not([data-glass="off"]) .btn-sub,
+:root[data-theme="washi"]:not([data-glass="off"]) .yt-pill,
+:root[data-theme="washi"]:not([data-glass="off"]) .yt-sort-sel,
+:root[data-theme="washi"]:not([data-glass="off"]) .yt-auth-btn,
+:root[data-theme="washi"]:not([data-glass="off"]) .set-tabs,
+:root[data-theme="washi"]:not([data-glass="off"]) .seg-row,
+:root[data-theme="washi"]:not([data-glass="off"]) .fr-layout-pills {
+  background: var(--sg-seg-bg) !important;
+  border-color: var(--sg-seg-border) !important;
+  color: var(--sg-btn-ink) !important;
+}
+:root[data-theme="washi"]:not([data-glass="off"]) .yt-pill.on,
+:root[data-theme="washi"]:not([data-glass="off"]) .set-tab.on,
+:root[data-theme="washi"]:not([data-glass="off"]) .seg-btn.on,
+:root[data-theme="washi"]:not([data-glass="off"]) .sangos-srs-btn.on,
+:root[data-theme="washi"]:not([data-glass="off"]) .fr-layout-btn.on,
+:root[data-theme="washi"]:not([data-glass="off"]) nav .app-pill[aria-selected="true"],
+:root[data-theme="washi"]:not([data-glass="off"]) nav .icon-btn[aria-selected="true"] {
+  background: var(--sg-seg-active-bg) !important;
+  color: var(--sg-seg-active-ink) !important;
+  border-color: var(--sg-seg-active-border) !important;
+}
+:root[data-theme="washi"]:not([data-glass="off"]) .sw {
+  background: rgba(15, 23, 42, .14) !important;
+  border-color: rgba(15, 23, 42, .22) !important;
+}
+:root[data-theme="washi"]:not([data-glass="off"]) .sw.on {
+  background: #0F172A !important;
+  border-color: #0F172A !important;
+}
+/* Washi Dict Reading parity with Grammar Reading (remove stray indigo leak) */
+:root[data-theme="washi"] #v-books .ds-reading {
+  color: var(--muted) !important;
+}
+/* Washi high-contrast fix for hero .mt-anime pill & Cards Studio disconnected amber banner */
+:root[data-theme="washi"] .hero-meta .media-type-pill.mt-anime {
+  background: rgba(15, 23, 42, .08) !important;
+  border-color: rgba(15, 23, 42, .16) !important;
+  color: #0F172A !important;
+}
+:root[data-theme="washi"] .cs-anki-offline,
+:root[data-theme="washi"] #cs-anki-offline {
+  background: rgba(245, 158, 11, .14) !important;
+  border-color: rgba(217, 119, 6, .34) !important;
+  color: #92400E !important;
+}
+:root[data-theme="washi"] #cs-anki-setup-btn {
+  color: #92400E !important;
+  border-color: rgba(217, 119, 6, .42) !important;
+}
+
+/* Open-Canvas Unboxing inside Floating Settings Window & Notifications */
+body.sangos-on #v-settings.sangos-float-window .set-glass-card,
+body.sangos-on #v-settings.sangos-float-window .set-acct-banner {
+  background: transparent !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--sg-divider) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: 16px 4px !important;
+}
+body.sangos-on #v-settings.sangos-float-window .set-glass-hero-row {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 8px 0 !important;
+}
+body.sangos-on #v-settings.sangos-float-window .set-glass-card:last-child {
+  border-bottom: 0 !important;
+}
+#v-profile .prof-notif-card {
+  background: transparent !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--sg-divider) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+#v-profile .prof-notif-card.is-unread {
+  background: color-mix(in srgb, var(--acc) 7%, transparent) !important;
+  border-radius: var(--sg-r-md) !important;
+}
+
+/* Engine / Seeder & Atlas Washi Porcelain Parity (ISS-03) */
+:root[data-theme="washi"] body.seed-mode,
+:root[data-theme="washi"] #v-seed {
+  background: #F4F6FA;
+  color: #0F172A;
+}
+:root[data-theme="washi"] #seed-head.seed-head,
+:root[data-theme="washi"] .engine-die-bar,
+:root[data-theme="washi"] .cpu-core,
+:root[data-theme="washi"] #engine-cli-pane,
+:root[data-theme="washi"] .ea-topbar,
+:root[data-theme="washi"] .ea-readout {
+  background: rgba(255, 255, 255, .92);
+  border-color: rgba(15, 23, 42, .12);
+  color: #0F172A;
+}
+:root[data-theme="washi"] .engine-core-search,
+:root[data-theme="washi"] .engine-modality-sel {
+  background: #FFFFFF;
+  border-color: rgba(15, 23, 42, .14);
+  color: #0F172A;
+}
+
+
+/* ==========================================================================
+   09 · CHROME, POPOVERS, MODALS, IDE TILES & GLASS-OFF PARITY
+   ========================================================================== */
+/* Unified Popover (18px) & Modal (22px) Radii */
+#sub-gear-pop,
+#sub-ep-pop,
+#party-pop,
+#dm-share-pop,
+#cs-opts-pop {
+  border-radius: 18px;
+}
+.modal,
+#dict-pop,
+#dict-sub-pop,
+#v-settings.sangos-float-window {
+  border-radius: var(--sg-r-lg);
+}
+
+/* Fix ISS-07: IDE Fixed Top/Bottom Bars stay centered inside Sangoland BSP tiles */
+body.sangos-on #v-seed.sangos-tile #engine-ide-strip.ef-ide-strip {
+  position: sticky !important;
+  top: 8px !important;
+  left: auto !important;
+  right: auto !important;
+  width: 100%;
+  z-index: 20;
+}
+body.sangos-on #v-seed.sangos-tile #forge-cmd-dock.ef-cmd-dock {
+  position: sticky !important;
+  bottom: 12px !important;
+  left: auto !important;
+  transform: none !important;
+  margin: 0 auto;
+  width: min(620px, calc(100% - 24px));
+}
+
+/* Fix Arena Week Nav Washi & Hover Specificity (05_arena.css:562) */
+#arena-hero .arena-week-nav:hover {
+  border-color: rgba(255, 232, 188, .72);
+  background: rgba(14, 27, 54, .78);
+}
+:root[data-theme="washi"] #arena-hero .arena-week-nav {
+  background: rgba(255, 255, 255, .86);
+  border-color: rgba(15, 23, 42, .16);
+  color: #0F172A;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, .10);
+}
+:root[data-theme="washi"] #arena-hero .arena-week-btn,
+:root[data-theme="washi"] #arena-hero .arena-week-range {
+  color: #0F172A;
+}
+
+/* Complete `data-glass="off"` Parity for Sangoland Chrome & Grammar Chapter Cards */
+:root[data-glass="off"] #v-settings.sangos-float-window,
+:root[data-glass="off"] .sangos-tile-chrome,
+:root[data-glass="off"] #sangos-drag-chip,
+:root[data-glass="off"] #sangos-snap-ghost,
+:root[data-glass="off"] #sangos-snap-bar,
+:root[data-glass="off"] #sangos-preset-menu,
+:root[data-glass="off"] #sangos-dock-ctx,
+:root[data-glass="off"] .sangos-dock-tip,
+:root[data-glass="off"] #sangos-toast,
+:root[data-glass="off"] #sangos-resize-layer,
+:root[data-glass="off"] .sangos-resize-card,
+:root[data-glass="off"] .dg-ch-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+:root[data-glass="off"] #v-settings.sangos-float-window,
+:root[data-glass="off"] .sangos-tile-chrome,
+:root[data-glass="off"] #sangos-preset-menu,
+:root[data-glass="off"] #sangos-dock-ctx,
+:root[data-glass="off"] #sangos-snap-bar,
+:root[data-glass="off"] .sangos-dock-tip,
+:root[data-glass="off"] #sangos-toast {
+  background: var(--bg1) !important;
+  border-color: var(--line2) !important;
+}

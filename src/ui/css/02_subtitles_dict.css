@@ -1175,8 +1175,8 @@ ruby rt{white-space:nowrap}
 :root[data-corners="sharp"] .sango-tok.has-pill::before,
 :root[data-corners="sharp"] .ds-ex-hl::before{border-radius:2px}
 .sango-tok.hl-t1::before{
-  background:rgba(34,197,94,.24);
-  box-shadow:inset 0 0 0 1px rgba(134,239,172,.56);
+  background:rgba(14,165,233,.26);
+  box-shadow:inset 0 0 0 1px rgba(56,189,248,.56);
 }
 .sango-tok.hl-purple::before{
   background:rgba(168,85,247,.26);
@@ -3349,7 +3349,6 @@ ruby rt{white-space:nowrap}
   background:rgba(255,255,255,.05);color:var(--faint);cursor:pointer;font-size:13px;line-height:1;
 }
 .sdict-del:hover{color:#FCA5A5;border-color:rgba(248,113,113,.4);background:rgba(239,68,68,.12)}
-.cs-def-pos-tag.mono{background:rgba(16,185,129,.16);color:#34D399;border-color:rgba(16,185,129,.38)}
 .dm-shell{
   width:100%;max-width:none;margin:0;display:grid;
   grid-template-columns:270px minmax(0,1fr);gap:16px;height:calc(100vh - 58px);min-height:460px;
@@ -5995,15 +5994,15 @@ body.no-gram-ul .dg-span-wrap.dg-span-curve .tok.active-lookup{
 :root[data-theme="washi"] .dict-grammar-card.band-learning .dgc-prob{color:#B45309}
 :root[data-theme="washi"] .dict-grammar-card.band-settled .dgc-prob{color:#047857}
 :root[data-theme="washi"] .dgc-div{background:rgba(15,23,42,.12)}
-body.no-glass .dict-grammar-card{
+:root[data-glass="off"] .dict-grammar-card{
   background:var(--bg1);
   box-shadow:none;
 }
-body.ui-sharp .dict-grammar-card,
-body.ui-sharp .dgc-jump,
-body.ui-sharp .dgc-seg,
-body.ui-sharp .dgc-jlpt,
-body.ui-sharp .dict-sel-chip{
+:root[data-corners="sharp"] .dict-grammar-card,
+:root[data-corners="sharp"] .dgc-jump,
+:root[data-corners="sharp"] .dgc-seg,
+:root[data-corners="sharp"] .dgc-jlpt,
+:root[data-corners="sharp"] .dict-sel-chip{
   border-radius:3px;
 }
 .dict-sel-chip{

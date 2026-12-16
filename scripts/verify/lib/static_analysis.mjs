@@ -381,6 +381,55 @@ export function checkArchitectureRules(root) {
     }
   }
 
+  // Rule J: Canonical UI Design System Integrity — 10_canonical_ui.css must load last, define canonical --sg-* tokens,
+  // and prevent drift back to dead/typo selectors, duplicate .cs-def-pos-tag.mono, or inline-white Washi-broken stars
+  const canonCssPath = path.join(uiDir, 'css', '10_canonical_ui.css');
+  const manifestRaw = fs.readFileSync(path.join(uiDir, 'manifest.txt'), 'utf8');
+  const manifestCss = manifestRaw.split('\n').map(l => l.trim()).filter(l => l.endsWith('.css'));
+  if (!fs.existsSync(canonCssPath)) {
+    failures.push('canonical-ui: missing src/ui/css/10_canonical_ui.css');
+  } else {
+    if (manifestCss[manifestCss.length - 1] !== 'css/10_canonical_ui.css') {
+      failures.push(`canonical-ui: css/10_canonical_ui.css must be the LAST CSS file in manifest.txt (got ${manifestCss[manifestCss.length - 1]})`);
+    }
+    const canonSrc = fs.readFileSync(canonCssPath, 'utf8');
+    const requiredTokens = [
+      '--sg-orb-xs', '--sg-orb-sm', '--sg-orb-md', '--sg-orb-lg', '--sg-orb-xl',
+      '--sg-rail-h', '--sg-scrub-h', '--sg-ctl-sm', '--sg-ctl-md', '--sg-ctl-lg',
+      '--sg-in-sm', '--sg-in-md', '--sg-r-sm', '--sg-r-md', '--sg-r-lg', '--sg-r-pill',
+      '--sg-unread', '--sg-hover-orb', '--sg-hover-btn', '--sg-star-empty',
+    ];
+    for (const tok of requiredTokens) {
+      if (!canonSrc.includes(`${tok}:`)) {
+        failures.push(`canonical-ui: missing required token ${tok} in 10_canonical_ui.css`);
+      }
+    }
+    if (/246\s*,\s*241\s*,\s*232/i.test(canonSrc)) {
+      failures.push('canonical-ui: legacy warm-beige rgba(246,241,232) leaked into 10_canonical_ui.css (Washi must be cool porcelain)');
+    }
+  }
+  const subDictCss = fs.readFileSync(path.join(uiDir, 'css', '02_subtitles_dict.css'), 'utf8');
+  const monoPosMatches = subDictCss.match(/\.cs-def-pos-tag\.mono\s*\{/g) || [];
+  if (monoPosMatches.length > 1) {
+    failures.push(`canonical-ui: duplicate .cs-def-pos-tag.mono definitions (${monoPosMatches.length}) in 02_subtitles_dict.css`);
+  }
+  const playerRespCss = fs.readFileSync(path.join(uiDir, 'css', '04_player_responsive.css'), 'utf8');
+  for (const deadSel of ['.ad-ep-prog-fill', '.local-skip-btn']) {
+    if (playerRespCss.includes(deadSel)) {
+      failures.push(`canonical-ui: broken/dead selector "${deadSel}" found in 04_player_responsive.css`);
+    }
+  }
+  const sangosCss = fs.readFileSync(path.join(uiDir, 'css', '09_sangos.css'), 'utf8');
+  for (const deadSel of ['.anki-rev-stage', '.anki-rev-dock']) {
+    if (sangosCss.includes(deadSel)) {
+      failures.push(`canonical-ui: dead selector "${deadSel}" found in 09_sangos.css`);
+    }
+  }
+  const dictStudioJs = fs.readFileSync(path.join(uiDir, 'js', 'utilities', 'dict_studio.js'), 'utf8');
+  if (/color:rgba\(255,255,255,\.22\)[^>]*>★/.test(dictStudioJs)) {
+    failures.push('canonical-ui: hardcoded white empty star in dict_studio.js breaks Washi (use var(--sg-star-empty))');
+  }
+
   return { ok: failures.length === 0, failures };
 }
 

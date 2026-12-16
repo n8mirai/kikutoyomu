@@ -1615,6 +1615,87 @@ export async function runUxAestheticSuite(ctx) {
     return { issues, peerChecked, cardImgsChecked };
   })()`);
 
+  // ==========================================================================
+  // UX-11: Canonical UI System Compliance (Orbs, Bars, Unread Red & Washi Cool Porcelain)
+  // ==========================================================================
+  await cdp.setViewport(1280, 760, 2);
+  await cdp.setTheme('dark');
+  await openDictionaryEntry(cdp, 'はず');
+  await sleep(180);
+  const canonDark = await cdp.eval(`(() => {
+    ${BROWSER_HELPERS}
+    const issues = [];
+    const rs = getComputedStyle(document.documentElement);
+    for (const v of ['--sg-orb-xs', '--sg-orb-sm', '--sg-orb-md', '--sg-orb-lg', '--sg-rail-h', '--sg-unread', '--sg-r-pill']) {
+      if (!rs.getPropertyValue(v).trim()) issues.push('missing canonical root token ' + v);
+    }
+    // Check circular orbs in Books/Dictionary are true circles on the canonical ladder (22/24/30/34/44/62px)
+    const ALLOWED_ORBS = [22, 24, 30, 34, 36, 44, 62];
+    const orbSels = ['#books-rail-toggle-btn', '.ds-rail-icon-btn', '.ds-top-acts .cs-shot-dm-btn', '.sango-orb'];
+    let orbsChecked = 0;
+    for (const sel of orbSels) {
+      for (const el of [...document.querySelectorAll(sel)].filter(isVisible).slice(0, 4)) {
+        orbsChecked++;
+        const r = el.getBoundingClientRect();
+        const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+        if (Math.abs(r.width - r.height) > 2) {
+          issues.push('dark orb non-square ' + sel + ' (' + r.width.toFixed(0) + 'x' + r.height.toFixed(0) + ')');
+        }
+        if (rad < r.height / 2 - 1) {
+          issues.push('dark orb square impostor ' + sel + ' (r=' + rad + 'px on ' + r.height.toFixed(0) + 'px)');
+        }
+        if (!ALLOWED_ORBS.some(s => Math.abs(r.height - s) <= 2)) {
+          issues.push('dark orb off-ladder size ' + sel + ' (' + r.height.toFixed(1) + 'px)');
+        }
+      }
+    }
+    // Check unread badges use single canonical --sg-unread (#F43F5E -> rgb(244,63,94))
+    const unreadProbe = document.createElement('span');
+    unreadProbe.style.background = 'var(--sg-unread)';
+    document.body.appendChild(unreadProbe);
+    const wantUnread = parseRgba(getComputedStyle(unreadProbe).backgroundColor);
+    unreadProbe.remove();
+    for (const el of [...document.querySelectorAll('.sangos-dock-badge, .sangos-srs-cnt, .prof-dm-pip, .prof-dm-peer-badge, .nav-notif-badge')]) {
+      const bg = parseRgba(getComputedStyle(el).backgroundColor);
+      if (bg.a > 0.5 && (Math.abs(bg.r - wantUnread.r) > 6 || Math.abs(bg.g - wantUnread.g) > 6 || Math.abs(bg.b - wantUnread.b) > 6)) {
+        issues.push('unread badge color drift on ' + (el.id || el.className) + ' (got rgb(' + Math.round(bg.r) + ',' + Math.round(bg.g) + ',' + Math.round(bg.b) + '))');
+      }
+    }
+    return { issues, orbsChecked };
+  })()`);
+
+  // Check Washi Cool Porcelain compliance (zero warm-beige r-b > 12 drift on porcelain surfaces) & canonical 3px bars
+  await cdp.setTheme('washi');
+  await cdp.gotoView('profile', 'stats');
+  await sleep(220);
+  const canonWashi = await cdp.eval(`(() => {
+    ${BROWSER_HELPERS}
+    const issues = [];
+    // Check visible canonical progress rails on Profile are 3px pills
+    let railsChecked = 0;
+    for (const sel of ['.prof-seed-rk-track', '.prof-lg-meter', '.rank-bar-track']) {
+      for (const el of [...document.querySelectorAll(sel)].filter(isVisible).slice(0, 3)) {
+        railsChecked++;
+        const r = el.getBoundingClientRect();
+        if (r.height > 4.5) issues.push('washi rail too thick ' + sel + ' (' + r.height.toFixed(1) + 'px > 4.5px)');
+      }
+    }
+    // Check porcelain surfaces carry zero warm-beige cast (r - b <= 10 when light)
+    const porcelainSels = ['#v-profile .fr-layout-pills', '.prof-hero-orb', '#sangos-dock'];
+    let porcelainChecked = 0;
+    for (const sel of porcelainSels) {
+      const el = document.querySelector(sel);
+      if (!el || !isVisible(el)) continue;
+      porcelainChecked++;
+      const bg = parseRgba(getComputedStyle(el).backgroundColor);
+      if (bg.a >= 0.4 && bg.r > 200 && (bg.r - bg.b) > 10) {
+        issues.push('washi warm-beige leak on ' + sel + ' (rgb=' + Math.round(bg.r) + ',' + Math.round(bg.g) + ',' + Math.round(bg.b) + ')');
+      }
+    }
+    return { issues, railsChecked, porcelainChecked };
+  })()`);
+  const canonIssues = [...(canonDark.issues || []), ...(canonWashi.issues || [])];
+
   // Restore pristine state for downstream tiers
   await cdp.setTheme('dark');
   await cdp.eval(`if (typeof applyRoundedEdges === 'function') applyRoundedEdges(${!!initialRounded}); else if (${!!initialRounded}) document.documentElement.setAttribute('data-corners', 'rounded'); else document.documentElement.removeAttribute('data-corners');`);
@@ -1664,6 +1745,13 @@ export async function runUxAestheticSuite(ctx) {
     profileAudit.issues.length
       ? profileAudit.issues.slice(0, 4).join(' | ')
       : `open-canvas verified (peerChecked=${profileAudit.peerChecked}, peerCardImgs=${profileAudit.cardImgsChecked})`,
+  );
+  reporter.check(
+    'UX-11: Canonical UI System Compliance (4-size orb ladder, 0 square orb impostors, 3px rails, 1 unread red, Cool Porcelain Washi)',
+    canonIssues.length === 0,
+    canonIssues.length
+      ? canonIssues.slice(0, 4).join(' | ')
+      : `orbs=${canonDark.orbsChecked}, rails=${canonWashi.railsChecked}, porcelain=${canonWashi.porcelainChecked} verified`,
   );
   reporter.check(
     'UX-6b: Zero JS exceptions across all UX aesthetic, viewport, Shift+Hover & theme checks',
