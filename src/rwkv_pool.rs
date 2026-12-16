@@ -664,6 +664,11 @@ pub fn load_user_summary(app_root: &Path, acct_id: &str) -> RwkvUserSummary {
     summarize_store(&store, acct_id, ref_day, now_ms, true)
 }
 
+/// Returns up to 120 days of `YYYY-MM-DD -> review_count` history for the Living Timeline.
+pub fn load_user_daily_reviews(app_root: &Path, acct_id: &str) -> BTreeMap<String, u32> {
+    load_store(app_root, acct_id).daily_reviews
+}
+
 /// Loads a rolling-7-day RWKV summary anchored at a specific `YYYY-MM-DD` day
 /// so Arena historical curves remain continuous across Monday–Sunday week boundaries.
 pub fn load_user_summary_for_day(

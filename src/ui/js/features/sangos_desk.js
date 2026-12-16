@@ -381,6 +381,16 @@
   let resizeLayerEl = null;
   const chromeSlots = new Map();
   let resizeHideTimer = null;
+  let settleTimer = null;
+
+  function triggerLayoutSettle(ms = 260) {
+    if (!isOn()) return;
+    document.body.classList.add('sangos-settling');
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => {
+      document.body.classList.remove('sangos-settling');
+    }, ms);
+  }
   let dockZoneEl = null;
   let dockClusterEl = null;
   let dockEl = null;
@@ -416,13 +426,32 @@
     return el;
   }
 
+  function getOrderedDockAtomIds() {
+    const coreApps = DOCK_ATOMS.filter(a => !a.isUtility && !a.isOutsideLeft);
+    const byId = new Map(coreApps.map(a => [a.atom, a]));
+    const coreIds = [];
+    if (Array.isArray(os.dockOrder) && os.dockOrder.length) {
+      for (const id of os.dockOrder) {
+        if (byId.has(id)) {
+          coreIds.push(id);
+          byId.delete(id);
+        }
+      }
+    }
+    for (const rest of byId.keys()) coreIds.push(rest);
+    return ['profile', ...coreIds, 'settings'];
+  }
+
   function renderLauncherContent(launcherAtom, openSet) {
     const el = ensureLauncherHost(launcherAtom);
     let inner = el.querySelector(':scope > .sangos-launcher-inner');
     if (!inner) {
       inner = document.createElement('div');
       inner.className = 'sangos-launcher-inner';
-      const cardsHtml = DOCK_ATOMS.map(app => {
+      const byAtom = new Map(DOCK_ATOMS.map(a => [a.atom, a]));
+      const cardsHtml = getOrderedDockAtomIds().map(id => {
+        const app = byAtom.get(id);
+        if (!app) return '';
         const iconHtml = app.isAvatar ? getAtomIconHtml('profile') : app.svg;
         return `
           <button type="button" class="sangos-launch-card" data-launch-atom="${app.atom}" title="Launch ${ATOM_META[app.atom]?.label || app.atom}">
@@ -464,6 +493,15 @@
       el.appendChild(inner);
     }
 
+    // Keep launcher card order 100% synced to user's live Dock preference (`[profile, ...dockOrder, settings]`)
+    const grid = inner.querySelector('.sangos-launcher-grid');
+    if (grid) {
+      for (const id of getOrderedDockAtomIds()) {
+        const btn = grid.querySelector(`[data-launch-atom="${id}"]`);
+        if (btn) grid.appendChild(btn);
+      }
+    }
+
     // Hide already-open atoms so the launcher shows only remaining tiles cleanly (e.g. a symmetric 4-tile row)
     let visibleCount = 0;
     inner.querySelectorAll('[data-launch-atom]').forEach(btn => {
@@ -478,7 +516,6 @@
         if (av) applyAvatarToEl(av);
       }
     });
-    const grid = inner.querySelector('.sangos-launcher-grid');
     if (grid) {
       grid.hidden = visibleCount === 0;
       const cols = Math.max(1, Math.min(4, visibleCount));
@@ -1005,10 +1042,19 @@
       applyLayout();
       return;
     }
+    if (!targetAtom && VALID_ATOMS.has(atom)) {
+      const firstVoid = collectAtoms(tree).find(isVoidAtom);
+      if (firstVoid) {
+        triggerLayoutSettle();
+        launchAtomIntoSlot(firstVoid, atom);
+        return;
+      }
+    }
     const anchor = (targetAtom && hasAtom(tree, targetAtom))
       ? targetAtom
       : (hasAtom(tree, os.focusedAtom) ? os.focusedAtom : collectAtoms(tree)[0]);
     if (isLauncherAtom(anchor) && VALID_ATOMS.has(atom)) {
+      triggerLayoutSettle();
       launchAtomIntoSlot(anchor, atom);
       return;
     }
@@ -1020,6 +1066,7 @@
     os.focusMode = false;
     activateAtomData(atom);
     savePrefs();
+    triggerLayoutSettle();
     applyLayout();
   }
 
@@ -1090,6 +1137,7 @@
     os.focusMode = false;
     activateAtomData(dragAtom);
     savePrefs();
+    triggerLayoutSettle();
     applyLayout();
   }
 
@@ -1113,6 +1161,7 @@
     os.focusedAtom = remReal[remReal.length - 1] || null;
     os.focusMode = false;
     savePrefs();
+    triggerLayoutSettle();
     applyLayout();
   }
 
@@ -1146,6 +1195,7 @@
       if (a !== 'waterfall') activateAtomData(a);
     }
     savePrefs();
+    triggerLayoutSettle();
     applyLayout();
     const def = PRESET_DEFS.find(p => p.id === presetId);
     showToast(resetFactory ? `Reset · ${def ? def.name : 'Preset ' + presetId}` : `Preset ${presetId} · ${def ? def.name : ''}`);
@@ -1710,7 +1760,8 @@
     document.body.classList.toggle('sangos-on', on);
 
     if (!on) {
-      document.body.classList.remove('sangos-multi', 'sangos-desktop-empty', 'sangos-focus', 'sangos-resizing', 'sangos-suppress-dock');
+      clearTimeout(settleTimer);
+      document.body.classList.remove('sangos-multi', 'sangos-desktop-empty', 'sangos-focus', 'sangos-resizing', 'sangos-tile-dragging', 'sangos-settling', 'sangos-suppress-dock');
       hideResizeVeil();
       restoreAllDetachedAtoms();
       if (stageAtomEl) {
@@ -1937,6 +1988,7 @@
     os.focusMode = false;
     activateAtomData(atom);
     savePrefs();
+    triggerLayoutSettle();
     applyLayout();
   }
 
@@ -2192,7 +2244,8 @@
     let currentDrop = null;
     let finished = false;
 
-    // Immediate 0ms tactile WHOLE-TILE grab feedback — you feel the entire window lift in your hand!
+    // Immediate 0ms tactile WHOLE-TILE grab feedback — all tiles soften into rounded glass cards!
+    document.body.classList.add('sangos-tile-dragging');
     if (sourceChrome) sourceChrome.classList.add('is-grabbed');
     if (sourcePane) {
       sourcePane.classList.add('sangos-drag-source');
@@ -2254,7 +2307,7 @@
       window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('blur', onCancel);
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      document.body.classList.remove('sangos-suppress-dock');
+      document.body.classList.remove('sangos-suppress-dock', 'sangos-tile-dragging');
       if (sourceChrome) sourceChrome.classList.remove('is-grabbed');
       if (sourcePane) {
         sourcePane.classList.remove('sangos-drag-source', 'sangos-tile-moving');
@@ -2267,6 +2320,7 @@
       hideDragChip();
       closeSnapBar();
       if (commit && dragging) {
+        triggerLayoutSettle(280);
         if (!activeTree()) {
           openAtomSplit(atom);
         } else if (currentDrop && currentDrop.kind === 'template') {
@@ -2776,6 +2830,11 @@
           savePrefs();
           captureDockBaselines();
           finishFloater(true);
+          // Sync any open Empty (+) launcher tiles immediately to the new dock order!
+          const openSetNow = new Set(collectAtoms(activeTree()));
+          for (const lAtom of openSetNow) {
+            if (isLauncherAtom(lAtom)) renderLauncherContent(lAtom, openSetNow);
+          }
         } else if (reordering) {
           restoreOrigOrder();
           captureDockBaselines();
@@ -2834,7 +2893,7 @@
       coreWrap.appendChild(makeAtomDockBtn(app, true));
     }
 
-    // LEFT (outside the dock pill, NO box): Pure floating circular user Profile PFP!
+    // Circular user Profile PFP cleanly inside the Dock capsule (left on Bottom Dock / top on Left Dock, no square box!)
     if (profileApp) {
       const pfpBtn = document.createElement('button');
       pfpBtn.type = 'button';
@@ -2855,10 +2914,17 @@
         e.stopPropagation();
         openDockCtxMenu('profile', pfpBtn);
       });
-      dockClusterEl.insertBefore(pfpBtn, dockEl);
+      dockEl.insertBefore(pfpBtn, coreWrap);
+      const divL = document.createElement('span');
+      divL.className = 'sangos-dock-div';
+      dockEl.insertBefore(divL, coreWrap);
     }
 
-    // RIGHT (outside the dock pill): Two compact liquid-glass boxes stacked vertically (Preset / Settings)!
+    const divR = document.createElement('span');
+    divR.className = 'sangos-dock-div';
+    dockEl.appendChild(divR);
+
+    // Compact stacked pair inside the Dock capsule (Preset + Settings)!
     const sideStack = document.createElement('div');
     sideStack.id = 'sangos-dock-side';
 
@@ -2903,7 +2969,7 @@
       sideStack.appendChild(setBtn);
     }
 
-    dockClusterEl.appendChild(sideStack);
+    dockEl.appendChild(sideStack);
   }
 
   function syncSettingsWorkspaceControls() {

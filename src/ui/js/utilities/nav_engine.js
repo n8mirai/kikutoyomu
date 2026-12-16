@@ -1,7 +1,7 @@
 /* ================= NAV & EVENTS ================= */
 let lastNonFriendsTab = 'anime';
 function isVocabPlaygroundVisible() {
-  return curTab === 'profile';
+  return false;
 }
 
 let appPaletteAcctKey = '';
@@ -1649,6 +1649,31 @@ function loadPlayerPaneStates() {
             if (railW) forgeWs.style.setProperty('--ef-triage-w', `${railW}px`);
           } else {
             forgeWs.style.removeProperty('--ef-triage-w');
+          }
+        },
+      });
+    }
+
+    // 4. Profile Direct Messages Friends Rail (left side in Sangoland)
+    const dmPane = $('#fr-chat-pane');
+    const dmSplit = $('#prof-dm-v-splitter');
+    if (dmPane && dmSplit) {
+      registerAppFaultLine('dm-rail', {
+        axis: 'v',
+        splitter: dmSplit,
+        container: dmPane,
+        minViewport: 601,
+        minPrimary: 196,
+        minSecondary: 240,
+        snapStartPx: 120,
+        labels: { primary: 'Friends', secondary: 'Chat' },
+        onApply: ({ size, locked }) => {
+          const collapsed = locked === 'start';
+          dmPane.classList.toggle('is-dm-rail-collapsed', collapsed);
+          if (!collapsed && typeof size === 'number' && isFinite(size) && size >= 196) {
+            dmPane.style.setProperty('--dm-rail-w', `${Math.round(size)}px`);
+          } else {
+            dmPane.style.removeProperty('--dm-rail-w');
           }
         },
       });

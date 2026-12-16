@@ -683,16 +683,15 @@ test('UI-001: SangOS whole-tile smart-snap drag & dock reorder clean up cleanly 
   assert.equal(freshCtx.document.body.classList.contains('sangos-desktop-empty'), true, 'body must carry sangos-desktop-empty on 0 windows');
 
   const fZone = freshCtx.document.getElementById('sangos-dock-zone');
-  const fCluster = fZone.querySelector('#sangos-dock-cluster');
   const fDock = fZone.querySelector('#sangos-dock');
   assert.equal(fDock.querySelector('#sangos-dock-hover'), null, 'single-box dock must not render #sangos-dock-hover');
-  const fPfp = fCluster.children.find(ch => ch.id === 'sangos-dock-pfp');
-  assert.ok(fPfp && fCluster.children[0] === fPfp, 'free circular Profile PFP must sit on the left OUTSIDE #sangos-dock');
+  const fPfp = fDock.children.find(ch => ch.id === 'sangos-dock-pfp');
+  assert.ok(fPfp && fDock.children[0] === fPfp, 'circular Profile PFP must sit first inside #sangos-dock');
   const fCore = fDock.querySelector('.sangos-dock-core');
   assert.deepEqual(fCore.children.map(ch => ch.dataset.dockAtom), ['stage', 'books', 'cards'], 'dock pill must hold the 3 core daily immersion apps');
 
-  const fSide = fCluster.children.find(ch => ch.id === 'sangos-dock-side');
-  assert.ok(fSide, 'stacked side boxes container must sit OUTSIDE #sangos-dock');
+  const fSide = fDock.children.find(ch => ch.id === 'sangos-dock-side');
+  assert.ok(fSide, 'stacked Preset/Settings pair must sit cleanly inside #sangos-dock');
   assert.deepEqual(fSide.children.map(ch => ch.id), ['sangos-dock-presets', 'sangos-dock-settings'], 'side stack must be Preset on top, Settings on bottom');
   const presetBtn = fSide.children[0];
   presetBtn.dispatchEvent({ type: 'click', preventDefault() {} });

@@ -771,18 +771,14 @@ function getWordStatus(word, autoIgnored) {
   return 'unknown';
 }
 
-// Traditional Japanese Kyū -> Dan Immersion Rank strictly from Known Words (zero partial credit!)
+// Sango Immersion Rank Ladder: N5 -> N4 -> N3 -> N2 -> N1 -> ぺらぺら (strictly from Known Words!)
 const SANGO_RANKS = [
-  [1,  '五級', '5-Kyū', '#94A3B8', 'First contact — kana rhythm & core particles',               0,     80,    160,    250],
-  [2,  '四級', '4-Kyū', '#34D399', 'Core foundation (~N5) — everyday verbs & dialogue',         250,   360,    480,    600],
-  [3,  '三級', '3-Kyū', '#38BDF8', 'Immersion foothold (~N5→N4) — T+1 mining takes off',        600,   800,  1000,   1200],
-  [4,  '二級', '2-Kyū', '#60A5FA', 'Conversational (~N4→N3) — slice-of-life & vlogs flow',     1200,  1500,  1850,   2200],
-  [5,  '一級', '1-Kyū', '#818CF8', 'Immersion takeoff (~N3) — plot-driven anime clicks',       2200,  2600,  3000,   3500],
-  [6,  '初段', '1-Dan', '#A78BFA', 'Monolingual transition (~N3→N2) — 国語辞典 unlocks',       3500,  4150,  4800,   5500],
-  [7,  '二段', '2-Dan', '#FB7185', 'Fluent immersion (~N2) — drama, sci-fi & manga smooth',    5500,  6500,  7500,   8500],
-  [8,  '三段', '3-Dan', '#F59E0B', 'High fluency (~N1) — native video & podcasts effortless',  8500, 10000, 11500,  13000],
-  [9,  '四段', '4-Dan', '#F97316', 'Literary depth — novels, news, essays & idioms',          13000, 15300, 17600,  20000],
-  [10, '五段', '5-Dan', '#FACC15', 'Kaiden (皆伝) — native-grade passive lexicon',            20000, 25000, 30000,  35000],
+  [1, 'N5',     'N5',        '#94A3B8', 'Foundations — kana rhythm, particles & core daily words',    0,     250,   500,   800],
+  [2, 'N4',     'N4',        '#34D399', 'Everyday speech — slice-of-life & vlogs opening up',        800,  1050,  1300,  1600],
+  [3, 'N3',     'N3',        '#38BDF8', 'Immersion takeoff — plot-driven anime clicks',             1600,  2200,  2850,  3500],
+  [4, 'N2',     'N2',        '#A78BFA', 'Monolingual unlock — 国語辞典 & native drama flow',        3500,  4650,  5800,  7000],
+  [5, 'N1',     'N1',        '#FB7185', 'High fluency — novels, news & nuance effortless',          7000,  8800, 10600, 12500],
+  [6, 'ぺらぺら', 'Pera Pera', '#FACC15', 'Native-effortless flow — ペラペラ',                       12500, 16000, 20000, 25000],
 ];
 function computeImmersionRank(knownCount) {
   const n = Math.max(0, Number(knownCount) || 0);
@@ -791,16 +787,24 @@ function computeImmersionRank(knownCount) {
     if (n >= SANGO_RANKS[i][5]) { idx = i; break; }
   }
   const [tier, jp, en, color, subtitle, f3, f2, f1, nextT] = SANGO_RANKS[idx];
+  const isTop = idx + 1 >= SANGO_RANKS.length;
   let sub, curFloor, nextAt, nextLabel;
-  if (n < f2) { sub = 'Ⅲ'; curFloor = f3; nextAt = f2; nextLabel = `${jp} Ⅱ`; }
-  else if (n < f1) { sub = 'Ⅱ'; curFloor = f2; nextAt = f1; nextLabel = `${jp} Ⅰ`; }
-  else if (idx + 1 < SANGO_RANKS.length) { sub = 'Ⅰ'; curFloor = f1; nextAt = nextT; nextLabel = `${SANGO_RANKS[idx + 1][1]} Ⅲ`; }
-  else { sub = '皆伝'; curFloor = f1; nextAt = nextT; nextLabel = '皆伝'; }
+  if (isTop) {
+    sub = ''; curFloor = f3; nextAt = nextT; nextLabel = 'ぺらぺら';
+  } else if (n < f2) {
+    sub = 'Ⅲ'; curFloor = f3; nextAt = f2; nextLabel = `${jp} Ⅱ`;
+  } else if (n < f1) {
+    sub = 'Ⅱ'; curFloor = f2; nextAt = f1; nextLabel = `${jp} Ⅰ`;
+  } else {
+    const nextName = SANGO_RANKS[idx + 1][1];
+    sub = 'Ⅰ'; curFloor = f1; nextAt = nextT;
+    nextLabel = (idx + 2 >= SANGO_RANKS.length) ? nextName : `${nextName} Ⅲ`;
+  }
   const span = Math.max(1, nextAt - curFloor);
   const pct = n >= nextAt ? 100 : Math.min(100, Math.round(((n - curFloor) * 100) / span));
   return {
     tier, jp, en, sub, color, subtitle,
-    full_title: `${jp} ${sub}`,
+    full_title: sub ? `${jp} ${sub}` : jp,
     known_count: n, cur_floor: curFloor, next_at: nextAt,
     next_label: nextLabel, to_next: Math.max(0, nextAt - n), pct,
   };
@@ -1222,7 +1226,7 @@ function renderVocabRankCard() {
       <div class="rk-legend-row">
         <div class="rk-legend-items">
           <span class="rk-leg-dot"><i style="background:${rk.color}"></i>Your Known Words</span>
-          <span class="rk-leg-dot"><i style="background:repeating-linear-gradient(90deg,#C4B5FD 0 2px,transparent 2px 5px)"></i>初段 · 国語辞典 (3,500語)</span>
+          <span class="rk-leg-dot"><i style="background:repeating-linear-gradient(90deg,#C4B5FD 0 2px,transparent 2px 5px)"></i>N2 · 国語辞典 (3,500語)</span>
           <span class="rk-leg-dot"><i style="background:repeating-linear-gradient(90deg,${rk.color} 0 4px,transparent 4px 8px)"></i>Pace (~+${pacePerDay}語/day${daysToNext > 0 ? ` · ${rk.next_label} in ~${daysToNext}d` : ''})</span>
         </div>
         <span style="font-size:10.5px;color:var(--muted)">Hover curve or icons to inspect</span>
@@ -1279,8 +1283,8 @@ function renderVocabRankCard() {
         if (p) p.classList.add('hi');
         return;
       }
-      if (fid && typeof openFriendCompare === 'function') openFriendCompare(fid);
-      else setTab('compare');
+      if (fid && typeof openPeerProfile === 'function') openPeerProfile(fid);
+      else if (fid && typeof setTab === 'function') { viewingProfileId = fid; profFold = 'stats'; setTab('profile'); }
     };
   });
   const meHelm = el.querySelector('.rk-helm-me');

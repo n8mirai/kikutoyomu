@@ -8,11 +8,11 @@
  */
 @media (min-width: 1121px) {
   html.anki-locked,
-  body.anki-locked {
+  body:not(.sangos-on).anki-locked {
     height: 100dvh !important;
     overflow: hidden !important;
   }
-  body.anki-browse-mode main {
+  body:not(.sangos-on).anki-browse-mode main {
     height: 100dvh !important;
     padding: 0 0 0 68px !important;
     overflow: hidden !important;

@@ -331,7 +331,7 @@ async function sendDmPayload(extra = {}, toAccounts = null) {
     });
     if (res.messages && dmState) {
       dmState.messages.push(...res.messages);
-      if (curTab === 'compare' && isFrChatVisible()) renderDmsView();
+      if (isFrChatVisible()) renderDmsView();
     }
     return true;
   } catch (e) { toast(e.message || 'Send failed', true); return false; }

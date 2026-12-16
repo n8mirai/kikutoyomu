@@ -540,9 +540,11 @@
       </div>
     </div>
 
-    <!-- FOLD 2: DIRECT MESSAGES (Full-Viewport Chat Homebase with Centered [Profile | DMs | Arena] Pill!) -->
+    <!-- FOLD 2: DIRECT MESSAGES (Self-Contained Split Pane: Friends Rail + Live Chat Stage!) -->
     <div id="prof-pane-dms" class="prof-dms-shell" hidden>
       <div id="fr-chat-pane" class="fr-pane">
+        <aside class="prof-dm-rail" id="prof-dm-rail" aria-label="Friends"></aside>
+        <div class="pane-splitter pane-splitter-v app-v-splitter" id="prof-dm-v-splitter" role="separator" aria-orientation="vertical" title="Drag to resize friends · Drag left to hide · Double-click to reset"><span class="pane-grip"></span><span class="pane-snap-tip"></span></div>
         <div class="dm-stage">
           <div class="dm-stage-hd" id="dm-stage-hd">
             <span style="font-size:13px;color:var(--faint)">Select a friend on the left</span>
@@ -642,53 +644,30 @@
 
     <div id="home-profile-sec" class="home-prof-sec">
       <div class="fr-prof-shell" style="padding-bottom:0">
-        <!-- FOLD 1: PERSONAL STATS (OR PEER PROFILE + HEAD-TO-HEAD COMPARE), TIMINGS, HISTORY, CARDS & WORD LISTS -->
+        <!-- FOLD 1: LIVING TIMELINE SEED (Rank Spine + 3 Concentric Rings + Time-Slice Activity Bar + By-Title/By-Day Iconic Ledger) -->
         <div id="prof-pane-stats" class="prof-fold-pane">
-          <div id="vp-rank-card" class="vp-rank-card"></div>
-          <div id="vp-mono-card" class="mono-card" hidden></div>
+          <div id="prof-seed-root" class="prof-seed-root"></div>
+          <div id="prof-drawer-absorption" class="prof-ring-drawer" hidden>
+            <div id="vp-rank-card" class="vp-rank-card"></div>
+            <div id="prof-grammar-drawer" class="prof-grammar-drawer"></div>
+          </div>
+          <div id="prof-drawer-input" class="prof-ring-drawer" hidden>
+            <div class="prof-bento-card" id="prof-bento-heatmap">
+              <div class="prof-bento-loading">Loading immersion heatmap…</div>
+            </div>
+          </div>
+          <div id="prof-drawer-retention" class="prof-ring-drawer" hidden>
+            <div class="prof-bento-card" id="prof-bento-grade">
+              <div class="prof-bento-loading">Computing Weekly Immersion Score Grade…</div>
+            </div>
+          </div>
           <div id="prof-peer-compare-wrap" class="prof-peer-compare-wrap" hidden>
             <div class="cmp-shell" id="cmp-shell">
               <div class="sub-empty-box">Loading comparison…</div>
             </div>
           </div>
-          <div class="prof-bento-grid" id="prof-bento-grid">
-            <div class="prof-bento-card" id="prof-bento-heatmap">
-              <div class="prof-bento-loading">Loading 90-day immersion heatmap…</div>
-            </div>
-            <div class="prof-bento-card" id="prof-bento-grade">
-              <div class="prof-bento-loading">Computing Weekly Immersion Score Grade…</div>
-            </div>
-          </div>
-
-          <div class="prof-deep-wrap">
-            <div class="prof-deep-bar">
-              <div class="prof-deep-tabs" id="prof-deep-tabs" role="tablist">
-                <button type="button" class="prof-deep-tab on" data-prof-deep="history">History <span class="prof-deep-cnt" id="prof-cnt-history">0</span></button>
-                <button type="button" class="prof-deep-tab" data-prof-deep="cards">Cards <span class="prof-deep-cnt" id="prof-cnt-cards">0</span></button>
-                <button type="button" class="prof-deep-tab" data-prof-deep="words">Words <span class="prof-deep-cnt" id="prof-cnt-words">0</span></button>
-              </div>
-              <span class="sp"></span>
-              <input id="prof-deep-search" type="search" placeholder="Filter history, cards, or words…" autocomplete="off" class="prof-deep-search">
-            </div>
-
-            <div id="prof-deep-history" class="prof-deep-pane">
-              <div id="h-list"></div>
-            </div>
-            <div id="prof-deep-cards" class="prof-deep-pane" hidden>
-              <div class="prof-cards-grid" id="prof-cards-grid"></div>
-            </div>
-            <div id="prof-deep-words" class="prof-deep-pane" hidden>
-              <div class="yt-pills" id="vp-pills" style="margin-bottom:6px;display:flex;align-items:center;gap:7px;flex-wrap:nowrap;overflow-x:auto">
-                <button class="yt-pill on" data-vp-tab="learning" id="vp-tab-lrn">Learning</button>
-                <button class="yt-pill" data-vp-tab="known" id="vp-tab-kn">Known</button>
-                <span class="sp"></span>
-                <input id="vp-list-search" type="search" placeholder="Filter words…" autocomplete="off" style="width:210px;max-width:40vw;flex:none;padding:5px 11px;border-radius:999px;background:var(--bg1);border:1px solid var(--line);color:var(--text);font-size:12px" hidden>
-              </div>
-              <div id="vp-list-pane">
-                <div class="h-words-drawer" id="vp-word-list" style="padding:4px 0"></div>
-              </div>
-            </div>
-          </div>
+          <div id="prof-ledger-root" class="prof-ledger-root"></div>
+          <div id="h-list" hidden></div>
         </div>
       </div>
     </div>

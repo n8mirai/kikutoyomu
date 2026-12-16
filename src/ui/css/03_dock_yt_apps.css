@@ -345,51 +345,51 @@
   background:linear-gradient(155deg, rgba(255,255,255,.30) 0%, rgba(255,255,255,.10) 100%);
   border-color:rgba(255,255,255,.60);color:#fff;
 }
-/* Full-Width Edge-to-Edge Layout Shared by Anime, ImmersionTube, Anki & Profile + Flush Hero */
-body.yt-browse-mode main,
-body.anime-browse-mode main,
-body.anki-browse-mode main,
-body.profile-browse-mode main{
+/* Full-Width Edge-to-Edge Layout Shared by Anime, ImmersionTube, Anki & Profile + Flush Hero (Classic Rail only) */
+body:not(.sangos-on).yt-browse-mode main,
+body:not(.sangos-on).anime-browse-mode main,
+body:not(.sangos-on).anki-browse-mode main,
+body:not(.sangos-on).profile-browse-mode main{
   max-width:none!important;width:100%!important;
   padding:0 28px calc(36px + var(--dock-h)) 96px!important;
 }
-body.anime-browse-mode #anime-hero.hero-carousel,
-body.profile-browse-mode #prof-hero.hero-carousel,
-body.profile-browse-mode #arena-hero.hero-carousel{
+body:not(.sangos-on).anime-browse-mode #anime-hero.hero-carousel,
+body:not(.sangos-on).profile-browse-mode #prof-hero.hero-carousel,
+body:not(.sangos-on).profile-browse-mode #arena-hero.hero-carousel{
   width:calc(100vw - 68px)!important;
   margin-left:-28px!important;
   margin-top:0!important;
   border-radius:0!important;
 }
-/* Locked Fullscreen Edge-to-Edge Desktop/Landscape Arena & DMs (ZERO Side Margin Bars & ZERO Scroll; Portrait/Mobile Stays Scrollable!) */
+/* Locked Fullscreen Edge-to-Edge Desktop/Landscape Arena & DMs (Classic Rail only — Sangoland controls tile geometry!) */
 @media (min-width:1121px) and (orientation:landscape){
   html.arena-locked,
-  body.arena-locked,
+  body:not(.sangos-on).arena-locked,
   html.dms-locked,
-  body.dms-locked{
+  body:not(.sangos-on).dms-locked{
     height:100dvh!important;max-height:100dvh!important;
     overflow:hidden!important;overscroll-behavior:none!important;
   }
-  body.arena-locked main,
-  body.dms-locked main{
+  body:not(.sangos-on).arena-locked main,
+  body:not(.sangos-on).dms-locked main{
     height:100dvh!important;max-height:100dvh!important;
     width:100%!important;max-width:none!important;
     padding:0 0 0 68px!important;margin:0!important;
     overflow:hidden!important;
   }
-  body.arena-locked #v-profile.arena-mode,
-  body.dms-locked #v-profile.dms-mode{
+  body:not(.sangos-on).arena-locked #v-profile.arena-mode,
+  body:not(.sangos-on).dms-locked #v-profile.dms-mode{
     height:100dvh!important;max-height:100dvh!important;
     width:100%!important;padding:0!important;margin:0!important;
     overflow:hidden!important;
   }
-  body.arena-locked #arena-hero.hero-carousel{
+  body:not(.sangos-on).arena-locked #arena-hero.hero-carousel{
     width:100%!important;height:100dvh!important;
     min-height:100dvh!important;max-height:100dvh!important;
     margin:0!important;padding:0!important;border-radius:0!important;
     overflow:hidden!important;
   }
-  body.dms-locked #prof-pane-dms.prof-dms-shell{
+  body:not(.sangos-on).dms-locked #prof-pane-dms.prof-dms-shell{
     width:100%!important;height:100dvh!important;
     min-height:100dvh!important;max-height:100dvh!important;
     margin:0!important;padding:0!important;overflow:hidden!important;

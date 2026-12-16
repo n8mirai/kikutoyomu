@@ -310,6 +310,47 @@ function renderFriendsRoster() {
       </div>`;
   });
 
+  // Also render self-contained Friends Rail inside #prof-dm-rail so Sangoland DMs works 100% natively without #main-nav!
+  const dmRail = $('#prof-dm-rail');
+  if (dmRail) {
+    if (!peers.length) {
+      dmRail.innerHTML = `<div class="prof-dm-rail-empty">No friends yet</div>`;
+    } else {
+      dmRail.innerHTML = `
+        <div class="prof-dm-rail-hd">Friends <span class="prof-dm-rail-cnt">${peers.length}</span></div>
+        <div class="prof-dm-rail-list">
+          ${peers.map(p => {
+            const st = formatPresenceStatus(p.id);
+            const unread = dmState?.unread_by_peer?.[p.id] || 0;
+            const isSel = dmActivePeerId === p.id;
+            const acctRec = acctById[p.id];
+            const kc = Number(acctRec?.known_count ?? p.known_count ?? 0);
+            const rk = computeImmersionRank(kc);
+            const pCol = p.avatar_color || '#6366F1';
+            const subTxt = st.dot === 'live' ? st.text : (st.dot === 'online' ? 'Online' : rk.full_title);
+            return `
+              <div class="prof-dm-peer${isSel ? ' on' : ''}${st.dot === 'live' ? ' is-live' : ''}" data-dm-rail-peer="${esc(p.id)}" style="--f-col:${esc(pCol)}" role="button" tabindex="0">
+                <div class="prof-dm-peer-av">
+                  ${renderCompareAvatarHtml(p, 'fr-av')}
+                  <span class="fr-dot ${st.dot}"></span>
+                </div>
+                <div class="prof-dm-peer-meta">
+                  <div class="prof-dm-peer-top">
+                    <span class="prof-dm-peer-name">${esc(p.display_name || p.username)}</span>
+                    <span class="prof-dm-peer-rk" style="--rk-c:${esc(rk.color)}">${esc(rk.jp)}</span>
+                  </div>
+                  <div class="prof-dm-peer-sub">${esc(subTxt)}</div>
+                </div>
+                ${unread > 0 ? `<span class="prof-dm-peer-badge">${unread > 99 ? '99+' : unread}</span>` : ''}
+                <button type="button" class="prof-dm-peer-prof" data-dm-rail-inspect="${esc(p.id)}" title="View ${esc(p.display_name || p.username)}'s Profile" aria-label="View Profile">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                </button>
+              </div>`;
+          }).join('')}
+        </div>`;
+    }
+  }
+
   if (typeof applyMingoBarOrder === 'function') applyMingoBarOrder();
 }
 
@@ -336,13 +377,53 @@ async function loadFriendsHub() {
   }
 }
 
-let profFold = 'stats';          // 'stats' | 'arena'
-let profDeepTab = 'history';     // 'history' | 'cards' | 'words'
+let profFold = 'stats';          // 'stats' | 'dms' | 'arena' | 'notifs'
+let profDeepTab = 'history';     // legacy compat
 let profDeepQuery = '';
 let viewingProfileId = '';       // '' = active logged-in user; else peer account id
 let profPeerWordSubTab = 'known';
 const profPublicCache = new Map(); // acctId -> { data, ts }
 let profCardAudio = null;
+
+// Living Timeline Seed state (Seed 3 + By-Title Iconic Grouped Ledger!)
+let profTimelineRange = '7d';    // '7d' | '30d' | 'all'
+let profSelectedDay = null;      // 'YYYY-MM-DD' | null
+let profActiveRing = null;       // null | 'input' | 'absorption' | 'retention'
+let profLedgerMode = 'title';    // 'title' (default: By Title / Modality) | 'day' (By Day)
+let profLedgerFilter = 'all';    // 'all' | 'anime' | 'yt' | 'study'
+let profLedgerQuery = '';
+const profExpandedGroups = new Set();
+
+function isHistoryEntryYt(h) {
+  const aid = String(h?.anime_id || '');
+  const title = String(h?.anime_title || '');
+  return aid === 'yt' || aid.startsWith('yt-') || aid === 'youtube' || /^YT\s*·/i.test(title);
+}
+
+function localYmdFromDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function localYmdFromIso(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
+  return localYmdFromDate(d);
+}
+
+function openPeerProfile(peerId) {
+  if (!peerId) return;
+  const me = state.active_account;
+  viewingProfileId = (me && peerId === me.id) ? '' : peerId;
+  profFold = 'stats';
+  profSelectedDay = null;
+  profActiveRing = null;
+  if (typeof curTab !== 'undefined' && curTab !== 'profile' && typeof setTab === 'function') {
+    setTab('profile');
+  } else {
+    renderMyProfilePane();
+  }
+}
 
 function fmtHoursShort(s) {
   const m = Math.round((Number(s) || 0) / 60);
@@ -405,7 +486,7 @@ function renderProfileHeroContent(acc, rk, gradeObj, stats, knownN, learningN, c
   }
 
   const rkJp = rk?.full_title || `${rk?.jp || ''}${rk?.sub ? ' ' + rk.sub : ''}`.trim();
-  const isDan = /段|皆伝/.test(rkJp);
+  const isDan = /N1|N2|ぺらぺら/.test(rkJp);
   const toNext = rk?.to_next || 0;
   const grBadgeHtml = gradeObj
     ? renderAuraGradePill(gradeObj.grade, gradeObj.score, gradeObj.color, `Weekly Immersion Score Grade (${gradeObj.score} pts · ${gradeObj.label || ''})`)
@@ -513,19 +594,23 @@ function renderProfileBento(pub) {
       </div>
       <div class="prof-grade-bars">
         <div class="prof-gb-row">
-          <div class="prof-gb-meta"><span>7d Immersion Hours (${bd.hours_7d || 0}h)</span><span>${bd.hours_pts || 0} / ${bd.hours_max || 50}</span></div>
-          <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${pctBar(bd.hours_pts, bd.hours_max || 50)}%;background:#F59E0B"></div></div>
+          <div class="prof-gb-meta"><span>7d Immersion Hours (${bd.hours_7d || 0}h)</span><span>${bd.hours_pts || 0} / ${bd.hours_max || 40}</span></div>
+          <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${pctBar(bd.hours_pts, bd.hours_max || 40)}%;background:#FB7185"></div></div>
         </div>
         <div class="prof-gb-row">
-          <div class="prof-gb-meta"><span>Streak Consistency (${bd.streak_days || 0}d)</span><span>${bd.streak_pts || 0} / ${bd.streak_max || 20}</span></div>
-          <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${pctBar(bd.streak_pts, bd.streak_max || 20)}%;background:#34D399"></div></div>
+          <div class="prof-gb-meta"><span>Streak Consistency (${bd.streak_days || 0}d)</span><span>${bd.streak_pts || 0} / ${bd.streak_max || 15}</span></div>
+          <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${pctBar(bd.streak_pts, bd.streak_max || 15)}%;background:#F59E0B"></div></div>
         </div>
         <div class="prof-gb-row">
-          <div class="prof-gb-meta"><span>7d Growth (+${bd.words_7d || 0}w · ${bd.cards_7d || 0} cards)</span><span>${bd.growth_pts || 0} / ${bd.growth_max || 20}</span></div>
-          <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${pctBar(bd.growth_pts, bd.growth_max || 20)}%;background:#38BDF8"></div></div>
+          <div class="prof-gb-meta"><span>Anki / RWKV Retention (${bd.has_anki_data ? `${Math.round(bd.retention_pct || 0)}% · ${bd.reviews_7d || 0} reps` : 'Not synced'})</span><span>${bd.retention_pts || 0} / ${bd.retention_max || 20}</span></div>
+          <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${pctBar(bd.retention_pts, bd.retention_max || 20)}%;background:#34D399"></div></div>
         </div>
         <div class="prof-gb-row">
-          <div class="prof-gb-meta"><span>Vocab Rank Bonus</span><span>${bd.rank_pts || 0} / ${bd.rank_max || 10}</span></div>
+          <div class="prof-gb-meta"><span>7d Growth (+${bd.words_7d || 0}w · ${bd.cards_7d || 0} cards)</span><span>${bd.growth_pts || 0} / ${bd.growth_max || 15}</span></div>
+          <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${pctBar(bd.growth_pts, bd.growth_max || 15)}%;background:#38BDF8"></div></div>
+        </div>
+        <div class="prof-gb-row">
+          <div class="prof-gb-meta"><span>Rank Standing</span><span>${bd.rank_pts || 0} / ${bd.rank_max || 10}</span></div>
           <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${pctBar(bd.rank_pts, bd.rank_max || 10)}%;background:#A78BFA"></div></div>
         </div>
       </div>
@@ -714,37 +799,591 @@ function renderProfilePeerWords(pub) {
   }).join('') + (shown.length > lim ? `<div style="width:100%;font-size:11.5px;color:var(--faint);padding-top:8px">Showing ${lim} of ${shown.length.toLocaleString()} words — use the filter bar to narrow down.</div>` : '');
 }
 
-function syncProfileDeepPanes(pub) {
-  const isMe = !pub || pub.is_me;
-  const histCnt = isMe ? (state.history || []).length : (pub.history || []).length;
-  const cardsCnt = (pub && typeof pub.stats?.cards_count === 'number')
-    ? pub.stats.cards_count
-    : Object.values(state.anki_card_counts || {}).reduce((a, b) => a + (Number(b) || 0), 0);
-  const wordsCnt = isMe ? vocab.known.size : Number(pub.stats?.known_count || 0);
-  if ($('#prof-cnt-history')) $('#prof-cnt-history').textContent = String(histCnt);
-  if ($('#prof-cnt-cards')) $('#prof-cnt-cards').textContent = String(cardsCnt);
-  if ($('#prof-cnt-words')) $('#prof-cnt-words').textContent = wordsCnt.toLocaleString();
+function syncProfileRingDrawers(pub) {
+  const dIn = $('#prof-drawer-input');
+  const dAb = $('#prof-drawer-absorption');
+  const dRe = $('#prof-drawer-retention');
+  if (dIn) dIn.hidden = profActiveRing !== 'input';
+  if (dAb) dAb.hidden = profActiveRing !== 'absorption';
+  if (dRe) dRe.hidden = profActiveRing !== 'retention';
 
-  $$('#prof-deep-tabs [data-prof-deep]').forEach(b => {
-    b.classList.toggle('on', b.dataset.profDeep === profDeepTab);
-  });
-  if ($('#prof-deep-history')) $('#prof-deep-history').hidden = profDeepTab !== 'history';
-  if ($('#prof-deep-cards')) $('#prof-deep-cards').hidden = profDeepTab !== 'cards';
-  if ($('#prof-deep-words')) $('#prof-deep-words').hidden = profDeepTab !== 'words';
-
-  if (profDeepTab === 'history') {
-    if (isMe) renderHistoryView(profDeepQuery);
-    else renderProfilePeerHistory(pub);
-  } else if (profDeepTab === 'cards') {
-    renderProfileCardsShowcase(pub);
-  } else {
-    if (isMe) {
-      if ($('#vp-list-search')) $('#vp-list-search').value = profDeepQuery;
-      if (typeof renderVocabPlayground === 'function') renderVocabPlayground();
-    } else {
-      renderProfilePeerWords(pub);
+  if (profActiveRing === 'absorption') {
+    const isPeer = !!viewingProfileId;
+    if (!isPeer && typeof renderVocabRankCard === 'function') {
+      rankMapExpanded = true;
+      renderVocabRankCard();
+    }
+    const gBox = $('#prof-grammar-drawer');
+    const gs = pub?.grammar_summary;
+    if (gBox) {
+      if (gs && gs.total > 0) {
+        const pct = Math.round((gs.settled * 100) / Math.max(1, gs.total));
+        gBox.innerHTML = `
+          <div class="prof-bento-card prof-gram-card">
+            <div class="prof-bento-hd">
+              <span class="prof-bento-title">Bayesian Grammar Mastery</span>
+              <span class="prof-bento-sub">${gs.settled} / ${gs.total} settled (${pct}%) · ${gs.reading || 0} active</span>
+            </div>
+            <div class="prof-gram-levels">
+              ${(gs.levels || []).map(lv => {
+                const lp = lv.total ? Math.round((lv.settled * 100) / lv.total) : 0;
+                return `
+                  <div class="prof-gram-row">
+                    <span class="prof-gram-lvl">${esc(lv.level)}</span>
+                    <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${lp}%;background:#A78BFA"></div></div>
+                    <span class="prof-gram-num">${lv.settled}/${lv.total}</span>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>`;
+      } else {
+        gBox.innerHTML = '';
+      }
     }
   }
+}
+
+function getProfileHistorySource(pub) {
+  const isMe = !viewingProfileId && (!pub || pub.is_me);
+  const src = isMe && Array.isArray(state.history) && state.history.length
+    ? state.history
+    : (Array.isArray(pub?.history) ? pub.history : []);
+  return src;
+}
+
+function renderLivingTimelineSeed(pub) {
+  const root = $('#prof-seed-root');
+  if (!root) return;
+  const me = state.active_account;
+  const isPeer = !!viewingProfileId;
+  const acc = isPeer ? (pub?.account || (state.accounts || []).find(a => a.id === viewingProfileId) || me) : (me || pub?.account);
+  if (!acc) return;
+
+  const knownN = isPeer ? Number(pub?.stats?.known_count || 0) : (typeof vocab !== 'undefined' ? vocab.known.size : Number(pub?.stats?.known_count || 0));
+  const rk = (!isPeer || !pub?.rank) ? computeImmersionRank(knownN) : pub.rank;
+  const st = pub?.stats || state.stats || {};
+  const gr = pub?.grade || { score: 0, grade: 'C', color: '#F59E0B', label: '', breakdown: {} };
+  const bd = gr.breakdown || {};
+  const gs = pub?.grammar_summary || { total: 0, settled: 0, reading: 0, levels: [] };
+  const dailyReviews = pub?.daily_reviews || {};
+  const allHist = getProfileHistorySource(pub);
+
+  // Build local-day buckets for Timeline (7d / 30d / All-Time 26w)
+  const todayDt = new Date();
+  todayDt.setHours(0, 0, 0, 0);
+  const dayAgg = new Map();
+  for (const h of allHist) {
+    const ymd = localYmdFromIso(h.started_at);
+    if (!ymd) continue;
+    let rec = dayAgg.get(ymd);
+    if (!rec) { rec = { anime: 0, yt: 0, words: 0, lookups: 0, sessions: 0 }; dayAgg.set(ymd, rec); }
+    const sec = Math.max(0, Number(h.duration_secs) || 0);
+    if (isHistoryEntryYt(h)) rec.yt += sec;
+    else rec.anime += sec;
+    rec.words += Number(h.words_marked_known || 0);
+    rec.lookups += Number(h.words_looked_up || 0);
+    rec.sessions += 1;
+  }
+
+  let bars = [];
+  let rangeStartYmd = '';
+  if (profTimelineRange === '7d' || profTimelineRange === '30d') {
+    const nDays = profTimelineRange === '7d' ? 7 : 30;
+    for (let i = nDays - 1; i >= 0; i--) {
+      const d = new Date(todayDt.getTime() - i * 86400000);
+      const ymd = localYmdFromDate(d);
+      if (i === nDays - 1) rangeStartYmd = ymd;
+      const rec = dayAgg.get(ymd) || { anime: 0, yt: 0, words: 0, lookups: 0, sessions: 0 };
+      const rev = Number(dailyReviews[ymd] || 0);
+      const lbl = nDays === 7
+        ? d.toLocaleDateString(undefined, { weekday: 'short' })
+        : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      bars.push({
+        key: ymd,
+        isDay: true,
+        label: lbl,
+        fullDate: d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+        anime: rec.anime,
+        yt: rec.yt,
+        total: rec.anime + rec.yt,
+        reviews: rev,
+        words: rec.words,
+        lookups: rec.lookups,
+      });
+    }
+  } else {
+    // 'all': 20 weekly buckets ending this week
+    const nWeeks = 20;
+    for (let w = nWeeks - 1; w >= 0; w--) {
+      let anime = 0, yt = 0, reviews = 0, words = 0, lookups = 0;
+      const endD = new Date(todayDt.getTime() - w * 7 * 86400000);
+      const startD = new Date(endD.getTime() - 6 * 86400000);
+      for (let j = 0; j < 7; j++) {
+        const d = new Date(startD.getTime() + j * 86400000);
+        const ymd = localYmdFromDate(d);
+        const rec = dayAgg.get(ymd);
+        if (rec) { anime += rec.anime; yt += rec.yt; words += rec.words; lookups += rec.lookups; }
+        reviews += Number(dailyReviews[ymd] || 0);
+      }
+      const key = `${localYmdFromDate(startD)}..${localYmdFromDate(endD)}`;
+      bars.push({
+        key,
+        isDay: false,
+        startYmd: localYmdFromDate(startD),
+        endYmd: localYmdFromDate(endD),
+        label: startD.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+        fullDate: `${startD.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${endD.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`,
+        anime, yt, total: anime + yt, reviews, words, lookups,
+      });
+    }
+  }
+
+  // Compute slice summary for currently selected day OR active window
+  const sliceHist = allHist.filter(h => {
+    const ymd = localYmdFromIso(h.started_at);
+    if (profSelectedDay) {
+      if (profSelectedDay.includes('..')) {
+        const [a, b] = profSelectedDay.split('..');
+        return ymd >= a && ymd <= b;
+      }
+      return ymd === profSelectedDay;
+    }
+    if (profTimelineRange === 'all') return true;
+    return ymd >= rangeStartYmd;
+  });
+  let sliceSecs = 0, sliceWords = 0, sliceLookups = 0;
+  const sliceTitles = new Set();
+  for (const h of sliceHist) {
+    sliceSecs += Math.max(0, Number(h.duration_secs) || 0);
+    sliceWords += Number(h.words_marked_known || 0);
+    sliceLookups += Number(h.words_looked_up || 0);
+    sliceTitles.add(isHistoryEntryYt(h) ? `yt:${h.anime_title || h.episode_id}` : `a:${h.anime_id}`);
+  }
+  let sliceReviews = 0;
+  for (const b of bars) {
+    if (!profSelectedDay || b.key === profSelectedDay) sliceReviews += b.reviews;
+  }
+
+  // 3 First-Principle Concentric Ring percentages (all grounded in Rank!)
+  const weeklyGoalSecs = Math.max(3600, Number(state.config?.daily_goal_minutes || 60) * 60 * 7);
+  const weekSecs = Number(st.week_secs || 0);
+  const inputPct = Math.min(100, Math.round((weekSecs / weeklyGoalSecs) * 100));
+  const absorbPct = Math.min(100, Math.max(4, Number(rk.pct || 0)));
+  const hasAnki = !!bd.has_anki_data;
+  const retainPct = hasAnki ? Math.min(100, Math.round(Number(bd.retention_pct || 0))) : Math.min(100, Number(gr.score || 0));
+
+  const ringStroke = (r, pct) => {
+    const c = 2 * Math.PI * r;
+    const clamped = Math.max(3, Math.min(100, pct));
+    return { c: c.toFixed(1), off: (c * (1 - clamped / 100)).toFixed(1) };
+  };
+  const rOut = ringStroke(50, inputPct);
+  const rMid = ringStroke(38, absorbPct);
+  const rIn  = ringStroke(26, retainPct);
+
+  const maxBarSec = Math.max(300, ...bars.map(b => b.total));
+  const maxBarRev = Math.max(10, ...bars.map(b => b.reviews));
+
+  const peers = (state.accounts || []).filter(a => a.id !== (me?.id || ''));
+  const peerChipsHtml = !isPeer && peers.length ? `
+    <div class="prof-seed-peers" title="Inspect friend profile & compare">
+      ${peers.slice(0, 5).map(p => `
+        <button type="button" class="prof-seed-peer-orb" data-seed-peer="${esc(p.id)}" title="${esc(p.display_name || p.username)} (${esc(computeImmersionRank(p.known_count || 0).full_title)})">
+          ${renderCompareAvatarHtml(p, 'prof-seed-peer-av')}
+        </button>
+      `).join('')}
+    </div>` : '';
+
+  const selBarObj = profSelectedDay ? bars.find(b => b.key === profSelectedDay) : null;
+  const sliceLabel = selBarObj
+    ? selBarObj.fullDate
+    : (profTimelineRange === '7d' ? 'Last 7 days' : profTimelineRange === '30d' ? 'Last 30 days' : 'All time');
+
+  root.innerHTML = `
+    <header class="prof-seed-id">
+      <div class="prof-seed-id-left">
+        ${isPeer ? `<button type="button" class="prof-seed-back" id="prof-seed-back-btn" title="Back to your profile"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>` : ''}
+        <div class="prof-seed-av-wrap">${renderCompareAvatarHtml(acc, 'prof-seed-av')}</div>
+        <div class="prof-seed-who">
+          <div class="prof-seed-name-row">
+            <h1 class="prof-seed-name">${esc(acc.display_name || acc.username)}</h1>
+            <span class="rank-pill prof-seed-rank" style="--rk-c:${esc(rk.color || '#38BDF8')}">${esc(rk.full_title || rk.jp)}</span>
+            ${renderAuraGradePill(gr.grade, gr.score, gr.color, `Weekly Standing (${gr.score} pts · ${gr.label || ''})`)}
+          </div>
+          <div class="prof-seed-rank-line">
+            <span class="prof-seed-rk-meta"><b>${knownN.toLocaleString()}語</b>${rk.to_next > 0 ? ` · あと${rk.to_next.toLocaleString()}語 → <b>${esc(rk.next_label)}</b>` : ' · Summit'}</span>
+            <div class="prof-seed-rk-track"><div class="prof-seed-rk-fill" style="width:${rk.pct || 0}%;background:${esc(rk.color || '#38BDF8')}"></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="prof-seed-id-right">
+        ${peerChipsHtml}
+        <button type="button" class="prof-seed-act" data-seed-act="known" title="Browse Known Words">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>${knownN.toLocaleString()}</span>
+        </button>
+        ${!isPeer ? `<button type="button" class="prof-seed-act" data-seed-act="edit" title="Edit Profile"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>` : ''}
+      </div>
+    </header>
+
+    <section class="prof-timeline-card">
+      <div class="prof-rings-zone">
+        <div class="prof-rings-svg-wrap" title="Click any ring or pillar to expand deep analytics">
+          <svg class="prof-rings-svg" viewBox="0 0 120 120" aria-hidden="true">
+            <circle cx="60" cy="60" r="50" class="prof-ring-bg" stroke="#FB7185"/>
+            <circle cx="60" cy="60" r="38" class="prof-ring-bg" stroke="#38BDF8"/>
+            <circle cx="60" cy="60" r="26" class="prof-ring-bg" stroke="#34D399"/>
+            <circle cx="60" cy="60" r="50" class="prof-ring-fg${profActiveRing === 'input' ? ' is-hi' : ''}" data-seed-ring="input" stroke="#FB7185" stroke-dasharray="${rOut.c}" stroke-dashoffset="${rOut.off}"/>
+            <circle cx="60" cy="60" r="38" class="prof-ring-fg${profActiveRing === 'absorption' ? ' is-hi' : ''}" data-seed-ring="absorption" stroke="#38BDF8" stroke-dasharray="${rMid.c}" stroke-dashoffset="${rMid.off}"/>
+            <circle cx="60" cy="60" r="26" class="prof-ring-fg${profActiveRing === 'retention' ? ' is-hi' : ''}" data-seed-ring="retention" stroke="#34D399" stroke-dasharray="${rIn.c}" stroke-dashoffset="${rIn.off}"/>
+          </svg>
+          <div class="prof-rings-center">
+            <span class="prof-rings-rk" style="color:${esc(rk.color || '#38BDF8')}">${esc(rk.jp)}</span>
+            ${rk.sub ? `<span class="prof-rings-sub">${esc(rk.sub)}</span>` : ''}
+          </div>
+        </div>
+        <div class="prof-axes-list">
+          <button type="button" class="prof-axis-row${profActiveRing === 'input' ? ' on' : ''}" data-seed-ring="input">
+            <span class="prof-axis-dot" style="background:#FB7185"></span>
+            <span class="prof-axis-body">
+              <span class="prof-axis-k">Input</span>
+              <span class="prof-axis-v">${fmtHoursShort(weekSecs)} <small>7d · ${Number(st.streak_days || 0)}d streak · ${fmtHoursShort(st.total_secs || 0)} total</small></span>
+            </span>
+            <span class="prof-axis-chev">▾</span>
+          </button>
+          <button type="button" class="prof-axis-row${profActiveRing === 'absorption' ? ' on' : ''}" data-seed-ring="absorption">
+            <span class="prof-axis-dot" style="background:#38BDF8"></span>
+            <span class="prof-axis-body">
+              <span class="prof-axis-k">Absorption</span>
+              <span class="prof-axis-v">${knownN.toLocaleString()}語 <small>${Number(st.kanji_known || 0).toLocaleString()}字${gs.total ? ` · ${gs.settled}/${gs.total} grammar` : ''}</small></span>
+            </span>
+            <span class="prof-axis-chev">▾</span>
+          </button>
+          <button type="button" class="prof-axis-row${profActiveRing === 'retention' ? ' on' : ''}" data-seed-ring="retention">
+            <span class="prof-axis-dot" style="background:#34D399"></span>
+            <span class="prof-axis-body">
+              <span class="prof-axis-k">Retention</span>
+              <span class="prof-axis-v">${hasAnki ? `${Math.round(bd.retention_pct || 0)}% R` : `${gr.score || 0} pts`} <small>${hasAnki ? `${bd.reviews_7d || 0} reps 7d · ${Number(st.cards_count || 0)} cards` : `${Number(st.cards_count || 0)} cards · ${gr.label || 'Standing'}`}</small></span>
+            </span>
+            <span class="prof-axis-chev">▾</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="prof-tl-zone">
+        <div class="prof-tl-head">
+          <div class="prof-tl-summary">
+            <span class="prof-tl-slice-lbl">${esc(sliceLabel)}</span>
+            <span class="prof-tl-slice-nums">
+              <b>${fmtHoursShort(sliceSecs)}</b>
+              ${sliceTitles.size ? `· ${sliceTitles.size} title${sliceTitles.size === 1 ? '' : 's'}` : ''}
+              ${sliceWords > 0 ? `· +${sliceWords}語` : ''}
+              ${sliceReviews > 0 ? `· ${sliceReviews} reps` : ''}
+            </span>
+            ${profSelectedDay ? `<button type="button" class="prof-tl-clear" data-tl-clear="1" title="Clear day filter">✕</button>` : ''}
+          </div>
+          <div class="prof-tl-ranges" role="tablist" aria-label="Timeline range">
+            <button type="button" class="prof-tl-rbtn${profTimelineRange === '7d' ? ' on' : ''}" data-tl-range="7d">7d</button>
+            <button type="button" class="prof-tl-rbtn${profTimelineRange === '30d' ? ' on' : ''}" data-tl-range="30d">30d</button>
+            <button type="button" class="prof-tl-rbtn${profTimelineRange === 'all' ? ' on' : ''}" data-tl-range="all">All</button>
+          </div>
+        </div>
+        <div class="prof-tl-bars range-${profTimelineRange}">
+          ${bars.map((b, idx) => {
+            const totalPct = b.total > 0 ? Math.max(8, Math.round((b.total / maxBarSec) * 100)) : 0;
+            const animePct = b.total > 0 ? Math.round((b.anime / b.total) * totalPct) : 0;
+            const ytPct = Math.max(0, totalPct - animePct);
+            const revPip = b.reviews > 0 ? Math.max(4, Math.min(18, Math.round((b.reviews / maxBarRev) * 16))) : 0;
+            const isSel = profSelectedDay === b.key;
+            const showTick = profTimelineRange === '7d' || idx === 0 || idx === bars.length - 1 || idx === Math.floor(bars.length / 2);
+            const tip = `${b.fullDate} · ${fmtHoursShort(b.total)}${b.anime ? ` (${fmtHoursShort(b.anime)} Anime)` : ''}${b.yt ? ` (${fmtHoursShort(b.yt)} Tube)` : ''}${b.reviews ? ` · ${b.reviews} reps` : ''}${b.words ? ` · +${b.words}語` : ''}`;
+            return `
+              <button type="button" class="prof-tl-col${isSel ? ' is-sel' : ''}${b.total === 0 && b.reviews === 0 ? ' is-empty' : ''}" data-tl-day="${esc(b.key)}" title="${esc(tip)}">
+                <span class="prof-tl-stack">
+                  ${revPip ? `<span class="prof-tl-seg seg-rev" style="height:${revPip}%"></span>` : ''}
+                  ${ytPct ? `<span class="prof-tl-seg seg-yt" style="height:${ytPct}%"></span>` : ''}
+                  ${animePct ? `<span class="prof-tl-seg seg-anime" style="height:${animePct}%"></span>` : ''}
+                </span>
+                <span class="prof-tl-lbl">${showTick ? esc(b.label) : ''}</span>
+              </button>`;
+          }).join('')}
+        </div>
+        <div class="prof-tl-legend">
+          <span><i style="background:#FB7185"></i>Anime</span>
+          <span><i style="background:#38BDF8"></i>ImmersionTube</span>
+          <span><i style="background:#34D399"></i>Anki Reps</span>
+          <span class="prof-tl-hint">Click any bar to slice ledger</span>
+        </div>
+      </div>
+    </section>
+  `;
+
+  syncProfileRingDrawers(pub);
+  renderIconicLedger(pub, sliceHist, sliceReviews);
+}
+
+function renderIconicLedger(pub, sliceHist = null, sliceReviews = 0) {
+  const root = $('#prof-ledger-root');
+  if (!root) return;
+  const isMe = !viewingProfileId && (!pub || pub.is_me);
+  const allHist = sliceHist || getProfileHistorySource(pub);
+  const cardCounts = (pub && pub.anki_card_counts) ? pub.anki_card_counts : (state.anki_card_counts || {});
+  const progressMap = isMe ? (state.progress || {}) : {};
+  const q = (profLedgerQuery || '').trim().toLowerCase();
+  const gr = pub?.grade || {};
+  const bd = gr.breakdown || {};
+  const gs = pub?.grammar_summary || { total: 0, settled: 0, reading: 0, levels: [] };
+
+  // Filter raw sessions by modality & search
+  const filtered = allHist.filter(h => {
+    const isYt = isHistoryEntryYt(h);
+    if (profLedgerFilter === 'anime' && isYt) return false;
+    if (profLedgerFilter === 'yt' && !isYt) return false;
+    if (profLedgerFilter === 'study') return false;
+    if (q) {
+      const hay = `${h.anime_title || ''} ${h.episode_title || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  // Build grouped iconic rows (By Title/Modality OR By Day)
+  let bodyHtml = '';
+
+  const buildShowGroups = (rows, keyPrefix = '') => {
+    const map = new Map();
+    for (const h of rows) {
+      const isYt = isHistoryEntryYt(h);
+      const cleanCh = String(h.anime_title || '').replace(/^YT\s*·\s*/i, '').trim();
+      const genericCh = !cleanCh || /^youtube$/i.test(cleanCh);
+      const gKey = isYt
+        ? `${keyPrefix}yt:${genericCh ? h.episode_id : cleanCh}`
+        : `${keyPrefix}anime:${h.anime_id}`;
+      let g = map.get(gKey);
+      if (!g) {
+        const libA = !isYt && typeof getAnime === 'function' ? getAnime(h.anime_id) : null;
+        const art = isYt
+          ? `https://i.ytimg.com/vi/${encodeURIComponent(h.episode_id)}/hqdefault.jpg`
+          : (libA?.has_cover && typeof coverUrl === 'function' ? coverUrl(libA) : (h.episode_id ? `/api/thumb/${encodeURIComponent(h.anime_id)}/${encodeURIComponent(h.episode_id)}` : ''));
+        const epsTotal = libA?.episodes?.length || 0;
+        let epsDone = 0;
+        if (!isYt && epsTotal && progressMap) {
+          for (const ep of libA.episodes) {
+            const pr = progressMap[`${h.anime_id}/${ep.id}`];
+            if (pr && pr.completions > 0) epsDone++;
+          }
+        }
+        g = {
+          key: gKey,
+          kind: isYt ? 'yt' : 'anime',
+          aid: h.anime_id,
+          title: isYt ? (genericCh ? (h.episode_title || 'YouTube Video') : cleanCh) : (libA?.title || h.anime_title || h.anime_id),
+          mediaType: isYt ? 'TUBE' : String(libA?.media_type || 'ANIME').toUpperCase(),
+          art,
+          secs: 0,
+          words: 0,
+          lookups: 0,
+          cards: isYt ? Number(cardCounts[h.episode_id] || 0) : Number(cardCounts[h.anime_id] || 0),
+          epsTotal,
+          epsDone,
+          epIds: new Set(),
+          items: [],
+          lastAt: h.started_at || '',
+        };
+        map.set(gKey, g);
+      } else if (isYt) {
+        const extraC = Number(cardCounts[h.episode_id] || 0);
+        if (!g.epIds.has(h.episode_id)) g.cards += extraC;
+      }
+      g.secs += Math.max(0, Number(h.duration_secs) || 0);
+      g.words += Number(h.words_marked_known || 0);
+      g.lookups += Number(h.words_looked_up || 0);
+      if (h.episode_id) g.epIds.add(h.episode_id);
+      if (h.started_at && h.started_at > g.lastAt) g.lastAt = h.started_at;
+      g.items.push(h);
+    }
+    const arr = [...map.values()].sort((a, b) => b.secs - a.secs);
+    const maxSecs = Math.max(1, arr[0]?.secs || 1);
+    return arr.map(g => {
+      const exp = profExpandedGroups.has(g.key);
+      const pct = Math.max(4, Math.round((g.secs / maxSecs) * 100));
+      const subParts = [
+        `${g.items.length} session${g.items.length === 1 ? '' : 's'}`,
+        g.kind === 'anime' && g.epsTotal > 0 ? `${g.epsDone}/${g.epsTotal} eps` : `${g.epIds.size} ${g.kind === 'yt' ? 'vid' : 'ep'}${g.epIds.size === 1 ? '' : 's'}`
+      ];
+      return `
+        <div class="prof-lg-row${exp ? ' is-open' : ''} kind-${g.kind}" data-lg-key="${esc(g.key)}">
+          <div class="prof-lg-main" data-lg-toggle="${esc(g.key)}" role="button" tabindex="0">
+            <div class="prof-lg-art ${g.kind === 'yt' ? 'is-yt' : ''}">
+              ${g.art ? `<img src="${esc(g.art)}" alt="" loading="lazy" onerror="this.style.display='none'">` : `<span class="prof-lg-art-fb">${g.kind === 'yt' ? '▶' : '巻'}</span>`}
+            </div>
+            <div class="prof-lg-info">
+              <div class="prof-lg-title-row">
+                <span class="prof-lg-title">${esc(g.title)}</span>
+                <span class="prof-lg-tag tag-${g.kind}">${esc(g.mediaType)}</span>
+              </div>
+              <div class="prof-lg-sub">
+                <span>${esc(subParts.join(' · '))}</span>
+                ${g.words > 0 ? `<span class="prof-lg-chip chip-w">+${g.words}語</span>` : ''}
+                ${g.cards > 0 ? `<span class="prof-lg-chip chip-c">${g.cards} cards</span>` : ''}
+                ${g.lookups > 0 ? `<span class="prof-lg-chip chip-l">${g.lookups} lookups</span>` : ''}
+              </div>
+              <div class="prof-lg-meter"><span style="width:${pct}%"></span></div>
+            </div>
+            <div class="prof-lg-right">
+              <span class="prof-lg-dur">${fmtHoursShort(g.secs)}</span>
+              <span class="prof-lg-chev">▸</span>
+            </div>
+          </div>
+          ${exp ? `
+            <div class="prof-lg-children">
+              ${g.items.slice(0, 20).map(h => {
+                const tStr = h.started_at ? new Date(h.started_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+                const kw = Array.isArray(h.known_words) ? h.known_words.slice(0, 6) : [];
+                const lw = Array.isArray(h.looked_up_words) ? h.looked_up_words.slice(0, 6) : [];
+                return `
+                  <div class="prof-lg-subrow">
+                    <div class="prof-lg-sub-l">
+                      <span class="prof-lg-ep">${esc(h.episode_title || h.episode_id)}</span>
+                      <span class="prof-lg-ts">${esc(tStr)}</span>
+                      ${kw.length || lw.length ? `
+                        <div class="prof-lg-words">
+                          ${kw.map(w => `<span class="prof-lg-w is-kn">${esc(w)}</span>`).join('')}
+                          ${lw.map(w => `<span class="prof-lg-w is-lu">${esc(w)}</span>`).join('')}
+                        </div>` : ''}
+                    </div>
+                    <div class="prof-lg-sub-r">
+                      <span class="prof-lg-subdur">${fmtClock(h.duration_secs)}</span>
+                      <button type="button" class="prof-lg-play" data-lg-open="${g.kind}" data-lg-aid="${esc(h.anime_id)}" data-lg-eid="${esc(h.episode_id)}" data-lg-title="${esc(h.episode_title || '')}" data-lg-ch="${esc(String(h.anime_title || '').replace(/^YT\s*·\s*/i, ''))}" title="Resume">▶</button>
+                    </div>
+                  </div>`;
+              }).join('')}
+            </div>` : ''}
+        </div>`;
+    }).join('');
+  };
+
+  if (profLedgerFilter !== 'study') {
+    if (profLedgerMode === 'day') {
+      const byDay = new Map();
+      const todayYmd = localYmdFromDate(new Date());
+      const yestYmd = localYmdFromDate(new Date(Date.now() - 86400000));
+      for (const h of filtered) {
+        const ymd = localYmdFromIso(h.started_at);
+        if (!byDay.has(ymd)) {
+          const d = new Date(h.started_at);
+          const lbl = ymd === todayYmd ? 'Today' : (ymd === yestYmd ? 'Yesterday' : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }));
+          byDay.set(ymd, { ymd, lbl, secs: 0, words: 0, rows: [] });
+        }
+        const b = byDay.get(ymd);
+        b.secs += Math.max(0, Number(h.duration_secs) || 0);
+        b.words += Number(h.words_marked_known || 0);
+        b.rows.push(h);
+      }
+      bodyHtml = [...byDay.values()].map(d => `
+        <div class="prof-lg-day-hd">
+          <span>${esc(d.lbl)}${d.words > 0 ? ` <small>+${d.words}語</small>` : ''}</span>
+          <span class="prof-lg-day-dur">${fmtHoursShort(d.secs)}</span>
+        </div>
+        ${buildShowGroups(d.rows, `${d.ymd}:`)}
+      `).join('');
+    } else {
+      bodyHtml = buildShowGroups(filtered);
+    }
+  }
+
+  // Study Modality Iconic Rows (Anki/RWKV Reps + Bayesian Grammar)
+  let studyHtml = '';
+  if (profLedgerFilter === 'all' || profLedgerFilter === 'study') {
+    const showAnki = !q || 'anki reps srs retention rwkv cards'.includes(q);
+    const showGram = !q || 'grammar jlpt n5 n4 n3 n2 n1 cinema'.includes(q);
+    const rows = [];
+    if (showAnki) {
+      const rPct = bd.has_anki_data ? `${Math.round(bd.retention_pct || 0)}% retention` : 'Connect Anki to track retention';
+      const repsCount = sliceReviews || bd.reviews_7d || 0;
+      rows.push(`
+        <div class="prof-lg-row kind-study" data-study-jump="retention">
+          <div class="prof-lg-main" data-study-act="retention" role="button" tabindex="0">
+            <div class="prof-lg-art is-study-anki">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 16.8 6.4 19.7l1.1-6.2L3 9.1l6.2-.9L12 2.5z"/></svg>
+            </div>
+            <div class="prof-lg-info">
+              <div class="prof-lg-title-row">
+                <span class="prof-lg-title">Anki · RWKV Memory</span>
+                <span class="prof-lg-tag tag-study">SRS</span>
+              </div>
+              <div class="prof-lg-sub">
+                <span>${esc(rPct)}</span>
+                ${bd.rwkv_mean_r ? `<span class="prof-lg-chip chip-c">mean R ${Math.round(bd.rwkv_mean_r * 100)}%</span>` : ''}
+                ${Number(pub?.stats?.cards_count || 0) > 0 ? `<span class="prof-lg-chip chip-w">${Number(pub.stats.cards_count).toLocaleString()} cards</span>` : ''}
+              </div>
+            </div>
+            <div class="prof-lg-right">
+              <span class="prof-lg-dur">${repsCount > 0 ? `${repsCount} reps` : '—'}</span>
+              <span class="prof-lg-chev">▾</span>
+            </div>
+          </div>
+        </div>`);
+    }
+    if (showGram && gs.total > 0) {
+      const gPct = Math.round((gs.settled * 100) / Math.max(1, gs.total));
+      rows.push(`
+        <div class="prof-lg-row kind-grammar" data-study-jump="absorption">
+          <div class="prof-lg-main" data-study-act="absorption" role="button" tabindex="0">
+            <div class="prof-lg-art is-study-gram">文</div>
+            <div class="prof-lg-info">
+              <div class="prof-lg-title-row">
+                <span class="prof-lg-title">Grammar Mastery</span>
+                <span class="prof-lg-tag tag-gram">N5–N1</span>
+              </div>
+              <div class="prof-lg-sub">
+                <span>${gs.settled} / ${gs.total} settled (${gPct}%)</span>
+                ${(gs.levels || []).map(lv => `<span class="prof-lg-chip chip-l">${esc(lv.level)} ${lv.settled}/${lv.total}</span>`).join('')}
+              </div>
+            </div>
+            <div class="prof-lg-right">
+              <span class="prof-lg-dur">${gPct}%</span>
+              <span class="prof-lg-chev">▾</span>
+            </div>
+          </div>
+        </div>`);
+    }
+    if (rows.length) {
+      studyHtml = `<div class="prof-lg-sec-hd">Study Modalities</div>${rows.join('')}`;
+    }
+  }
+
+  const emptyHtml = (!bodyHtml && !studyHtml)
+    ? `<div class="sub-empty-box">${profSelectedDay ? 'No immersion logged on this day — click another bar or clear the slice.' : (q ? `No study or watch entries matched “${esc(profLedgerQuery)}”.` : 'Start watching an episode or video to populate your Living Timeline.')}</div>`
+    : '';
+
+  root.innerHTML = `
+    <div class="prof-lg-bar">
+      <div class="prof-lg-bar-l">
+        <span class="prof-lg-kicker">Ledger</span>
+        <div class="prof-lg-seg" role="tablist" aria-label="Group entries by">
+          <button type="button" class="prof-lg-seg-btn${profLedgerMode === 'title' ? ' on' : ''}" data-lg-mode="title">By Title</button>
+          <button type="button" class="prof-lg-seg-btn${profLedgerMode === 'day' ? ' on' : ''}" data-lg-mode="day">By Day</button>
+        </div>
+        <div class="prof-lg-filters" role="tablist" aria-label="Modality filter">
+          <button type="button" class="prof-lg-fbtn${profLedgerFilter === 'all' ? ' on' : ''}" data-lg-filter="all">All</button>
+          <button type="button" class="prof-lg-fbtn${profLedgerFilter === 'anime' ? ' on' : ''}" data-lg-filter="anime">Anime</button>
+          <button type="button" class="prof-lg-fbtn${profLedgerFilter === 'yt' ? ' on' : ''}" data-lg-filter="yt">Tube</button>
+          <button type="button" class="prof-lg-fbtn${profLedgerFilter === 'study' ? ' on' : ''}" data-lg-filter="study">Study</button>
+        </div>
+      </div>
+      <input id="prof-ledger-search" class="prof-deep-search" type="search" value="${esc(profLedgerQuery)}" placeholder="Filter shows, channels, study…" autocomplete="off">
+    </div>
+    <div class="prof-lg-list">
+      ${bodyHtml}
+      ${studyHtml}
+      ${emptyHtml}
+    </div>
+  `;
+}
+
+function syncProfileDeepPanes(pub) {
+  renderLivingTimelineSeed(pub);
 }
 
 // Release shells reference a classic script so it shares the application's
@@ -819,7 +1458,7 @@ function renderMyProfilePane() {
     $('#b-notifs').setAttribute('aria-selected', String(onNotifs));
     if ($('#b-acct') && curTab === 'profile') $('#b-acct').setAttribute('aria-selected', String(!onNotifs));
   }
-  if ($('#prof-hero')) $('#prof-hero').hidden = !isStats;
+  if ($('#prof-hero')) $('#prof-hero').hidden = true; // Superseded by compact Living Timeline Rank Spine!
   if ($('#arena-hero')) $('#arena-hero').hidden = !isArena;
   if (!isArena && typeof stopArenaAtmosphere === 'function') stopArenaAtmosphere();
   if ($('#prof-pane-dms')) $('#prof-pane-dms').hidden = !isDms;
@@ -828,8 +1467,6 @@ function renderMyProfilePane() {
   if ($('#prof-pane-stats')) $('#prof-pane-stats').hidden = !isStats;
   if ($('#prof-pane-arena')) $('#prof-pane-arena').hidden = !isArena;
   if ($('#prof-hero-peer-bar')) $('#prof-hero-peer-bar').hidden = !isPeer;
-  if ($('#vp-rank-card')) $('#vp-rank-card').hidden = isPeer;
-  if ($('#vp-mono-card') && isPeer) $('#vp-mono-card').hidden = true;
   if ($('#prof-peer-compare-wrap')) $('#prof-peer-compare-wrap').hidden = !isPeer;
   renderFriendsRoster();
 
@@ -993,8 +1630,147 @@ function renderFriendsHub() {
   if (isFrChatVisible()) renderDmsView();
   if (isFrCmpVisible() && typeof startCompareOrbits === 'function') startCompareOrbits();
 }
+// Delegated handlers for Living Timeline Seed (#prof-seed-root), Iconic Ledger (#prof-ledger-root) & Self-Contained DM Friends Rail (#prof-dm-rail)
+if ($('#prof-seed-root')) {
+  $('#prof-seed-root').addEventListener('click', e => {
+    const back = e.target.closest('#prof-seed-back-btn');
+    if (back) {
+      viewingProfileId = '';
+      profSelectedDay = null;
+      profActiveRing = null;
+      renderMyProfilePane();
+      return;
+    }
+    const peerBtn = e.target.closest('[data-seed-peer]');
+    if (peerBtn) {
+      openPeerProfile(peerBtn.dataset.seedPeer);
+      return;
+    }
+    const actBtn = e.target.closest('[data-seed-act]');
+    if (actBtn) {
+      const a = actBtn.dataset.seedAct;
+      if (a === 'edit') {
+        openAccountsModal(false);
+        if (typeof openCreateAccountEditor === 'function' && state.active_account) {
+          openCreateAccountEditor(state.active_account);
+        }
+      } else if (a === 'known') {
+        const tid = viewingProfileId || state.active_account?.id || '';
+        if (typeof openKnownExplorerModal === 'function') openKnownExplorerModal(tid);
+      }
+      return;
+    }
+    const ringBtn = e.target.closest('[data-seed-ring]');
+    if (ringBtn) {
+      const r = ringBtn.dataset.seedRing;
+      profActiveRing = profActiveRing === r ? null : r;
+      const tid = viewingProfileId || state.active_account?.id || '';
+      const pub = profPublicCache.get(tid)?.data || null;
+      renderLivingTimelineSeed(pub);
+      return;
+    }
+    const rngBtn = e.target.closest('[data-tl-range]');
+    if (rngBtn) {
+      profTimelineRange = rngBtn.dataset.tlRange || '7d';
+      profSelectedDay = null;
+      const tid = viewingProfileId || state.active_account?.id || '';
+      renderLivingTimelineSeed(profPublicCache.get(tid)?.data || null);
+      return;
+    }
+    const clrBtn = e.target.closest('[data-tl-clear]');
+    if (clrBtn) {
+      profSelectedDay = null;
+      const tid = viewingProfileId || state.active_account?.id || '';
+      renderLivingTimelineSeed(profPublicCache.get(tid)?.data || null);
+      return;
+    }
+    const dayBtn = e.target.closest('[data-tl-day]');
+    if (dayBtn) {
+      const k = dayBtn.dataset.tlDay;
+      profSelectedDay = profSelectedDay === k ? null : k;
+      const tid = viewingProfileId || state.active_account?.id || '';
+      renderLivingTimelineSeed(profPublicCache.get(tid)?.data || null);
+    }
+  });
+}
+
+if ($('#prof-ledger-root')) {
+  $('#prof-ledger-root').addEventListener('click', e => {
+    const modeBtn = e.target.closest('[data-lg-mode]');
+    if (modeBtn) {
+      profLedgerMode = modeBtn.dataset.lgMode === 'day' ? 'day' : 'title';
+      const tid = viewingProfileId || state.active_account?.id || '';
+      renderLivingTimelineSeed(profPublicCache.get(tid)?.data || null);
+      return;
+    }
+    const filtBtn = e.target.closest('[data-lg-filter]');
+    if (filtBtn) {
+      profLedgerFilter = filtBtn.dataset.lgFilter || 'all';
+      const tid = viewingProfileId || state.active_account?.id || '';
+      renderLivingTimelineSeed(profPublicCache.get(tid)?.data || null);
+      return;
+    }
+    const playBtn = e.target.closest('[data-lg-open]');
+    if (playBtn) {
+      e.stopPropagation();
+      if (playBtn.dataset.lgOpen === 'yt') {
+        openYtVideo({ id: playBtn.dataset.lgEid, title: playBtn.dataset.lgTitle || '', channel: playBtn.dataset.lgCh || '' });
+      } else if (playBtn.dataset.lgAid) {
+        playAnime(playBtn.dataset.lgAid, playBtn.dataset.lgEid || null);
+        setTab('subs');
+      }
+      return;
+    }
+    const studyBtn = e.target.closest('[data-study-act]');
+    if (studyBtn) {
+      const targetRing = studyBtn.dataset.studyAct;
+      profActiveRing = profActiveRing === targetRing ? null : targetRing;
+      const tid = viewingProfileId || state.active_account?.id || '';
+      renderLivingTimelineSeed(profPublicCache.get(tid)?.data || null);
+      return;
+    }
+    const tog = e.target.closest('[data-lg-toggle]');
+    if (tog) {
+      const k = tog.dataset.lgToggle;
+      if (profExpandedGroups.has(k)) profExpandedGroups.delete(k);
+      else profExpandedGroups.add(k);
+      const tid = viewingProfileId || state.active_account?.id || '';
+      renderLivingTimelineSeed(profPublicCache.get(tid)?.data || null);
+    }
+  });
+  $('#prof-ledger-root').addEventListener('input', e => {
+    if (e.target && e.target.id === 'prof-ledger-search') {
+      profLedgerQuery = e.target.value || '';
+      const tid = viewingProfileId || state.active_account?.id || '';
+      renderLivingTimelineSeed(profPublicCache.get(tid)?.data || null);
+      const nextInp = $('#prof-ledger-search');
+      if (nextInp) { nextInp.focus(); nextInp.setSelectionRange(nextInp.value.length, nextInp.value.length); }
+    }
+  });
+}
+
+if ($('#prof-dm-rail')) {
+  $('#prof-dm-rail').addEventListener('click', e => {
+    const inspectBtn = e.target.closest('[data-dm-rail-inspect]');
+    if (inspectBtn) {
+      e.stopPropagation();
+      openPeerProfile(inspectBtn.dataset.dmRailInspect);
+      return;
+    }
+    const row = e.target.closest('[data-dm-rail-peer]');
+    if (!row) return;
+    const pid = row.dataset.dmRailPeer;
+    if (!pid) return;
+    dmActivePeerId = pid;
+    compareTargetId = pid;
+    renderFriendsRoster();
+    if (typeof renderDmsView === 'function') renderDmsView();
+    if ((dmState?.unread_by_peer?.[pid] || 0) > 0) markDmRead(pid);
+  });
+}
+
 window.addEventListener('resize', () => {
-  if (curTab === 'compare') renderFriendsHub();
+  if (curTab === 'profile') renderFriendsHub();
 }, { passive: true });
 
 async function markDmRead(peerId) {
@@ -1011,7 +1787,7 @@ async function markDmRead(peerId) {
       dmState.unread_total = res.unread_total || 0;
     }
     updateDmUnreadBadge(res.unread_total || 0);
-    if (curTab === 'compare') renderFriendsRoster();
+    if (curTab === 'profile') renderFriendsRoster();
   } catch {}
 }
 

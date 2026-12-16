@@ -226,39 +226,38 @@ pub(super) fn handle(
                 })
             }).collect();
 
-            // Traditional Japanese Kyū -> Dan Immersion Rank strictly from Known Words (zero partial credit!)
+            // Sango Immersion Rank Ladder: N5 -> N4 -> N3 -> N2 -> N1 -> ぺらぺら (strictly from Known Words!)
             let known_n = prof.vocab.known.len();
             // (tier, jp, en, color, subtitle, floor_III, floor_II, floor_I, next_tier_floor)
             const RANKS: &[(u8, &str, &str, &str, &str, usize, usize, usize, usize)] = &[
-                (1,  "五級", "5-Kyū",  "#94A3B8", "First contact — kana rhythm & core particles",               0,     80,    160,    250),
-                (2,  "四級", "4-Kyū",  "#34D399", "Core foundation (~N5) — everyday verbs & dialogue",         250,   360,    480,    600),
-                (3,  "三級", "3-Kyū",  "#38BDF8", "Immersion foothold (~N5→N4) — T+1 mining takes off",        600,   800,  1_000,  1_200),
-                (4,  "二級", "2-Kyū",  "#60A5FA", "Conversational (~N4→N3) — slice-of-life & vlogs flow",    1_200, 1_500,  1_850,  2_200),
-                (5,  "一級", "1-Kyū",  "#818CF8", "Immersion takeoff (~N3) — plot-driven anime clicks",      2_200, 2_600,  3_000,  3_500),
-                (6,  "初段", "1-Dan",  "#A78BFA", "Monolingual transition (~N3→N2) — 国語辞典 unlocks",      3_500, 4_150,  4_800,  5_500),
-                (7,  "二段", "2-Dan",  "#FB7185", "Fluent immersion (~N2) — drama, sci-fi & manga smooth",   5_500, 6_500,  7_500,  8_500),
-                (8,  "三段", "3-Dan",  "#F59E0B", "High fluency (~N1) — native video & podcasts effortless", 8_500,10_000, 11_500, 13_000),
-                (9,  "四段", "4-Dan",  "#F97316", "Literary depth — novels, news, essays & idioms",         13_000,15_300, 17_600, 20_000),
-                (10, "五段", "5-Dan",  "#FACC15", "Kaiden (皆伝) — native-grade passive lexicon",           20_000,25_000, 30_000, 35_000),
+                (1, "N5",     "N5",        "#94A3B8", "Foundations — kana rhythm, particles & core daily words",    0,      250,    500,    800),
+                (2, "N4",     "N4",        "#34D399", "Everyday speech — slice-of-life & vlogs opening up",        800,   1_050,  1_300,  1_600),
+                (3, "N3",     "N3",        "#38BDF8", "Immersion takeoff — plot-driven anime clicks",             1_600,  2_200,  2_850,  3_500),
+                (4, "N2",     "N2",        "#A78BFA", "Monolingual unlock — 国語辞典 & native drama flow",        3_500,  4_650,  5_800,  7_000),
+                (5, "N1",     "N1",        "#FB7185", "High fluency — novels, news & nuance effortless",          7_000,  8_800, 10_600, 12_500),
+                (6, "ぺらぺら", "Pera Pera", "#FACC15", "Native-effortless flow — ペラペラ",                       12_500, 16_000, 20_000, 25_000),
             ];
             let r_idx = RANKS
                 .iter()
                 .rposition(|r| known_n >= r.5)
                 .unwrap_or(0);
             let &(tier, r_jp, r_en, r_col, r_sub, f3, f2, f1, next_t) = &RANKS[r_idx];
-            let (sub_lbl, cur_floor, next_at, next_label) = if known_n < f2 {
+            let is_top = r_idx + 1 >= RANKS.len();
+            let (sub_lbl, cur_floor, next_at, next_label) = if is_top {
+                ("", f3, next_t, "ぺらぺら".to_string())
+            } else if known_n < f2 {
                 ("Ⅲ", f3, f2, format!("{} Ⅱ", r_jp))
             } else if known_n < f1 {
                 ("Ⅱ", f2, f1, format!("{} Ⅰ", r_jp))
-            } else if r_idx + 1 < RANKS.len() {
-                ("Ⅰ", f1, next_t, format!("{} Ⅲ", RANKS[r_idx + 1].1))
             } else {
-                ("皆伝", f1, next_t, "皆伝".to_string())
+                let next_name = RANKS[r_idx + 1].1;
+                let nl = if r_idx + 2 >= RANKS.len() { next_name.to_string() } else { format!("{} Ⅲ", next_name) };
+                ("Ⅰ", f1, next_t, nl)
             };
             let span = next_at.saturating_sub(cur_floor).max(1);
             let pct = if known_n >= next_at { 100 } else { (((known_n.saturating_sub(cur_floor)) * 100) / span).min(100) };
             let to_next = next_at.saturating_sub(known_n);
-            let arch_title = format!("{} {}", r_jp, sub_lbl);
+            let arch_title = if sub_lbl.is_empty() { r_jp.to_string() } else { format!("{} {}", r_jp, sub_lbl) };
             let arch_sub = r_sub;
             let rank_obj = serde_json::json!({
                 "tier": tier,
@@ -650,37 +649,37 @@ pub(super) fn handle(
 
         let compute_rank_obj = |known_n: usize| -> serde_json::Value {
             const RANKS: &[(u8, &str, &str, &str, &str, usize, usize, usize, usize)] = &[
-                (1,  "五級", "5-Kyū",  "#94A3B8", "First contact — kana rhythm & core particles",               0,     80,    160,    250),
-                (2,  "四級", "4-Kyū",  "#34D399", "Core foundation (~N5) — everyday verbs & dialogue",         250,   360,    480,    600),
-                (3,  "三級", "3-Kyū",  "#38BDF8", "Immersion foothold (~N5→N4) — T+1 mining takes off",        600,   800,  1_000,  1_200),
-                (4,  "二級", "2-Kyū",  "#60A5FA", "Conversational (~N4→N3) — slice-of-life & vlogs flow",    1_200, 1_500,  1_850,  2_200),
-                (5,  "一級", "1-Kyū",  "#818CF8", "Immersion takeoff (~N3) — plot-driven anime clicks",      2_200, 2_600,  3_000,  3_500),
-                (6,  "初段", "1-Dan",  "#A78BFA", "Monolingual transition (~N3→N2) — 国語辞典 unlocks",      3_500, 4_150,  4_800,  5_500),
-                (7,  "二段", "2-Dan",  "#FB7185", "Fluent immersion (~N2) — drama, sci-fi & manga smooth",   5_500, 6_500,  7_500,  8_500),
-                (8,  "三段", "3-Dan",  "#F59E0B", "High fluency (~N1) — native video & podcasts effortless", 8_500,10_000, 11_500, 13_000),
-                (9,  "四段", "4-Dan",  "#F97316", "Literary depth — novels, news, essays & idioms",         13_000,15_300, 17_600, 20_000),
-                (10, "五段", "5-Dan",  "#FACC15", "Kaiden (皆伝) — native-grade passive lexicon",           20_000,25_000, 30_000, 35_000),
+                (1, "N5",     "N5",        "#94A3B8", "Foundations — kana rhythm, particles & core daily words",    0,      250,    500,    800),
+                (2, "N4",     "N4",        "#34D399", "Everyday speech — slice-of-life & vlogs opening up",        800,   1_050,  1_300,  1_600),
+                (3, "N3",     "N3",        "#38BDF8", "Immersion takeoff — plot-driven anime clicks",             1_600,  2_200,  2_850,  3_500),
+                (4, "N2",     "N2",        "#A78BFA", "Monolingual unlock — 国語辞典 & native drama flow",        3_500,  4_650,  5_800,  7_000),
+                (5, "N1",     "N1",        "#FB7185", "High fluency — novels, news & nuance effortless",          7_000,  8_800, 10_600, 12_500),
+                (6, "ぺらぺら", "Pera Pera", "#FACC15", "Native-effortless flow — ペラペラ",                       12_500, 16_000, 20_000, 25_000),
             ];
             let r_idx = RANKS.iter().rposition(|r| known_n >= r.5).unwrap_or(0);
             let &(tier, r_jp, r_en, r_col, r_sub, f3, f2, f1, next_t) = &RANKS[r_idx];
-            let (sub_lbl, cur_floor, next_at, next_label) = if known_n < f2 {
+            let is_top = r_idx + 1 >= RANKS.len();
+            let (sub_lbl, cur_floor, next_at, next_label) = if is_top {
+                ("", f3, next_t, "ぺらぺら".to_string())
+            } else if known_n < f2 {
                 ("Ⅲ", f3, f2, format!("{} Ⅱ", r_jp))
             } else if known_n < f1 {
                 ("Ⅱ", f2, f1, format!("{} Ⅰ", r_jp))
-            } else if r_idx + 1 < RANKS.len() {
-                ("Ⅰ", f1, next_t, format!("{} Ⅲ", RANKS[r_idx + 1].1))
             } else {
-                ("皆伝", f1, next_t, "皆伝".to_string())
+                let next_name = RANKS[r_idx + 1].1;
+                let nl = if r_idx + 2 >= RANKS.len() { next_name.to_string() } else { format!("{} Ⅲ", next_name) };
+                ("Ⅰ", f1, next_t, nl)
             };
             let span = next_at.saturating_sub(cur_floor).max(1);
             let pct = if known_n >= next_at { 100 } else { (((known_n.saturating_sub(cur_floor)) * 100) / span).min(100) };
             let to_next = next_at.saturating_sub(known_n);
+            let full_title = if sub_lbl.is_empty() { r_jp.to_string() } else { format!("{} {}", r_jp, sub_lbl) };
             serde_json::json!({
                 "tier": tier,
                 "jp": r_jp,
                 "en": r_en,
                 "sub": sub_lbl,
-                "full_title": format!("{} {}", r_jp, sub_lbl),
+                "full_title": full_title,
                 "subtitle": r_sub,
                 "color": r_col,
                 "known_count": known_n,
@@ -1002,10 +1001,61 @@ pub(super) fn handle(
 
             let mut hist_sorted = prof.history.clone();
             hist_sorted.sort_by(|a, b| b.started_at.cmp(&a.started_at));
-            hist_sorted.truncate(80);
+            hist_sorted.truncate(300);
 
             let rank = compute_rank_obj(known_n);
             let rwkv_sum = crate::rwkv_pool::load_user_summary(&app_root, &acc.id);
+            let daily_reviews = crate::rwkv_pool::load_user_daily_reviews(&app_root, &acc.id);
+            let grammar_summary = {
+                let corpus = crate::grammar::load_corpus(&app_root);
+                let gprog = crate::grammar::load_progress(&app_root, &acc.id);
+                let mut total = 0usize;
+                let mut settled = 0usize;
+                let mut reading = 0usize;
+                let mut by_lvl: BTreeMap<&'static str, (usize, usize, usize)> = BTreeMap::new();
+                for lvl in ["N5", "N4", "N3", "N2", "N1"] {
+                    by_lvl.insert(lvl, (0, 0, 0));
+                }
+                for entry in &corpus.entries {
+                    if gprog.is_ignored(&entry.id) {
+                        continue;
+                    }
+                    total += 1;
+                    let st_g = gprog.state_of(&entry.id);
+                    if st_g == "settled" {
+                        settled += 1;
+                    } else if st_g == "reading" {
+                        reading += 1;
+                    }
+                    let key = match entry.jlpt.trim().to_ascii_uppercase().as_str() {
+                        "N5" => "N5",
+                        "N4" => "N4",
+                        "N3" => "N3",
+                        "N2" => "N2",
+                        _ => "N1",
+                    };
+                    let rec = by_lvl.entry(key).or_insert((0, 0, 0));
+                    rec.0 += 1;
+                    if st_g == "settled" {
+                        rec.1 += 1;
+                    } else if st_g == "reading" {
+                        rec.2 += 1;
+                    }
+                }
+                let levels: Vec<serde_json::Value> = ["N5", "N4", "N3", "N2", "N1"]
+                    .iter()
+                    .map(|lvl| {
+                        let (t, s, r) = *by_lvl.get(lvl).unwrap_or(&(0, 0, 0));
+                        serde_json::json!({ "level": lvl, "total": t, "settled": s, "reading": r })
+                    })
+                    .collect();
+                serde_json::json!({
+                    "total": total,
+                    "settled": settled,
+                    "reading": reading,
+                    "levels": levels,
+                })
+            };
             let grade = compute_weekly_grade(week_secs, streak, words_7d, cards_7d, known_n, &rwkv_sum);
             let wins = *game_wins.get(&acc.id).unwrap_or(&0);
             let played = *game_played.get(&acc.id).unwrap_or(&0);
@@ -1030,7 +1080,7 @@ pub(super) fn handle(
                     "anime_secs": anime_secs,
                     "yt_secs": yt_secs,
                     "streak_days": streak,
-                "max_streak_days": max_streak,
+                    "max_streak_days": max_streak,
                     "session_count": prof.history.len(),
                     "avg_session_secs": if prof.history.is_empty() { 0 } else { total_secs / (prof.history.len() as u64) },
                     "episodes_completed": eps_completed,
@@ -1050,6 +1100,9 @@ pub(super) fn handle(
                 "heatmap_90d": heatmap_90d,
                 "hour_buckets": hour_buckets,
                 "daily_known": prof.vocab.daily_known,
+                "daily_reviews": daily_reviews,
+                "grammar_summary": grammar_summary,
+                "anki_card_counts": prof.anki_card_counts,
                 "history": hist_sorted,
                 "cards": cards.into_iter().take(80).collect::<Vec<_>>(),
                 "known_words": known_words,
