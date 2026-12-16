@@ -186,15 +186,14 @@ const SangoPoker3D = (() => {
       ctx.stroke();
     }
 
-    // Subtle warm inlaid poker-table betting oval hairline (adds authentic luxury poker table character!)
+    // Subtle inlaid warm brass rectangular sanctuary border inside the recessed mahogany deck
     ctx.save();
-    const padX = W * 0.085;
-    const padY = H * 0.14;
-    const rx = (W - padX * 2) * 0.5;
-    const ry = (H - padY * 2) * 0.5;
+    const padX = W * 0.055;
+    const padY = H * 0.095;
+    const r = 24;
     ctx.beginPath();
-    ctx.ellipse(W * 0.5, H * 0.5, rx, ry, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = isWashi ? 'rgba(146,88,36,0.22)' : 'rgba(255,184,108,0.20)';
+    ctx.roundRect(padX, padY, W - padX * 2, H - padY * 2, r);
+    ctx.strokeStyle = isWashi ? 'rgba(146,88,36,0.24)' : 'rgba(255,184,108,0.22)';
     ctx.lineWidth = 2.4;
     ctx.stroke();
     ctx.restore();
@@ -220,18 +219,43 @@ const SangoPoker3D = (() => {
     return tex;
   }
 
-  function makeStadiumShape(THREE, totalW, depth) {
-    const r = depth * 0.5;
-    const halfStraight = Math.max(0.5, totalW * 0.5 - r);
+  function makeRoundedRectShape(THREE, w, d, r) {
+    const hw = w * 0.5;
+    const hd = d * 0.5;
+    const cr = Math.min(r, hw * 0.45, hd * 0.45);
     const shape = new THREE.Shape();
-    shape.moveTo(-halfStraight, -r);
-    shape.lineTo(halfStraight, -r);
-    shape.absarc(halfStraight, 0, r, -Math.PI * 0.5, Math.PI * 0.5, false);
-    shape.lineTo(-halfStraight, r);
-    shape.absarc(-halfStraight, 0, r, Math.PI * 0.5, Math.PI * 1.5, false);
+    shape.moveTo(-hw + cr, -hd);
+    shape.lineTo(hw - cr, -hd);
+    shape.quadraticCurveTo(hw, -hd, hw, -hd + cr);
+    shape.lineTo(hw, hd - cr);
+    shape.quadraticCurveTo(hw, hd, hw - cr, hd);
+    shape.lineTo(-hw + cr, hd);
+    shape.quadraticCurveTo(-hw, hd, -hw, hd - cr);
+    shape.lineTo(-hw, -hd + cr);
+    shape.quadraticCurveTo(-hw, -hd, -hw + cr, -hd);
     return shape;
   }
 
+  function makeRoundedRectHole(THREE, w, d, r) {
+    const hw = w * 0.5;
+    const hd = d * 0.5;
+    const cr = Math.min(r, hw * 0.45, hd * 0.45);
+    const path = new THREE.Path();
+    // Clockwise hole inside counter-clockwise outer shape
+    path.moveTo(-hw + cr, -hd);
+    path.quadraticCurveTo(-hw, -hd, -hw, -hd + cr);
+    path.lineTo(-hw, hd - cr);
+    path.quadraticCurveTo(-hw, hd, -hw + cr, hd);
+    path.lineTo(hw - cr, hd);
+    path.quadraticCurveTo(hw, hd, hw, hd - cr);
+    path.lineTo(hw, -hd + cr);
+    path.quadraticCurveTo(hw, -hd, hw - cr, -hd);
+    path.lineTo(-hw + cr, -hd);
+    return path;
+  }
+
+  // Grand Architectural Rectangular Mahogany Game Table with Sculpted Raised Outer Ridge!
+  // Modular Three.js Group designed cleanly to plug directly into Sango's Sky-to-Table 3D Arena!
   function buildWoodenTable(THREE) {
     if (st.tableMesh) {
       st.scene.remove(st.tableMesh);
@@ -253,27 +277,30 @@ const SangoPoker3D = (() => {
 
     const isWashi = st.theme === 'washi';
     const woodTex = getWoodTex(THREE, st.theme);
-    // Curved oval luxury poker table fits 100% INSIDE the viewport with smooth rounded ends — ZERO cut-offs, ZERO clipping!
-    const tableW = Math.max(19.2, Math.min(26.0, st.halfVisW * 1.94));
-    const tableD = 8.4;
-    const tableH = 0.44;
+    // Wide grand rectangular mahogany table with generous runway space between center tokens & both chip piles!
+    const tableW = Math.max(24.6, Math.min(31.5, st.halfVisW * 2.02));
+    const tableD = 9.4;
+    const cornerR = 0.92;
+    const deckH = 0.54;
+    const railThick = 0.64;
+    const railHeight = 0.36; // Genuine sculpted raised mahogany ridge height above the playing surface!
     st.tableSpanW = tableW;
 
     const group = new THREE.Group();
+    group.name = 'sango_grand_mahogany_table';
 
-    // 1. Sculpted beveled solid mahogany poker table slab (ExtrudeGeometry)
-    const shape = makeStadiumShape(THREE, tableW, tableD);
-    const extrudeGeom = new THREE.ExtrudeGeometry(shape, {
-      depth: tableH,
+    // 1. Solid Recessed Mahogany Playing Deck (top surface sits cleanly at y = 0.000)
+    const deckShape = makeRoundedRectShape(THREE, tableW - railThick * 0.4, tableD - railThick * 0.4, cornerR * 0.85);
+    const deckGeom = new THREE.ExtrudeGeometry(deckShape, {
+      depth: deckH,
       bevelEnabled: true,
-      bevelThickness: 0.14,
-      bevelSize: 0.16,
-      bevelSegments: 5,
-      curveSegments: 36,
+      bevelThickness: 0.08,
+      bevelSize: 0.08,
+      bevelSegments: 3,
+      curveSegments: 24,
     });
-    // Normalize top planar UVs to [0..1] across tableW x tableD so the seamless wood grain maps cleanly!
-    const posAttr = extrudeGeom.attributes.position;
-    const uvAttr = extrudeGeom.attributes.uv;
+    const posAttr = deckGeom.attributes.position;
+    const uvAttr = deckGeom.attributes.uv;
     for (let i = 0; i < posAttr.count; i++) {
       const px = posAttr.getX(i);
       const py = posAttr.getY(i);
@@ -281,39 +308,93 @@ const SangoPoker3D = (() => {
     }
     uvAttr.needsUpdate = true;
 
-    const topMat = new THREE.MeshPhysicalMaterial({
+    const deckMat = new THREE.MeshPhysicalMaterial({
       map: woodTex,
-      roughness: isWashi ? 0.58 : 0.54,
+      roughness: isWashi ? 0.58 : 0.52,
       metalness: 0.03,
-      clearcoat: isWashi ? 0.12 : 0.16,
-      clearcoatRoughness: 0.44,
-      envMapIntensity: 0.48,
+      clearcoat: isWashi ? 0.14 : 0.18,
+      clearcoatRoughness: 0.42,
+      envMapIntensity: 0.50,
     });
-    const edgeMat = new THREE.MeshPhysicalMaterial({
-      color: isWashi ? 0xAE7E49 : 0x2A1107,
-      roughness: 0.56,
+    const apronMat = new THREE.MeshPhysicalMaterial({
+      color: isWashi ? 0xA87642 : 0x260F06,
+      roughness: 0.58,
       metalness: 0.08,
-      clearcoat: 0.22,
-      clearcoatRoughness: 0.36,
-      envMapIntensity: 0.42,
+      clearcoat: 0.20,
+      envMapIntensity: 0.40,
     });
-    const slab = new THREE.Mesh(extrudeGeom, [topMat, edgeMat]);
-    // Rotate flat onto XZ plane with top surface resting cleanly at y = -0.005 (flush beneath every chip!)
-    slab.rotation.x = Math.PI * 0.5;
-    slab.position.set(0, -0.145, 0.42);
-    group.add(slab);
+    const deckMesh = new THREE.Mesh(deckGeom, [deckMat, apronMat]);
+    deckMesh.rotation.x = Math.PI * 0.5;
+    deckMesh.position.set(0, -0.085, 0.35);
+    group.add(deckMesh);
 
-    // 2. Soft grounded ambient shadow underneath the curved poker table
+    // 2. Sculpted Raised Mahogany Outer Ridge / Rail (rises +0.36 above the recessed playing surface!)
+    const railOuter = makeRoundedRectShape(THREE, tableW, tableD, cornerR);
+    const railHole = makeRoundedRectHole(THREE, tableW - railThick * 2, tableD - railThick * 2, Math.max(0.28, cornerR - railThick * 0.65));
+    railOuter.holes.push(railHole);
+    const railGeom = new THREE.ExtrudeGeometry(railOuter, {
+      depth: railHeight,
+      bevelEnabled: true,
+      bevelThickness: 0.085,
+      bevelSize: 0.09,
+      bevelSegments: 5,
+      curveSegments: 24,
+    });
+    const rPos = railGeom.attributes.position;
+    const rUv = railGeom.attributes.uv;
+    for (let i = 0; i < rPos.count; i++) {
+      rUv.setXY(i, (rPos.getX(i) + tableW * 0.5) / tableW, (rPos.getY(i) + tableD * 0.5) / tableD);
+    }
+    rUv.needsUpdate = true;
+
+    const railTopMat = new THREE.MeshPhysicalMaterial({
+      map: woodTex,
+      color: isWashi ? 0xD8B07B : 0xB86234, // Richer hand-rubbed mahogany crown on the raised ridge!
+      roughness: isWashi ? 0.42 : 0.38,
+      metalness: 0.06,
+      clearcoat: 0.34,
+      clearcoatRoughness: 0.28,
+      envMapIntensity: 0.62,
+    });
+    const railSideMat = new THREE.MeshPhysicalMaterial({
+      color: isWashi ? 0x9E6C39 : 0x2F1207,
+      roughness: 0.48,
+      metalness: 0.08,
+      clearcoat: 0.24,
+      envMapIntensity: 0.45,
+    });
+    const railMesh = new THREE.Mesh(railGeom, [railTopMat, railSideMat]);
+    // Extrudes along +Z, then rotated +90° around X so extrusion points downward from y = +railHeight down to y = 0!
+    railMesh.rotation.x = Math.PI * 0.5;
+    railMesh.position.set(0, railHeight, 0.35);
+    group.add(railMesh);
+
+    // 3. Recessed Brushed Warm-Brass Inner Trim Fillet where the ridge meets the playing deck
+    const trimOuter = makeRoundedRectShape(THREE, tableW - railThick * 1.94, tableD - railThick * 1.94, Math.max(0.26, cornerR - railThick * 0.62));
+    const trimHole = makeRoundedRectHole(THREE, tableW - railThick * 2.14, tableD - railThick * 2.14, Math.max(0.20, cornerR - railThick * 0.72));
+    trimOuter.holes.push(trimHole);
+    const trimGeom = new THREE.ExtrudeGeometry(trimOuter, { depth: 0.03, bevelEnabled: false, curveSegments: 20 });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: isWashi ? 0xB88746 : 0xC98A46,
+      roughness: 0.32,
+      metalness: 0.65,
+    });
+    const trimMesh = new THREE.Mesh(trimGeom, trimMat);
+    trimMesh.rotation.x = Math.PI * 0.5;
+    trimMesh.position.set(0, 0.032, 0.35);
+    group.add(trimMesh);
+
+    // 4. Soft Ambient Shadow Grounding the Grand Table
     const shMat = new THREE.MeshBasicMaterial({
       map: getShadowTex(THREE),
       transparent: true,
-      opacity: isWashi ? 0.24 : 0.58,
+      opacity: isWashi ? 0.22 : 0.60,
       depthWrite: false,
     });
     const underSh = new THREE.Mesh(st.shadowGeom, shMat);
     underSh.rotation.x = -Math.PI * 0.5;
-    underSh.scale.set(tableW * 1.08, tableD * 1.18, 1);
-    underSh.position.set(0, -tableH - 0.32, 0.55);
+    underSh.scale.set(tableW * 1.07, tableD * 1.18, 1);
+    underSh.position.set(0, -deckH - 0.26, 0.52);
     group.add(underSh);
 
     st.scene.add(group);
@@ -623,8 +704,9 @@ const SangoPoker3D = (() => {
       }
     }
 
-    // Nestle stacks cleanly inside the curved left & right oval wings of the mahogany poker table!
-    const baseX = sign * Math.max(6.8, Math.min(9.6, st.halfVisW * 0.67));
+    // Place piles way out near the far left & right inner corners of the grand mahogany table
+    // to create a REAL wide mahogany throwing runway between the 10 center tokens and both stacks!
+    const baseX = sign * Math.max(9.6, Math.min(13.2, (st.tableSpanW * 0.5) - 2.35));
     const items = [];
     const hash = (a, b) => {
       const s = Math.sin(a * 127.1 + b * 311.7 + (side === 'me' ? 11.3 : 47.9)) * 43758.5453;
@@ -714,15 +796,15 @@ const SangoPoker3D = (() => {
     inst.instanceMatrix.needsUpdate = true;
   }
 
-  // 2 spacious staggered casino rows — larger, closer, angled toward the user!
+  // 2 spacious staggered casino rows in the middle of the grand mahogany table — generous throw runway to both piles!
   function getSlotCoords(idx, totalSlots) {
     const n = Math.max(1, totalSlots);
-    const centerClearW = Math.max(7.8, Math.min(11.6, st.halfVisW * 0.88));
+    const centerClearW = Math.max(8.2, Math.min(10.6, st.halfVisW * 0.72));
     if (n <= 5) {
       const step = n > 1 ? centerClearW / (n - 1) : 0;
       const x = -centerClearW / 2 + idx * step;
       const u = n > 1 ? (idx / (n - 1)) * 2 - 1 : 0;
-      return { x, y: CHIP_H * 0.5, z: 1.55 - (1 - u * u) * 0.30 };
+      return { x, y: CHIP_H * 0.5, z: 1.45 - (1 - u * u) * 0.28 };
     }
     const frontN = Math.ceil(n / 2);
     const backN = n - frontN;
@@ -734,8 +816,8 @@ const SangoPoker3D = (() => {
     const x = -rowW / 2 + rowIdx * step;
     const u = rowCount > 1 ? (rowIdx / (rowCount - 1)) * 2 - 1 : 0;
     const z = isFront
-      ? (2.42 - (1 - u * u) * 0.30)
-      : (0.05 - (1 - u * u) * 0.22);
+      ? (2.25 - (1 - u * u) * 0.28)
+      : (-0.12 - (1 - u * u) * 0.20);
     return { x, y: CHIP_H * 0.5, z };
   }
 
@@ -746,7 +828,7 @@ const SangoPoker3D = (() => {
       const top = layout[Math.min(vis - 1, layout.length - 1)];
       return { x: top.x, y: top.y + CHIP_H * 1.1, z: top.z };
     }
-    return { x: (side === 'me' ? -1 : 1) * Math.max(6.8, Math.min(9.6, st.halfVisW * 0.67)), y: 0.4, z: 0 };
+    return { x: (side === 'me' ? -1 : 1) * Math.max(9.6, Math.min(13.2, (st.tableSpanW * 0.5) - 2.35)), y: 0.4, z: 0 };
   }
 
   function setupEnvironment(THREE, renderer, scene) {
@@ -789,18 +871,17 @@ const SangoPoker3D = (() => {
     const aspect = w / h;
     st.camera.aspect = aspect;
 
-    // Bring camera closer & angled so the 10 chips look BIG & chunky while keeping the ENTIRE
-    // curved mahogany oval table AND every chip of the tallest 28-chip tower 100% unclipped!
+    // Frame the ENTIRE grand rectangular mahogany table + raised ridges + 24-chip towers cleanly with zero clipping!
     const fovRad = degToRad(st.camera.fov);
     const tanHalfH = Math.tan(fovRad / 2);
     const tanHalfW = tanHalfH * aspect;
-    const camDist = Math.max(14.8, Math.min(21.2, 11.4 / Math.max(0.45, tanHalfW) + 0.9));
-    st.camera.position.set(0, camDist * 0.64, camDist * 0.88);
-    st.camera.lookAt(0, 1.52, 0.22);
+    const camDist = Math.max(17.6, Math.min(25.5, 13.8 / Math.max(0.45, tanHalfW) + 1.0));
+    st.camera.position.set(0, camDist * 0.60, camDist * 0.88);
+    st.camera.lookAt(0, 1.38, 0.32);
     st.camera.updateProjectionMatrix();
 
     const prevHalf = st.halfVisW;
-    st.halfVisW = Math.max(9.0, Math.min(15.2, tanHalfW * camDist * 0.90));
+    st.halfVisW = Math.max(12.2, Math.min(17.2, tanHalfW * camDist * 0.88));
 
     if (st.scene && st.THREE && Math.abs(st.halfVisW - prevHalf) > 0.35) {
       buildWoodenTable(st.THREE);

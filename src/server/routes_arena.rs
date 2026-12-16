@@ -374,6 +374,7 @@ pub(super) fn handle(
                         .unwrap_or(u32::MAX)
                 };
                 let me_pri = &me_prof.vocab.priority;
+                let me_ov = &me_prof.continuum_overrides;
                 let is_raw_grammar_clause = |w: &str| -> bool {
                     matches!(
                         w,
@@ -392,7 +393,11 @@ pub(super) fn handle(
                                 let (reading, meaning) = jm_ref
                                     .and_then(|jm| jm.quick_gloss(w))
                                     .unwrap_or_default();
-                                let p = me_engine.predict_known_prob(w, &reading);
+                                let base_p = me_engine.predict_known_prob(w, &reading);
+                                let p = match me_ov.get(w.as_str()) {
+                                    Some(&ov_p) if ov_p.is_finite() => ov_p.clamp(0.0, 1.0),
+                                    _ => base_p,
+                                };
                                 let rk = rank_of(w, &reading);
                                 let is_pri = me_pri.contains(w);
                                 (is_pri, p, rk, w.clone(), reading, meaning)

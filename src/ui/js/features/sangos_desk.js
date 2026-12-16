@@ -355,6 +355,8 @@
       4: null
     },
     focusedAtom: null,
+    settingsFloatOpen: false,
+    settingsRect: null,
     dockOrder: null,
     lastRects: new Map(),
     lastSeams: [],
@@ -1070,6 +1072,154 @@
     applyLayout();
   }
 
+  function ensureFloatingSettingsChrome(el) {
+    if (!el || el._sangosFloatBound) return;
+    el._sangosFloatBound = true;
+
+    const bar = document.createElement('div');
+    bar.className = 'sangos-float-bar';
+    bar.innerHTML = `
+      <div class="sangos-mac-lights" role="group" aria-label="Settings window controls">
+        <button type="button" class="sangos-light light-close" id="sangos-float-settings-close" title="Close Settings (Esc)" aria-label="Close Settings">
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>
+        </button>
+      </div>
+      <span class="sangos-float-drag-pill" aria-hidden="true"></span>
+      <span class="sangos-float-spacer" aria-hidden="true"></span>
+    `;
+    if (typeof el.prepend === 'function') el.prepend(bar);
+    else if (typeof el.insertBefore === 'function') el.insertBefore(bar, el.firstChild || null);
+    else if (typeof el.appendChild === 'function') el.appendChild(bar);
+
+    const resizeGrip = document.createElement('div');
+    resizeGrip.className = 'sangos-float-resize';
+    resizeGrip.title = 'Resize Settings';
+    el.appendChild(resizeGrip);
+
+    bar.querySelector('#sangos-float-settings-close')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleFloatingSettings(false);
+    });
+
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('button')) return;
+      if (!isOn() || !os.settingsFloatOpen) return;
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const origX = r.left;
+      const origY = r.top;
+      el.classList.add('is-float-dragging');
+      const onMove = (ev) => {
+        const nx = Math.max(12, Math.min(window.innerWidth - r.width - 12, origX + (ev.clientX - startX)));
+        const ny = Math.max(12, Math.min(window.innerHeight - 64, origY + (ev.clientY - startY)));
+        el.style.left = `${Math.round(nx)}px`;
+        el.style.top = `${Math.round(ny)}px`;
+        os.settingsRect = { x: Math.round(nx), y: Math.round(ny), w: Math.round(r.width), h: Math.round(r.height) };
+      };
+      const onUp = () => {
+        el.classList.remove('is-float-dragging');
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+
+    resizeGrip.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !isOn() || !os.settingsFloatOpen) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const r = el.getBoundingClientRect();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const origW = r.width;
+      const origH = r.height;
+      el.classList.add('is-float-dragging');
+      const onMove = (ev) => {
+        const maxW = Math.max(420, window.innerWidth - r.left - 16);
+        const maxH = Math.max(360, window.innerHeight - r.top - 20);
+        const nw = Math.max(440, Math.min(maxW, origW + (ev.clientX - startX)));
+        const nh = Math.max(380, Math.min(maxH, origH + (ev.clientY - startY)));
+        el.style.width = `${Math.round(nw)}px`;
+        el.style.height = `${Math.round(nh)}px`;
+        os.settingsRect = { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(nw), h: Math.round(nh) };
+      };
+      const onUp = () => {
+        el.classList.remove('is-float-dragging');
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && isOn() && os.settingsFloatOpen) {
+        if (typeof popOpen !== 'undefined' && popOpen) return;
+        toggleFloatingSettings(false);
+      }
+    });
+  }
+
+  function syncFloatingSettings() {
+    const el = document.getElementById('v-settings');
+    if (!el) return;
+    if (!isOn()) {
+      el.classList.remove('sangos-float-window', 'is-float-dragging');
+      return;
+    }
+    ensureFloatingSettingsChrome(el);
+    if (!os.settingsFloatOpen) {
+      el.classList.remove('sangos-float-window', 'sangos-tile', 'sangos-focused');
+      el.hidden = true;
+      return;
+    }
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const defW = Math.min(820, Math.max(460, vw - 110));
+    const defH = Math.min(640, Math.max(420, vh - 148));
+    const rect = os.settingsRect || {
+      x: Math.round((vw - defW) / 2),
+      y: Math.round(Math.max(28, (vh - defH) / 2 - 18)),
+      w: Math.round(defW),
+      h: Math.round(defH),
+    };
+    const w = Math.max(440, Math.min(vw - 32, rect.w));
+    const h = Math.max(380, Math.min(vh - 48, rect.h));
+    const x = Math.max(16, Math.min(vw - w - 16, rect.x));
+    const y = Math.max(16, Math.min(vh - Math.min(h, 120) - 16, rect.y));
+    os.settingsRect = { x, y, w, h };
+
+    el.classList.remove('sangos-tile', 'sangos-focused');
+    el.classList.add('sangos-float-window');
+    el.hidden = false;
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    el.style.width = `${w}px`;
+    el.style.height = `${h}px`;
+    delete el.dataset.sangosAtom;
+  }
+
+  function toggleFloatingSettings(forceState = null) {
+    const next = forceState === null ? !os.settingsFloatOpen : !!forceState;
+    os.settingsFloatOpen = next;
+    const tree = activeTree();
+    if (tree && hasAtom(tree, 'settings')) {
+      setActiveTree(removeAtomFromTree(tree, 'settings'));
+      savePrefs();
+      applyLayout();
+    }
+    if (next) activateAtomData('settings');
+    syncFloatingSettings();
+    syncDockUI();
+  }
+
   // Law A — Single click in Dock is always additive & safe (never silently overwrites a live tile!):
   // 1. Bare desktop -> opens full screen
   // 2. Already open -> focuses it
@@ -1078,6 +1228,10 @@
   function openAtomFromDock(rawAtom, forceSplit = false) {
     const atom = normalizeAtomId(rawAtom);
     if (!isValidAtom(atom)) return;
+    if (atom === 'settings') {
+      toggleFloatingSettings();
+      return;
+    }
     let tree = activeTree();
     if (!tree) {
       openAtomSplit(atom);
@@ -1302,6 +1456,10 @@
     }
 
     const mappedAtom = normalizeAtomId(t);
+    if (mappedAtom === 'settings') {
+      toggleFloatingSettings(true);
+      return;
+    }
     if (!VALID_ATOMS.has(mappedAtom)) {
       applyLayout();
       return;
@@ -1782,7 +1940,7 @@
       NON_VIRTUAL_VIEW_IDS.forEach(vid => {
         const p = document.getElementById(vid);
         if (!p) return;
-        p.classList.remove('sangos-tile', 'sangos-focused', 'sangos-chrome-reveal', 'sangos-show-rail');
+        p.classList.remove('sangos-tile', 'sangos-focused', 'sangos-chrome-reveal', 'sangos-show-rail', 'sangos-float-window', 'is-float-dragging');
         p.style.left = '';
         p.style.top = '';
         p.style.width = '';
@@ -1795,7 +1953,12 @@
 
     syncWallpaper();
 
-    const tree = activeTree();
+    let tree = activeTree();
+    if (tree && hasAtom(tree, 'settings')) {
+      tree = removeAtomFromTree(tree, 'settings');
+      setActiveTree(tree);
+      os.settingsFloatOpen = true;
+    }
     const openAtoms = collectAtoms(tree);
     const realAtoms = openAtoms.filter(a => !isVoidAtom(a));
     const openSet = new Set(openAtoms);
@@ -1850,6 +2013,7 @@
     // Position every fixed valid atom + any active dynamic launcher tiles from exact BSP solver rects
     const allManaged = [...VALID_ATOMS, ...openAtoms.filter(isLauncherAtom)];
     for (const atom of allManaged) {
+      if (atom === 'settings') continue; // Settings floats freely as a loose rounded utility tile!
       const el = getAtomElement(atom);
       if (!el) continue;
 
@@ -1894,6 +2058,7 @@
 
     renderSeams(os.lastSeams);
     syncDockUI();
+    syncFloatingSettings();
     syncClassicNavToggle();
     if (typeof syncMiniPip === 'function') syncMiniPip();
   }
@@ -3043,6 +3208,12 @@
         const dstAv = btn.querySelector('#sangos-dock-avatar');
         if (dstAv) applyAvatarToEl(dstAv);
       }
+    }
+
+    const setDockBtn = document.getElementById('sangos-dock-settings');
+    if (setDockBtn) {
+      setDockBtn.classList.toggle('is-open', !!os.settingsFloatOpen);
+      setDockBtn.classList.toggle('is-focused', !!os.settingsFloatOpen);
     }
 
     // Sync unified Cards Studio queue count pill

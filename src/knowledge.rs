@@ -696,16 +696,26 @@ impl KnowledgeModel {
                     ((p.clamp(0.0, 1.0) * 100.0).round() / 100.0).clamp(0.0, 1.0)
                 }
             }
-            WordStatus::Learning => {
+            WordStatus::Learning | WordStatus::Priority => {
                 if evidence.rwkv_r.is_some() {
                     base_p
                 } else {
-                    // Explicit Learning words without RWKV state sit naturally in the Learning band unless evidence pushes them out
+                    // Explicit Learning/Priority words without RWKV state sit naturally in the Learning band unless evidence pushes them out
                     let p = base_p.clamp(0.30, 0.68);
                     ((p * 100.0).round() / 100.0).clamp(0.0, 1.0)
                 }
             }
-            _ => base_p,
+            WordStatus::Unknown => {
+                if evidence.rwkv_r.is_some() {
+                    base_p
+                } else {
+                    // Single Source of Truth: an untagged Unknown word with NO RWKV/Anki mastery MUST NEVER
+                    // falsely cross into Known (>= 0.70) or Learning (>= 0.30) and contradict VocabStore / Poker Tokens!
+                    let p = (base_p * 0.29).clamp(0.01, 0.29);
+                    ((p * 100.0).round() / 100.0).clamp(0.0, 0.29)
+                }
+            }
+            WordStatus::Ignored => 0.0,
         }
     }
 
@@ -1652,5 +1662,56 @@ mod tests {
         let p3 = km.predict_continuum_prob(&"冒険", "ぼうけん", None, None, &ov_low);
         assert!((p3 - 0.0).abs() < 1e-9);
         assert_eq!(continuum_band(p3), "unknown");
+    }
+
+    #[test]
+    fn test_unknown_word_without_rwkv_never_claims_known_in_continuum() {
+        let mut vocab = VocabStore::default();
+        for w in ["関係", "関わる", "機関", "関心", "関連", "人間関係", "関係ない"] {
+            vocab.known.insert(w.to_string());
+        }
+        // Populate a realistic N3 learner's known space so the raw Empirical-Bayes prior on `関する` is high!
+        for i in 0..800 {
+            vocab.known.insert(format!("語{}", i));
+        }
+        let km = KnowledgeModel::build_with_freq(&vocab, None);
+        let high_ev = ContinuumEvidence {
+            passive_delta: 2.2,
+            ..Default::default()
+        };
+        let raw_prior_p = km.predict_continuum_prob("関する", "かんする", None, None, &high_ev);
+        assert!(raw_prior_p >= 0.70, "sanity: raw prior should cross Known threshold, got {}", raw_prior_p);
+
+        // Even with a high statistical prior, an untagged Unknown word with NO RWKV card MUST stay Unknown (< 0.30)!
+        let p_unk = km.predict_continuum_prob_for_vocab(
+            &vocab,
+            "関する",
+            "かんする",
+            None,
+            None,
+            &high_ev,
+        );
+        assert!(
+            p_unk < 0.30 && continuum_band(p_unk) == "unknown",
+            "Unknown word without RWKV mastery must never claim Known/Learning: got {} ({})",
+            p_unk,
+            continuum_band(p_unk)
+        );
+        // Once explicitly marked Known, it immediately jumps into the green Known band (>= 0.70)!
+        vocab.known.insert("関する".to_string());
+        let p_kn = km.predict_continuum_prob_for_vocab(
+            &vocab,
+            "関する",
+            "かんする",
+            None,
+            None,
+            &high_ev,
+        );
+        assert!(
+            p_kn >= 0.70 && continuum_band(p_kn) == "known",
+            "Known word must show Known band: got {} ({})",
+            p_kn,
+            continuum_band(p_kn)
+        );
     }
 }

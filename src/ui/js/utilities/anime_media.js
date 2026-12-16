@@ -1042,7 +1042,8 @@ function renderDrawer() {
   if (!anime) { el.hidden = true; el.innerHTML = ''; return; }
   el.hidden = false;
 
-  const ready = anime.episodes.filter(e => e.available).length;
+  const availEps = anime.episodes.filter(e => e.available);
+  const ready = availEps.length;
   const subCount = anime.episodes.filter(e => e.has_subtitles).length;
   const dur = anime.episodes.reduce((s, e) => s + (e.duration_secs || 0), 0);
   const cardsMade = (state.anki_card_counts && state.anki_card_counts[anime.id]) || 0;
@@ -1050,107 +1051,125 @@ function renderDrawer() {
   const cachedWs = animeWordStatsCache.get(anime.id);
   const hasFreshWs = cachedWs && cachedWs.vocabSig === vocabSig;
 
-  // Compute watch stats from progress + session history
+  // Compute watch stats + find exact smart Resume episode (most recently watched unfinished ep, or next unwatched!)
   let totalCompletions = 0;
   let watchedEps = 0;
+  let resumeEp = null;
+  let resumeTs = -1;
   for (const ep of anime.episodes) {
     const pr = getProgress(anime.id, ep.id);
     if (pr && pr.completions > 0) {
       totalCompletions += pr.completions;
       watchedEps++;
     }
+    if (ep.available && pr && pr.position_secs > 15 && !pr.completed) {
+      const ts = Number(pr.updated_at || pr.last_watched || 0);
+      if (ts >= resumeTs) { resumeTs = ts; resumeEp = ep; }
+    }
+  }
+  if (!resumeEp && watchedEps > 0) {
+    resumeEp = availEps.find(ep => {
+      const pr = getProgress(anime.id, ep.id);
+      return !pr || !pr.completions;
+    }) || null;
   }
   const histSecs = (state.history || [])
     .filter(h => h.anime_id === anime.id)
     .reduce((s, h) => s + (h.duration_secs || 0), 0);
 
-  const activeSeed = (seedState?.items || []).find(it => (it.catalog_series_id === anime.id || it.name === anime.title) && (it.status === 'seeding' || it.status === 'active'));
   const coverSrc = anime.has_cover ? coverUrl(anime) : '';
+  const bannerSrc = `/banner/${encodeURIComponent(anime.id)}`;
+  const seasons = getSeasonListForAnime(anime.episodes);
+  const curSel = seasons.length > 1 ? (animeSeasonSel.get(anime.id) ?? seasons[0].key) : 'all';
+  const visibleEps = curSel === 'all'
+    ? anime.episodes
+    : anime.episodes.filter(ep => String((ep.season === undefined || ep.season === null) ? 1 : ep.season) === curSel);
+  const resumeLabel = resumeEp
+    ? (resumeEp.season && seasons.length > 1
+        ? `Resume S${resumeEp.season}E${pad(resumeEp.number)}`
+        : `Resume EP ${pad(resumeEp.number)}`)
+    : 'Play';
+  const compPctInit = hasFreshWs ? cachedWs.compPct : null;
 
   el.innerHTML = `
-    <div class="ad-back-row">
-      <button class="ad-back-btn" id="dr-close">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-        All Media
-      </button>
-    </div>
-
-    <div class="ad-hero">
-      ${coverSrc ? `<div class="ad-backdrop" style="background-image:url('${esc(coverSrc)}')"></div>` : ''}
-      <div class="ad-poster">
-        ${coverSrc ? `<img src="${esc(coverSrc)}" alt="${esc(anime.title)}">` : `<div class="ad-poster-fb">${esc(anime.title.slice(0, 2))}</div>`}
+    <div class="ad-cinema">
+      <div class="ad-stage-bg" aria-hidden="true">
+        <img class="ad-stage-banner" src="${esc(bannerSrc)}" alt="" onerror="${coverSrc ? `this.onerror=null;this.src='${esc(coverSrc)}';this.classList.add('is-cover-fb')` : `this.remove()`}">
+        <div class="ad-stage-scrim"></div>
       </div>
-      <div class="ad-info">
-        <img class="ad-logo-img" src="/logo/${encodeURIComponent(anime.id)}?title=${encodeURIComponent(anime.title)}" alt="${esc(anime.title)}" onerror="this.hidden=true;const n=this.nextElementSibling;if(n)n.hidden=false;">
-        <h2 class="ad-title" hidden>${esc(anime.title)}</h2>
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 6px">
-          ${mediaTypeBadgeHtml(anime, true)}
-          ${subCount ? renderBrainMeterHtml(anime.id, { size: 'lg', pill: true, showPct: true, showLabel: true }) : ''}
-          ${ready ? `<span style="font-size:12.5px;font-weight:700;color:var(--muted)">${esc(formatMediaSubLabel(anime, anime.episodes.filter(e => e.available), true))}</span>` : ''}
-          ${anime.year ? `<span style="font-size:12px;font-weight:600;color:var(--muted)">${esc(String(anime.year))}</span>` : ''}
-          ${anime.jp_title ? `<div class="ad-jp" style="margin:0">${esc(anime.jp_title)}</div>` : ''}
+
+      <div class="ad-top-nav">
+        <button class="ad-back-btn" id="dr-close">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          All Media
+        </button>
+      </div>
+
+      <header class="ad-hero-open">
+        <div class="ad-poster-open">
+          ${coverSrc ? `<img src="${esc(coverSrc)}" alt="${esc(anime.title)}">` : `<div class="ad-poster-fb">${esc(anime.title.slice(0, 2))}</div>`}
         </div>
-        ${anime.description ? `<p class="ad-desc" id="ad-series-desc" title="Click to expand synopsis">${esc(anime.description)}</p>` : ''}
-        <div class="ad-acts">
-          ${ready ? `<button class="btn-pill" id="dr-play" style="height:34px;padding:0 16px">${IC_PLAY}<span>Play</span></button>` : ''}
-          ${subCount ? `<button class="btn-sub" id="dr-map" style="height:34px;padding:0 13px;gap:6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>Word Map</span></button>` : ''}
+        <div class="ad-info-open">
+          <img class="ad-logo-img" src="/logo/${encodeURIComponent(anime.id)}?title=${encodeURIComponent(anime.title)}" alt="${esc(anime.title)}" onerror="this.hidden=true;const n=this.nextElementSibling;if(n)n.hidden=false;">
+          <h2 class="ad-title" hidden>${esc(anime.title)}</h2>
+          <div class="ad-meta-line">
+            ${subCount ? renderBrainMeterHtml(anime.id, { size: 'lg', pill: false, showPct: true, showLabel: true }) : ''}
+            ${ready ? `<span class="ad-meta-item">${esc(formatMediaSubLabel(anime, availEps, true))}</span>` : ''}
+            ${anime.year ? `<span class="ad-meta-item">${esc(String(anime.year))}</span>` : ''}
+            ${anime.jp_title ? `<span class="ad-jp">${esc(anime.jp_title)}</span>` : ''}
+          </div>
+          ${anime.description ? `<p class="ad-desc" id="ad-series-desc" title="Click to expand synopsis">${esc(anime.description)}</p>` : ''}
+          <div class="ad-acts">
+            ${ready ? `<button class="btn-pill ad-play-btn" id="dr-play">${IC_PLAY}<span>${esc(resumeLabel)}</span></button>` : ''}
+            ${subCount ? `<button class="btn-sub ad-map-btn" id="dr-map"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>Word Map</span></button>` : ''}
+          </div>
         </div>
-      </div>
-    </div>
+      </header>
 
-    <div class="ad-stats">
-      <div class="ad-stat">
-        <span class="ad-stat-lbl">Cards Made</span>
-        <span class="ad-stat-val">${cardsMade}</span>
-        <span class="ad-stat-sub">Anki cards from series</span>
+      <div class="ad-telemetry-strip">
+        <div class="ad-tel-metrics">
+          <div class="ad-tel-item">
+            <span class="ad-tel-val" id="ad-comp-val">${compPctInit !== null ? `${compPctInit}%` : (subCount ? '…' : '—')}</span>
+            <span class="ad-tel-lbl" id="ad-words-sub">${hasFreshWs ? `${cachedWs.knownUniq.toLocaleString()} / ${cachedWs.totalUniq.toLocaleString()} words` : (subCount ? 'Comprehension' : 'No subtitles')}</span>
+          </div>
+          <span class="ad-tel-sep" aria-hidden="true"></span>
+          <div class="ad-tel-item">
+            <span class="ad-tel-val">${cardsMade.toLocaleString()}</span>
+            <span class="ad-tel-lbl">Cards</span>
+          </div>
+          <span class="ad-tel-sep" aria-hidden="true"></span>
+          <div class="ad-tel-item">
+            <span class="ad-tel-val">${histSecs > 0 ? esc(fmtHuman(histSecs)) : `${watchedEps}/${ready || anime.episodes.length}`}</span>
+            <span class="ad-tel-lbl">${totalCompletions > 0 ? `${totalCompletions}× Watched` : 'Logged'}</span>
+          </div>
+          <span class="ad-tel-sep" aria-hidden="true"></span>
+          <div class="ad-tel-item">
+            <span class="ad-tel-val">${ready}${anime.episodes.length !== ready ? ` / ${anime.episodes.length}` : ''}</span>
+            <span class="ad-tel-lbl">${dur ? `${esc(fmtHuman(dur))} · ` : ''}${subCount} Subbed</span>
+          </div>
+        </div>
+        ${subCount ? `<div class="ad-comp-rail" aria-hidden="true"><div class="ad-comp-fill" id="ad-comp-fill" style="width:${compPctInit !== null ? compPctInit : 0}%"></div></div>` : ''}
       </div>
-      <div class="ad-stat">
-        <span class="ad-stat-lbl">Words Learned</span>
-        <span class="ad-stat-val" id="ad-words-val">${hasFreshWs ? cachedWs.knownUniq.toLocaleString() : (subCount ? '…' : '—')}</span>
-        <span class="ad-stat-sub" id="ad-words-sub">${hasFreshWs ? `${cachedWs.compPct}% comprehension · ${cachedWs.totalUniq.toLocaleString()} unique` : (subCount ? 'Calculating comprehension…' : 'No subtitles yet')}</span>
-      </div>
-      <div class="ad-stat">
-        <span class="ad-stat-lbl">Times Watched</span>
-        <span class="ad-stat-val">${totalCompletions}×</span>
-        <span class="ad-stat-sub">${histSecs > 0 ? `${fmtHuman(histSecs)} logged` : `${watchedEps}/${ready || anime.episodes.length} eps finished`}</span>
-      </div>
-      <div class="ad-stat">
-        <span class="ad-stat-lbl">Episodes</span>
-        <span class="ad-stat-val">${ready}${anime.episodes.length !== ready ? ` / ${anime.episodes.length}` : ''}</span>
-        <span class="ad-stat-sub">${dur ? `${fmtHuman(dur)} · ` : ''}${subCount} subtitled</span>
-      </div>
-    </div>
 
-    <div class="ad-ep-box">
-      <div class="sec-bar">
-        <h2>Episodes</h2>
-        ${(() => {
-          const seasons = getSeasonListForAnime(anime.episodes);
-          if (seasons.length <= 1) return `<span class="sec-meta">${ready} ready</span>`;
-          const curSel = animeSeasonSel.get(anime.id) ?? seasons[0].key;
-          const curLbl = curSel === 'all' ? `All (${anime.episodes.length})` : (seasons.find(s => s.key === curSel)?.label || seasons[0].label);
-          return `<span class="season-wrap" style="font-size:11px"><span class="season-lbl">${esc(curLbl)}</span><svg class="season-chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg><select class="season-sel-native" id="dr-season-sel" title="Filter by season">
-            ${seasons.map(s => `<option value="${s.key}"${curSel === s.key ? ' selected' : ''}>${s.label}</option>`).join('')}
-            <option value="all"${curSel === 'all' ? ' selected' : ''}>All (${anime.episodes.length})</option>
-          </select></span>`;
-        })()}
-        <span class="sp"></span>
-      </div>
-      <ul class="rows">
-        ${(() => {
-          const seasons = getSeasonListForAnime(anime.episodes);
-          const curSel = seasons.length > 1 ? (animeSeasonSel.get(anime.id) ?? seasons[0].key) : 'all';
-          const visibleEps = curSel === 'all'
-            ? anime.episodes
-            : anime.episodes.filter(ep => String((ep.season === undefined || ep.season === null) ? 1 : ep.season) === curSel);
-          return visibleEps.length ? visibleEps.map(ep => {
+      <section class="ad-ep-ledger">
+        <div class="ad-ep-hd">
+          <h2>Episodes</h2>
+          ${seasons.length > 1 ? `
+          <div class="ad-season-pills" role="tablist" aria-label="Seasons">
+            ${seasons.map(s => `<button type="button" class="ad-season-pill${curSel === s.key ? ' on' : ''}" data-ad-season="${esc(s.key)}" role="tab" aria-selected="${curSel === s.key}">${esc(s.label)}</button>`).join('')}
+            <button type="button" class="ad-season-pill${curSel === 'all' ? ' on' : ''}" data-ad-season="all" role="tab" aria-selected="${curSel === 'all'}">All (${anime.episodes.length})</button>
+          </div>` : `<span class="sec-meta">${ready} ready</span>`}
+        </div>
+        <ul class="rows ad-rows">
+          ${visibleEps.length ? visibleEps.map(ep => {
             const isP = currentTrack && currentTrack.anime.id === anime.id && currentTrack.ep.id === ep.id;
             const isT = isP && state.active_session && state.active_session.toggl_live;
+            const isResume = !isP && resumeEp && resumeEp.id === ep.id;
             const pr = getProgress(anime.id, ep.id);
             const pct = (pr && pr.position_secs > 3 && (pr.duration_secs || ep.duration_secs)) ? Math.min(100, (pr.position_secs / (pr.duration_secs || ep.duration_secs)) * 100) : 0;
             const cnt = pr && pr.completions > 0 ? `<span class="r-cnt" title="Watched in full ${pr.completions}x">${pr.completions}×</span>` : '';
             return `
-              <li class="r${isP ? ' playing' : ''}${isT ? ' toggl' : ''}${ep.available ? '' : ' unavail'}" data-ep-row="${esc(ep.id)}">
+              <li class="r ad-ep-row${isP ? ' playing' : ''}${isResume ? ' is-resume' : ''}${isT ? ' toggl' : ''}${ep.available ? '' : ' unavail'}" data-ep-row="${esc(ep.id)}">
                 ${pct > 0 ? `<span class="r-prog" style="width:${pct.toFixed(1)}%"></span>` : ''}
                 <span class="r-num">${pad(ep.number)}</span>
                 <span class="r-title">${esc(ep.title)}</span>
@@ -1163,19 +1182,20 @@ function renderDrawer() {
                   ${state.playlists.length ? `<button class="r-act-ic" data-ep-addpl="${esc(ep.id)}" title="Add to playlist">${IC_PLUS}</button>` : ''}
                 </span>
               </li>`;
-          }).join('') : `<li style="padding:18px 8px;color:var(--faint);font-size:13px">No episodes available yet.</li>`;
-        })()}
-      </ul>
+          }).join('') : `<li style="padding:18px 8px;color:var(--faint);font-size:13px">No episodes available yet.</li>`}
+        </ul>
+      </section>
     </div>`;
+
   if ($('#ad-series-desc')) {
     $('#ad-series-desc').onclick = () => $('#ad-series-desc').classList.toggle('expanded');
   }
-  if ($('#dr-season-sel')) {
-    $('#dr-season-sel').onchange = e => {
-      animeSeasonSel.set(anime.id, e.target.value);
+  $$('[data-ad-season]', el).forEach(btn => {
+    btn.onclick = () => {
+      animeSeasonSel.set(anime.id, btn.dataset.adSeason);
       renderDrawer();
     };
-  }
+  });
   $$('[data-ep-syn]', el).forEach(btn => {
     btn.onclick = e => {
       e.stopPropagation();
@@ -1185,7 +1205,7 @@ function renderDrawer() {
     };
   });
 
-  // Populate live Words Learned & Comprehension % ONLY when not already cached for current vocab state!
+  // Populate live Comprehension % & Words Learned ONLY when not already cached for current vocab state!
   if (subCount > 0) ensureAnimeEpComprehension(anime.id);
   if (subCount > 0 && !hasFreshWs) {
     const aid = anime.id;
@@ -1208,16 +1228,16 @@ function renderDrawer() {
       animeWordStatsCache.set(aid, { vocabSig, knownUniq, compPct, totalUniq: activeUniq });
       if (typeof syncBrainMetersInDom === 'function') syncBrainMetersInDom();
       if (selectedAnimeId !== aid) return;
-      const valEl = $('#ad-words-val');
+      const compEl = $('#ad-comp-val');
       const subEl = $('#ad-words-sub');
-      if (valEl && subEl) {
-        valEl.textContent = knownUniq.toLocaleString();
-        subEl.textContent = activeUniq ? `${compPct}% comprehension · ${activeUniq.toLocaleString()} unique` : 'No parsed words yet';
-      }
+      const fillEl = $('#ad-comp-fill');
+      if (compEl) compEl.textContent = `${compPct}%`;
+      if (subEl) subEl.textContent = activeUniq ? `${knownUniq.toLocaleString()} / ${activeUniq.toLocaleString()} words` : 'No parsed words yet';
+      if (fillEl) fillEl.style.width = `${compPct}%`;
     }).catch(() => {});
   }
 
-  if ($('#dr-play')) $('#dr-play').onclick = () => { playAnime(anime.id); setTab('subs'); };
+  if ($('#dr-play')) $('#dr-play').onclick = () => { playAnime(anime.id, resumeEp?.id || null); setTab('subs'); };
   if ($('#dr-map')) $('#dr-map').onclick = () => openWordMap(anime.id, null);
   $('#dr-close').onclick = () => { selectedAnimeId = null; renderAnimeView(); };
 

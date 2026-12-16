@@ -2444,7 +2444,13 @@ function getCmpFlexEligibleList(tab = 'only_them') {
   const filtered = raw.filter(it => {
     const w = typeof it === 'string' ? it : (it.word || '');
     if (!w || cmpFlexDismissed.has(w)) return false;
-    if (tab === 'only_them' && vocab.known.has(w)) return false;
+    if (tab === 'only_them') {
+      if (vocab.known?.has(w) || vocab.ignored?.has(w)) return false;
+      if (typeof getWordStatus === 'function') {
+        const st = getWordStatus(w, false);
+        if (st === 'known' || st === 'ignore') return false;
+      }
+    }
     return true;
   });
   return tab === 'only_them' ? sortCmpFlexItems(filtered, cmpThemFlexSort) : filtered;
@@ -3389,6 +3395,19 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
   } else {
     playTradeHaptic('token-skip');
     coinEl.classList.add('is-shot-skip');
+    // Lower this rejected token's likelihood persistently so it sinks to the bottom of Likely
+    // and stays honestly marked Unknown across refreshes!
+    if (!fromDictSync && typeof setWordContinuumProb === 'function') {
+      setWordContinuumProb(w, 0.08).catch(() => {});
+    }
+    const ovList = compareData?.overlap?.only_them;
+    if (Array.isArray(ovList)) {
+      const hit = ovList.find(it => (typeof it === 'string' ? it : it.word) === w);
+      if (hit && typeof hit === 'object') {
+        hit.likely = false;
+        hit.likely_prob = 8;
+      }
+    }
     updateLiveKataPillCount();
   }
 

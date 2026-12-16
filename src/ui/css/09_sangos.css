@@ -386,8 +386,116 @@
   body.sangos-on #v-cards.sangos-tile {
     padding: 10px 14px 12px !important;
   }
-  body.sangos-on #v-settings.sangos-tile {
-    padding: 16px 26px 84px !important;
+  /* Loose Rounded-Edge Floating Settings Window in Sangoland (never hijacks full screen or splits BSP!) */
+  body.sangos-on #v-settings.sangos-float-window {
+    position: fixed !important;
+    z-index: 88 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    border-radius: 22px !important;
+    overflow: hidden !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: linear-gradient(155deg, rgba(28, 30, 44, .92) 0%, rgba(12, 13, 21, .95) 100%) !important;
+    border: 1px solid rgba(255, 255, 255, .18) !important;
+    backdrop-filter: blur(32px) saturate(185%) !important;
+    -webkit-backdrop-filter: blur(32px) saturate(185%) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .26),
+      0 28px 72px rgba(0, 0, 0, .62),
+      0 8px 24px rgba(0, 0, 0, .38) !important;
+    animation: sangosFloatPop .22s cubic-bezier(.22, 1, .36, 1) both;
+  }
+  body.sangos-on #v-settings.sangos-float-window.is-float-dragging {
+    transition: none !important;
+    user-select: none !important;
+  }
+  :root[data-theme="washi"] body.sangos-on #v-settings.sangos-float-window {
+    background: linear-gradient(155deg, rgba(255, 254, 252, .95) 0%, rgba(246, 243, 237, .96) 100%) !important;
+    border-color: rgba(15, 23, 42, .14) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .95),
+      0 24px 64px rgba(15, 23, 42, .18),
+      0 6px 18px rgba(15, 23, 42, .08) !important;
+  }
+  @keyframes sangosFloatPop {
+    0% { opacity: 0; transform: scale(.96) translateY(8px); }
+    100% { opacity: 1; transform: scale(1) translateY(0); }
+  }
+  .sangos-float-bar {
+    display: none;
+  }
+  body.sangos-on #v-settings.sangos-float-window .sangos-float-bar {
+    flex: none;
+    height: 36px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: grab;
+    border-bottom: 1px solid rgba(255, 255, 255, .07);
+    background: rgba(255, 255, 255, .025);
+    user-select: none;
+  }
+  body.sangos-on #v-settings.sangos-float-window.is-float-dragging .sangos-float-bar {
+    cursor: grabbing;
+  }
+  :root[data-theme="washi"] body.sangos-on #v-settings.sangos-float-window .sangos-float-bar {
+    border-bottom-color: rgba(15, 23, 42, .08);
+    background: rgba(15, 23, 42, .02);
+  }
+  .sangos-float-drag-pill {
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .20);
+  }
+  :root[data-theme="washi"] .sangos-float-drag-pill {
+    background: rgba(15, 23, 42, .18);
+  }
+  .sangos-float-spacer {
+    width: 14px;
+  }
+  body.sangos-on #v-settings.sangos-float-window .settings-page {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px 22px 28px !important;
+    max-width: none !important;
+    margin: 0 !important;
+  }
+  body.sangos-on #v-settings.sangos-float-window .set-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .sangos-float-resize {
+    display: none;
+  }
+  body.sangos-on #v-settings.sangos-float-window .sangos-float-resize {
+    display: block;
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 18px;
+    height: 18px;
+    cursor: nwse-resize;
+    z-index: 6;
+    background: radial-gradient(circle at 12px 12px, rgba(255, 255, 255, .36) 1.4px, transparent 1.6px),
+                radial-gradient(circle at 7px 12px, rgba(255, 255, 255, .24) 1.4px, transparent 1.6px),
+                radial-gradient(circle at 12px 7px, rgba(255, 255, 255, .24) 1.4px, transparent 1.6px);
+  }
+  :root[data-theme="washi"] body.sangos-on #v-settings.sangos-float-window .sangos-float-resize {
+    background: radial-gradient(circle at 12px 12px, rgba(15, 23, 42, .34) 1.4px, transparent 1.6px),
+                radial-gradient(circle at 7px 12px, rgba(15, 23, 42, .22) 1.4px, transparent 1.6px),
+                radial-gradient(circle at 12px 7px, rgba(15, 23, 42, .22) 1.4px, transparent 1.6px);
+  }
+  #sangos-dock-settings.is-open {
+    border-color: rgba(255, 255, 255, .38);
+    background: rgba(255, 255, 255, .14);
+  }
+  :root[data-theme="washi"] #sangos-dock-settings.is-open {
+    border-color: rgba(15, 23, 42, .28);
+    background: rgba(15, 23, 42, .08);
   }
 
   /* ================= UNIFIED CARDS & ANKI ATOM (#sangos-atom-cards) ================= */
@@ -4939,6 +5047,327 @@ body.td-chip-grabbing * {
   .cmp-hero-unified .cmp-vs-mid {
     min-height: 186px;
     padding: 24px 30px;
+  }
+}
+
+/* ==========================================================================
+   OPEN-CANVAS SERIES DETAIL CINEMA (#drawer .ad-cinema) — ZERO FROSTED BOXES!
+   Full-bleed atmospheric backdrop + poster/logo + inline telemetry + open ledger
+   ========================================================================== */
+#drawer {
+  position: relative;
+  width: 100%;
+  margin: 0;
+  padding: 0 0 96px;
+}
+.ad-cinema {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.ad-stage-bg {
+  position: absolute;
+  top: -64px;
+  left: -28px;
+  right: -28px;
+  height: 440px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, .92) 0%, rgba(0, 0, 0, .62) 55%, transparent 100%);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, .92) 0%, rgba(0, 0, 0, .62) 55%, transparent 100%);
+}
+.ad-stage-banner {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 26%;
+  opacity: .34;
+  transform: scale(1.03);
+  filter: saturate(1.18) brightness(.72);
+}
+.ad-stage-banner.is-cover-fb {
+  filter: blur(26px) saturate(1.25) brightness(.52);
+  transform: scale(1.18);
+  opacity: .38;
+}
+:root[data-theme="washi"] .ad-stage-banner {
+  opacity: .20;
+  filter: saturate(1.05) brightness(1.06);
+}
+:root[data-theme="washi"] .ad-stage-banner.is-cover-fb {
+  opacity: .16;
+  filter: blur(28px) saturate(1.08) brightness(1.08);
+}
+.ad-stage-scrim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(75% 90% at 22% 45%, transparent 0%, rgba(9, 10, 17, .55) 100%);
+}
+:root[data-theme="washi"] .ad-stage-scrim {
+  background: radial-gradient(75% 90% at 22% 45%, transparent 0%, rgba(250, 248, 244, .65) 100%);
+}
+.ad-top-nav {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  padding: 6px 0 18px;
+}
+.ad-hero-open {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  gap: 28px;
+  padding: 8px 0 28px;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.ad-poster-open {
+  flex: none;
+  width: 158px;
+  aspect-ratio: 3 / 4;
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, .04);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, .52), 0 0 0 1px rgba(255, 255, 255, .14);
+}
+:root[data-theme="washi"] .ad-poster-open {
+  box-shadow: 0 18px 38px rgba(15, 23, 42, .16), 0 0 0 1px rgba(15, 23, 42, .10);
+}
+.ad-poster-open img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.ad-info-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ad-info-open .ad-logo-img {
+  max-height: 78px;
+  max-width: min(360px, 100%);
+  object-fit: contain;
+  object-position: left bottom;
+  align-self: flex-start;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, .42));
+}
+.ad-info-open .ad-title {
+  font-size: clamp(26px, 3vw, 36px);
+  font-weight: 800;
+  letter-spacing: -.03em;
+  line-height: 1.12;
+}
+.ad-meta-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.ad-meta-item {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.ad-info-open .ad-jp {
+  font-size: 13px;
+  font-family: var(--font-jp);
+  color: var(--faint);
+}
+.ad-info-open .ad-desc {
+  margin: 2px 0 2px;
+  font-size: 13.5px;
+  line-height: 1.62;
+  color: var(--muted);
+  max-width: 68ch;
+  -webkit-line-clamp: 2;
+}
+.ad-play-btn {
+  height: 38px !important;
+  padding: 0 20px !important;
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+  gap: 7px;
+}
+.ad-map-btn {
+  height: 38px !important;
+  padding: 0 15px !important;
+  font-size: 13px !important;
+  gap: 6px;
+}
+
+/* Open-Canvas Inline Immersion Telemetry Strip (replaces 4 boxed SaaS KPI cards!) */
+.ad-telemetry-strip {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 0 20px;
+  border-top: 1px solid rgba(255, 255, 255, .08);
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+  background: transparent !important;
+}
+:root[data-theme="washi"] .ad-telemetry-strip {
+  border-top-color: rgba(15, 23, 42, .09);
+  border-bottom-color: rgba(15, 23, 42, .09);
+}
+.ad-tel-metrics {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 16px 26px;
+}
+.ad-tel-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 9px;
+}
+.ad-tel-val {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -.025em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.ad-tel-lbl {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--faint);
+}
+.ad-tel-sep {
+  width: 1px;
+  height: 18px;
+  background: rgba(255, 255, 255, .10);
+  align-self: center;
+}
+:root[data-theme="washi"] .ad-tel-sep {
+  background: rgba(15, 23, 42, .12);
+}
+.ad-comp-rail {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .08);
+  overflow: hidden;
+}
+:root[data-theme="washi"] .ad-comp-rail {
+  background: rgba(15, 23, 42, .08);
+}
+.ad-comp-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #34D399 0%, #38BDF8 100%);
+  transition: width .42s cubic-bezier(.22, 1, .36, 1);
+}
+
+/* Open-Canvas Episode Ledger (ZERO outer box — crisp inline Season pills + airy editorial rows!) */
+.ad-ep-ledger {
+  position: relative;
+  z-index: 2;
+  padding-top: 22px;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.ad-ep-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 0 2px 14px;
+}
+.ad-ep-hd h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 750;
+  letter-spacing: -.015em;
+  color: var(--text);
+}
+.ad-season-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .045);
+  border: 1px solid rgba(255, 255, 255, .10);
+}
+:root[data-theme="washi"] .ad-season-pills {
+  background: rgba(15, 23, 42, .045);
+  border-color: rgba(15, 23, 42, .10);
+}
+.ad-season-pill {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease;
+}
+.ad-season-pill:hover {
+  color: var(--text);
+}
+.ad-season-pill.on {
+  background: rgba(255, 255, 255, .14);
+  color: #fff;
+}
+:root[data-theme="washi"] .ad-season-pill.on {
+  background: #FFFFFF;
+  color: #0F172A;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .08);
+}
+.ad-rows {
+  margin: 0;
+  padding: 0;
+}
+.ad-rows .ad-ep-row {
+  padding: 13px 12px;
+  border-radius: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, .055);
+}
+:root[data-theme="washi"] .ad-rows .ad-ep-row {
+  border-bottom-color: rgba(15, 23, 42, .065);
+}
+.ad-rows .ad-ep-row:last-child {
+  border-bottom: 0;
+}
+.ad-rows .ad-ep-row:hover {
+  background: rgba(255, 255, 255, .045);
+}
+:root[data-theme="washi"] .ad-rows .ad-ep-row:hover {
+  background: rgba(15, 23, 42, .04);
+}
+.ad-rows .ad-ep-row.is-resume .r-num {
+  color: #34D399;
+  font-weight: 800;
+}
+@media (max-width: 720px) {
+  .ad-hero-open {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .ad-poster-open {
+    width: 116px;
+  }
+  .ad-tel-sep {
+    display: none;
   }
 }
 
