@@ -3549,7 +3549,7 @@ function handlePrefControlClick(e) {
   const sw = e.target.closest('.sw[data-pref]');
   if (!sw) return false;
   const k = sw.dataset.pref;
-  const curVal = (k === 'sub_satin_on' || k === 'show_trace') ? (userPrefs[k] !== false) : !!userPrefs[k];
+  const curVal = (k === 'sub_satin_on' || k === 'show_trace' || k === 'show_grammar_underlines') ? (userPrefs[k] !== false) : !!userPrefs[k];
   userPrefs[k] = !curVal;
   applyUserPrefs(k === 'reveal_all_lines');
   if (k === 'auto_scroll' && userPrefs.auto_scroll) {

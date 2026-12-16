@@ -8,10 +8,20 @@
 
 | Pillar | Health / Status | Trend This Week |
 |---|---|---|
-| **Code Health (Rot Index)** | **13 / 100** (Healthy) | Held steady at `13` even while adding `10` new modules (`98 → 108` tracked files, `0` unmapped, `0` broken HTML link-ups) |
-| **Japanese Brain & Memory** | **`94.12%`–`97.32%`** reading accuracy · **Universal RWKV + `0.00–1.00` Continuum** live | `777` live `.oracle/` episode cheat-sheets active across all `20` shows; RWKV retention syncing live for host (`97% R`) & remote peer Schoenin (`91% R`) |
-| **Automated Safety Net** | **96** core Rust tests + **116** automated checks + **new UX Aesthetic Guard (`UX-1`–`UX-8`)** | `116/116` green on live Autopilot ship; new UX guard red-team proven to catch mismatched tabs & reinvented cards automatically |
-| **Strategic Milestones** | **Cartographic Atlas + Zero-Button RWKV + 4-Phase Autopilot (`DONE`)** · **Grammar Book + UX Suite (`IN FLIGHT`)** | First live Blueprint graduated to `shipped`; Direction 3 Grammar Corpus + Dictionary *Shizumu/Ukabu* stream actively building |
+| **Code Health (Rot Index)** | **19 / 100** (Healthy — watch creep) | Crept `13 → 19` after adding Sangoland BSP OS & Wave 1/2 security harnesses (`120` tracked files, `23/23` verified live links, `0` unmapped, `0` floor violations; `10` oversized files flagged for pre-launch strip-down) |
+| **Japanese Brain & Memory** | **746-pt Grammar Corpus · 1,736 Oracle Scenes** · **`164/164` Rust tests green** | Fixed `おかぁさん`→`お母さん` small-vowel shouts, `出来損ない` compounds, Kansai `しとる`→`する`, `バー+って` boundaries, `〜ことだ` clause-end misfires, and timestamp-safe RWKV merges |
+| **Security & Reliability** | **40/40 Audit Findings Closed** (Wave 1: `22/22` + `5/5` harness · Wave 2: `13/13` incl. P0) | Locked down cloud-sync secrets & SSRF, card media access control, Anki card script sandboxing, ZIP-bomb caps, account write rollbacks, and drag/playback edge cases (`26/26` JS unit tests + `138/138` live checks green) |
+| **Strategic Milestones** | **Grammar Continuum (Phases A–C) `DONE` · Sangoland BSP OS `LIVE` · Public Strip-Down `NEXT`** | Roadmap Sections 3–7 complete; remaining open tracks are Pre-Launch Strip-Down ("zero monkey business"), Sangoland polish, Autopilot tuning, and RWKV Phases 2–3 |
+
+---
+
+## Dec 15, 2026 — Full Security Hardening (Wave 1 + Wave 2), 746-Pt Grammar Cinema & Sangoland BSP OS
+
+### Shipped & Live Now (`509cf82`, `cae60dd`, `f32c7dd`)
+- **Complete Adversarial Security & Reliability Hardening (40/40 Findings Closed):** Closed every finding from two independent adversarial audit waves—locking cloud-sync URLs and secrets strictly to the host owner with SSRF network pinning (`SEC-001`), blocking cross-account card media peeking (`SEC-002`), safely validating remote palette images (`SEC-003`), sandboxing Anki card HTML so cards can never run scripts (`SEC-004`), capping registration abuse and subtitle ZIP bombs (`SEC-005`, `SEC-006`), guaranteeing disk-write failures roll back cleanly in memory (`REG-001`), and fixing all `22` Wave 1 multi-account, playback, and subtitle-upload defects plus `5` verification harness blindspots.
+- **Sangoland — DIY Tiling Immersion OS (`sangos_desk.js`, `09_sangos.css`):** Built a true Hyprland-inspired binary tiling desktop (`Alt+O`, classic rail stays the default) that splits the media player into independent movable tiles (**Stage**, **Waterfall**, **Catalog**, **Dictionary**, **Card Studio**, **Anki**, **Profile**), with a left-edge Liquid Glass dock, 4 layout presets, a Home Screen launcher when all windows are closed, fixed top macOS-style window controls, drag-seam-to-close, sympathetic vertical Japanese subtitles (`vertical-rl`) that flow seamlessly into the waterfall, and a fixed Dictionary sidebar/search layout that can no longer softlock on portrait or narrow windows.
+- **746-Point Grammar Book, Spoiler-Free Cinema & Layer 2 Subtitle Overlay:** Expanded the grammar corpus to `746` points backed by `1,736` real anime scenes, gated Cinema clips so you never get spoiled on unwatched episodes, defaulted Grammar Cinema to smooth autoplay with a zero-overlap Beat 5 Spotlight lift, unified Dictionary and Grammar Book side-by-side (`Words | Grammar`), added bidirectional crimson ↔ lavender grammar verb-bleed underlines in subtitles, and wired arbitrary highlight + `Shift` lookup anywhere in the app.
+- **Japanese Brain, Subtitle Sync & Daily Friction Fixes:** Fixed expressive small-kana shouts (`おかぁさん` → `お母さん`, never "hill"), `出来損ない` compounds, Kansai `しとる` → `する`, katakana+`って` splits, and false `〜ことだ` grammar hits on `男のことだって`. Added platform-wide shared subtitle timing offsets (`data/sub_offsets.json`) so fixing sync once fixes it for everyone, hid episode lists on 1-episode movies, and permanently archived the AFK ambient veil.
 
 ---
 

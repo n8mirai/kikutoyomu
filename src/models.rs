@@ -165,6 +165,8 @@ pub struct UserPrefs {
     pub dim_past_lines: bool,
     pub show_unknown_underlines: bool,
     #[serde(default = "default_true")]
+    pub show_grammar_underlines: bool,
+    #[serde(default = "default_true")]
     pub show_furigana: bool,
     #[serde(default)]
     pub hide_annotations: bool,
@@ -226,6 +228,7 @@ impl Default for UserPrefs {
             reveal_all_lines: false,
             dim_past_lines: true,
             show_unknown_underlines: true,
+            show_grammar_underlines: true,
             show_furigana: true,
             hide_annotations: false,
             show_trace: true,

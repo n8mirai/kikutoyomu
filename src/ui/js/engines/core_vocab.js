@@ -1574,6 +1574,7 @@ let userPrefs = {
   reveal_all_lines: false,
   dim_past_lines: true,
   show_unknown_underlines: true,
+  show_grammar_underlines: true,
   show_furigana: true,
   hide_annotations: false,
   show_trace: true,
@@ -1623,6 +1624,7 @@ const SUB_MODE_PREF_KEYS = [
   'hl_star_5',
   'purple_guess',
   'show_unknown_underlines',
+  'show_grammar_underlines',
   'cue_sounds',
 ];
 let activeSubPrefsMode = 'anime';
@@ -1741,6 +1743,7 @@ function applyUserPrefs(rebuildFeeds = false) {
   document.body.classList.toggle('no-purple-hl', !userPrefs.purple_guess);
   document.body.classList.toggle('no-dim-past', !userPrefs.dim_past_lines);
   document.body.classList.toggle('no-unk-ul', !userPrefs.show_unknown_underlines);
+  document.body.classList.toggle('no-gram-ul', userPrefs.show_grammar_underlines === false);
   document.body.classList.toggle('no-furigana', userPrefs.show_furigana === false);
   document.body.classList.toggle('hide-annotations', !!userPrefs.hide_annotations);
   if ($('#s-pref-furi')) $('#s-pref-furi').checked = userPrefs.show_furigana !== false;
@@ -1838,7 +1841,7 @@ function applyUserPrefs(rebuildFeeds = false) {
   if ($('#sg-stroke-size-row')) $('#sg-stroke-size-row').hidden = !strokeOn;
   $$('.sw[data-pref]').forEach(b => {
     const v = userPrefs[b.dataset.pref];
-    b.classList.toggle('on', (b.dataset.pref === 'sub_satin_on' || b.dataset.pref === 'show_trace') ? v !== false : !!v);
+    b.classList.toggle('on', (b.dataset.pref === 'sub_satin_on' || b.dataset.pref === 'show_trace' || b.dataset.pref === 'show_grammar_underlines') ? v !== false : !!v);
   });
   $$('.sg-star-btn[data-star-pref]').forEach(b => {
     b.classList.toggle('on', userPrefs[b.dataset.starPref] !== false);

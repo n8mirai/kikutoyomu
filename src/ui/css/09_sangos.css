@@ -761,17 +761,17 @@
   }
 
   /* Phase B Wholesale Grammar Spans in vertical-rl -> vertical left spine + vertical taper-fade */
-  #sangos-atom-waterfall[data-wf-side="left"] .dg-span-wrap.dg-span-curve:not(.dg-span-bleed),
-  #sangos-atom-waterfall[data-wf-side="right"] .dg-span-wrap.dg-span-curve:not(.dg-span-bleed),
-  #sangos-atom-stage[data-wf-side="left"] .dg-span-wrap.dg-span-curve:not(.dg-span-bleed),
-  #sangos-atom-stage[data-wf-side="right"] .dg-span-wrap.dg-span-curve:not(.dg-span-bleed) {
+  body:not(.no-gram-ul) #sangos-atom-waterfall[data-wf-side="left"] .dg-span-wrap.dg-span-curve:not(.dg-span-bleed),
+  body:not(.no-gram-ul) #sangos-atom-waterfall[data-wf-side="right"] .dg-span-wrap.dg-span-curve:not(.dg-span-bleed),
+  body:not(.no-gram-ul) #sangos-atom-stage[data-wf-side="left"] .dg-span-wrap.dg-span-curve:not(.dg-span-bleed),
+  body:not(.no-gram-ul) #sangos-atom-stage[data-wf-side="right"] .dg-span-wrap.dg-span-curve:not(.dg-span-bleed) {
     box-shadow: inset 2px 0 0 rgba(224, 204, 255, .82) !important;
     padding-left: 2px !important;
   }
-  #sangos-atom-waterfall[data-wf-side="left"] .dg-span-wrap.dg-span-curve.dg-span-bleed::after,
-  #sangos-atom-waterfall[data-wf-side="right"] .dg-span-wrap.dg-span-curve.dg-span-bleed::after,
-  #sangos-atom-stage[data-wf-side="left"] .dg-span-wrap.dg-span-curve.dg-span-bleed::after,
-  #sangos-atom-stage[data-wf-side="right"] .dg-span-wrap.dg-span-curve.dg-span-bleed::after {
+  body:not(.no-gram-ul) #sangos-atom-waterfall[data-wf-side="left"] .dg-span-wrap.dg-span-curve.dg-span-bleed::after,
+  body:not(.no-gram-ul) #sangos-atom-waterfall[data-wf-side="right"] .dg-span-wrap.dg-span-curve.dg-span-bleed::after,
+  body:not(.no-gram-ul) #sangos-atom-stage[data-wf-side="left"] .dg-span-wrap.dg-span-curve.dg-span-bleed::after,
+  body:not(.no-gram-ul) #sangos-atom-stage[data-wf-side="right"] .dg-span-wrap.dg-span-curve.dg-span-bleed::after {
     left: 0 !important;
     right: auto !important;
     top: 0 !important;
@@ -787,24 +787,24 @@
     ) !important;
   }
   /* Vertical bidirectional Crimson -> Lavender bleed */
-  #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child,
-  #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child,
-  #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child,
-  #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child,
-  #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed),
-  #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed),
-  #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed),
-  #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed) {
+  body:not(.no-gram-ul) #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child,
+  body:not(.no-gram-ul) #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child,
+  body:not(.no-gram-ul) #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child,
+  body:not(.no-gram-ul) #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child,
+  body:not(.no-gram-ul) #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed),
+  body:not(.no-gram-ul) #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed),
+  body:not(.no-gram-ul) #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed),
+  body:not(.no-gram-ul) #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed) {
     box-shadow: none !important;
   }
-  #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
-  #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
-  #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
-  #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
-  #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after,
-  #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after,
-  #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after,
-  #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after {
+  body:not(.no-gram-ul) #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
+  body:not(.no-gram-ul) #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
+  body:not(.no-gram-ul) #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
+  body:not(.no-gram-ul) #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .dg-span-wrap.dg-span-curve.dg-span-bleed > .tok.st-unknown:not(.likely):first-child::after,
+  body:not(.no-gram-ul) #sangos-atom-waterfall[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after,
+  body:not(.no-gram-ul) #sangos-atom-waterfall[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after,
+  body:not(.no-gram-ul) #sangos-atom-stage[data-wf-side="left"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after,
+  body:not(.no-gram-ul) #sangos-atom-stage[data-wf-side="right"] .sub-row:not(.t1) .tok.st-unknown:not(.likely):has(+ .dg-span-wrap.dg-span-curve.dg-span-bleed)::after {
     left: 0 !important;
     right: auto !important;
     top: 0 !important;
