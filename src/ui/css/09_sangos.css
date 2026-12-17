@@ -1586,9 +1586,9 @@
     z-index: 65;
     display: inline-flex;
     align-items: center;
-    gap: 10px;
-    height: 32px;
-    padding: 0 10px 0 11px;
+    gap: 8px;
+    height: 30px;
+    padding: 0 9px;
     border-radius: 999px;
     background: linear-gradient(180deg, rgba(28, 30, 44, .92) 0%, rgba(14, 15, 24, .92) 100%);
     border: 1px solid rgba(255, 255, 255, .20);
@@ -1648,6 +1648,7 @@
   .sangos-light svg {
     width: 7px;
     height: 7px;
+    display: block;
     opacity: 0;
     color: rgba(40, 12, 8, .85);
     transition: opacity .12s ease;
@@ -1682,17 +1683,23 @@
   .sangos-tile-title {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    justify-content: center;
+    gap: 4px;
     white-space: nowrap;
-    padding-right: 2px;
+    padding: 0;
   }
   .sangos-drag-grip {
-    opacity: .48;
+    width: 20px;
+    height: 20px;
+    opacity: .56;
     display: inline-grid;
     place-items: center;
   }
+  .sangos-drag-grip svg {
+    display: block;
+  }
   .sangos-tile-chrome:hover .sangos-drag-grip {
-    opacity: .85;
+    opacity: .90;
   }
   .sangos-tile-ic {
     width: 14px;
@@ -1718,18 +1725,22 @@
     display: none;
   }
   .sangos-chrome-btn {
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
     border-radius: 999px;
     border: 0;
     background: transparent;
     color: inherit;
-    opacity: .72;
+    opacity: .76;
     display: inline-grid;
     place-items: center;
     cursor: pointer;
     padding: 0;
+    margin-left: -2px;
     transition: opacity .14s, background .14s;
+  }
+  .sangos-chrome-btn svg {
+    display: block;
   }
   .sangos-chrome-btn:hover {
     opacity: 1;
@@ -5104,8 +5115,7 @@ body.td-chip-grabbing * {
   border-color: rgba(125, 211, 252, .68);
 }
 .td-coin.is-lead {
-  transform: translateY(-6px) scale(1.06);
-  border-color: rgba(110, 231, 183, .85);
+  transform: translateY(-4px) scale(1.04);
 }
 .td-coin:hover {
   transform: translateY(-8px) scale(1.09);
@@ -5128,7 +5138,7 @@ body.td-chip-grabbing * {
   border-color: rgba(2, 132, 199, .54);
 }
 :root[data-theme="washi"] .td-coin.is-lead {
-  border-color: #10B981;
+  border-color: color-mix(in srgb, var(--r-col, #E11D48) 54%, rgba(15, 23, 42, .22));
 }
 .td-coin-word {
   font-size: 14px;
@@ -6142,7 +6152,8 @@ body:not(.sangos-on) .sangos-wf-tear-btn {
   margin-top: 0;
   padding-top: 2px;
 }
-#v-profile .vp-rank-card {
+#v-profile .vp-rank-card,
+:root[data-theme="washi"] #v-profile .vp-rank-card {
   background: transparent !important;
   border: 0 !important;
   box-shadow: none !important;
@@ -6186,6 +6197,154 @@ body:not(.sangos-on) .sangos-wf-tear-btn {
   font-weight: 600;
   color: var(--muted, rgba(209, 196, 226, .74));
   font-variant-numeric: tabular-nums;
+}
+
+.rk-monolith-hd-r {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Native 3D Flip Card for Fluency Trajectory <-> Weekly Rank Trajectory (Zero height jump, zero clipping!) */
+.rk-flip-stage {
+  perspective: 1400px;
+  width: 100%;
+}
+.rk-flip-inner {
+  position: relative;
+  width: 100%;
+  transform-style: preserve-3d;
+  transition: transform .58s cubic-bezier(.22, 1, .36, 1);
+}
+.rk-flip-inner.flipped {
+  transform: rotateX(180deg);
+}
+.rk-flip-face {
+  width: 100%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rk-flip-inner:not(.flipped) > .rk-flip-face.front {
+  position: relative;
+  z-index: 2;
+}
+.rk-flip-inner:not(.flipped) > .rk-flip-face.back {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.rk-flip-inner.flipped > .rk-flip-face.back {
+  position: relative;
+  z-index: 2;
+}
+.rk-flip-inner.flipped > .rk-flip-face.front {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.rk-flip-face.front {
+  transform: rotateX(0deg) translateZ(1px);
+}
+.rk-flip-face.back {
+  transform: rotateX(180deg) translateZ(1px);
+}
+.rk-flip-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  background: linear-gradient(160deg, rgba(255, 255, 255, .12) 0%, rgba(255, 255, 255, .04) 100%);
+  color: rgba(248, 250, 252, .88);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color .16s ease, background .16s ease, color .16s ease, transform .18s var(--spring);
+}
+.rk-flip-btn:hover {
+  border-color: rgba(255, 255, 255, .36);
+  background: rgba(255, 255, 255, .14);
+  color: #FFFFFF;
+}
+.rk-flip-btn svg {
+  flex: none;
+  opacity: .84;
+  transition: transform .32s var(--spring);
+}
+.rk-flip-btn:hover svg {
+  transform: rotate(180deg);
+}
+:root[data-theme="washi"] .rk-flip-btn {
+  border-color: rgba(15, 23, 42, .16);
+  background: rgba(15, 23, 42, .05);
+  color: #18131A;
+}
+:root[data-theme="washi"] .rk-flip-btn:hover {
+  border-color: rgba(15, 23, 42, .32);
+  background: rgba(15, 23, 42, .10);
+}
+.rk-weekly-badge {
+  font-size: 11.5px;
+  font-weight: 850;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  color: var(--rk-c, #38BDF8);
+  background: color-mix(in srgb, var(--rk-c, #38BDF8) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--rk-c, #38BDF8) 34%, transparent);
+}
+.rk-week-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--muted, rgba(209, 196, 226, .78));
+  font-variant-numeric: tabular-nums;
+}
+.rk-wk-arrow {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: transparent;
+  color: inherit;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+.rk-wk-arrow:hover:not(:disabled) {
+  background: rgba(255, 255, 255, .10);
+  border-color: rgba(255, 255, 255, .30);
+  color: var(--text, #FFFFFF);
+}
+.rk-wk-arrow:disabled {
+  opacity: .30;
+  cursor: default;
+}
+:root[data-theme="washi"] .rk-wk-arrow {
+  border-color: rgba(15, 23, 42, .14);
+}
+:root[data-theme="washi"] .rk-wk-arrow:hover:not(:disabled) {
+  background: rgba(15, 23, 42, .08);
+  color: #18131A;
+}
+.rk-weekly-loading {
+  min-height: 252px;
+  display: grid;
+  place-items: center;
+  font-size: 12.5px;
+  color: var(--muted);
 }
 
 /* Compact Open-Canvas Activity Rhythm Below the Zone Graph */

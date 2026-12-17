@@ -3204,6 +3204,54 @@ pub fn compute_marginal_immersion_gain(
         * complexity_damp
 }
 
+/// Populates ephemeral `auto_settled` + `predicted_probs` on `progress` using the exact same
+/// Bayesian `predict_grammar_prob` model as Grammar Cinema so Profile, Rank Engine v2, and
+/// Grammar Cinema ALWAYS agree 100% on N5–N1 grammar mastery.
+pub fn hydrate_auto_settled_for_vocab(
+    corpus: &GrammarCorpus,
+    progress: &GrammarProgress,
+    vocab: &VocabStore,
+    freq: Option<&FreqStore>,
+) {
+    if corpus.is_empty() {
+        return;
+    }
+    let km = KnowledgeModel::build_with_freq(vocab, freq);
+    let empty_ev: HashMap<String, ContinuumEvidence> = HashMap::new();
+    let ctx = UserGrammarContext {
+        vocab,
+        knowledge: &km,
+        evidence: &empty_ev,
+        jmdict: None,
+        jmnedict: None,
+        freq,
+        morph: None,
+        watched_shows: HashSet::new(),
+        watched_episodes: HashSet::new(),
+        watched_positions: HashMap::new(),
+        watched_ep_order: Vec::new(),
+        media_root: None,
+        ep_media_stems: HashMap::new(),
+        oracle: None,
+        show_titles: HashMap::new(),
+        ep_labels: HashMap::new(),
+    };
+    let mut inferred_settled: HashSet<String> = HashSet::new();
+    let mut predicted_map: HashMap<String, f64> = HashMap::with_capacity(corpus.entries.len());
+    for e in &corpus.entries {
+        let p = predict_grammar_prob(e, progress, &ctx);
+        if !progress.states.contains_key(&e.id)
+            && !progress.continuum_overrides.contains_key(&e.id)
+            && p >= GRAMMAR_INFERRED_SETTLED_MIN
+        {
+            inferred_settled.insert(e.id.clone());
+        }
+        predicted_map.insert(e.id.clone(), p);
+    }
+    progress.set_auto_settled(inferred_settled);
+    progress.set_predicted_probs(predicted_map);
+}
+
 /// Returns entry indices sorted by continuous Bayesian Marginal Immersion Gain (`gain(g)`).
 /// Points with inferred `P(g) >= 0.82` (and no explicit `"reading"`/`"unseen"` override) settle
 /// naturally behind the live frontier while remaining browsable in the Overview Map & Search.

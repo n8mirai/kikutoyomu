@@ -153,6 +153,8 @@ pub struct LocalJmDict {
     kana_index: HashMap<String, Vec<u32>>,
     /// Sorted `(kanji_or_hira_form, word_id)` for O(log N) prefix search.
     jp_prefix_index: Vec<(String, u32)>,
+    /// Inverted index of every CJK kanji character -> deduplicated word IDs containing that kanji anywhere.
+    kanji_char_index: HashMap<char, Vec<u32>>,
     /// Inverted index of lowercase ASCII gloss words -> deduplicated word IDs for O(1) English search.
     en_word_index: HashMap<String, Vec<u32>>,
 }
@@ -433,6 +435,7 @@ impl LocalJmDict {
             kanji_index: HashMap::with_capacity(220_000),
             kana_index: HashMap::with_capacity(240_000),
             jp_prefix_index: Vec::with_capacity(420_000),
+            kanji_char_index: HashMap::with_capacity(7_000),
             en_word_index: HashMap::with_capacity(110_000),
         };
 
@@ -498,8 +501,17 @@ impl LocalJmDict {
                 });
             }
             if !senses.is_empty() {
+                let mut seen_kanji_chars: Vec<char> = Vec::new();
                 for (k, _, _) in &kanji {
                     dict.jp_prefix_index.push((k.clone(), id));
+                    for ch in k.chars() {
+                        if ('\u{4E00}'..='\u{9FFF}').contains(&ch) && !seen_kanji_chars.contains(&ch) {
+                            seen_kanji_chars.push(ch);
+                        }
+                    }
+                }
+                for ch in seen_kanji_chars {
+                    dict.kanji_char_index.entry(ch).or_default().push(id);
                 }
                 for (r, _, _) in &kana {
                     let rh = if has_katakana(r) {

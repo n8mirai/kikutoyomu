@@ -626,60 +626,7 @@ function renderProfileBento(pub) {
       </div>
     </div>`;
 
-  const gr = pub.grade || { score: 0, grade: 'D', color: '#64748B', label: 'Idle', breakdown: {} };
-  const bd = gr.breakdown || {};
-  const pctBar = (v, max) => Math.min(100, Math.round(((Number(v) || 0) / Math.max(1, max)) * 100));
-  const hrs = Array.isArray(pub.hour_buckets) && pub.hour_buckets.length === 24 ? pub.hour_buckets : new Array(24).fill(0);
-  const maxHr = Math.max(1, ...hrs);
-  const peakHr = Number(st.peak_hour ?? 20);
-
-  grCard.innerHTML = `
-    <div class="prof-bento-hd">
-      <span class="prof-bento-title">Weekly Grade</span>
-      <span class="prof-bento-sub" style="color:${esc(gr.color || '#F59E0B')}">${esc(gr.label || '')}</span>
-    </div>
-    <div class="prof-grade-top" style="--gr-c:${esc(gr.color || '#F59E0B')}">
-      <div class="prof-grade-crest" data-grade="${esc(gr.grade || 'C')}">
-        <span class="prof-grade-ltr">${esc(gr.grade || 'C')}</span>
-        <span class="prof-grade-num">${gr.score || 0} pts</span>
-      </div>
-      <div class="prof-grade-bars">
-        <div class="prof-gb-row">
-          <div class="prof-gb-meta"><span>7d Immersion Hours (${bd.hours_7d || 0}h)</span><span>${bd.hours_pts || 0} / ${bd.hours_max || 40}</span></div>
-          <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${pctBar(bd.hours_pts, bd.hours_max || 40)}%;background:#FB7185"></div></div>
-        </div>
-        <div class="prof-gb-row">
-          <div class="prof-gb-meta"><span>Streak Consistency (${bd.streak_days || 0}d)</span><span>${bd.streak_pts || 0} / ${bd.streak_max || 15}</span></div>
-          <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${pctBar(bd.streak_pts, bd.streak_max || 15)}%;background:#F59E0B"></div></div>
-        </div>
-        <div class="prof-gb-row">
-          <div class="prof-gb-meta"><span>Anki / RWKV Retention (${bd.has_anki_data ? `${Math.round(bd.retention_pct || 0)}% · ${bd.reviews_7d || 0} reps` : 'Not synced'})</span><span>${bd.retention_pts || 0} / ${bd.retention_max || 20}</span></div>
-          <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${pctBar(bd.retention_pts, bd.retention_max || 20)}%;background:#34D399"></div></div>
-        </div>
-        <div class="prof-gb-row">
-          <div class="prof-gb-meta"><span>7d Growth (+${bd.words_7d || 0}w · ${bd.cards_7d || 0} cards)</span><span>${bd.growth_pts || 0} / ${bd.growth_max || 15}</span></div>
-          <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${pctBar(bd.growth_pts, bd.growth_max || 15)}%;background:#38BDF8"></div></div>
-        </div>
-        <div class="prof-gb-row">
-          <div class="prof-gb-meta"><span>Rank Standing</span><span>${bd.rank_pts || 0} / ${bd.rank_max || 10}</span></div>
-          <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${pctBar(bd.rank_pts, bd.rank_max || 10)}%;background:#A78BFA"></div></div>
-        </div>
-      </div>
-    </div>
-    <div class="prof-rhythm-box">
-      <div class="prof-bento-hd">
-        <span class="prof-bento-title" style="font-size:11px">Daily Rhythm</span>
-        <span class="prof-bento-sub">${fmtHour12(peakHr)}</span>
-      </div>
-      <div class="prof-hr-bars">
-        ${hrs.map((v, hr) => {
-          const hPct = v > 0 ? Math.max(12, Math.round((v / maxHr) * 100)) : 7;
-          const cls = v > 0 ? (hr === peakHr ? 'peak' : 'active') : '';
-          return `<span class="prof-hr-bar ${cls}" style="height:${hPct}%" title="${fmtHour12(hr)} · ${fmtHoursShort(v)}"></span>`;
-        }).join('')}
-      </div>
-      <div class="prof-hr-axis"><span>12 AM</span><span>6 AM</span><span>12 PM</span><span>6 PM</span><span>11 PM</span></div>
-    </div>`;
+  if (grCard) grCard.innerHTML = '';
 }
 
 function renderProfilePeerHistory(pub) {
@@ -1083,8 +1030,9 @@ function mountProfKanjiCanvas(canvas, kanjiIndex, heroEl, tipEl) {
     if (hoverIdx < 0 || hoverIdx >= total) return;
     const ch = SANGO_KANJI_CHARS[hoverIdx];
     hideProfMonolithTip(tipEl);
+    if (typeof setDictStudioMode === 'function') setDictStudioMode('words');
+    if (typeof dsFilter !== 'undefined') dsFilter = 'all';
     if (typeof setTab === 'function') setTab('books');
-    if (typeof setDictStudioMode === 'function') setDictStudioMode('dict');
     if (typeof syncDictSearchInputs === 'function') {
       syncDictSearchInputs(ch);
     } else {
@@ -1092,6 +1040,7 @@ function mountProfKanjiCanvas(canvas, kanjiIndex, heroEl, tipEl) {
       if (qInp) qInp.value = ch;
       if (typeof dsQuery !== 'undefined') dsQuery = ch;
     }
+    if (typeof dsSyncRailFilterButtons === 'function') dsSyncRailFilterButtons();
     if (typeof runDictStudioSearch === 'function') runDictStudioSearch(true);
   };
 
@@ -1216,7 +1165,7 @@ function syncProfileRingDrawers(pub, rkArg = null) {
   const dRe = $('#prof-drawer-retention');
   const isPeer = !!viewingProfileId;
   if (dIn) dIn.hidden = profActiveRing !== 'input';
-  if (dRe) dRe.hidden = profActiveRing !== 'retention';
+  if (dRe) dRe.hidden = true;
   if (dAb) dAb.hidden = isPeer;
   if ($('#prof-grammar-drawer')) $('#prof-grammar-drawer').hidden = true;
 
@@ -1472,9 +1421,6 @@ function renderLivingTimelineSeed(pub) {
             <div class="prof-act-toggles">
               <button type="button" class="prof-act-pill${profActiveRing === 'input' ? ' on' : ''}" data-seed-ring="input" title="${fmtHoursShort(st.total_secs || 0)} total · Open 6-month heatmap">
                 <i style="background:#FB7185"></i>${fmtHoursShort(weekSecs)} · ${Number(st.streak_days || 0)}d <span>▾</span>
-              </button>
-              <button type="button" class="prof-act-pill${profActiveRing === 'retention' ? ' on' : ''}" data-seed-ring="retention" title="Weekly Immersion Grade breakdown">
-                <i style="background:#34D399"></i>${hasAnki ? `${Math.round(bd.retention_pct || 0)}% R` : `${esc(gr.grade || 'C')} ${gr.score || 0}`} · ${Number(st.cards_count || 0)} cards <span>▾</span>
               </button>
             </div>
             <div class="prof-tl-ranges" role="tablist" aria-label="Timeline range">

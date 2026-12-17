@@ -1015,6 +1015,231 @@ function buildFriendKnownSeries(friend, dates) {
   return vals;
 }
 
+let rankGraphFlipped = false;
+let rankWeeklyOffset = 0;
+const rankWeeklyCache = new Map();
+
+async function ensureRankWeeklyData(offset = 0) {
+  const key = `${state.active_account?.id || 'default'}:${offset}`;
+  if (rankWeeklyCache.has(key)) return rankWeeklyCache.get(key);
+  try {
+    const res = await api(`/api/arena?week_offset=${encodeURIComponent(offset)}`);
+    if (res && res.ok) {
+      rankWeeklyCache.set(key, res);
+      return res;
+    }
+  } catch {}
+  return null;
+}
+
+function buildWeeklyTrajectoryBackHtml(rk) {
+  const meId = state.active_account?.id || 'default';
+  const key = `${meId}:${rankWeeklyOffset}`;
+  const data = rankWeeklyCache.get(key) || null;
+  const flipIconSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`;
+
+  if (!data) {
+    return `
+      <div class="rk-monolith-hd">
+        <div class="rk-monolith-hd-l">
+          <span class="rk-monolith-lbl"><i style="background:#A78BFA"></i>Weekly Rank Trajectory</span>
+          <span class="rk-monolith-pace">Loading weekly standing…</span>
+        </div>
+        <div class="rk-monolith-hd-r">
+          <button type="button" class="rk-flip-btn" data-rk-flip="0" title="Flip back to Fluency Trajectory">${flipIconSvg}<span>Fluency</span></button>
+        </div>
+      </div>
+      <div class="rk-weekly-loading">Loading weekly trajectory…</div>`;
+  }
+
+  const week = data.week || {};
+  const dates = Array.isArray(data.series_dates) ? data.series_dates : [];
+  const users = Array.isArray(data.users) ? data.users : [];
+  const meUser = users.find(u => u.id === meId) || users.find(u => u.id === data.me_id) || users[0] || null;
+  const peers = users.filter(u => meUser && u.id !== meUser.id);
+  const mySeries = Array.isArray(meUser?.series?.grade) ? meUser.series.grade : [];
+  const curScore = mySeries.length ? Math.round(Number(mySeries[mySeries.length - 1]) || 0) : 0;
+  const gradeOfScore = sc => {
+    if (sc >= 88) return { g: 'S', col: '#A78BFA' };
+    if (sc >= 72) return { g: 'A', col: '#34D399' };
+    if (sc >= 55) return { g: 'B', col: '#38BDF8' };
+    if (sc >= 35) return { g: 'C', col: '#F59E0B' };
+    return { g: 'D', col: '#94A3B8' };
+  };
+  const myGr = gradeOfScore(curScore);
+
+  const W = 940, H = 288;
+  const padL = 74, padR = 26, padT = 20, padB = 36;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const yOf = sc => padT + plotH * (1 - Math.max(0, Math.min(100, sc)) / 100);
+  const nSlots = Math.max(8, dates.length || 8);
+  const xOf = i => padL + (nSlots > 1 ? (i / (nSlots - 1)) * plotW : 0);
+
+  const smooth = coords => {
+    if (!coords.length) return '';
+    let d = `M ${coords[0][0].toFixed(1)} ${coords[0][1].toFixed(1)}`;
+    for (let i = 0; i < coords.length - 1; i++) {
+      const p1 = coords[i], p2 = coords[i + 1];
+      const mx = (p1[0] + p2[0]) / 2;
+      d += ` C ${mx.toFixed(1)} ${p1[1].toFixed(1)}, ${mx.toFixed(1)} ${p2[1].toFixed(1)}, ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+    }
+    return d;
+  };
+
+  const wBands = [
+    { id: 'D', lo: 0,  hi: 35,  col: '#94A3B8' },
+    { id: 'C', lo: 35, hi: 55,  col: '#F59E0B' },
+    { id: 'B', lo: 55, hi: 72,  col: '#38BDF8' },
+    { id: 'A', lo: 72, hi: 88,  col: '#34D399' },
+    { id: 'S', lo: 88, hi: 100, col: '#A78BFA' },
+  ];
+  const bandDefs = wBands.map(b => {
+    const isCur = b.id === myGr.g;
+    return `
+      <linearGradient id="rkwBand_${b.id}" gradientUnits="userSpaceOnUse" x1="${padL}" y1="0" x2="${W - padR}" y2="0">
+        <stop offset="0%" stop-color="${b.col}" stop-opacity="${isCur ? 0.20 : 0.075}"/>
+        <stop offset="56%" stop-color="${b.col}" stop-opacity="${isCur ? 0.08 : 0.025}"/>
+        <stop offset="100%" stop-color="${b.col}" stop-opacity="0"/>
+      </linearGradient>`;
+  }).join('');
+
+  const bandsSvg = wBands.map(b => {
+    const yT = Math.round(yOf(b.hi));
+    const yB = Math.round(yOf(b.lo));
+    const bh = Math.max(0, yB - yT);
+    const isCur = b.id === myGr.g;
+    const midY = yT + bh / 2 + 4;
+    return `
+      <g>
+        <rect x="${padL}" y="${yT}" width="${plotW}" height="${bh}" fill="url(#rkwBand_${b.id})" shape-rendering="crispEdges"/>
+        ${isCur ? `<rect x="${padL}" y="${yT}" width="3" height="${bh}" fill="${b.col}" shape-rendering="crispEdges"/>` : ''}
+        ${b.lo > 0 ? `<line x1="${padL}" y1="${yB}" x2="${W - padR}" y2="${yB}" stroke="${b.col}" stroke-opacity="0.16" stroke-width="1"/>` : ''}
+        <text x="${padL - 10}" y="${midY.toFixed(1)}" text-anchor="end" fill="${b.col}" font-size="${isCur ? 12.5 : 11}" font-weight="${isCur ? 800 : 600}">${b.id}</text>
+        <text x="${padL - 32}" y="${midY.toFixed(1)}" text-anchor="end" fill="var(--faint)" font-size="9.5" font-weight="600">${b.lo}</text>
+      </g>`;
+  }).join('');
+
+  // Friend weekly curves & end pins
+  const peerCurvesSvg = [];
+  const peerPinsHtml = peers.map((u, idx) => {
+    const s = Array.isArray(u?.series?.grade) ? u.series.grade : [];
+    if (!s.length) return '';
+    const pts = s.map((v, i) => [xOf(i), yOf(Number(v) || 0)]);
+    const lastSc = Math.round(Number(s[s.length - 1]) || 0);
+    const pg = gradeOfScore(lastSc);
+    const [ex, eyRaw] = pts[pts.length - 1];
+    const ey = Math.min(eyRaw, padT + plotH - 10);
+    const col = u.avatar_color || pg.col;
+    const init = (u.display_name || u.username || '?').slice(0, 1).toUpperCase();
+    peerCurvesSvg.push(`<path class="rk-friend-curve" data-rkw-fcurve="${esc(u.id)}" d="${smooth(pts)}" fill="none" stroke="${col}" stroke-width="1.8" stroke-linecap="round" opacity="0.48"/>`);
+    const xPct = (ex / W) * 100;
+    const yPct = (ey / H) * 100;
+    return `
+      <button type="button" class="rk-3d-friend" data-rkw-friend="${esc(u.id)}" style="left:${xPct.toFixed(2)}%;top:${yPct.toFixed(2)}%;--z-scale:0.84;--z-op:0.74;--z-blur:0px;--z-idx:${10 - idx}" aria-label="${esc(u.display_name || u.username)} · ${pg.g} ${lastSc}">
+        <span class="rk-slide-pill${xPct < 36 ? ' slide-right' : ''}">
+          <span class="rk-sp-name">${esc(u.display_name || u.username)}</span>
+          <span class="rk-sp-known">${pg.g} ${lastSc}</span>
+          <span class="rk-sp-go">Compare →</span>
+        </span>
+        <span class="rk-3d-av" style="background:${esc(col)};--rk-c:${pg.col}">${u.avatar_url ? `<img src="${esc(u.avatar_url)}" alt="">` : esc(init)}</span>
+      </button>`;
+  }).join('');
+
+  const myPts = mySeries.map((v, i) => [xOf(i), yOf(Number(v) || 0)]);
+  const myD = smooth(myPts);
+  const baseY = (padT + plotH).toFixed(1);
+  const [mxEnd, myEnd] = myPts.length ? myPts[myPts.length - 1] : [xOf(0), yOf(0)];
+  const myAreaD = myD ? `${myD} L ${mxEnd.toFixed(1)} ${baseY} L ${myPts[0][0].toFixed(1)} ${baseY} Z` : '';
+
+  const meCol = meUser?.avatar_color || myGr.col;
+  const meInit = (meUser?.display_name || meUser?.username || '?').slice(0, 1).toUpperCase();
+  const meHelmHtml = myPts.length ? `
+    <div class="rk-helm-me" style="left:${((mxEnd / W) * 100).toFixed(2)}%;top:${((myEnd / H) * 100).toFixed(2)}%;--rk-c:${myGr.col}">
+      <span class="rk-slide-pill${(mxEnd / W) * 100 < 36 ? ' slide-right' : ''}">
+        <span class="rk-sp-name">${esc(meUser?.display_name || meUser?.username || 'You')}</span>
+        <span class="rk-sp-known">${myGr.g} ${curScore} pts</span>
+      </span>
+      <span class="rk-helm-av" style="background:${esc(meCol)};--rk-c:${myGr.col}">
+        ${meUser?.avatar_url ? `<img src="${esc(meUser.avatar_url)}" alt="">` : esc(meInit)}
+      </span>
+    </div>` : '';
+
+  const dayNames = ['Prev Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const xTicks = Array.from({ length: nSlots }, (_, i) => {
+    const isTodaySlot = week.is_current && i === mySeries.length - 1;
+    const lbl = isTodaySlot ? 'Today' : (dayNames[i] || (dates[i] ? dates[i].slice(5) : ''));
+    return `<text x="${xOf(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="${isTodaySlot ? 'var(--text)' : 'var(--faint)'}" font-size="10" font-weight="${isTodaySlot ? 700 : 600}">${esc(lbl)}</text>`;
+  }).join('');
+
+  const sliceW = Math.max(24, plotW / Math.max(1, nSlots - 1));
+  const hitsSvg = mySeries.map((sc, i) => {
+    const val = Math.round(Number(sc) || 0);
+    const prev = i > 0 ? Math.round(Number(mySeries[i - 1]) || 0) : val;
+    const delta = val - prev;
+    const g = gradeOfScore(val);
+    const dLbl = dates[i] ? `${dayNames[i] || ''} (${dates[i].slice(5)})` : (dayNames[i] || '');
+    return `<rect class="rkw-hit-slice" data-rkw-x="${xOf(i).toFixed(1)}" data-rkw-y="${yOf(val).toFixed(1)}" data-rkw-date="${esc(dLbl.trim())}" data-rkw-score="${val}" data-rkw-delta="${delta}" data-rkw-grade="${g.g}" data-rkw-col="${g.col}" x="${(xOf(i) - sliceW / 2).toFixed(1)}" y="${padT}" width="${sliceW.toFixed(1)}" height="${plotH}" fill="transparent" style="cursor:crosshair"/>`;
+  }).join('');
+
+  const wHrs = ((Number(meUser?.week_secs || 0)) / 3600).toFixed(1);
+  const wWords = Number(meUser?.words_gained_7d || 0);
+  const wCards = Number(meUser?.cards_7d || 0);
+  const wStreak = Number(meUser?.streak_days || 0);
+  const canPrev = week.can_prev !== false;
+  const canNext = !!week.can_next;
+
+  return `
+    <div class="rk-monolith-hd">
+      <div class="rk-monolith-hd-l">
+        <span class="rk-monolith-lbl"><i style="background:${myGr.col}"></i>Weekly Rank Trajectory</span>
+        <span class="rk-weekly-badge" style="--rk-c:${myGr.col}">${myGr.g} ${curScore}</span>
+        <span class="rk-week-nav" role="group" aria-label="Switch week">
+          <button type="button" class="rk-wk-arrow" data-rkw-step="-1"${canPrev ? '' : ' disabled'} title="Previous week">‹</button>
+          <span class="rk-wk-lbl">${esc(week.label || 'This Week')}</span>
+          <button type="button" class="rk-wk-arrow" data-rkw-step="1"${canNext ? '' : ' disabled'} title="Next week">›</button>
+        </span>
+      </div>
+      <div class="rk-monolith-hd-r">
+        <button type="button" class="rk-flip-btn" data-rk-flip="0" title="Flip back to Fluency Trajectory">${flipIconSvg}<span>Fluency</span></button>
+      </div>
+    </div>
+    <div class="vp-rank-map">
+      <div class="rk-graph-shell" id="rkw-graph-shell">
+        <div class="rk-graph-tip" id="rkw-graph-tip"></div>
+        <div class="rk-depth-friends">${peerPinsHtml}${meHelmHtml}</div>
+        <svg class="rk-graph-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+          <defs>
+            ${bandDefs}
+            <linearGradient id="rkwLineGrad" gradientUnits="userSpaceOnUse" x1="${padL}" y1="0" x2="${mxEnd.toFixed(1)}" y2="0">
+              <stop offset="0%" stop-color="${myGr.col}" stop-opacity="0.72"/>
+              <stop offset="72%" stop-color="${myGr.col}"/>
+              <stop offset="100%" stop-color="#FFFFFF"/>
+            </linearGradient>
+            <linearGradient id="rkwAreaGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="${myGr.col}" stop-opacity="0.20"/>
+              <stop offset="100%" stop-color="${myGr.col}" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          ${bandsSvg}
+          ${peerCurvesSvg.join('')}
+          ${myAreaD ? `<path d="${myAreaD}" fill="url(#rkwAreaGrad)"/>` : ''}
+          ${myD ? `<path d="${myD}" fill="none" stroke="url(#rkwLineGrad)" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
+          <line id="rkw-cross-x" x1="${mxEnd.toFixed(1)}" y1="${padT}" x2="${mxEnd.toFixed(1)}" y2="${baseY}" stroke="var(--svg-cross)" stroke-dasharray="3 3" opacity="0"/>
+          <circle id="rkw-hover-dot" cx="${mxEnd.toFixed(1)}" cy="${myEnd.toFixed(1)}" r="5" fill="var(--svg-av-bg)" stroke="${myGr.col}" stroke-width="2.5" opacity="0"/>
+          ${xTicks}
+          ${hitsSvg}
+        </svg>
+      </div>
+      <div class="rk-legend-row">
+        <div class="rk-legend-items">
+          <span class="rk-leg-dot"><i style="background:${myGr.col}"></i>${wHrs}h · ${wStreak}d streak · +${wWords}語${wCards ? ` · ${wCards} cards` : ''}</span>
+        </div>
+        <span style="font-size:10.5px;color:var(--muted)">Hover curve or icons to inspect</span>
+      </div>
+    </div>`;
+}
+
 function renderVocabRankCard() {
   const el = $('#vp-rank-card');
   if (!el) return;
@@ -1287,6 +1512,7 @@ function renderVocabRankCard() {
   const inProfileMonolith = !!el.closest('#v-profile');
   const mapOpen = inProfileMonolith ? true : rankMapExpanded;
   const rkPaceStr = `~+${effPacePerDay} core/day${daysToNext > 0 ? ` · ${esc(rk.next_label || '')} in ~${daysToNext}d` : ''}`;
+  const flipIconSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`;
   const headerHtml = inProfileMonolith
     ? `
       <div class="rk-monolith-hd">
@@ -1300,6 +1526,7 @@ function renderVocabRankCard() {
             <button type="button" class="rk-scale-btn${rankGraphScale === 'horizon' ? ' on' : ''}" data-rk-scale="horizon">Horizon</button>
             <button type="button" class="rk-scale-btn${rankGraphScale === 'full' ? ' on' : ''}" data-rk-scale="full">Full</button>
           </div>
+          <button type="button" class="rk-flip-btn" data-rk-flip="1" title="Flip to Weekly Rank Trajectory">${flipIconSvg}<span>Weekly</span></button>
         </div>
       </div>`
     : `
@@ -1321,7 +1548,7 @@ function renderVocabRankCard() {
           <button type="button" class="vp-rank-toggle" id="vp-rank-map-btn">${rankMapExpanded ? 'Hide ▴' : 'Show ▾'}</button>
         </div>
       </div>`;
-  el.innerHTML = `
+  const frontContentHtml = `
     ${headerHtml}
     <div class="vp-rank-map" id="vp-rank-map"${mapOpen ? '' : ' hidden'}>
       <div class="rk-graph-shell" id="rk-graph-shell">
@@ -1380,6 +1607,18 @@ function renderVocabRankCard() {
       </div>
     </div>`;
 
+  if (inProfileMonolith) {
+    el.innerHTML = `
+      <div class="rk-flip-stage">
+        <div class="rk-flip-inner${rankGraphFlipped ? ' flipped' : ''}" id="rk-flip-inner">
+          <div class="rk-flip-face front">${frontContentHtml}</div>
+          <div class="rk-flip-face back">${buildWeeklyTrajectoryBackHtml(rk)}</div>
+        </div>
+      </div>`;
+  } else {
+    el.innerHTML = frontContentHtml;
+  }
+
   // Wire Hide/Show + Horizon/Full Scale toggle + Friend 3D avatar hover (highlights curve + CSS slide-out pill!) & click
   const rkExploreBtn = el.querySelector('[data-open-known-explorer]');
   if (rkExploreBtn) {
@@ -1403,6 +1642,81 @@ function renderVocabRankCard() {
       renderVocabRankCard();
     };
   });
+  // Wire 3D Fluency <-> Weekly Rank Trajectory Flip Card + Week navigation + Weekly hover slices!
+  el.querySelectorAll('[data-rk-flip]').forEach(b => {
+    b.onclick = () => {
+      const nextFlip = b.dataset.rkFlip === '1';
+      rankGraphFlipped = nextFlip;
+      const inner = el.querySelector('#rk-flip-inner');
+      if (inner) inner.classList.toggle('flipped', nextFlip);
+      if (nextFlip) {
+        const key = `${meId}:${rankWeeklyOffset}`;
+        if (!rankWeeklyCache.has(key)) {
+          ensureRankWeeklyData(rankWeeklyOffset).then(d => {
+            if (d && rankGraphFlipped) renderVocabRankCard();
+          });
+        }
+      }
+    };
+  });
+  el.querySelectorAll('[data-rkw-step]').forEach(b => {
+    b.onclick = () => {
+      if (b.disabled) return;
+      const step = Number(b.dataset.rkwStep || 0);
+      rankWeeklyOffset = Math.min(0, rankWeeklyOffset + step);
+      ensureRankWeeklyData(rankWeeklyOffset).then(() => renderVocabRankCard());
+    };
+  });
+  el.querySelectorAll('[data-rkw-friend]').forEach(fb => {
+    const fid = fb.dataset.rkwFriend;
+    fb.addEventListener('pointerenter', () => {
+      const p = el.querySelector(`[data-rkw-fcurve="${CSS.escape(fid)}"]`);
+      if (p) p.classList.add('hi');
+    });
+    fb.addEventListener('pointerleave', () => {
+      const p = el.querySelector(`[data-rkw-fcurve="${CSS.escape(fid)}"]`);
+      if (p) p.classList.remove('hi');
+    });
+    fb.onclick = () => {
+      if (fid && typeof openPeerProfile === 'function') openPeerProfile(fid);
+    };
+  });
+  const wShell = $('#rkw-graph-shell');
+  const wTip = $('#rkw-graph-tip');
+  const wCrossX = $('#rkw-cross-x');
+  const wDot = $('#rkw-hover-dot');
+  if (wShell && wTip) {
+    el.querySelectorAll('.rkw-hit-slice').forEach(sl => {
+      sl.addEventListener('pointerenter', () => {
+        const x = Number(sl.dataset.rkwX || 0);
+        const y = Number(sl.dataset.rkwY || 0);
+        const sc = Number(sl.dataset.rkwScore || 0);
+        const delta = Number(sl.dataset.rkwDelta || 0);
+        const col = sl.dataset.rkwCol || '#38BDF8';
+        if (wCrossX) { wCrossX.setAttribute('x1', x); wCrossX.setAttribute('x2', x); wCrossX.setAttribute('opacity', '1'); }
+        if (wDot) { wDot.setAttribute('cx', x); wDot.setAttribute('cy', y); wDot.setAttribute('stroke', col); wDot.setAttribute('opacity', '1'); }
+        const xPct = (x / W) * 100;
+        const yPct = (y / H) * 100;
+        wTip.classList.toggle('flip-left', xPct > 62);
+        wTip.style.left = `${xPct.toFixed(2)}%`;
+        wTip.style.top = `${yPct.toFixed(2)}%`;
+        const dStr = delta > 0 ? `<span style="color:#34D399;font-weight:700">+${delta}</span>` : (delta < 0 ? `<span style="color:#FB7185;font-weight:700">${delta}</span>` : '');
+        wTip.innerHTML = `<span style="font-size:11px;opacity:.75">${esc(sl.dataset.rkwDate || '')}</span><b style="font-size:12.5px;color:${col}">${esc(sl.dataset.rkwGrade || '')} ${sc}</b>${dStr}`;
+        wTip.classList.add('show');
+      });
+    });
+    wShell.addEventListener('pointerleave', () => {
+      wTip.classList.remove('show');
+      if (wCrossX) wCrossX.setAttribute('opacity', '0');
+      if (wDot) wDot.setAttribute('opacity', '0');
+    });
+  }
+  if (inProfileMonolith && !rankWeeklyCache.has(`${meId}:${rankWeeklyOffset}`)) {
+    // Pre-warm current week's data quietly in background so flipping feels instantaneous!
+    ensureRankWeeklyData(rankWeeklyOffset).then(d => {
+      if (d && rankGraphFlipped) renderVocabRankCard();
+    });
+  }
   const shell = $('#rk-graph-shell');
   const tip = $('#rk-graph-tip');
   const crossX = $('#rk-cross-x');

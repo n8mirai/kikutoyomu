@@ -151,9 +151,16 @@ impl LocalJmDict {
                 .or_insert(sc);
         };
 
-        // 1. Exact kanji/kana matches for raw query, hiragana form, Sudachi deinflected lemmas, and romaji->hiragana
+        // 1. Exact kanji/kana matches for raw query, hiragana form, Sudachi deinflected lemmas, and romaji->hiragana.
+        // Avoid boosting rare ateji kanji aliases (e.g. `留` -> `ルーブル`) ahead of real kanji headwords & compounds!
         for id in self.get_ids_flex(q) {
-            bump(id, 420);
+            let is_rare_ateji_only = self.words.get(id as usize).is_some_and(|w| {
+                let any_exact_nonrare_kanji = w.kanji.iter().any(|(k, _, rare)| k == q && !*rare);
+                let any_exact_kana = w.kana.iter().any(|(r, _, _)| r == q || r == &q_hira);
+                let has_rare_kanji_match = w.kanji.iter().any(|(k, _, rare)| k == q && *rare);
+                has_rare_kanji_match && !any_exact_nonrare_kanji && !any_exact_kana
+            });
+            bump(id, if is_rare_ateji_only { 150 } else { 420 });
         }
         if q_hira != q {
             for id in self.get_ids(&q_hira) {
@@ -188,12 +195,13 @@ impl LocalJmDict {
                     let mut hit_sc: i32 = 0;
                     for (k, common, rare) in &w.kanji {
                         if k == needle_raw {
-                            hit_sc = hit_sc.max(if *common { 430 } else if *rare { 360 } else { 400 });
+                            hit_sc = hit_sc.max(if *common { 430 } else if *rare { 150 } else { 400 });
                         } else if k.starts_with(needle_raw) {
                             let len_diff = (k.chars().count().saturating_sub(n_chars)) as i32;
                             hit_sc = hit_sc.max(260 - len_diff.min(10) * 8 + if *common { 28 } else { 0 });
-                        } else if n_chars >= 2 && k.contains(needle_raw) {
-                            hit_sc = hit_sc.max(150 + if *common { 20 } else { 0 });
+                        } else if k.contains(needle_raw) {
+                            let len_diff = (k.chars().count().saturating_sub(n_chars)) as i32;
+                            hit_sc = hit_sc.max(165 - len_diff.min(10) * 5 + if *common { 24 } else { 0 });
                         }
                     }
                     for (r, common, rare) in &w.kana {
@@ -233,8 +241,25 @@ impl LocalJmDict {
                     if needle_hira != needle_raw {
                         scan_prefix(needle_hira, 1200);
                     }
-                    // Only fall back to substring scan on kanji if prefix results are sparse (< max_out) and query is >= 2 chars
-                    if pfx_hits < max_out && n_chars >= 2 {
+                    // O(1) single-kanji inverted index: ensures EVERY kanji (including bound/non-initial kanji like 昧/躇/曜/眺)
+                    // immediately surfaces all compounds containing it, ranked by frequency!
+                    if n_chars == 1 {
+                        if let Some(ch) = needle_raw.chars().next() {
+                            if ('\u{4E00}'..='\u{9FFF}').contains(&ch) {
+                                if let Some(ids) = self.kanji_char_index.get(&ch) {
+                                    for &id in ids.iter().take(2400) {
+                                        score_jp_candidate(id, &mut bump);
+                                    }
+                                } else if pfx_hits < max_out {
+                                    for (idx, w) in self.words.iter().enumerate() {
+                                        if w.kanji.iter().any(|(k, _, _)| k.contains(ch)) {
+                                            score_jp_candidate(idx as u32, &mut bump);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if pfx_hits < max_out && n_chars >= 2 {
                         for (idx, w) in self.words.iter().enumerate() {
                             if w.kanji.iter().any(|(k, _, _)| k.contains(needle_raw)) {
                                 score_jp_candidate(idx as u32, &mut bump);

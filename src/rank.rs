@@ -209,10 +209,21 @@ pub fn grammar_progress_sig(app_root: &Path, acct_id: &str) -> String {
     }
 }
 
-/// Loads `(settled, reading, total)` grammar counts for an account from the cached corpus + per-account progress.
-pub fn load_grammar_counts(app_root: &Path, acct_id: &str) -> (usize, usize, usize) {
+/// Loads `(settled, reading, total)` grammar counts for an account from the cached corpus + per-account progress,
+/// hydrated with the exact same Bayesian `auto_settled` continuum model as Grammar Cinema.
+pub fn load_grammar_counts_for_vocab(
+    app_root: &Path,
+    acct_id: &str,
+    known: &BTreeSet<String>,
+    freq: Option<&FreqStore>,
+) -> (usize, usize, usize) {
     let corpus = crate::grammar::load_corpus(app_root);
     let gprog = crate::grammar::load_progress(app_root, acct_id);
+    if !corpus.is_empty() && !known.is_empty() {
+        let mut vs = crate::vocab::VocabStore::default();
+        vs.known = known.clone();
+        crate::grammar::hydrate_auto_settled_for_vocab(&corpus, &gprog, &vs, freq);
+    }
     let mut total = 0usize;
     let mut settled = 0usize;
     let mut reading = 0usize;
@@ -534,7 +545,7 @@ pub fn compute_rank_cached(
             return hit.clone();
         }
     }
-    let (g_settled, g_reading, g_total) = load_grammar_counts(app_root, acct_id);
+    let (g_settled, g_reading, g_total) = load_grammar_counts_for_vocab(app_root, acct_id, known, freq);
     let val = compute_rank_json(known, freq, g_settled, g_reading, g_total);
     if let Ok(mut w) = rank_cache().write() {
         if w.len() > 256 {
@@ -576,7 +587,7 @@ pub fn compute_rank_scaled_historical(
     }
     let ratio = ((historical_known_count as f64) / (live_n as f64)).clamp(0.0, 1.0);
     let live_m = measure_vocab_kanji(known_live, freq);
-    let (g_settled, g_reading, g_total) = load_grammar_counts(app_root, acct_id);
+    let (g_settled, g_reading, g_total) = load_grammar_counts_for_vocab(app_root, acct_id, known_live, freq);
 
     let scaled_native = ((live_m.native_count as f64) * ratio).round() as usize;
     let scaled_native = scaled_native.min(historical_known_count);

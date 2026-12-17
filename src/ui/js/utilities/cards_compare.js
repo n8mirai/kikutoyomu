@@ -2460,7 +2460,7 @@ let cmpMeCardsLimit = 4;
 let cmpThemCardsLimit = 4;
 let cmpMeDeckIdx = 0;
 let cmpThemDeckIdx = 0;
-const CMP_COIN_LANE_SIZE = 10;
+const CMP_COIN_LANE_SIZE = 1;
 const CMP_FLEX_COOLDOWN_DAYS = 7;
 const CMP_FLEX_COOLDOWN_MS = CMP_FLEX_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
 const CMP_FLEX_COOLDOWN_PREFIX = 'sango_flex_cooldown_v1:';
@@ -2740,7 +2740,7 @@ function syncCompareFlexWordInPlace(w, newStatus, altWord = '') {
         if (emptyEl) emptyEl.remove();
         const existingCoins = liveLane.querySelectorAll('.td-coin');
         let evictedW = '';
-        if (existingCoins.length >= 10) {
+        if (existingCoins.length >= CMP_COIN_LANE_SIZE) {
           const lastCoin = existingCoins[existingCoins.length - 1];
           evictedW = lastCoin?.dataset?.calChip || '';
           if (evictedW) cmpFlexShown.delete(evictedW);
@@ -2751,10 +2751,9 @@ function syncCompareFlexWordInPlace(w, newStatus, altWord = '') {
         tmp.innerHTML = renderCoinTokenHtml(liveItem, 0);
         const restoredEl = tmp.firstElementChild;
         if (restoredEl) liveLane.insertBefore(restoredEl, liveLane.firstElementChild);
-        liveLane.querySelectorAll('.td-coin').forEach((el, i) => el.classList.toggle('is-lead', i === 0));
         updateLiveKataPillCount();
-      if (window.SangoPoker3D && typeof window.SangoPoker3D.restoreChip === 'function') {
-          window.SangoPoker3D.restoreChip(buildPokerChipDescriptor(liveItem, 0), 'claim', evictedW, 0);
+        if (window.SangoPoker3D && typeof window.SangoPoker3D.restoreChip === 'function') {
+          window.SangoPoker3D.restoreChip(buildPokerChipDescriptor(liveItem), 'claim', evictedW, 0);
         }
       }
     }
@@ -3325,12 +3324,12 @@ function renderTradeCardTile(c, side, themObj) {
   });
 }
 
-function buildPokerChipDescriptor(item, idx = 0) {
+function buildPokerChipDescriptor(item) {
   const w = typeof item === 'string' ? item : (item.word || '');
   const rk = typeof item === 'string' ? null : item.freq_rank;
   const isKata = isKatakanaFlexItem(item);
   const sub = isKata ? 'カタカナ' : (rk ? `#${Number(rk).toLocaleString()}` : '');
-  return { word: w, sub, isKata, isLead: idx === 0 };
+  return { word: w, sub, isKata, isLead: false };
 }
 
 function renderCoinTokenHtml(item, idx = 0) {
@@ -3340,7 +3339,7 @@ function renderCoinTokenHtml(item, idx = 0) {
   const subTag = isKata ? 'カタカナ' : (rk ? `#${Number(rk).toLocaleString()}` : '');
   const lenCls = w.length >= 6 ? ' is-long' : (w.length >= 4 ? ' is-med' : '');
   return `
-    <div class="td-coin tok${isKata ? ' is-kata' : ''}${idx === 0 ? ' is-lead' : ''}${lenCls}" data-cal-chip="${esc(w)}" data-td-coin-claim="${esc(w)}" data-word="${esc(w)}" data-surf="${esc(w)}" data-pos="" data-ctx="${esc(w)}" data-autoign="0" style="--stagger:${Math.min(idx, 8) * 28}ms" role="button" tabindex="0" aria-label="${esc(w)}">
+    <div class="td-coin tok${isKata ? ' is-kata' : ''}${lenCls}" data-cal-chip="${esc(w)}" data-td-coin-claim="${esc(w)}" data-word="${esc(w)}" data-surf="${esc(w)}" data-pos="" data-ctx="${esc(w)}" data-autoign="0" style="--stagger:${Math.min(idx, 8) * 28}ms" role="button" tabindex="0" aria-label="${esc(w)}">
       <button type="button" class="td-coin-skip" data-td-coin-skip="${esc(w)}" aria-label="Skip ${esc(w)}">×</button>
       <span class="td-coin-word jp">${esc(w)}</span>
       ${subTag ? `<span class="td-coin-sub">${esc(subTag)}</span>` : ''}
@@ -3722,12 +3721,11 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
             liveLane.insertBefore(restoredEl, refNode);
           }
         }
-        liveLane.querySelectorAll('.td-coin').forEach((el, i) => el.classList.toggle('is-lead', i === 0));
       }
       updateLiveKataPillCount();
       if (window.SangoPoker3D && typeof window.SangoPoker3D.restoreChip === 'function') {
         window.SangoPoker3D.restoreChip(
-          buildPokerChipDescriptor(liveItem, Math.max(0, origLaneIdx)),
+          buildPokerChipDescriptor(liveItem),
           mode,
           replacementWord,
           Math.max(0, origLaneIdx)
@@ -3740,7 +3738,7 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
   const used3d = !!(window.SangoPoker3D && window.SangoPoker3D.shootChip(
     w,
     mode,
-    replacement ? buildPokerChipDescriptor(replacement, 1) : null
+    replacement ? buildPokerChipDescriptor(replacement) : null
   ));
 
   const finishDomSwap = () => {
@@ -3759,7 +3757,6 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
         }
       }
       const remaining = lane.querySelectorAll('.td-coin');
-      remaining.forEach((el, i) => el.classList.toggle('is-lead', i === 0));
       if (!remaining.length) {
         lane.innerHTML = `<div class="td-empty">All synced.</div>`;
       }
@@ -3977,7 +3974,7 @@ function renderCompareView(preserveScroll = false) {
         peerCount: Number(ov.only_them_count || 0),
         meName: me.display_name || '',
         peerName: them.display_name || '',
-        items: coinSlice.map((it, idx) => buildPokerChipDescriptor(it, idx)),
+        items: coinSlice.map(it => buildPokerChipDescriptor(it)),
       });
     } else {
       window.SangoPoker3D.dispose();
@@ -4156,12 +4153,28 @@ if ($('#cmp-shell')) {
     }
   });
 
-  // Right-click any Coin Token to swiftly skip it!
+  // Right-click the hero token to fling it right back onto peer's pile (7d cooldown)!
   $('#cmp-shell').addEventListener('contextmenu', e => {
     const coin = e.target.closest('.td-coin');
     if (!coin) return;
     e.preventDefault();
-    shootTradeCoinEl(coin, false);
+    shootTradeCoinEl(coin, 'return');
+  });
+
+  // Rapid-fire Flex keyboard shortcuts when Peer Trade Desk is visible (← claim to Your pile, → return to Peer's pile for 7d)
+  window.addEventListener('keydown', e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const stage = document.getElementById('td-poker-stage');
+    if (!stage || stage.offsetParent === null) return;
+    const profView = document.getElementById('v-profile');
+    if (!profView || profView.hidden || profView.classList.contains('arena-mode') || profView.classList.contains('dms-mode')) return;
+    if (typeof popOpen !== 'undefined' && popOpen) return;
+    const coin = stage.querySelector('#td-coin-lane .td-coin');
+    if (!coin) return;
+    e.preventDefault();
+    shootTradeCoinEl(coin, e.key === 'ArrowLeft' ? 'claim' : 'return');
   });
 
   $('#cmp-shell').addEventListener('input', e => {

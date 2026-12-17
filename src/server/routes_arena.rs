@@ -1292,6 +1292,10 @@ pub(super) fn handle(
             let grammar_summary = {
                 let corpus = crate::grammar::load_corpus(&app_root);
                 let gprog = crate::grammar::load_progress(&app_root, &acc.id);
+                {
+                    let fg = lb_freq_arc.lock().unwrap();
+                    crate::grammar::hydrate_auto_settled_for_vocab(&corpus, &gprog, &prof.vocab, fg.as_ref());
+                }
                 let mut total = 0usize;
                 let mut settled = 0usize;
                 let mut reading = 0usize;
@@ -1310,19 +1314,14 @@ pub(super) fn handle(
                     } else if st_g == "reading" {
                         reading += 1;
                     }
-                    let key = match entry.jlpt.trim().to_ascii_uppercase().as_str() {
-                        "N5" => "N5",
-                        "N4" => "N4",
-                        "N3" => "N3",
-                        "N2" => "N2",
-                        _ => "N1",
-                    };
-                    let rec = by_lvl.entry(key).or_insert((0, 0, 0));
-                    rec.0 += 1;
-                    if st_g == "settled" {
-                        rec.1 += 1;
-                    } else if st_g == "reading" {
-                        rec.2 += 1;
+                    let ch = crate::grammar::entry_chapter_id(entry);
+                    if let Some(rec) = by_lvl.get_mut(ch) {
+                        rec.0 += 1;
+                        if st_g == "settled" {
+                            rec.1 += 1;
+                        } else if st_g == "reading" {
+                            rec.2 += 1;
+                        }
                     }
                 }
                 let levels: Vec<serde_json::Value> = ["N5", "N4", "N3", "N2", "N1"]
