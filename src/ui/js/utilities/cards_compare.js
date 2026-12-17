@@ -3493,13 +3493,13 @@ function riffleTradeDeck(side, delta) {
     }, 240);
   } else {
     // Deliberate single step back: physically accurate PULL-FROM-BACK arc out from behind back slab onto top!
+    // Keep the existing peek card until newTopCard actually lands on top so prevCard is NEVER shown twice!
     _tdDeckPendingTop[side] = newTopCard;
     const flyer = document.createElement('div');
     flyer.className = `td-deck-flyer ${isThem ? 'is-pull-back-right' : 'is-pull-back-left'}`;
     flyer.innerHTML = renderTradeCardTile(newTopCard, side, them);
     stage.appendChild(flyer);
     stage.classList.add('is-cycling');
-    updatePeek();
     void topSlot.offsetWidth;
     topSlot.classList.add('is-settle-back');
 
@@ -3509,6 +3509,7 @@ function riffleTradeDeck(side, delta) {
       const landed = flyer.firstElementChild;
       if (landed) topSlot.appendChild(landed);
       else topSlot.innerHTML = renderTradeCardTile(newTopCard, side, them);
+      updatePeek();
       flyer.remove();
       stage.classList.remove('is-cycling');
       topSlot.classList.remove('is-settle-back');

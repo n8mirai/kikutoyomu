@@ -6205,24 +6205,23 @@ body:not(.sangos-on) .sangos-wf-tear-btn {
   gap: 8px;
 }
 
-/* Native 3D Flip Card for Fluency Trajectory <-> Weekly Rank Trajectory (Zero height jump, zero clipping!) */
+/* Native 3D Flip Card for Fluency Trajectory <-> Weekly Rank Trajectory.
+ * At rest: 0% 3D transform / 0% perspective so Chromium renders razor-sharp native subpixel text & SVG!
+ * While flipping (.is-flipping): full 3D perspective + rotateX(180deg) animation, then snaps back to crisp native! */
 .rk-flip-stage {
-  perspective: 1400px;
   width: 100%;
+}
+.rk-flip-stage .rk-graph-shell {
+  cursor: pointer;
 }
 .rk-flip-inner {
   position: relative;
   width: 100%;
-  transform-style: preserve-3d;
-  transition: transform .58s cubic-bezier(.22, 1, .36, 1);
-}
-.rk-flip-inner.flipped {
-  transform: rotateX(180deg);
+  transform: none;
+  transform-style: flat;
 }
 .rk-flip-face {
   width: 100%;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -6232,24 +6231,42 @@ body:not(.sangos-on) .sangos-wf-tear-btn {
   z-index: 2;
 }
 .rk-flip-inner:not(.flipped) > .rk-flip-face.back {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
+  display: none;
 }
 .rk-flip-inner.flipped > .rk-flip-face.back {
   position: relative;
   z-index: 2;
 }
 .rk-flip-inner.flipped > .rk-flip-face.front {
+  display: none;
+}
+/* Active 3D flip phase only (~560ms) */
+.rk-flip-stage.is-flipping {
+  perspective: 1400px;
+}
+.rk-flip-stage.is-flipping .rk-flip-inner {
+  transform-style: preserve-3d;
+  transition: transform .54s cubic-bezier(.22, 1, .36, 1);
+}
+.rk-flip-stage.is-flipping .rk-flip-inner.flipped {
+  transform: rotateX(180deg);
+}
+.rk-flip-stage.is-flipping .rk-flip-face {
+  display: flex;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.rk-flip-stage.is-flipping .rk-flip-inner:not(.flipped) > .rk-flip-face.back,
+.rk-flip-stage.is-flipping .rk-flip-inner.flipped > .rk-flip-face.front {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
-.rk-flip-face.front {
-  transform: rotateX(0deg) translateZ(1px);
+.rk-flip-stage.is-flipping .rk-flip-face.front {
+  transform: rotateX(0deg);
 }
-.rk-flip-face.back {
-  transform: rotateX(180deg) translateZ(1px);
+.rk-flip-stage.is-flipping .rk-flip-face.back {
+  transform: rotateX(180deg);
 }
 .rk-flip-btn {
   appearance: none;

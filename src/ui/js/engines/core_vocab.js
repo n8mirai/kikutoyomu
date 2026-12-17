@@ -1235,7 +1235,7 @@ function buildWeeklyTrajectoryBackHtml(rk) {
         <div class="rk-legend-items">
           <span class="rk-leg-dot"><i style="background:${myGr.col}"></i>${wHrs}h · ${wStreak}d streak · +${wWords}語${wCards ? ` · ${wCards} cards` : ''}</span>
         </div>
-        <span style="font-size:10.5px;color:var(--muted)">Hover curve or icons to inspect</span>
+        <span style="font-size:10.5px;color:var(--muted)">Click graph to flip · Hover to inspect</span>
       </div>
     </div>`;
 }
@@ -1437,8 +1437,7 @@ function renderVocabRankCard() {
     const xPct = (fxEnd / W) * 100;
     const yp = (fyEnd / H) * 100;
     const scale = (1 - z * 0.26).toFixed(2);
-    const op = Math.max(0.38, 0.68 - z * 0.34).toFixed(2);
-    const blur = (0.2 + z * 0.65).toFixed(2) + 'px';
+    const op = Math.max(0.50, 0.80 - z * 0.26).toFixed(2);
     const col = f.avatar_color || f.rk.color || '#6366F1';
     const init = (f.display_name || f.username || '?').slice(0, 1).toUpperCase();
     const av = f.avatar_url
@@ -1447,10 +1446,10 @@ function renderVocabRankCard() {
     const slideDirCls = xPct < 36 ? ' slide-right' : '';
     const fCov = f.rk?.coverage_pct ? `~${Math.round(Number(f.rk.coverage_pct))}% cov` : `${f.known_count.toLocaleString()}語`;
     friendCurvesSvg.push(
-      `<path class="rk-friend-curve" data-rk-fcurve="${esc(f.id)}" d="${fPath}" fill="none" stroke="${f.rk.color}" stroke-width="${(2.1 - z * 0.65).toFixed(2)}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}" filter="url(#rkDepthBlur)"/>`
+      `<path class="rk-friend-curve" data-rk-fcurve="${esc(f.id)}" d="${fPath}" fill="none" stroke="${f.rk.color}" stroke-width="${(2.0 - z * 0.50).toFixed(2)}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}"/>`
     );
     return `
-      <button type="button" class="rk-3d-friend" data-rk-friend="${esc(f.id)}" style="left:${xPct.toFixed(2)}%;top:${yp.toFixed(2)}%;--z-scale:${scale};--z-op:${op};--z-blur:${blur};--z-idx:${10 - idx}" aria-label="${esc(f.display_name || f.username)} · ${esc(fCov)} · ${esc(f.rk.full_title)}">
+      <button type="button" class="rk-3d-friend" data-rk-friend="${esc(f.id)}" style="left:${xPct.toFixed(2)}%;top:${yp.toFixed(2)}%;--z-scale:${scale};--z-op:${op};--z-idx:${10 - idx}" aria-label="${esc(f.display_name || f.username)} · ${esc(fCov)} · ${esc(f.rk.full_title)}">
         <span class="rk-slide-pill${slideDirCls}">
           <span class="rk-sp-name">${esc(f.display_name || f.username)}</span>
           <span class="rk-sp-known">${esc(fCov)}</span>
@@ -1603,13 +1602,13 @@ function renderVocabRankCard() {
           <span class="rk-leg-dot"><i style="background:repeating-linear-gradient(90deg,#C4B5FD 0 2px,transparent 2px 5px)"></i>N2 · 国語辞典 (4.5k core)</span>
           <span class="rk-leg-dot"><i style="background:repeating-linear-gradient(90deg,${rk.color} 0 4px,transparent 4px 8px)"></i>Pace (~+${effPacePerDay} core/day${daysToNext > 0 ? ` · ${rk.next_label} in ~${daysToNext}d` : ''})</span>
         </div>
-        <span style="font-size:10.5px;color:var(--muted)">Hover curve or icons to inspect</span>
+        <span style="font-size:10.5px;color:var(--muted)">Click graph to flip · Hover to inspect</span>
       </div>
     </div>`;
 
   if (inProfileMonolith) {
     el.innerHTML = `
-      <div class="rk-flip-stage">
+      <div class="rk-flip-stage" id="rk-flip-stage">
         <div class="rk-flip-inner${rankGraphFlipped ? ' flipped' : ''}" id="rk-flip-inner">
           <div class="rk-flip-face front">${frontContentHtml}</div>
           <div class="rk-flip-face back">${buildWeeklyTrajectoryBackHtml(rk)}</div>
@@ -1642,23 +1641,43 @@ function renderVocabRankCard() {
       renderVocabRankCard();
     };
   });
-  // Wire 3D Fluency <-> Weekly Rank Trajectory Flip Card + Week navigation + Weekly hover slices!
-  el.querySelectorAll('[data-rk-flip]').forEach(b => {
-    b.onclick = () => {
-      const nextFlip = b.dataset.rkFlip === '1';
-      rankGraphFlipped = nextFlip;
-      const inner = el.querySelector('#rk-flip-inner');
-      if (inner) inner.classList.toggle('flipped', nextFlip);
-      if (nextFlip) {
-        const key = `${meId}:${rankWeeklyOffset}`;
-        if (!rankWeeklyCache.has(key)) {
-          ensureRankWeeklyData(rankWeeklyOffset).then(d => {
-            if (d && rankGraphFlipped) renderVocabRankCard();
-          });
-        }
+  // Wire 3D Fluency <-> Weekly Rank Trajectory Flip Card (button OR clicking anywhere on the graph!)
+  // Uses .is-flipping ONLY during the 540ms 3D animation so Chromium keeps text/SVG 100% razor-sharp at rest!
+  const triggerRankFlip = nextFlip => {
+    rankGraphFlipped = !!nextFlip;
+    const stage = el.querySelector('#rk-flip-stage');
+    const inner = el.querySelector('#rk-flip-inner');
+    if (stage && inner) {
+      clearTimeout(stage._flipTimer);
+      stage.classList.add('is-flipping');
+      void stage.offsetWidth;
+      inner.classList.toggle('flipped', rankGraphFlipped);
+      stage._flipTimer = setTimeout(() => {
+        stage.classList.remove('is-flipping');
+      }, 580);
+    }
+    if (rankGraphFlipped) {
+      const key = `${meId}:${rankWeeklyOffset}`;
+      if (!rankWeeklyCache.has(key)) {
+        ensureRankWeeklyData(rankWeeklyOffset).then(d => {
+          if (d && rankGraphFlipped) renderVocabRankCard();
+        });
       }
+    }
+  };
+  el.querySelectorAll('[data-rk-flip]').forEach(b => {
+    b.onclick = ev => {
+      ev.stopPropagation();
+      triggerRankFlip(b.dataset.rkFlip === '1');
     };
   });
+  const flipStageEl = el.querySelector('#rk-flip-stage');
+  if (flipStageEl) {
+    flipStageEl.addEventListener('click', ev => {
+      if (ev.target.closest('button, a, input, [data-rk-scale], [data-rkw-step], [data-rk-flip], [data-rk-friend], [data-rkw-friend], .rk-3d-friend, .rk-helm-me')) return;
+      triggerRankFlip(!rankGraphFlipped);
+    });
+  }
   el.querySelectorAll('[data-rkw-step]').forEach(b => {
     b.onclick = () => {
       if (b.disabled) return;

@@ -2131,9 +2131,8 @@ ruby rt{white-space:nowrap}
 .rk-3d-friend{
   position:absolute;pointer-events:auto;cursor:pointer;border:0;padding:0;background:none;
   transform:translate(-50%,-50%) scale(var(--z-scale,1));
-  opacity:var(--z-op,.58);
-  filter:blur(var(--z-blur,.35px)) saturate(.85);
-  transition:transform .24s var(--spring),opacity .2s ease,filter .2s ease;
+  opacity:var(--z-op,.72);
+  transition:transform .24s var(--spring),opacity .2s ease;
   z-index:var(--z-idx,4);
 }
 .rk-3d-friend:hover{
