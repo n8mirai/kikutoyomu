@@ -2450,6 +2450,7 @@ function toggleCardAudio(cardId, url, btn) {
 /* ================= PROFILE COMPARE / VERSUS ARENA (#v-compare) ================= */
 let compareData = null;
 let compareTargetId = '';
+let compareLoadedVocabRev = -1;
 let compareWordTab = 'only_them'; // 'only_them' | 'only_me' | 'shared_known' | 'shared_learning'
 let compareCardSide = 'them';     // legacy compat
 let cmpTradeFilter = 'all';       // 'all' | 'cards' | 'tokens'
@@ -2751,7 +2752,8 @@ function syncCompareFlexWordInPlace(w, newStatus, altWord = '') {
         const restoredEl = tmp.firstElementChild;
         if (restoredEl) liveLane.insertBefore(restoredEl, liveLane.firstElementChild);
         liveLane.querySelectorAll('.td-coin').forEach((el, i) => el.classList.toggle('is-lead', i === 0));
-        if (window.SangoPoker3D && typeof window.SangoPoker3D.restoreChip === 'function') {
+        updateLiveKataPillCount();
+      if (window.SangoPoker3D && typeof window.SangoPoker3D.restoreChip === 'function') {
           window.SangoPoker3D.restoreChip(buildPokerChipDescriptor(liveItem, 0), 'claim', evictedW, 0);
         }
       }
@@ -2883,8 +2885,12 @@ async function loadCompareView(forceTarget = null, silent = false) {
   }
   try {
     const qs = compareTargetId ? `?target=${encodeURIComponent(compareTargetId)}` : '';
-    compareData = await api('/api/compare' + qs);
+    compareData = await api('/api/compare' + qs, { noCache: true });
+    compareLoadedVocabRev = typeof vocabRev === 'number' ? vocabRev : -1;
     if (compareData?.them?.id) compareTargetId = compareData.them.id;
+    // Fresh server response already carries authoritative cooldown_until + known state,
+    // so clear in-memory session dismissal set and keep localStorage synced!
+    cmpFlexDismissed = new Set();
     renderCompareView(silent);
   } catch (e) {
     if (!silent) shell.innerHTML = `<div class="sub-empty-box">${esc(e.message || 'Could not load comparison')}</div>`;
@@ -3511,12 +3517,65 @@ function riffleTradeDeck(side, delta) {
   }
 }
 
+function computeFlexTokenStats() {
+  const raw = compareData?.overlap?.only_them || [];
+  const cdMap = readFlexCooldownMap();
+  let totalEligible = 0;
+  let onCooldown = 0;
+  let kataLeft = 0;
+  const eligibleUnfiltered = [];
+  for (const it of raw) {
+    const w = typeof it === 'string' ? it : (it?.word || '');
+    if (!w) continue;
+    if (vocab.known?.has(w) || vocab.ignored?.has(w)) continue;
+    if (typeof getWordStatus === 'function') {
+      const st = getWordStatus(w, false);
+      if (st === 'known' || st === 'ignore') continue;
+    }
+    if (isFlexTokenOnCooldown(it, cdMap)) {
+      onCooldown++;
+      continue;
+    }
+    if (cmpFlexDismissed.has(w)) continue;
+    totalEligible++;
+    if (isKatakanaFlexItem(it)) kataLeft++;
+    eligibleUnfiltered.push(it);
+  }
+  const sorted = sortCmpFlexItems(eligibleUnfiltered, cmpThemFlexSort);
+  const viewMatching = filterCmpFlexItems(sorted, cmpThemFlexQuery).length;
+  return { totalEligible, viewMatching, onCooldown, kataLeft };
+}
+
+function formatFlexRemainingHtml(stats) {
+  const s = stats || computeFlexTokenStats();
+  const isSubset = !!(cmpThemFlexQuery.trim() || cmpThemFlexSort === 'katakana');
+  const mainTxt = isSubset
+    ? `<b>${s.viewMatching.toLocaleString()}</b> / ${s.totalEligible.toLocaleString()} left`
+    : `<b>${s.totalEligible.toLocaleString()}</b> left`;
+  const cdTxt = s.onCooldown > 0
+    ? ` <span class="td-rem-sep">·</span> <span class="td-rem-cd" title="${s.onCooldown} token(s) resting on 7-day cooldown">${s.onCooldown.toLocaleString()} on 7d</span>`
+    : '';
+  return mainTxt + cdTxt;
+}
+
 function updateLiveKataPillCount() {
+  if (!compareData?.overlap) return;
+  const stats = computeFlexTokenStats();
+  if (compareData.trade_summary) compareData.trade_summary.katakana_for_me = stats.kataLeft;
   const kataBtn = document.querySelector('#cmp-shell [data-td-coin-sort="katakana"]');
-  if (!kataBtn || !compareData?.overlap) return;
-  const remKata = getCmpFlexEligibleList('only_them').filter(isKatakanaFlexItem).length;
-  if (compareData.trade_summary) compareData.trade_summary.katakana_for_me = remKata;
-  kataBtn.textContent = remKata > 0 ? `カタカナ · ${remKata}` : 'カタカナ';
+  if (kataBtn) {
+    kataBtn.textContent = stats.kataLeft > 0 ? `カタカナ · ${stats.kataLeft}` : 'カタカナ';
+  }
+  const remEl = document.getElementById('td-coin-rem');
+  if (remEl) {
+    const nextHtml = formatFlexRemainingHtml(stats);
+    if (remEl.innerHTML !== nextHtml) {
+      remEl.innerHTML = nextHtml;
+      remEl.classList.remove('is-tick');
+      void remEl.offsetWidth;
+      remEl.classList.add('is-tick');
+    }
+  }
 }
 
 function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
@@ -3583,12 +3642,16 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
     coinEl.classList.add('is-shot-claim');
   } else {
     playTradeHaptic('token-skip');
+    spawnTradeSpark(coinEl, '7d', '#FB7185');
     coinEl.classList.add('is-shot-skip');
     // Put rejected / returned token on a 7-day cooldown & lower its likelihood persistently
     // so it stays off the table for 7d across refreshes and remains marked Unknown!
     const cdUnix = setFlexTokenCooldown(w, CMP_FLEX_COOLDOWN_DAYS);
     if (!fromDictSync && typeof setWordContinuumProb === 'function') {
-      runNoUndo(() => setWordContinuumProb(w, 0.08, { flexCooldownDays: CMP_FLEX_COOLDOWN_DAYS })).catch(() => {});
+      runNoUndo(() => setWordContinuumProb(w, 0.08, { flexCooldownDays: CMP_FLEX_COOLDOWN_DAYS })).catch(err => {
+        console.warn('Flex 7d cooldown save failed:', err);
+        if (typeof toast === 'function') toast(`Could not save 7d cooldown for ${w}`, true);
+      });
     }
     const ovList = compareData?.overlap?.only_them;
     if (Array.isArray(ovList)) {
@@ -3613,7 +3676,11 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
         updateCmpOverlapCountsInPlace(w, prevStatusForUndo || 'unknown');
         await runNoUndo(() => setWordStatus(w, prevStatusForUndo || 'unknown', '', true));
       } else {
-        const restoreP = (prevProbForUndo !== null && Number.isFinite(prevProbForUndo)) ? prevProbForUndo : 0.25;
+        const safePrevStatus = prevStatusForUndo || 'unknown';
+        // Never promote an unknown/learning Likely token (>=70%) to Known when undoing a Return/Trash!
+        const restoreP = (hadExplicitOverride && prevProbForUndo !== null && Number.isFinite(prevProbForUndo))
+          ? (safePrevStatus === 'known' ? prevProbForUndo : Math.min(0.69, prevProbForUndo))
+          : (safePrevStatus === 'learning' ? 0.50 : 0.25);
         if (typeof setWordContinuumProb === 'function') {
           await runNoUndo(() => setWordContinuumProb(w, restoreP, {
             clearFlexCooldown: true,
@@ -3631,6 +3698,7 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
         }
         updateLiveKataPillCount();
       }
+      updateLiveKataPillCount();
 
       // Restore the chip back into the live DOM lane & 3D poker table!
       const liveLane = document.getElementById('td-coin-lane');
@@ -3656,6 +3724,7 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
         }
         liveLane.querySelectorAll('.td-coin').forEach((el, i) => el.classList.toggle('is-lead', i === 0));
       }
+      updateLiveKataPillCount();
       if (window.SangoPoker3D && typeof window.SangoPoker3D.restoreChip === 'function') {
         window.SangoPoker3D.restoreChip(
           buildPokerChipDescriptor(liveItem, Math.max(0, origLaneIdx)),
@@ -3740,7 +3809,9 @@ function renderCompareView(preserveScroll = false) {
   const theirCardsAll = compareData.their_cards || [];
   const forMeI1 = Number(ts.for_me_i1 || 0);
   const forThemI1 = Number(ts.for_them_i1 || 0);
-  const kataForMe = getCmpFlexEligibleList('only_them').filter(isKatakanaFlexItem).length;
+  const flexStats = computeFlexTokenStats();
+  const kataForMe = flexStats.kataLeft;
+  const flexRemHtml = formatFlexRemainingHtml(flexStats);
 
   const meRk = me.rank || computeImmersionRank(me.known_count || 0);
   const thRk = them.rank || computeImmersionRank(them.known_count || 0);
@@ -3842,7 +3913,10 @@ function renderCompareView(preserveScroll = false) {
             <button type="button" class="prof-lg-fbtn${cmpThemFlexSort === 'common' ? ' on' : ''}" data-td-coin-sort="common">Common</button>
             <button type="button" class="prof-lg-fbtn${cmpThemFlexSort === 'rare' ? ' on' : ''}" data-td-coin-sort="rare">Rare</button>
           </div>
-          <input type="search" id="cmp-them-flex-q" class="cmp-flex-q" value="${esc(cmpThemFlexQuery)}" placeholder="Filter…">
+          <div class="td-coin-hd-right">
+            <span class="td-coin-rem" id="td-coin-rem" aria-live="polite">${flexRemHtml}</span>
+            <input type="search" id="cmp-them-flex-q" class="cmp-flex-q" value="${esc(cmpThemFlexQuery)}" placeholder="Filter…">
+          </div>
         </div>
         <div class="td-poker-stage" id="td-poker-stage" data-grab-zone="">
           <canvas class="td-poker-canvas" id="td-poker-canvas" aria-label="3D Wooden Poker Chip Table"></canvas>

@@ -1245,6 +1245,7 @@ impl SharedState {
             user.vocab.clone(),
             user.active_session.clone(),
             user.data.continuum_overrides.clone(),
+            user.data.flex_cooldowns.clone(),
         );
         edit(user);
         // 2-way sync: manual Known / Learning / Unknown edits update continuum_overrides immediately
@@ -1258,6 +1259,7 @@ impl SharedState {
         }
         for w in user.vocab.ignored.difference(&previous.0.ignored) {
             user.data.continuum_overrides.remove(w);
+            user.data.flex_cooldowns.remove(w);
         }
         for w in previous.0.known.difference(&user.vocab.known) {
             if !user.vocab.learning.contains(w) && !user.vocab.ignored.contains(w) {
@@ -1271,7 +1273,12 @@ impl SharedState {
         }
         self.try_save_vocab(acct_id).inspect_err(|_| {
             let user = self.user_mut(acct_id);
-            (user.vocab, user.active_session, user.data.continuum_overrides) = previous;
+            (
+                user.vocab,
+                user.active_session,
+                user.data.continuum_overrides,
+                user.data.flex_cooldowns,
+            ) = previous;
         })
     }
 
@@ -7445,6 +7452,35 @@ mod wave1_audit_regression_tests {
             }
         });
 
+        // Add a peer account with ["動揺", "把握"] in their known words and verify GET /api/compare live updates!
+        {
+            let mut st = state_arc.lock().unwrap();
+            let peer_id = "u-peer-flex-test".to_string();
+            st.accounts.accounts.push(AccountRecord {
+                id: peer_id.clone(),
+                username: "peerflex".into(),
+                display_name: "PeerFlex".into(),
+                avatar_color: "#F43F5E".into(),
+                avatar_url: String::new(),
+                background_url: String::new(),
+                pin_hash: String::new(),
+                onboarded: true,
+                created_at: String::new(),
+            });
+            st.ensure_loaded_account(&peer_id);
+            let pu = st.user_mut(&peer_id);
+            pu.vocab.known.insert("動揺".into());
+            pu.vocab.known.insert("把握".into());
+            let _ = st.try_save_vocab(&peer_id);
+        }
+
+        // Before reject: both tokens active, 0 on cooldown
+        let (c0, b0) = http_raw_request(port, "GET", "/api/compare?target=u-peer-flex-test", &[], "");
+        assert_eq!(c0, 200, "compare before reject failed: {}", b0);
+        let j0: serde_json::Value = serde_json::from_str(&b0).unwrap();
+        assert_eq!(j0["overlap"]["only_them_active_count"].as_u64(), Some(2));
+        assert_eq!(j0["overlap"]["only_them_cooldown_count"].as_u64(), Some(0));
+
         let before = timeutil::now_unix_secs();
         let reject_body = serde_json::json!({
             "word": "動揺",
@@ -7463,6 +7499,15 @@ mod wave1_audit_regression_tests {
         let cd_until = v["cooldown_until"].as_i64().expect("cooldown_until present");
         assert!(cd_until >= before + 7 * 86_400 - 5 && cd_until <= before + 7 * 86_400 + 30);
 
+        // Immediately after reject: GET /api/compare must NOT serve stale cache; 1 active + 1 on 7d cooldown!
+        let (c1, b1) = http_raw_request(port, "GET", "/api/compare?target=u-peer-flex-test", &[], "");
+        assert_eq!(c1, 200);
+        let j1: serde_json::Value = serde_json::from_str(&b1).unwrap();
+        assert_eq!(j1["overlap"]["only_them_active_count"].as_u64(), Some(1));
+        assert_eq!(j1["overlap"]["only_them_cooldown_count"].as_u64(), Some(1));
+        let row_d = j1["overlap"]["only_them"].as_array().unwrap().iter().find(|x| x["word"] == "動揺").unwrap();
+        assert_eq!(row_d["cooldown_until"].as_i64(), Some(cd_until));
+
         // Reload fresh SharedState from disk -> 7d cooldown must survive restart!
         let reloaded = SharedState::load_with_opts(&dir, true);
         let saved_exp = reloaded.get_profile_live("default").flex_cooldowns.get("動揺").copied();
@@ -7478,6 +7523,11 @@ mod wave1_audit_regression_tests {
             &undo_body.to_string(),
         );
         assert_eq!(code_u, 200);
+        let (c2, b2) = http_raw_request(port, "GET", "/api/compare?target=u-peer-flex-test", &[], "");
+        assert_eq!(c2, 200);
+        let j2: serde_json::Value = serde_json::from_str(&b2).unwrap();
+        assert_eq!(j2["overlap"]["only_them_active_count"].as_u64(), Some(2));
+        assert_eq!(j2["overlap"]["only_them_cooldown_count"].as_u64(), Some(0));
         let reloaded_u = SharedState::load_with_opts(&dir, true);
         let prof_u = reloaded_u.get_profile_live("default");
         assert!(

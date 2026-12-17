@@ -1091,7 +1091,6 @@ const SangoPoker3D = (() => {
     let spawn;
     if (mode === 'claim') {
       spawn = getTowerTopPos('me');
-      st.meCount = Math.max(0, st.meCount - 1);
       st.peerCount = st.peerCount + 1;
       rebuildTowers();
       st.meImpactBounce = 0.78;
@@ -1684,7 +1683,8 @@ const SangoPoker3D = (() => {
     else if (st.hoverIdx > idx) st.hoverIdx--;
 
     if (mode === 'claim') {
-      st.meCount++;
+      // Peer's unique lead shrinks by 1 (moving word into shared_known); your gold pile catches & bounces cleanly
+      // while staying proportional to your true unique count (`only_me_count`)!
       st.peerCount = Math.max(0, st.peerCount - 1);
       const dest = getTowerTopPos('me');
       const midX = (slot.x + dest.x) * 0.5;
@@ -1821,7 +1821,6 @@ const SangoPoker3D = (() => {
     let spawn;
     if (mode === 'claim') {
       spawn = getTowerTopPos('me');
-      st.meCount = Math.max(0, st.meCount - 1);
       st.peerCount = st.peerCount + 1;
       rebuildTowers();
       st.meImpactBounce = 0.78;

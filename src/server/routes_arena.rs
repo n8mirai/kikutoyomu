@@ -39,12 +39,25 @@ pub(super) fn handle(
             }.or_else(|| others.first().cloned());
 
             let ck_opt = them_rec.as_ref().map(|tr| {
+                // Include a compact live cooldown fingerprint + 5-min time bucket so 7d cooldown writes,
+                // cloud-sync cooldown merges, and natural cooldown expirations NEVER serve stale compare JSON!
+                let now_bucket = (crate::timeutil::now_unix_secs().max(0) as u64) / 300;
+                let cd_fp = st.loaded_users.get(&me_rec.id).map(|u| {
+                    let mut h: u64 = (u.data.flex_cooldowns.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                    for (k, &v) in &u.data.flex_cooldowns {
+                        h = h.rotate_left(7) ^ (v as u64) ^ (k.len() as u64);
+                    }
+                    h
+                }).unwrap_or(0);
                 (
                     me_rec.id.clone(),
                     tr.id.clone(),
                     st.vocab_rev(&me_rec.id),
                     st.vocab_rev(&tr.id),
-                    cards_global_rev().wrapping_add(st.library_rev.wrapping_mul(31)),
+                    cards_global_rev()
+                        .wrapping_add(st.library_rev.wrapping_mul(31))
+                        .wrapping_add(cd_fp.wrapping_mul(17))
+                        .wrapping_add(now_bucket.wrapping_mul(131)),
                 )
             });
             if let Some(ref ck) = ck_opt {
@@ -418,7 +431,16 @@ pub(super) fn handle(
                                 let likely = p >= crate::knowledge::LIKELY_KNOWN_THRESHOLD;
                                 let larp_pct = ((1.0 - p).clamp(0.02, 0.99) * 100.0).round() as u8;
                                 let is_kata = is_katakana_token(&w);
-                                let cd_until = me_cd.get(&w).copied().filter(|&exp| exp > now_unix);
+                                // Check BOTH raw surface and JMdict canonical spelling so orthography variants
+                                // placed on 7d cooldown NEVER leak back onto the table after a refresh!
+                                let raw_exp = me_cd.get(&w).copied().unwrap_or(0);
+                                let canon_exp = jm_ref
+                                    .map(|jm| crate::vocab::canonicalize_word_safe(Some(jm), &w))
+                                    .filter(|c| !c.is_empty() && c != &w)
+                                    .and_then(|c| me_cd.get(&c).copied())
+                                    .unwrap_or(0);
+                                let best_exp = raw_exp.max(canon_exp);
+                                let cd_until = (best_exp > now_unix).then_some(best_exp);
                                 serde_json::json!({
                                     "word": w,
                                     "reading": reading,
@@ -696,6 +718,12 @@ pub(super) fn handle(
             let shared_known_count = shared_known.len();
             let only_me_count = only_me.len();
             let only_them_count = only_them.len();
+            let now_unix_ov = crate::timeutil::now_unix_secs();
+            let only_them_cooldown_count = only_them_rich
+                .iter()
+                .filter(|x| x["cooldown_until"].as_i64().unwrap_or(0) > now_unix_ov)
+                .count();
+            let only_them_active_count = only_them_rich.len().saturating_sub(only_them_cooldown_count);
             let shared_learning_count = shared_learning.len();
             let union_cnt = shared_known_count + only_me_count + only_them_count;
             let overlap_pct = if union_cnt > 0 {
@@ -841,6 +869,8 @@ pub(super) fn handle(
                     "shared_known_count": shared_known_count,
                     "only_me_count": only_me_count,
                     "only_them_count": only_them_count,
+                    "only_them_active_count": only_them_active_count,
+                    "only_them_cooldown_count": only_them_cooldown_count,
                     "shared_learning_count": shared_learning_count,
                     "kanji_overlap": kanji_overlap,
                     "shared_known": shared_known_rich,

@@ -1499,6 +1499,7 @@ function setWordStatus(word, status, _unused = '', skipCompareRerender = false, 
     try {
       const res = await api('/api/vocab', {
         method: 'PUT',
+        keepalive: true,
         acctGen: acctGenSnap,
         accountId: acctSnapshot,
         headers: { 'Content-Type': 'application/json' },
@@ -2236,7 +2237,22 @@ async function setWordContinuumProb(word, prob, opts = null) {
   // Optimistic local state + highlight sync for instant drag feel
   applyWordStatusToSets(reqWord, targetStatus, '', false);
   if (rawWord !== reqWord) applyWordStatusToSets(rawWord, targetStatus, '', false);
-  emitContinuumUpdated(reqWord, clamped, targetStatus, targetStatus, rawWord);
+  if (opts && opts.clearOverride) {
+    purgeContinuumProbCacheForWord(reqWord);
+    if (rawWord && rawWord !== reqWord) purgeContinuumProbCacheForWord(rawWord);
+    delete autopilotState.probs[reqWord];
+    if (rawWord) delete autopilotState.probs[rawWord];
+    if (typeof dictContCache !== 'undefined' && dictContCache instanceof Map) {
+      dictContCache.delete(reqWord);
+      if (rawWord) dictContCache.delete(rawWord);
+    }
+    if (typeof apUiState !== 'undefined' && apUiState?.probs) {
+      delete apUiState.probs[reqWord];
+      if (rawWord) delete apUiState.probs[rawWord];
+    }
+  } else {
+    emitContinuumUpdated(reqWord, clamped, targetStatus, targetStatus, rawWord);
+  }
   syncActiveAccountKnownCountLocal();
   refreshVocabHighlights(reqWord);
   if (typeof syncDictStudioStatusInPlace === 'function') syncDictStudioStatusInPlace(reqWord, targetStatus);
@@ -2254,6 +2270,7 @@ async function setWordContinuumProb(word, prob, opts = null) {
   }
   const res = await api('/api/autopilot/word', {
     method: 'POST',
+    keepalive: true,
     acctGen: acctGenSnap,
     accountId: acctSnap,
     headers: { 'Content-Type': 'application/json' },
@@ -2277,7 +2294,22 @@ async function setWordContinuumProb(word, prob, opts = null) {
   if (finalStatus === 'known' || finalStatus === 'learning') {
     autopilotState.candidates = autopilotState.candidates.filter(c => c && c.word !== canon && c.word !== reqWord);
   }
-  emitContinuumUpdated(canon, finalProb, finalBand, finalStatus, rawWord);
+  if (opts && opts.clearOverride) {
+    purgeContinuumProbCacheForWord(canon);
+    if (rawWord && rawWord !== canon) purgeContinuumProbCacheForWord(rawWord);
+    delete autopilotState.probs[canon];
+    if (rawWord) delete autopilotState.probs[rawWord];
+    if (typeof dictContCache !== 'undefined' && dictContCache instanceof Map) {
+      dictContCache.delete(canon);
+      if (rawWord) dictContCache.delete(rawWord);
+    }
+    if (typeof apUiState !== 'undefined' && apUiState?.probs) {
+      delete apUiState.probs[canon];
+      if (rawWord) delete apUiState.probs[rawWord];
+    }
+  } else {
+    emitContinuumUpdated(canon, finalProb, finalBand, finalStatus, rawWord);
+  }
 
   refreshVocabHighlights(canon);
   if (curTab === 'wordmap' && typeof updateWordMapStatusInPlace === 'function') updateWordMapStatusInPlace(canon);

@@ -1530,8 +1530,11 @@ function renderMyProfilePane() {
     syncProfileDeepPanes(cachedPub);
     if (isPeer && typeof loadCompareView === 'function') {
       const alreadyLoadedSamePeer = !!(compareData && compareData.them && compareData.them.id === targetId && $('#cmp-shell')?.children?.length > 0);
+      const staleVocab = typeof compareLoadedVocabRev === 'number' && typeof vocabRev === 'number' && compareLoadedVocabRev !== vocabRev;
       if (!alreadyLoadedSamePeer) {
         loadCompareView(targetId, false);
+      } else if (staleVocab) {
+        loadCompareView(targetId, true);
       }
     }
     fetchPublicProfileData(targetId, false).then(pub => {
