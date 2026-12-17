@@ -9,12 +9,12 @@
  * ============================================================================ */
 
 const SangoPoker3D = (() => {
-  const CHIP_R = 1.24;
-  const CHIP_H = 0.245;
+  const CHIP_R = 1.46;
+  const CHIP_H = 0.265;
   const CHIP_SEG = 48;
   const MAX_STACK_CHIPS = 192;
-  const ACTIVE_CHIP_SCALE = 1.36;
-  const REST_TILT_X = 0.34; // Angled clearly toward the seated camera (guarded by minChipClearY — zero table clip!)
+  const ACTIVE_CHIP_SCALE = 1.42;
+  const REST_TILT_X = 0.08; // Natural seated tilt on the mahogany — high overhead camera shows full crisp circular faces!
   const REST_ROT_Y = Math.PI * 0.5; // Aligns CylinderGeometry top-cap UV upright toward camera
 
   const st = {
@@ -38,8 +38,10 @@ const SangoPoker3D = (() => {
     peerCount: 0,
     meName: '',
     peerName: '',
-    halfVisW: 11.4,
-    tableSpanW: 26,
+    halfVisW: 22.0,
+    cornerX: 20.2,
+    cornerZ: -7.6,
+    tableSpanW: 80,
 
     // Shared geometries & caches
     chipGeom: null,
@@ -217,30 +219,29 @@ const SangoPoker3D = (() => {
 
     // Central playing-field sanctuary around the foreground tokens
     ctx.beginPath();
-    ctx.roundRect(W * 0.30, H * 0.48, W * 0.40, H * 0.37, 68);
+    ctx.roundRect(W * 0.28, H * 0.44, W * 0.44, H * 0.42, 72);
     ctx.strokeStyle = brassCol;
     ctx.lineWidth = 2.8;
     ctx.stroke();
 
-    // Subtle deep-table perspective flank dividers leading the eye back into the distant chip skylines!
+    // Subtle deep-table perspective flank dividers leading out toward the back-corner chip piles!
     ctx.strokeStyle = brassSoft;
     ctx.lineWidth = 2.2;
-    [0.27, 0.73].forEach(rx => {
+    [0.24, 0.76].forEach(rx => {
       ctx.beginPath();
-      ctx.moveTo(W * rx, H * 0.14);
+      ctx.moveTo(W * rx, H * 0.12);
       ctx.lineTo(W * rx, H * 0.91);
       ctx.stroke();
     });
     ctx.restore();
 
-    // Far-edge seamless atmospheric dissolve — NO hard flat ruler line cutting behind the distant chip towers!
-    // Smoothly fades the distant mahogany horizon into pure transparent space so Dark, Washi, and Arena 3D blend seamlessly!
+    // Far-edge seamless atmospheric dissolve — keeps rich mahogany under the back-corner piles, melts softly beyond!
     ctx.save();
     ctx.globalCompositeOperation = 'destination-in';
     const alphaFade = ctx.createLinearGradient(0, 0, 0, H);
     alphaFade.addColorStop(0.00, 'rgba(0,0,0,0)');
-    alphaFade.addColorStop(0.14, 'rgba(0,0,0,0.45)');
-    alphaFade.addColorStop(0.30, 'rgba(0,0,0,0.96)');
+    alphaFade.addColorStop(0.10, 'rgba(0,0,0,0.58)');
+    alphaFade.addColorStop(0.22, 'rgba(0,0,0,0.98)');
     alphaFade.addColorStop(1.00, 'rgba(0,0,0,1)');
     ctx.fillStyle = alphaFade;
     ctx.fillRect(0, 0, W, H);
@@ -311,14 +312,13 @@ const SangoPoker3D = (() => {
 
     const isWashi = st.theme === 'washi';
     const woodTex = getWoodTex(THREE, st.theme);
-    // IMMERSIVE FULL-WIDTH DEEP-Z ARCHITECTURAL MAHOGANY TABLE:
-    // Fills 100% edge-to-edge across the entire screen width while stretching deep into -Z (z = +6.4 back to -21.6!)
-    // with seamless horizon dissolve + thick sculpted front mahogany lip, brushed-brass reveal, and heavy apron!
-    const TABLE_W = 76.0;
-    const TABLE_D = 28.0;
-    const TABLE_Z = -7.6; // Front lip at z = +6.4 right under your hands; far horizon melts smoothly at z = -21.6!
-    const slabH = 0.72;
-    const skirtH = 1.05;
+    // IMMERSIVE FULL-WIDTH TOP-VIEW ARCHITECTURAL MAHOGANY TABLE:
+    // Fills edge-to-edge across the entire screen width from front lip (z = +7.4) deep past the back corners (z = -18.6)!
+    const TABLE_W = 84.0;
+    const TABLE_D = 26.0;
+    const TABLE_Z = -5.6; // Front lip at z = +7.4 cleanly along the bottom edge; far edge dissolves smoothly at z = -18.6!
+    const slabH = 0.74;
+    const skirtH = 1.10;
     st.tableSpanW = TABLE_W;
     st.tableDepth = TABLE_D;
     st.tableCenterZ = TABLE_Z;
@@ -499,7 +499,7 @@ const SangoPoker3D = (() => {
     ctx.lineWidth = S * 0.012;
     ctx.stroke();
 
-    const medR = R * 0.775;
+    const medR = R * 0.805;
     ctx.beginPath();
     ctx.arc(c, c, medR, 0, Math.PI * 2);
     const medGrad = ctx.createRadialGradient(c * 0.82, c * 0.76, medR * 0.06, c, c, medR);
@@ -552,34 +552,34 @@ const SangoPoker3D = (() => {
       ctx.restore();
     } else if (word) {
       const len = [...word].length;
-      const fontSize = len <= 2 ? S * 0.245
-        : (len === 3 ? S * 0.205
-          : (len === 4 ? S * 0.168
-            : (len === 5 ? S * 0.142
-              : (len <= 7 ? S * 0.114 : S * 0.094))));
+      const fontSize = len <= 2 ? S * 0.275
+        : (len === 3 ? S * 0.232
+          : (len === 4 ? S * 0.190
+            : (len === 5 ? S * 0.160
+              : (len <= 7 ? S * 0.128 : S * 0.106))));
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = `900 ${Math.round(fontSize)}px "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif`;
 
-      const yWord = subTag ? c - S * 0.044 : c + S * 0.004;
+      const yWord = subTag ? c - S * 0.048 : c + S * 0.004;
       if (!isWashi) {
-        ctx.shadowColor = 'rgba(0,0,0,0.72)';
+        ctx.shadowColor = 'rgba(0,0,0,0.78)';
         ctx.shadowBlur = 10;
         ctx.shadowOffsetY = 3;
       }
       ctx.fillStyle = isWashi ? '#0F172A' : '#FFFFFF';
-      ctx.fillText(word, c, yWord, medR * 1.56);
+      ctx.fillText(word, c, yWord, medR * 1.66);
 
       if (subTag) {
         ctx.shadowColor = 'transparent';
         ctx.shadowBlur = 0;
         ctx.shadowOffsetY = 0;
-        ctx.font = `800 ${Math.round(S * 0.062)}px "Plus Jakarta Sans", "Zen Kaku Gothic New", sans-serif`;
+        ctx.font = `800 ${Math.round(S * 0.068)}px "Plus Jakarta Sans", "Zen Kaku Gothic New", sans-serif`;
         ctx.fillStyle = isKata
           ? (isWashi ? '#0284C7' : '#7DD3FC')
-          : (isWashi ? '#475569' : 'rgba(248,250,252,0.68)');
-        ctx.fillText(subTag, c, c + S * 0.15, medR * 1.40);
+          : (isWashi ? '#475569' : 'rgba(248,250,252,0.72)');
+        ctx.fillText(subTag, c, c + S * 0.168, medR * 1.46);
       }
     }
 
@@ -654,16 +654,16 @@ const SangoPoker3D = (() => {
     return { meVis, peerVis };
   }
 
-  // Deep-Z terraced casino skyline — front stacks closer, towering vault stacks receding FAR into -Z distance!
+  // Compact corner vault cluster — hugs the far left & right back corners cleanly (ZERO drift into center tokens!)
   const TOWER_COL_OFFSETS = [
-    { x: 0.0,   z: 0.0,   w: 1.00 }, // Midground hero tower
-    { x: -1.75, z: -2.65, w: 0.96 }, // Mid-back tall skyline column
-    { x: 1.65,  z: -3.10, w: 0.88 }, // Inner-back vault column
-    { x: -3.35, z: -0.80, w: 0.78 }, // Outer flank column
-    { x: -0.85, z: 2.35,  w: 0.58 }, // Near splash stack
-    { x: -2.95, z: -5.45, w: 0.86 }, // Far-back empire tower (deep distance Z!)
-    { x: 0.45,  z: -6.30, w: 0.78 }, // Deep distant horizon stack
-    { x: -4.65, z: -3.95, w: 0.68 }, // Far outer deep skyline
+    { x: 0.0,   z: 0.0,   w: 1.00 }, // Corner hero stack
+    { x: -1.85, z: -2.05, w: 0.96 }, // Outer-back corner tower
+    { x: 1.55,  z: -2.25, w: 0.88 }, // Back-edge vault stack
+    { x: -2.95, z: 0.75,  w: 0.78 }, // Outer side stack
+    { x: -0.75, z: 2.30,  w: 0.56 }, // Near corner splash stack
+    { x: -2.35, z: -4.25, w: 0.86 }, // Deep back-corner empire tower
+    { x: 0.40,  z: -4.45, w: 0.76 }, // Far back corner anchor
+    { x: -3.75, z: -1.95, w: 0.68 }, // Far outer corner flank
   ];
 
   function computeTowerLayout(totalChips, side) {
@@ -693,10 +693,10 @@ const SangoPoker3D = (() => {
       }
     }
 
-    // Place piles deep along -Z on the far left & right flanks of the full-width mahogany expanse!
-    // Huge foreground tokens up close, towering chip skylines receding deep into the distance!
-    const baseX = sign * 13.8;
-    const baseZ = -6.8;
+    // Anchor both piles squarely in the far back-left and back-right CORNERS of the mahogany table!
+    // Uses dynamic st.cornerX computed from the live camera frustum so they hug the corners at any aspect ratio!
+    const baseX = sign * (st.cornerX || 20.2);
+    const baseZ = st.cornerZ ?? -7.6;
     const items = [];
     const hash = (a, b) => {
       const s = Math.sin(a * 127.1 + b * 311.7 + (side === 'me' ? 11.3 : 47.9)) * 43758.5453;
@@ -786,28 +786,28 @@ const SangoPoker3D = (() => {
     inst.instanceMatrix.needsUpdate = true;
   }
 
-  // 2 HUGE, ultra-readable foreground casino rows angled toward your eyes!
+  // 2 GIANT, ultra-readable foreground casino rows centered on the mahogany table!
   function getSlotCoords(idx, totalSlots) {
     const n = Math.max(1, totalSlots);
-    const frontSpanW = 15.8;
+    const frontSpanW = 20.4;
     if (n <= 5) {
       const step = n > 1 ? frontSpanW / (n - 1) : 0;
       const x = -frontSpanW / 2 + idx * step;
       const u = n > 1 ? (idx / (n - 1)) * 2 - 1 : 0;
-      return { x, y: CHIP_H * 0.5, z: 3.15 - (1 - u * u) * 0.44 };
+      return { x, y: CHIP_H * 0.5, z: 2.20 - (1 - u * u) * 0.34 };
     }
     const frontN = Math.ceil(n / 2);
     const backN = n - frontN;
     const isFront = idx < frontN;
     const rowIdx = isFront ? idx : (idx - frontN);
     const rowCount = isFront ? frontN : backN;
-    const rowW = isFront ? frontSpanW : (frontSpanW * 0.91);
+    const rowW = isFront ? frontSpanW : (frontSpanW * 0.94);
     const step = rowCount > 1 ? rowW / (rowCount - 1) : 0;
     const x = -rowW / 2 + rowIdx * step;
     const u = rowCount > 1 ? (rowIdx / (rowCount - 1)) * 2 - 1 : 0;
     const z = isFront
-      ? (4.15 - (1 - u * u) * 0.44)
-      : (-1.55 - (1 - u * u) * 0.36);
+      ? (3.85 - (1 - u * u) * 0.34)
+      : (-1.45 - (1 - u * u) * 0.28);
     return { x, y: CHIP_H * 0.5, z };
   }
 
@@ -818,7 +818,7 @@ const SangoPoker3D = (() => {
       const top = layout[Math.min(vis - 1, layout.length - 1)];
       return { x: top.x, y: top.y + CHIP_H * 1.15, z: top.z };
     }
-    return { x: (side === 'me' ? -1 : 1) * 11.4, y: 0.5, z: -4.8 };
+    return { x: (side === 'me' ? -1 : 1) * (st.cornerX || 20.2), y: 0.5, z: st.cornerZ ?? -7.6 };
   }
 
   function setupEnvironment(THREE, renderer, scene) {
@@ -867,37 +867,31 @@ const SangoPoker3D = (() => {
       st.renderer.setSize(w, h, false);
     }
     const aspect = w / h;
-    st.camera.fov = 46; // Focused wide-angle FOV tilted cleanly down onto the huge foreground tokens!
+    st.camera.fov = 40; // Crisp dealer-eye perspective — minimal edge distortion, giant readable chips!
     st.camera.aspect = aspect;
 
-    // IMMERSIVE FULL-WIDTH CAMERA SOLVER:
-    // Higher viewing angle aimed straight into the giant foreground tokens for effortless legibility
-    // while keeping both deep-Z distant chip empires and the full-width mahogany edge cleanly framed!
-    const zFront = (st.tableCenterZ ?? -7.6) + (st.tableDepth || 28.0) * 0.5;
-    const extremes = [
-      // Foreground active chip rows (HUGE & dead-center readable!)
-      new st.THREE.Vector3(-9.9, 0.2, 4.7),
-      new st.THREE.Vector3(9.9, 0.2, 4.7),
-      new st.THREE.Vector3(-9.2, 1.0, -0.3),
-      new st.THREE.Vector3(9.2, 1.0, -0.3),
-      // Thick beveled front lip + brass reveal + apron near bottom foreground
-      new st.THREE.Vector3(0.0, -1.55, zFront),
-      // Distant deep-Z chip tower skylines (left & right flanks + tall distant crowns!)
-      new st.THREE.Vector3(-18.6, 0.0, -4.6),
-      new st.THREE.Vector3(18.6, 0.0, -4.6),
-      new st.THREE.Vector3(-19.0, 7.0, -12.2),
-      new st.THREE.Vector3(19.0, 7.0, -12.2),
-      new st.THREE.Vector3(-14.6, 7.2, -7.2),
-      new st.THREE.Vector3(14.6, 7.2, -7.2),
-    ];
-    const targetY = 0.58;
-    const targetZ = -0.65; // Aimed right into the active token field!
-    const elevSin = 0.44;  // Steeper top-angled camera (~26°) so chip faces read like crisp print!
+    // HIGH TOP-DOWN OVERHEAD POKER CAMERA (~54° looking straight down over the mahogany table!):
+    // Step 1: Frame the giant 2-row foreground token field + front mahogany lip + back corner depth tightly.
+    const zFront = (st.tableCenterZ ?? -5.6) + (st.tableDepth || 26.0) * 0.5;
+    const targetY = 0.30;
+    const targetZ = -0.85;
+    const elevSin = 0.81;  // Steep ~54° top-down dealer view — crisp full-circle chip readability!
     const elevCos = Math.sqrt(1 - elevSin * elevSin);
     const probe = new st.THREE.Vector3();
 
-    let lo = 11.0;
-    let hi = 34.0;
+    // Base bounds guarantee huge foreground tokens AND room for tall back-corner stacks!
+    const baseExtremes = [
+      new st.THREE.Vector3(-12.8, 0.2, 5.9),
+      new st.THREE.Vector3(12.8, 0.2, 5.9),
+      new st.THREE.Vector3(-12.4, 0.6, -3.5),
+      new st.THREE.Vector3(12.4, 0.6, -3.5),
+      new st.THREE.Vector3(0.0, -1.65, zFront),
+      new st.THREE.Vector3(-14.5, 7.6, -9.8),
+      new st.THREE.Vector3(14.5, 7.6, -9.8),
+    ];
+
+    let lo = 14.0;
+    let hi = 36.0;
     for (let iter = 0; iter < 16; iter++) {
       const mid = (lo + hi) * 0.5;
       st.camera.position.set(0, targetY + mid * elevSin, targetZ + mid * elevCos);
@@ -906,12 +900,12 @@ const SangoPoker3D = (() => {
       st.camera.updateProjectionMatrix();
       let maxAbsX = 0;
       let maxAbsY = 0;
-      for (const pt of extremes) {
+      for (const pt of baseExtremes) {
         probe.copy(pt).project(st.camera);
         if (Math.abs(probe.x) > maxAbsX) maxAbsX = Math.abs(probe.x);
         if (Math.abs(probe.y) > maxAbsY) maxAbsY = Math.abs(probe.y);
       }
-      if (maxAbsX > 0.91 || maxAbsY > 0.91) lo = mid;
+      if (maxAbsX > 0.90 || maxAbsY > 0.92) lo = mid;
       else hi = mid;
     }
     const finalDist = hi;
@@ -919,7 +913,43 @@ const SangoPoker3D = (() => {
     st.camera.lookAt(0, targetY, targetZ);
     st.camera.updateMatrixWorld(true);
     st.camera.updateProjectionMatrix();
-    st.halfVisW = 19.2;
+
+    // Step 2: Dynamically snap both chip piles squarely into the FAR TOP-LEFT & TOP-RIGHT CORNERS
+    // of the visible mahogany surface at z = -7.4, solving against the OUTERMOST chip rim
+    // (baseX + 3.75 + CHIP_R) so even a full-height 192-chip corner vault NEVER clips the screen edge!
+    const cornerZ = -7.4;
+    const outerOffsetX = 3.75 * 0.96 + CHIP_R * 1.08;
+    const rayDir = new st.THREE.Vector3(1, 0, 0);
+    let cxLo = 13.0;
+    let cxHi = 28.0;
+    for (let it = 0; it < 14; it++) {
+      const midX = (cxLo + cxHi) * 0.5;
+      // Check both outer flank and elevated crown of outermost stack so nothing clips right/left edge!
+      rayDir.set(midX + outerOffsetX, 4.6, cornerZ - 1.9).project(st.camera);
+      const xOuter = rayDir.x;
+      rayDir.set(midX + 2.35 * 0.96 + CHIP_R * 1.05, 6.2, cornerZ - 4.1).project(st.camera);
+      const xPeak = Math.max(xOuter, rayDir.x);
+      if (xPeak < 0.93) cxLo = midX;
+      else cxHi = midX;
+    }
+    const prevCornerX = st.cornerX || 20.2;
+    const nextCornerX = Math.max(14.0, Math.min(24.0, (cxLo + cxHi) * 0.5));
+    st.cornerX = nextCornerX;
+    st.cornerZ = cornerZ;
+
+    // Also measure visible half-width near center row for generous fling travel range
+    let hwLo = 14.0;
+    let hwHi = 34.0;
+    for (let it = 0; it < 12; it++) {
+      const midX = (hwLo + hwHi) * 0.5;
+      rayDir.set(midX, 0.5, 0.5).project(st.camera);
+      if (rayDir.x < 0.96) hwLo = midX;
+      else hwHi = midX;
+    }
+    st.halfVisW = Math.max(15.5, (hwLo + hwHi) * 0.5);
+    if (st.meTowerGroup && Math.abs(nextCornerX - prevCornerX) > 0.35) {
+      rebuildTowers();
+    }
   }
 
   function clientToTablePos(clientX, clientY, planeY = 0.92) {
@@ -1000,8 +1030,9 @@ const SangoPoker3D = (() => {
     if (!hit) return g.zone;
 
     const now = performance.now();
-    g.targetX = Math.max(-st.halfVisW * 0.96, Math.min(st.halfVisW * 0.96, hit.x));
-    g.targetZ = Math.max(-9.2, Math.min(7.8, hit.z));
+    const maxDragX = Math.max(st.halfVisW * 1.05, (st.cornerX || 20.2) + 3.2);
+    g.targetX = Math.max(-maxDragX, Math.min(maxDragX, hit.x));
+    g.targetZ = Math.max(-11.5, Math.min(9.2, hit.z));
     g.samples.push({ x: g.targetX, z: g.targetZ, t: now });
     while (g.samples.length > 6 && now - g.samples[0].t > 120) g.samples.shift();
     if (g.samples.length >= 2) {
@@ -1012,14 +1043,15 @@ const SangoPoker3D = (() => {
       g.vz = (last.z - first.z) / dtS;
     }
 
-    // Evaluate live drop/fling zone!
-    const leftThresh = -7.6;
-    const rightThresh = 7.6;
+    // Evaluate live drop/fling zone — generously accepts flings straight toward either back-corner pile!
+    const cornerZoneX = Math.max(10.6, (st.cornerX || 20.2) * 0.62);
+    const inLeftCorner = g.targetX < -cornerZoneX || (g.targetX < -8.6 && g.targetZ < -3.2);
+    const inRightCorner = g.targetX > cornerZoneX || (g.targetX > 8.6 && g.targetZ < -3.2);
     let zone = '';
     if (g.movedPx >= 12) {
-      if (g.targetX < leftThresh || g.vx < -9.2) zone = 'claim';
-      else if (g.targetZ > 5.45 || g.vz > 8.2) zone = 'trash';
-      else if (g.targetX > rightThresh || g.vx > 9.2) zone = 'return';
+      if (inLeftCorner || g.vx < -9.5) zone = 'claim';
+      else if (g.targetZ > 6.35 || g.vz > 8.5) zone = 'trash';
+      else if (inRightCorner || g.vx > 9.5) zone = 'return';
     }
     if (zone !== g.zone) {
       g.zone = zone;
@@ -1037,15 +1069,16 @@ const SangoPoker3D = (() => {
     if (g.movedPx < 10) {
       return { action: 'click', word: g.word };
     }
-    const leftThresh = -7.4;
-    const rightThresh = 7.4;
-    if (g.targetX < leftThresh || g.vx < -8.8) {
+    const cornerZoneX = Math.max(10.2, (st.cornerX || 20.2) * 0.60);
+    const inLeftCorner = g.targetX < -cornerZoneX || (g.targetX < -8.4 && g.targetZ < -3.0);
+    const inRightCorner = g.targetX > cornerZoneX || (g.targetX > 8.4 && g.targetZ < -3.0);
+    if (inLeftCorner || g.vx < -9.0) {
       return { action: 'claim', word: g.word, vx: g.vx, vz: g.vz };
     }
-    if (g.targetZ > 5.25 || g.vz > 7.8) {
+    if (g.targetZ > 6.10 || g.vz > 8.2) {
       return { action: 'trash', word: g.word, vx: g.vx, vz: g.vz };
     }
-    if (g.targetX > rightThresh || g.vx > 8.8) {
+    if (inRightCorner || g.vx > 9.0) {
       return { action: 'return', word: g.word, vx: g.vx, vz: g.vz };
     }
     // Dropped in neutral center -> wobble gently back onto the wooden table!
@@ -1121,8 +1154,8 @@ const SangoPoker3D = (() => {
         const targetLift = isHov ? 0.36 : (s.isLead ? 0.08 : 0.04);
         s.lift += (targetLift - s.lift) * Math.min(1, dt * 13);
 
-        const targetTiltX = isHov ? (0.48 + st.hoverNy * 0.16) : (s.isLead ? (REST_TILT_X + 0.04) : REST_TILT_X);
-        const targetTiltZ = isHov ? (-st.hoverNx * 0.22) : 0;
+        const targetTiltX = isHov ? (0.20 + st.hoverNy * 0.14) : (s.isLead ? (REST_TILT_X + 0.03) : REST_TILT_X);
+        const targetTiltZ = isHov ? (-st.hoverNx * 0.18) : 0;
         s.tiltX += (targetTiltX - s.tiltX) * Math.min(1, dt * 12);
         s.tiltZ += (targetTiltZ - s.tiltZ) * Math.min(1, dt * 12);
       }
@@ -1177,7 +1210,7 @@ const SangoPoker3D = (() => {
         const fade = Math.max(0, 1 - u * 1.15);
         const sc = 0.55 + fade * 0.45;
         f.mesh.scale.setScalar(sc);
-        const zFrontEdge = (st.tableCenterZ ?? -7.6) + (st.tableDepth || 28.0) * 0.5 + 0.55;
+        const zFrontEdge = (st.tableCenterZ ?? -5.6) + (st.tableDepth || 26.0) * 0.5 + 0.55;
         const safeY = pz < zFrontEdge
           ? Math.max(py, minChipClearY(f.mesh.rotation.x, f.mesh.rotation.z, sc, 0.04))
           : py;
@@ -1185,7 +1218,7 @@ const SangoPoker3D = (() => {
       }
       if (f.shadow) {
         f.shadow.position.set(px, 0.005, pz);
-        f.shadow.visible = pz < 6.35;
+        f.shadow.visible = pz < ((st.tableCenterZ ?? -5.6) + (st.tableDepth || 26.0) * 0.5);
         f.shadow.material.opacity = Math.max(0, (st.theme === 'washi' ? 0.24 : 0.56) * (1 - u * 0.72));
       }
 
@@ -1543,8 +1576,8 @@ const SangoPoker3D = (() => {
         t: 0,
         dur: 0.34,
         sx: slot.x, sy: slot.y, sz: slot.z,
-        cx: slot.x * 1.04, cy: Math.max(slot.y + 0.95, 1.85), cz: Math.max(slot.z + 2.6, 6.7),
-        ex: slot.x * 1.08, ey: -3.2, ez: Math.max(slot.z + 5.2, 9.6),
+        cx: slot.x * 1.04, cy: Math.max(slot.y + 0.95, 1.85), cz: Math.max(slot.z + 2.8, 7.8),
+        ex: slot.x * 1.08, ey: -3.6, ez: Math.max(slot.z + 5.6, 10.8),
         spinV: 8.5,
       });
     }

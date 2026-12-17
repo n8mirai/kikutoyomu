@@ -3868,6 +3868,10 @@ function renderLgAuditTab(listEl) {
   const withIssues = (rep.series || []).filter(s => (s.issues || []).length > 0 && !engineIgnoredWarnings.has(engineWarnKeyCore(s.series_id)));
   const clean = (rep.series || []).filter(s => !(s.issues || []).length || engineIgnoredWarnings.has(engineWarnKeyCore(s.series_id)));
   const activeIssueTotal = withIssues.reduce((acc, s) => acc + (s.issues || []).length, 0);
+  const traceGapTotal = (rep.series || []).reduce(
+    (acc, s) => acc + (Number(s.missing_traces) || 0) + (Number(s.invalid_traces) || 0),
+    0
+  );
 
   const auditHtml = `
     <div class="seed-card" style="flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
@@ -3877,6 +3881,7 @@ function renderLgAuditTab(listEl) {
       </div>
       <div style="display:flex;gap:6px">
         <button type="button" class="seed-btn sec xs" id="lg-reaudit-btn">${LG_IC.retry} ${lgAuditLoading ? 'Scanning…' : 'Re-Scan'}</button>
+        ${traceGapTotal ? `<button type="button" class="seed-btn pri xs" id="lg-sync-traces-btn">✦ Sync Traces (${traceGapTotal})</button>` : ''}
         ${withIssues.length ? `<button type="button" class="seed-btn warn xs" id="lg-repair-all-btn">${LG_IC.wrench} Repair All (${withIssues.length})</button>` : ''}
       </div>
     </div>
@@ -3901,7 +3906,7 @@ function renderLgAuditTab(listEl) {
           <b style="font-size:11.5px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</b>
           <span class="seed-badge complete">${engineIgnoredWarnings.has(engineWarnKeyCore(s.series_id)) ? 'IGN' : 'OK'}</span>
         </div>
-        <div style="font-size:10px;color:var(--faint)">${s.available_episodes} eps · tokens ready</div>
+        <div style="font-size:10px;color:var(--faint)">${s.available_episodes} eps · tokens &amp; traces ready</div>
       </div>`).join('')}
     </div>` : ''}
   `;
@@ -3910,6 +3915,20 @@ function renderLgAuditTab(listEl) {
   listEl.innerHTML = auditHtml;
 
   if ($('#lg-reaudit-btn')) $('#lg-reaudit-btn').onclick = () => runLgAudit();
+  if ($('#lg-sync-traces-btn')) {
+    $('#lg-sync-traces-btn').onclick = async () => {
+      try {
+        const res = await api('/api/pipeline/backfill-traces', { method: 'POST', body: JSON.stringify({ series_id: 'all' }) });
+        const msg = res.already_running
+          ? 'Trace sync already running'
+          : `Queued AI Trace sync · ${res.queued || 0} ep${res.queued === 1 ? '' : 's'}`;
+        engineFeedback(msg, 'run', 'traces');
+        lgActiveTab = 'logs';
+        startEngineBurstPoll(28000);
+        refreshSeedStatus();
+      } catch (e) { engineFeedback(e.message || 'Trace sync failed', 'err', 'traces'); }
+    };
+  }
   if ($('#lg-repair-all-btn')) {
     $('#lg-repair-all-btn').onclick = async () => {
       try {

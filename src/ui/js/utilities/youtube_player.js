@@ -198,7 +198,9 @@ let ytAiAutoInflight = new Set();
 function updateYtTraceUI() {
   const wrap = $('#yt-trace-wrap');
   const lineEl = $('#yt-trace-line');
-  if (!ytCurrentVideo || !synData) {
+  const ytActive = (typeof isTraceMediaActive === 'function') ? isTraceMediaActive('yt') : !!ytCurrentVideo;
+  const traceEnabled = (typeof fsTraceOn !== 'undefined') ? !!fsTraceOn : (userPrefs?.show_trace !== false);
+  if (!ytCurrentVideo || !ytActive || !synData) {
     if (wrap) wrap.hidden = true;
     if (lineEl) lineEl.textContent = '';
     return;
@@ -209,23 +211,28 @@ function updateYtTraceUI() {
     const t = ytAdapter.getTime() + ytOffset;
     let idx = -1;
     for (let i = 0; i < beats.length; i++) {
-      // Never show a beat before its timestamp (+1s trailing buffer so Trace never spoils upcoming lines)
-      if (t >= beats[i].start + 1.0) idx = i;
+      // Beat 0 starting at 0..1s displays immediately; later beats keep +1s trailing buffer so Trace never spoils upcoming lines
+      const threshold = (i === 0 && Number(beats[0].start) <= 1.0) ? Number(beats[0].start) : (Number(beats[i].start) + 1.0);
+      if (t >= threshold) idx = i;
       else break;
     }
     text = idx >= 0 ? (beats[idx]?.text || '') : '';
   }
+  if (!text && !beats.length) text = synData.episode_summary || synData.series_summary || '';
   if (!text) {
     if (wrap) wrap.hidden = true;
+    if (lineEl) lineEl.textContent = '';
     return;
   }
-  if (wrap) wrap.hidden = false;
   if (lineEl && lineEl.textContent !== text) {
     lineEl.classList.remove('fresh');
     void lineEl.offsetWidth;
     lineEl.textContent = text;
     lineEl.classList.add('fresh');
   }
+  if (wrap) wrap.hidden = !traceEnabled;
+  const fsTr = $('#fs-trace-yt');
+  if (fsTr && fsTr.textContent !== text) fsTr.textContent = text;
 }
 
 async function loadSynopsisForYt(videoId) {
@@ -2727,7 +2734,7 @@ function trackYtAttentionProgress(t, active) {
 }
 
 function syncYtSubtitles(force = false) {
-  const onYtTab = curTab === 'yt-play';
+  const onYtTab = curTab === 'yt-play' || (typeof isTraceMediaActive === 'function' && isTraceMediaActive('yt'));
   if (!onYtTab && !(ytCurrentVideo && ytAdapter.isPlaying())) return;
   trackYtWatchTick();
   // Periodically cache YT watch timestamp every 4s for seamless resume!

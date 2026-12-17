@@ -280,16 +280,43 @@ function renderSynopsisScrollContent() {
 let localSynScope = 'ep'; // 'ep' | 'series'
 function renderLocalTraceCard() {}
 
+function isTraceMediaActive(kind) {
+  const inSangos = document.body.classList.contains('sangos-on');
+  if (kind === 'yt') {
+    if (!ytCurrentVideo) return false;
+    if (curTab === 'yt-play') return true;
+    if (!inSangos) return false;
+    const stageEl = document.getElementById('sangos-atom-stage');
+    const wfEl = document.getElementById('sangos-atom-waterfall');
+    const stagePlaying = !!(stageEl && !stageEl.hidden && !stageEl.classList.contains('is-browsing'));
+    const wfVisible = !!(wfEl && !wfEl.hidden);
+    if (!stagePlaying && !wfVisible) return false;
+    if (typeof activeMediaSource !== 'undefined' && activeMediaSource === 'local' && currentTrack) return false;
+    return true;
+  }
+  if (!currentTrack) return false;
+  if (curTab === 'subs') return true;
+  if (!inSangos) return false;
+  const stageEl = document.getElementById('sangos-atom-stage');
+  const wfEl = document.getElementById('sangos-atom-waterfall');
+  const stagePlaying = !!(stageEl && !stageEl.hidden && !stageEl.classList.contains('is-browsing'));
+  const wfVisible = !!(wfEl && !wfEl.hidden);
+  if (!stagePlaying && !wfVisible) return false;
+  if (typeof activeMediaSource !== 'undefined' && activeMediaSource === 'yt' && ytCurrentVideo) return false;
+  return true;
+}
+
 function updateEphemeralSynopsis() {
   const wrap = $('#local-trace-wrap');
   const lineEl = $('#local-trace-line');
-  const isYt = curTab === 'yt-play' && !!ytCurrentVideo;
+  const isYt = isTraceMediaActive('yt');
   if (isYt) {
     if (wrap) wrap.hidden = true;
     updateYtTraceUI();
     return;
   }
-  const isSub = curTab === 'subs' && !!currentTrack;
+  const isSub = isTraceMediaActive('local');
+  const traceEnabled = (typeof fsTraceOn !== 'undefined') ? !!fsTraceOn : (userPrefs?.show_trace !== false);
   if (!isSub || !synData) {
     if (wrap) wrap.hidden = true;
     return;
@@ -301,21 +328,28 @@ function updateEphemeralSynopsis() {
   if (beats.length) {
     const t = audio.currentTime + subOffset;
     for (let i = 0; i < beats.length; i++) {
-      // Never show a beat before its timestamp (+1s trailing buffer so Trace never spoils upcoming lines)
-      if (t >= beats[i].start + 1.0) nextIdx = i;
+      // Beat 0 starting at 0..1s displays immediately at episode start; all later beats require +1s trailing buffer so Trace never spoils upcoming lines
+      const threshold = (i === 0 && Number(beats[0].start) <= 1.0) ? Number(beats[0].start) : (Number(beats[i].start) + 1.0);
+      if (t >= threshold) nextIdx = i;
       else break;
     }
     text = nextIdx >= 0 ? (beats[nextIdx]?.text || '') : '';
   }
   if (!text && !beats.length) text = synData.episode_summary || synData.series_summary || '';
-  if (!text) { if (wrap) wrap.hidden = true; return; }
-  if (wrap) wrap.hidden = false;
+  if (!text) {
+    if (wrap) wrap.hidden = true;
+    if (lineEl) lineEl.textContent = '';
+    return;
+  }
   if (lineEl && lineEl.textContent !== text) {
     lineEl.classList.remove('fresh');
     void lineEl.offsetWidth;
     lineEl.textContent = text;
     lineEl.classList.add('fresh');
   }
+  if (wrap) wrap.hidden = !traceEnabled;
+  const fsTr = $('#fs-trace-local');
+  if (fsTr && fsTr.textContent !== text) fsTr.textContent = text;
 }
 
 async function generateAiSynopsisForCurrent() {

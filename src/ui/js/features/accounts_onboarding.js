@@ -1649,7 +1649,7 @@ document.addEventListener('keydown', e => {
     if (e.key === 'f' || e.key === 'F') { e.preventDefault(); togglePlayerFullscreen('yt'); return; }
     if (e.key === 't' || e.key === 'T') {
       e.preventDefault();
-      if (document.fullscreenElement || document.webkitFullscreenElement) toggleFsTrace();
+      if (document.fullscreenElement || document.webkitFullscreenElement || document.body.classList.contains('sangos-on')) toggleFsTrace();
       else toggleYtRail();
       return;
     }
@@ -1665,7 +1665,7 @@ document.addEventListener('keydown', e => {
     if (e.key === 'f' || e.key === 'F') { if (isVideoFilename(currentTrack?.ep?.filename) && !localAudioOnly) { e.preventDefault(); togglePlayerFullscreen('local'); } return; }
     if (e.key === 't' || e.key === 'T') {
       e.preventDefault();
-      if (document.fullscreenElement || document.webkitFullscreenElement) toggleFsTrace();
+      if (document.fullscreenElement || document.webkitFullscreenElement || document.body.classList.contains('sangos-on')) toggleFsTrace();
       else toggleLocalRail();
       return;
     }

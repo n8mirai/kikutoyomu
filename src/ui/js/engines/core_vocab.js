@@ -1765,7 +1765,10 @@ function applyUserPrefs(rebuildFeeds = false) {
   fsTraceOn = userPrefs.show_trace !== false;
   $('#v-yt-play')?.classList.toggle('trace-off', !fsTraceOn);
   $('#v-subs')?.classList.toggle('trace-off', !fsTraceOn);
+  $('#sangos-atom-stage')?.classList.toggle('trace-off', !fsTraceOn);
+  $('#sangos-atom-waterfall')?.classList.toggle('trace-off', !fsTraceOn);
   $('#sg-trace-sw')?.classList.toggle('on', fsTraceOn);
+  if (typeof updateEphemeralSynopsis === 'function') updateEphemeralSynopsis();
   if (typeof syncFullscreenOverlay === 'function') syncFullscreenOverlay();
   subAutoPause = !!userPrefs.auto_pause_lookup;
   subAutoScroll = !!userPrefs.auto_scroll;

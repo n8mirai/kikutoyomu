@@ -758,17 +758,22 @@
       os.watchViewMode = 'browse';
     }
 
+    const traceOff = (typeof fsTraceOn !== 'undefined')
+      ? !fsTraceOn
+      : (typeof userPrefs !== 'undefined' && userPrefs && userPrefs.show_trace === false);
     if (stageAtomEl) {
       const subsOff = (kind === 'yt')
         ? !!(vYtForCc && vYtForCc.classList.contains('subs-off'))
         : !!(vSubsForCc && vSubsForCc.classList.contains('subs-off'));
       stageAtomEl.classList.toggle('subs-off', subsOff);
+      stageAtomEl.classList.toggle('trace-off', traceOff);
       stageAtomEl.classList.toggle('is-browsing', os.watchViewMode !== 'playing' || kind === 'none');
     }
 
+    const showPlayer = !!(stageOpen && stageMountEl && stageBrowseEl && os.watchViewMode === 'playing' && kind !== 'none');
+
     // Unified Watch atom (#sangos-atom-stage): hosts Catalog (Anime/Tube) OR Live Video Stage!
     if (stageOpen && stageMountEl && stageBrowseEl) {
-      const showPlayer = os.watchViewMode === 'playing' && kind !== 'none';
       if (showPlayer) {
         if (vAnime) { restoreNode(vAnime); vAnime.hidden = true; }
         if (vYt) { restoreNode(vYt); vYt.hidden = true; }
@@ -830,11 +835,14 @@
     }
 
     // Waterfall atom (100% separable via player tear-off handle!)
+    // Trace bar (#local-bottom-bar / #yt-bottom-bar) mounts in Waterfall when open,
+    // OR directly below the video inside Stage when Waterfall is closed so Trace is ALWAYS visible!
     const vSubsEl = document.getElementById('v-subs');
     const isLocalVidMode = !!(vSubsEl && vSubsEl.classList.contains('vid-mode') && !vSubsEl.classList.contains('audio-only'));
     if (waterfallAtomEl) {
       waterfallAtomEl.classList.toggle('vid-mode', kind === 'local' ? isLocalVidMode : kind === 'yt');
       waterfallAtomEl.classList.toggle('audio-only', !!(vSubsEl && vSubsEl.classList.contains('audio-only')));
+      waterfallAtomEl.classList.toggle('trace-off', traceOff);
     }
     if (wfOpen && wfMountEl) {
       if (kind === 'local' && localScroll) {
@@ -863,10 +871,25 @@
       }
     } else {
       if (localScroll) restoreNode(localScroll);
-      if (localBottom) restoreNode(localBottom);
       if (ytScroll) restoreNode(ytScroll);
-      if (ytBottom) restoreNode(ytBottom);
+      // When Waterfall is closed, dock the Trace/bottom bar cleanly underneath the live Video Stage!
+      if (showPlayer && stageMountEl) {
+        if (kind === 'local' && localBottom) {
+          if (ytBottom) restoreNode(ytBottom);
+          moveToHost(localBottom, stageMountEl);
+        } else if (kind === 'yt' && ytBottom) {
+          if (localBottom) restoreNode(localBottom);
+          moveToHost(ytBottom, stageMountEl);
+        } else {
+          if (localBottom) restoreNode(localBottom);
+          if (ytBottom) restoreNode(ytBottom);
+        }
+      } else {
+        if (localBottom) restoreNode(localBottom);
+        if (ytBottom) restoreNode(ytBottom);
+      }
     }
+    if (typeof updateEphemeralSynopsis === 'function') updateEphemeralSynopsis();
   }
 
   function resumeLastMediaFromIdle() {

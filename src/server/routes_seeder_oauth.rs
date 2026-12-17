@@ -1828,6 +1828,7 @@ pub(super) fn handle(
                 format!("Manual retry triggered (stage: {})", stage_lbl),
             );
         });
+        let force_retrace = parsed.get("force_retrace").and_then(|v| v.as_bool()).unwrap_or(false);
         let skip_offload = matches!(stage.as_deref(), Some("acquire" | "subtitles"));
         let opts = PipelineRunOpts {
             job_id: Some(job.id.clone()),
@@ -1837,6 +1838,7 @@ pub(super) fn handle(
             force_resub,
             force_resync,
             force_retokenize,
+            force_retrace,
             is_final_window: true,
             skip_offload,
         };
@@ -1967,6 +1969,23 @@ pub(super) fn handle(
         };
         let report = crate::pipeline::audit_library(&app_root, &media_root, &lib_snap, r2_configured);
         respond_json(req, 200, &report);
+        return;
+    }
+
+    // POST /api/pipeline/backfill-traces — Fast Engine AI Trace validation, orphan prune & backfill!
+    if method == Method::Post && path_only == "/api/pipeline/backfill-traces" {
+        let body = read_body_string(&mut req).unwrap_or_default();
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+        let target = parsed
+            .get("series_id")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let force = parsed.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+        match spawn_engine_trace_backfill(&state_arc, target, force) {
+            Ok(v) => respond_json(req, 200, &v),
+            Err(e) => respond_err(req, 400, &e),
+        }
         return;
     }
 

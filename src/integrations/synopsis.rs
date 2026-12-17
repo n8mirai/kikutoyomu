@@ -406,6 +406,186 @@ fn build_compacted_transcript(cues: &[SubtitleCue], max_bytes: usize) -> (String
     (out, true)
 }
 
+/// Returns the effective episode dialogue runtime in seconds (ignoring absurd corrupt timestamps > 5h).
+pub fn effective_sub_runtime(cues: &[SubtitleCue]) -> f64 {
+    cues.iter()
+        .filter(|c| c.start.is_finite() && c.start >= 0.0 && c.start <= 18_000.0 && !c.text.trim().is_empty())
+        .map(|c| c.start)
+        .fold(0.0_f64, f64::max)
+}
+
+/// Normalizes timestamps and text on an EpisodeSynopsis before validation/persistence.
+pub fn normalize_episode_synopsis(syn: &mut EpisodeSynopsis, last_sub: f64) {
+    let mut cleaned: Vec<SceneBeat> = Vec::with_capacity(syn.beats.len());
+    for mut b in syn.beats.drain(..) {
+        b.text = b.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if b.text.is_empty() || !b.start.is_finite() || b.start < -1.0 {
+            continue;
+        }
+        if b.start < 0.0 {
+            b.start = 0.0;
+        }
+        // Gently clamp a closing beat that lands only slightly after the final cue (e.g. ED music note).
+        if last_sub > 60.0 && b.start > last_sub && b.start <= last_sub + 25.0 {
+            b.start = last_sub.floor();
+        }
+        cleaned.push(b);
+    }
+    cleaned.sort_by(|a, b| a.start.total_cmp(&b.start));
+    // Deduplicate beats placed within 3 seconds of each other (keep the later/more specific beat).
+    let mut deduped: Vec<SceneBeat> = Vec::with_capacity(cleaned.len());
+    for b in cleaned {
+        if let Some(prev) = deduped.last_mut() {
+            if (b.start - prev.start).abs() < 3.0 {
+                if b.text.len() > prev.text.len() {
+                    *prev = b;
+                }
+                continue;
+            }
+        }
+        deduped.push(b);
+    }
+    syn.beats = deduped;
+}
+
+/// Deterministic Trace validator: rejects drifted, truncated, empty, past-end, or synthetic uniform-step traces.
+pub fn validate_episode_synopsis(syn: &EpisodeSynopsis, cues: &[SubtitleCue]) -> Result<(), String> {
+    if !syn.ai_generated {
+        return Err("Trace is not AI-generated".into());
+    }
+    if syn.beats.is_empty() {
+        return Err("Trace has zero beats".into());
+    }
+    let last_sub = effective_sub_runtime(cues);
+    let mut prev_start = -1.0_f64;
+    let mut max_gap = 0.0_f64;
+    let mut deltas: Vec<i64> = Vec::with_capacity(syn.beats.len());
+
+    for (idx, b) in syn.beats.iter().enumerate() {
+        if !b.start.is_finite() || b.start < 0.0 {
+            return Err(format!("Beat {} has invalid timestamp {}", idx, b.start));
+        }
+        if b.text.trim().is_empty() {
+            return Err(format!("Beat {} has empty text", idx));
+        }
+        if idx > 0 {
+            if b.start < prev_start {
+                return Err(format!("Non-monotonic beat timestamps ({} < {})", b.start, prev_start));
+            }
+            let gap = b.start - prev_start;
+            if gap > max_gap {
+                max_gap = gap;
+            }
+            deltas.push(gap.round() as i64);
+        }
+        prev_start = b.start;
+    }
+
+    if last_sub > 60.0 {
+        let last_beat = syn.beats.last().map(|b| b.start).unwrap_or(0.0);
+        if last_beat > last_sub + 45.0 {
+            return Err(format!(
+                "Beats drift past episode end ({:.0}s > {:.0}s)",
+                last_beat, last_sub
+            ));
+        }
+        if last_sub > 240.0 {
+            let coverage = last_beat / last_sub;
+            if coverage < 0.68 {
+                return Err(format!(
+                    "Trace stops too early ({:.0}% coverage: {:.0}s / {:.0}s)",
+                    coverage * 100.0,
+                    last_beat,
+                    last_sub
+                ));
+            }
+            let min_beats = ((last_sub / 240.0).ceil() as usize).clamp(5, 8);
+            if syn.beats.len() < min_beats {
+                return Err(format!(
+                    "Trace is too sparse ({} beats for {:.0}s episode)",
+                    syn.beats.len(),
+                    last_sub
+                ));
+            }
+            let max_allowed_gap = (last_sub * 0.35).max(360.0);
+            if max_gap > max_allowed_gap {
+                return Err(format!(
+                    "Trace has a {:.0}s dead-zone gap (limit {:.0}s)",
+                    max_gap, max_allowed_gap
+                ));
+            }
+        }
+        // Catch LLM synthetic uniform-step hallucinations (e.g., 0, 30, 60, 90... or 0, 35, 70...)
+        if deltas.len() >= 7 {
+            let mut counts: HashMap<i64, usize> = HashMap::new();
+            for &d in &deltas {
+                *counts.entry(d).or_insert(0) += 1;
+            }
+            let max_same = counts.values().copied().max().unwrap_or(0);
+            let same_ratio = max_same as f64 / deltas.len() as f64;
+            if same_ratio >= 0.85 {
+                return Err(format!(
+                    "Synthetic uniform-interval timestamps detected ({}/{} identical step deltas)",
+                    max_same,
+                    deltas.len()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Prunes stale anime keys from `store.episodes` whose `anime_id/episode_id` no longer exist in `valid_keys`.
+/// Preserves all YouTube (`yt/...`) entries untouched.
+pub fn prune_orphan_anime_entries(
+    store: &mut SynopsisStore,
+    valid_keys: &std::collections::HashSet<String>,
+) -> usize {
+    let before = store.episodes.len();
+    store
+        .episodes
+        .retain(|k, _| k.starts_with("yt/") || valid_keys.contains(k));
+    before.saturating_sub(store.episodes.len())
+}
+
+fn build_trace_prompt(
+    series_title: &str,
+    episode_title: &str,
+    transcript: &str,
+    compacted: bool,
+    last_ts: u64,
+    retry_note: Option<&str>,
+) -> String {
+    let cadence = if compacted { "every 55-100 seconds" } else { "every 35-65 seconds" };
+    let target_end = ((last_ts as f64) * 0.88).round() as u64;
+    let retry_block = retry_note
+        .map(|n| format!("\nCORRECTION FROM PREVIOUS ATTEMPT (MUST FIX): {}\n", n))
+        .unwrap_or_default();
+    format!(
+        "You are an English immersion companion for a Japanese learner watching/listening to \"{}\" ({}).\n\
+        Given the timestamped Japanese transcript below (running from 0s through {}s{}), return ONLY valid JSON (no markdown fences) with this exact shape:\n\
+        {{\"episode_summary\":\"2 concise spoiler-free English sentences setting the premise of this episode/chapter.\",\n\
+          \"series_summary\":\"2 concise spoiler-free English sentences summarizing the overall series/work.\",\n\
+          \"beats\":[{{\"start\":0,\"text\":\"One short evocative English line (<= 95 chars) reflecting ONLY what is happening right at this timestamp or just happened before it\"}}]}}\n\
+        CRITICAL RULES FOR BEATS:\n\
+        1. NEVER spoil, foreshadow, or mention anything from dialogue AFTER a beat's \"start\" timestamp.\n\
+        2. A beat at \"start\": T may ONLY describe what is already happening at T or just happened immediately before T — place \"start\" AT OR SLIGHTLY AFTER the line/event it describes, never before.\n\
+        3. Every beat's \"start\" MUST be a REAL integer second copied directly from a [MM:SS|SSs] timestamp in the transcript (0 <= start <= {}). NEVER invent uniform synthetic intervals like 0, 30, 60, 90 or 0, 35, 70, 105!\n\
+        4. Cover the ENTIRE episode evenly from opening through at least {}s up to {}s — roughly one beat {} (do NOT stop halfway and NEVER exceed {}s!). Keep each line subtle and grounded in the immediate moment.{}\n\nTranscript:\n{}",
+        series_title,
+        episode_title,
+        last_ts,
+        if compacted { ", evenly compacted across full runtime" } else { "" },
+        last_ts,
+        target_end,
+        last_ts,
+        cadence,
+        last_ts,
+        retry_block,
+        transcript
+    )
+}
+
 /// Optional 1-click AI narrative scene-trace & synopsis generator using Gemini Flash.
 /// Supports: (1) Official `gemini` CLI (personal Google / Google AI Plus sign-in),
 /// (2) Google OAuth 2.0 Bearer token, and (3) plain Gemini API key.
@@ -429,26 +609,9 @@ pub fn generate_ai_synopsis(
     }
 
     let (transcript, compacted) = build_compacted_transcript(cues, 120_000);
-    let last_ts = cues.last().map(|c| c.start as u64).unwrap_or(0);
-    let cadence = if compacted { "every 45-90 seconds" } else { "every 20-35 seconds" };
-    let prompt = format!(
-        "You are an English immersion companion for a Japanese learner watching/listening to \"{}\" ({}).\n\
-        Given the timestamped Japanese transcript below (running through {}s{}), return ONLY valid JSON (no markdown fences) with this exact shape:\n\
-        {{\"episode_summary\":\"2 concise spoiler-free English sentences setting the premise of this episode/chapter.\",\n\
-          \"series_summary\":\"2 concise spoiler-free English sentences summarizing the overall series/work.\",\n\
-          \"beats\":[{{\"start\":0,\"text\":\"One short evocative English line (<= 95 chars) reflecting ONLY what is happening right at this timestamp or just happened before it\"}}]}}\n\
-        CRITICAL RULES FOR BEATS:\n\
-        1. NEVER spoil, foreshadow, or mention anything from dialogue AFTER a beat's \"start\" timestamp.\n\
-        2. A beat at \"start\": T may ONLY describe what is already happening at T or just happened immediately before T — place \"start\" AT OR SLIGHTLY AFTER the line/event it describes, never before.\n\
-        3. Cover the ENTIRE video evenly from start all the way to {}s — roughly one beat {} (do NOT stop early!). Keep each line subtle and grounded in the immediate moment.\n\nTranscript:\n{}",
-        series_title,
-        episode_title,
-        last_ts,
-        if compacted { ", evenly compacted across full runtime" } else { "" },
-        last_ts,
-        cadence,
-        transcript
-    );
+    let last_sub = effective_sub_runtime(cues);
+    let last_ts = last_sub.round() as u64;
+    let prompt = build_trace_prompt(series_title, episode_title, &transcript, compacted, last_ts, None);
 
     if let AiAuth::GeminiCli(bin_path) = auth {
         let mut cmd = Command::new("cmd.exe");
@@ -496,7 +659,8 @@ pub fn generate_ai_synopsis(
             serde_json::from_str(clean).map_err(|e| format!("Failed parsing Gemini CLI JSON: {}", e))?;
         parsed.ai_generated = true;
         parsed.series_title = series_title.to_string();
-        parsed.beats.sort_by(|a, b| a.start.total_cmp(&b.start));
+        normalize_episode_synopsis(&mut parsed, last_sub);
+        validate_episode_synopsis(&parsed, cues)?;
         return Ok(parsed);
     }
 
@@ -641,7 +805,8 @@ pub fn generate_ai_synopsis(
         serde_json::from_str(clean).map_err(|e| format!("Failed parsing synopsis JSON: {}", e))?;
     parsed.ai_generated = true;
     parsed.series_title = series_title.to_string();
-    parsed.beats.sort_by(|a, b| a.start.total_cmp(&b.start));
+    normalize_episode_synopsis(&mut parsed, last_sub);
+    validate_episode_synopsis(&parsed, cues)?;
     Ok(parsed)
 }
 
@@ -657,53 +822,180 @@ pub fn generate_ai_synopsis(
     }
 
     let (transcript, compacted) = build_compacted_transcript(cues, 120_000);
-    let last_ts = cues.last().map(|c| c.start as u64).unwrap_or(0);
-    let cadence = if compacted { "every 45-90 seconds" } else { "every 20-35 seconds" };
-    let prompt = format!(
-        "You are an English immersion companion for a Japanese learner watching/listening to \"{}\" ({}).\n\
-        Given the timestamped Japanese transcript below (running through {}s{}), return ONLY valid JSON (no markdown fences) with this exact shape:\n\
-        {{\"episode_summary\":\"2 concise spoiler-free English sentences setting the premise of this episode/chapter.\",\n\
-          \"series_summary\":\"2 concise spoiler-free English sentences summarizing the overall series/work.\",\n\
-          \"beats\":[{{\"start\":0,\"text\":\"One short evocative English line (<= 95 chars) reflecting ONLY what is happening right at this timestamp or just happened before it\"}}]}}\n\
-        CRITICAL RULES FOR BEATS:\n\
-        1. NEVER spoil, foreshadow, or mention anything from dialogue AFTER a beat's \"start\" timestamp.\n\
-        2. A beat at \"start\": T may ONLY describe what is already happening at T or just happened immediately before T — place \"start\" AT OR SLIGHTLY AFTER the line/event it describes, never before.\n\
-        3. Cover the ENTIRE video evenly from start all the way to {}s — roughly one beat {} (do NOT stop early!). Keep each line subtle and grounded in the immediate moment.\n\nTranscript:\n{}",
-        series_title,
-        episode_title,
-        last_ts,
-        if compacted { ", evenly compacted across full runtime" } else { "" },
-        last_ts,
-        cadence,
-        transcript
-    );
+    let last_sub = effective_sub_runtime(cues);
+    let last_ts = last_sub.round() as u64;
 
-    let payload = serde_json::json!({
-        "contents": [{
-            "role": "user",
-            "parts": [{ "text": prompt }]
-        }],
-        "generationConfig": {
-            "temperature": 0.35,
-            "responseMimeType": "application/json"
+    let mut retry_note: Option<String> = None;
+    let mut last_err = String::from("Trace generation failed");
+    for attempt in 0..2 {
+        let prompt = build_trace_prompt(
+            series_title,
+            episode_title,
+            &transcript,
+            compacted,
+            last_ts,
+            retry_note.as_deref(),
+        );
+        let payload = serde_json::json!({
+            "contents": [{
+                "role": "user",
+                "parts": [{ "text": prompt }]
+            }],
+            "generationConfig": {
+                "temperature": if attempt == 0 { 0.30 } else { 0.20 },
+                "responseMimeType": "application/json"
+            }
+        });
+
+        let root = crate::agent::gemini_generate_flash(auth, &payload)?;
+        let text = root["candidates"][0]["content"]["parts"][0]["text"]
+            .as_str()
+            .ok_or_else(|| "Empty Gemini response".to_string())?;
+        let clean = text
+            .trim()
+            .trim_start_matches("```json")
+            .trim_start_matches("```")
+            .trim_end_matches("```")
+            .trim();
+
+        let mut parsed: EpisodeSynopsis = match serde_json::from_str(clean) {
+            Ok(p) => p,
+            Err(e) => {
+                last_err = format!("Failed parsing synopsis JSON: {}", e);
+                retry_note = Some("Return strictly valid JSON with keys episode_summary, series_summary, beats.".into());
+                continue;
+            }
+        };
+        parsed.ai_generated = true;
+        parsed.series_title = series_title.to_string();
+        normalize_episode_synopsis(&mut parsed, last_sub);
+        match validate_episode_synopsis(&parsed, cues) {
+            Ok(()) => return Ok(parsed),
+            Err(verr) => {
+                last_err = verr.clone();
+                retry_note = Some(format!(
+                    "{}. Copy exact integer timestamps from [MM:SS|SSs] across the entire 0..{}s transcript with natural scene timing.",
+                    verr, last_ts
+                ));
+            }
         }
-    });
+    }
+    Err(last_err)
+}
 
-    let root = crate::agent::gemini_generate_flash(auth, &payload)?;
-    let text = root["candidates"][0]["content"]["parts"][0]["text"]
-        .as_str()
-        .ok_or_else(|| "Empty Gemini response".to_string())?;
-    let clean = text
-        .trim()
-        .trim_start_matches("```json")
-        .trim_start_matches("```")
-        .trim_end_matches("```")
-        .trim();
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let mut parsed: EpisodeSynopsis =
-        serde_json::from_str(clean).map_err(|e| format!("Failed parsing synopsis JSON: {}", e))?;
-    parsed.ai_generated = true;
-    parsed.series_title = series_title.to_string();
-    parsed.beats.sort_by(|a, b| a.start.total_cmp(&b.start));
-    Ok(parsed)
+    fn mk_cues(max_sec: u64) -> Vec<SubtitleCue> {
+        (0..=(max_sec / 10))
+            .map(|i| SubtitleCue {
+                start: (i * 10) as f64,
+                end: (i * 10 + 4) as f64,
+                text: format!("台詞 {}", i),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_validate_accepts_realistic_full_episode_trace() {
+        let cues = mk_cues(1420);
+        let syn = EpisodeSynopsis {
+            episode_summary: "Summary".into(),
+            series_summary: "Series".into(),
+            series_title: "Test".into(),
+            ai_generated: true,
+            beats: vec![
+                SceneBeat { start: 0.0, text: "Opening scene begins.".into() },
+                SceneBeat { start: 84.0, text: "Characters meet at the gate.".into() },
+                SceneBeat { start: 215.0, text: "A rival interrupts.".into() },
+                SceneBeat { start: 412.0, text: "Training intensifies.".into() },
+                SceneBeat { start: 670.0, text: "A secret is revealed.".into() },
+                SceneBeat { start: 945.0, text: "The clash reaches its climax.".into() },
+                SceneBeat { start: 1210.0, text: "Aftermath settles in.".into() },
+                SceneBeat { start: 1380.0, text: "The episode closes on a vow.".into() },
+            ],
+        };
+        assert!(validate_episode_synopsis(&syn, &cues).is_ok());
+    }
+
+    #[test]
+    fn test_validate_rejects_past_end_timestamp_drift() {
+        let cues = mk_cues(1467);
+        let syn = EpisodeSynopsis {
+            ai_generated: true,
+            beats: vec![
+                SceneBeat { start: 0.0, text: "Start".into() },
+                SceneBeat { start: 511.0, text: "Mid".into() },
+                SceneBeat { start: 1134.0, text: "Late".into() },
+                SceneBeat { start: 1559.0, text: "Past end 1".into() },
+                SceneBeat { start: 1957.0, text: "Past end 2".into() },
+                SceneBeat { start: 2354.0, text: "Way past end".into() },
+            ],
+            ..Default::default()
+        };
+        let err = validate_episode_synopsis(&syn, &cues).unwrap_err();
+        assert!(err.contains("past episode end"), "unexpected err: {}", err);
+    }
+
+    #[test]
+    fn test_validate_rejects_half_episode_cutoff_and_uniform_steps() {
+        let cues = mk_cues(1428);
+        let short_syn = EpisodeSynopsis {
+            ai_generated: true,
+            beats: (0..12)
+                .map(|i| SceneBeat {
+                    start: (i * 52 + (i % 3) * 7) as f64,
+                    text: format!("Beat {}", i),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let err = validate_episode_synopsis(&short_syn, &cues).unwrap_err();
+        assert!(err.contains("stops too early"), "unexpected err: {}", err);
+
+        let uniform_syn = EpisodeSynopsis {
+            ai_generated: true,
+            beats: (0..43)
+                .map(|i| SceneBeat {
+                    start: (i * 30) as f64,
+                    text: format!("Beat {}", i),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let err2 = validate_episode_synopsis(&uniform_syn, &cues).unwrap_err();
+        assert!(err2.contains("uniform-interval"), "unexpected err: {}", err2);
+    }
+
+    #[test]
+    fn test_normalize_and_prune_orphans() {
+        let mut syn = EpisodeSynopsis {
+            ai_generated: true,
+            beats: vec![
+                SceneBeat { start: 120.0, text: "  Second   beat ".into() },
+                SceneBeat { start: -0.2, text: "Opening".into() },
+                SceneBeat { start: 121.0, text: "Richer second beat".into() },
+                SceneBeat { start: 1445.0, text: "Closing beat".into() },
+                SceneBeat { start: 50.0, text: "   ".into() },
+            ],
+            ..Default::default()
+        };
+        normalize_episode_synopsis(&mut syn, 1430.0);
+        assert_eq!(syn.beats.len(), 3);
+        assert_eq!(syn.beats[0].start, 0.0);
+        assert_eq!(syn.beats[1].text, "Richer second beat");
+        assert_eq!(syn.beats[2].start, 1430.0);
+
+        let mut store = SynopsisStore::default();
+        store.episodes.insert("erased/ep-01".into(), syn.clone());
+        store.episodes.insert("steins-gate/ep-25".into(), syn.clone());
+        store.episodes.insert("yt/abc123".into(), syn);
+        let valid: std::collections::HashSet<String> = ["erased/ep-01".to_string()].into_iter().collect();
+        let pruned = prune_orphan_anime_entries(&mut store, &valid);
+        assert_eq!(pruned, 1);
+        assert!(store.episodes.contains_key("erased/ep-01"));
+        assert!(store.episodes.contains_key("yt/abc123"));
+        assert!(!store.episodes.contains_key("steins-gate/ep-25"));
+    }
 }

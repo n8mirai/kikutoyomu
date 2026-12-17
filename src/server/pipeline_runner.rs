@@ -1,7 +1,9 @@
 use super::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 static AUTO_HEALED_TOTAL: AtomicUsize = AtomicUsize::new(0);
+static TRACE_BACKFILL_RUNNING: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn auto_healed_total() -> usize {
     AUTO_HEALED_TOTAL.load(Ordering::Relaxed)
@@ -506,6 +508,7 @@ pub(super) struct PipelineRunOpts {
     pub(super) force_resub: bool,
     pub(super) force_resync: bool,
     pub(super) force_retokenize: bool,
+    pub(super) force_retrace: bool,
     pub(super) is_final_window: bool,
     pub(super) skip_offload: bool,
 }
@@ -520,6 +523,7 @@ impl Default for PipelineRunOpts {
             force_resub: false,
             force_resync: false,
             force_retokenize: false,
+            force_retrace: false,
             is_final_window: true,
             skip_offload: false,
         }
@@ -534,6 +538,7 @@ pub(super) struct PipelineRunOutcome {
     subs_ready: usize,
     subs_missing: usize,
     tokenized_ok: usize,
+    traces_ok: usize,
     verified_media_files: HashSet<String>,
     failed_media_files: HashSet<String>,
     durable_media_files: HashSet<String>,
@@ -1862,6 +1867,9 @@ pub(super) fn run_nine_stage_pipeline_inner(
                     if it.tokenize.status == "failed" {
                         it.tokenize = crate::pipeline::ItemStageCell::pending();
                     }
+                    if it.trace.status == "failed" {
+                        it.trace = crate::pipeline::ItemStageCell::pending();
+                    }
                 }
             }));
         }
@@ -2018,6 +2026,151 @@ pub(super) fn run_nine_stage_pipeline_inner(
                 );
             }));
         }
+
+        // --- 3A-bis. Engine AI Narrative Trace Generation & Validation ---
+        let mut trace_ok = 0usize;
+        let mut trace_fresh = 0usize;
+        let mut trace_fail = 0usize;
+        {
+            let (series_title_str, syn_file, trace_eps) = {
+                let st = state_arc.lock().unwrap();
+                let ser = st.library.iter().find(|a| a.id == anime_id);
+                let stitle = ser.map(|s| s.title.clone()).unwrap_or_else(|| anime_id.to_string());
+                let eps: Vec<(String, String, String, PathBuf)> = ser
+                    .map(|s| {
+                        s.episodes
+                            .iter()
+                            .filter(|e| e.available)
+                            .filter_map(|e| {
+                                let sf = e.subtitle_file.as_ref()?;
+                                let sp = series_dir.join(sf);
+                                if !sp.is_file() {
+                                    return None;
+                                }
+                                let fnm = e.filename.clone().unwrap_or_else(|| e.id.clone());
+                                if let Some(ref only_set) = opts.only_filenames {
+                                    if !only_set.contains(&fnm) {
+                                        return None;
+                                    }
+                                }
+                                Some((e.id.clone(), fnm, e.title.clone(), sp))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (stitle, st.synopsis_file.clone(), eps)
+            };
+
+            if !trace_eps.is_empty() {
+                match resolve_ai_auth(state_arc) {
+                    Ok(auth) => {
+                        let total_tr = trace_eps.len();
+                        for (idx, (eid, fname, ep_title, sp)) in trace_eps.into_iter().enumerate() {
+                            let Ok(cues) = crate::subs::load_subtitles(&sp) else {
+                                continue;
+                            };
+                            if cues.is_empty() {
+                                continue;
+                            }
+                            let key = format!("{}/{}", anime_id, eid);
+                            if !opts.force_retrace {
+                                let valid_beats = {
+                                    let st = state_arc.lock().unwrap();
+                                    st.synopses.episodes.get(&key).and_then(|existing| {
+                                        if synopsis::validate_episode_synopsis(existing, &cues).is_ok() {
+                                            Some(existing.beats.len())
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                };
+                                if let Some(nb) = valid_beats {
+                                    trace_ok += 1;
+                                    upd_job(Box::new(move |j| {
+                                        let it = find_or_insert_job_item(j, &fname, Some(&eid));
+                                        it.trace = crate::pipeline::ItemStageCell::done(format!(
+                                            "{} beats (verified)",
+                                            nb
+                                        ));
+                                    }));
+                                    continue;
+                                }
+                            }
+                            let step = format!(
+                                "[PROCESS] Generating AI Trace {}/{} ({})…",
+                                idx + 1,
+                                total_tr,
+                                eid
+                            );
+                            upd_job(Box::new(move |j| j.touch_progress(step)));
+                            let (work_title, _) = synopsis::builtin_series_synopsis(anime_id, &ep_title);
+                            let display_series = if anime_id == "example-japanese-stories" {
+                                work_title
+                            } else {
+                                series_title_str.clone()
+                            };
+                            match synopsis::generate_ai_synopsis(&auth, &display_series, &ep_title, &cues) {
+                                Ok(gen) => {
+                                    let nb = gen.beats.len();
+                                    {
+                                        let mut st = state_arc.lock().unwrap();
+                                        st.synopses.episodes.insert(key, gen);
+                                        st.synopses.save(&syn_file);
+                                    }
+                                    trace_ok += 1;
+                                    trace_fresh += 1;
+                                    upd_job(Box::new(move |j| {
+                                        let it = find_or_insert_job_item(j, &fname, Some(&eid));
+                                        it.trace = crate::pipeline::ItemStageCell::done(format!("{} beats", nb));
+                                    }));
+                                    thread::sleep(std::time::Duration::from_millis(250));
+                                }
+                                Err(err) => {
+                                    trace_fail += 1;
+                                    let err_c = err.clone();
+                                    upd_job(Box::new(move |j| {
+                                        let it = find_or_insert_job_item(j, &fname, Some(&eid));
+                                        it.trace = crate::pipeline::ItemStageCell::failed("Trace failed", err_c.clone());
+                                        j.push_event(
+                                            "warn",
+                                            "process",
+                                            Some(fname),
+                                            format!("AI Trace generation failed: {}", err_c),
+                                        );
+                                    }));
+                                }
+                            }
+                        }
+                        if trace_ok > 0 || trace_fail > 0 {
+                            upd_job(Box::new(move |j| {
+                                j.push_event(
+                                    "info",
+                                    "process",
+                                    None,
+                                    format!(
+                                        "AI Traces: {}/{} verified ({} freshly generated)",
+                                        trace_ok,
+                                        trace_ok + trace_fail,
+                                        trace_fresh
+                                    ),
+                                );
+                            }));
+                        }
+                    }
+                    Err(_) => {
+                        for (eid, fname, _, _) in trace_eps {
+                            upd_job(Box::new(move |j| {
+                                let it = find_or_insert_job_item(j, &fname, Some(&eid));
+                                if it.trace.status == "pending" {
+                                    it.trace = crate::pipeline::ItemStageCell::skipped("No AI key");
+                                }
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+        outcome.traces_ok = trace_ok;
 
         // --- 3B. Media Prep (JP-Only Audio/Codecs on local files) + Missing Thumbnails (local OR R2!) ---
         set_ingest_job(
@@ -2386,6 +2539,9 @@ pub(super) fn run_nine_stage_pipeline_inner(
             if tok_ok > 0 {
                 parts.push(format!("{} tokenized", tok_ok));
             }
+            if trace_ok > 0 {
+                parts.push(format!("{} traced", trace_ok));
+            }
             if prep_ok > 0 {
                 parts.push(format!("{} prepped", prep_ok));
             }
@@ -2492,6 +2648,323 @@ pub(super) fn spawn_pipeline_for_series(
     thread::spawn(move || {
         run_nine_stage_pipeline_sync(&st_clone, &anime_id, &opts);
     });
+}
+
+#[derive(Clone)]
+struct TraceTaskItem {
+    anime_id: String,
+    series_title: String,
+    episode_id: String,
+    episode_title: String,
+    sub_path: PathBuf,
+    was_invalid: bool,
+}
+
+/// Fast, crash-safe Engine Trace Sync worker:
+/// 1) Prunes orphaned anime keys from `data/synopses.json`
+/// 2) Repairs invalid/drifted traces FIRST, then backfills missing traces with 4 concurrent Gemini workers
+/// 3) Persists `data/synopses.json` atomically after every single completed episode and tracks live Engine job progress!
+pub(super) fn spawn_engine_trace_backfill(
+    state_arc: &Arc<Mutex<SharedState>>,
+    target_series: Option<String>,
+    force: bool,
+) -> Result<serde_json::Value, String> {
+    let auth = resolve_ai_auth(state_arc)?;
+    if TRACE_BACKFILL_RUNNING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(serde_json::json!({
+            "ok": true,
+            "already_running": true,
+            "job_id": "trace-sync",
+            "queued": 0
+        }));
+    }
+
+    let (app_root, syn_file, pruned_orphans, invalid_tasks, missing_tasks) = {
+        let mut st = state_arc.lock().unwrap();
+        let app_root = st.app_root.clone();
+        let media_root = st.media_root.clone();
+        let syn_file = st.synopsis_file.clone();
+
+        let mut valid_keys: HashSet<String> = HashSet::new();
+        for ser in &st.library {
+            for ep in &ser.episodes {
+                if ep.available && ep.subtitle_file.is_some() {
+                    valid_keys.insert(format!("{}/{}", ser.id, ep.id));
+                }
+            }
+        }
+        let pruned = synopsis::prune_orphan_anime_entries(&mut st.synopses, &valid_keys);
+        if pruned > 0 {
+            st.synopses.save(&syn_file);
+        }
+
+        let mut invalid_q: Vec<TraceTaskItem> = Vec::new();
+        let mut missing_q: Vec<TraceTaskItem> = Vec::new();
+        for ser in &st.library {
+            if let Some(ref only_sid) = target_series {
+                if only_sid != "all" && ser.id != *only_sid {
+                    continue;
+                }
+            }
+            let dir = media_root.join(&ser.id);
+            for ep in &ser.episodes {
+                if !ep.available {
+                    continue;
+                }
+                let Some(ref sf) = ep.subtitle_file else {
+                    continue;
+                };
+                let sp = dir.join(sf);
+                if !sp.is_file() {
+                    continue;
+                }
+                let key = format!("{}/{}", ser.id, ep.id);
+                let existing = st.synopses.episodes.get(&key);
+                let task = TraceTaskItem {
+                    anime_id: ser.id.clone(),
+                    series_title: ser.title.clone(),
+                    episode_id: ep.id.clone(),
+                    episode_title: ep.title.clone(),
+                    sub_path: sp.clone(),
+                    was_invalid: false,
+                };
+                if force {
+                    missing_q.push(task);
+                    continue;
+                }
+                match existing {
+                    Some(entry) if entry.ai_generated => {
+                        if let Ok(cues) = crate::subs::load_subtitles(&sp) {
+                            if !cues.is_empty()
+                                && synopsis::validate_episode_synopsis(entry, &cues).is_err()
+                            {
+                                let mut inv = task;
+                                inv.was_invalid = true;
+                                invalid_q.push(inv);
+                            }
+                        }
+                    }
+                    _ => missing_q.push(task),
+                }
+            }
+        }
+        (app_root, syn_file, pruned, invalid_q, missing_q)
+    };
+
+    let invalid_count = invalid_tasks.len();
+    let missing_count = missing_tasks.len();
+    let total_queued = invalid_count + missing_count;
+
+    if total_queued == 0 {
+        TRACE_BACKFILL_RUNNING.store(false, Ordering::SeqCst);
+        return Ok(serde_json::json!({
+            "ok": true,
+            "job_id": "trace-sync",
+            "pruned_orphans": pruned_orphans,
+            "invalid_queued": 0,
+            "missing_queued": 0,
+            "queued": 0
+        }));
+    }
+
+    let jid = match target_series.as_deref() {
+        Some(sid) if !sid.is_empty() && sid != "all" => format!("trace-{}", sid),
+        _ => "trace-sync".to_string(),
+    };
+    let label = match target_series.as_deref() {
+        Some(sid) if !sid.is_empty() && sid != "all" => format!("AI Traces: {}", sid),
+        _ => format!("Catalogue AI Traces ({} eps)", total_queued),
+    };
+    let mut pjob = crate::pipeline::PipelineJob::new(
+        jid.clone(),
+        "repair",
+        &label,
+        target_series.as_deref().unwrap_or(""),
+    );
+    pjob.set_stage("acquire", "done", format!("{} episode(s) queued", total_queued), None);
+    pjob.set_stage("subtitles", "done", "Subtitles verified", None);
+    pjob.set_stage(
+        "process",
+        "running",
+        format!("0/{} AI traces ({} repairs · {} backfill)", total_queued, invalid_count, missing_count),
+        None,
+    );
+    pjob.touch_progress(format!("[TRACE 0/{}] Starting Engine AI Trace sync…", total_queued));
+    if pruned_orphans > 0 {
+        pjob.push_event(
+            "info",
+            "process",
+            None,
+            format!("Pruned {} orphaned anime key(s) from synopses.json", pruned_orphans),
+        );
+    }
+    crate::pipeline::upsert_job(&app_root, pjob);
+
+    let mut combined = VecDeque::with_capacity(total_queued);
+    for t in invalid_tasks {
+        combined.push_back(t);
+    }
+    for t in missing_tasks {
+        combined.push_back(t);
+    }
+
+    let queue_arc = Arc::new(Mutex::new(combined));
+    let done_cnt = Arc::new(AtomicUsize::new(0));
+    let ok_cnt = Arc::new(AtomicUsize::new(0));
+    let fail_cnt = Arc::new(AtomicUsize::new(0));
+    let st_clone = Arc::clone(state_arc);
+    let jid_bg = jid.clone();
+
+    thread::spawn(move || {
+        let worker_n = 4usize.min(total_queued.max(1));
+        let mut handles = Vec::with_capacity(worker_n);
+        for _ in 0..worker_n {
+            let q = Arc::clone(&queue_arc);
+            let st_w = Arc::clone(&st_clone);
+            let auth_w = auth.clone();
+            let syn_f = syn_file.clone();
+            let app_r = app_root.clone();
+            let jid_w = jid_bg.clone();
+            let done_w = Arc::clone(&done_cnt);
+            let ok_w = Arc::clone(&ok_cnt);
+            let fail_w = Arc::clone(&fail_cnt);
+
+            handles.push(thread::spawn(move || {
+                loop {
+                    let task = {
+                        let mut g = q.lock().unwrap();
+                        g.pop_front()
+                    };
+                    let Some(task) = task else { break };
+                    let key = format!("{}/{}", task.anime_id, task.episode_id);
+                    let cues = match crate::subs::load_subtitles(&task.sub_path) {
+                        Ok(c) if !c.is_empty() => c,
+                        _ => {
+                            done_w.fetch_add(1, Ordering::SeqCst);
+                            continue;
+                        }
+                    };
+                    let (work_title, _) =
+                        synopsis::builtin_series_synopsis(&task.anime_id, &task.episode_title);
+                    let display_series = if task.anime_id == "example-japanese-stories" {
+                        work_title
+                    } else {
+                        task.series_title.clone()
+                    };
+
+                    let mut res = synopsis::generate_ai_synopsis(
+                        &auth_w,
+                        &display_series,
+                        &task.episode_title,
+                        &cues,
+                    );
+                    if let Err(ref e) = res {
+                        if e.contains("HTTP 429") || e.contains("HTTP 503") || e.contains("timed out") {
+                            thread::sleep(std::time::Duration::from_secs(4));
+                            res = synopsis::generate_ai_synopsis(
+                                &auth_w,
+                                &display_series,
+                                &task.episode_title,
+                                &cues,
+                            );
+                        }
+                    }
+
+                    let finished = done_w.fetch_add(1, Ordering::SeqCst) + 1;
+                    match res {
+                        Ok(gen) => {
+                            let nb = gen.beats.len();
+                            {
+                                let mut st = st_w.lock().unwrap();
+                                st.synopses.episodes.insert(key.clone(), gen);
+                                st.synopses.save(&syn_f);
+                            }
+                            let ok_now = ok_w.fetch_add(1, Ordering::SeqCst) + 1;
+                            let fail_now = fail_w.load(Ordering::SeqCst);
+                            if task.was_invalid || finished == total_queued || finished % 4 == 0 {
+                                let key_c = key.clone();
+                                let tag = if task.was_invalid { "Repaired" } else { "Generated" };
+                                crate::pipeline::update_job(&app_r, &jid_w, move |j| {
+                                    j.set_stage(
+                                        "process",
+                                        "running",
+                                        format!("{}/{} synced ({} ok · {} err)", finished, total_queued, ok_now, fail_now),
+                                        None,
+                                    );
+                                    j.touch_progress(format!(
+                                        "[TRACE {}/{}] {} {} ({} beats)",
+                                        finished, total_queued, tag, key_c, nb
+                                    ));
+                                    if task.was_invalid {
+                                        j.push_event(
+                                            "info",
+                                            "process",
+                                            Some(key_c),
+                                            format!("Repaired invalid AI Trace ({} validated beats)", nb),
+                                        );
+                                    }
+                                });
+                            }
+                        }
+                        Err(err) => {
+                            let fail_now = fail_w.fetch_add(1, Ordering::SeqCst) + 1;
+                            let ok_now = ok_w.load(Ordering::SeqCst);
+                            let key_c = key.clone();
+                            let err_c = err.clone();
+                            crate::pipeline::update_job(&app_r, &jid_w, move |j| {
+                                j.set_stage(
+                                    "process",
+                                    "running",
+                                    format!("{}/{} synced ({} ok · {} err)", finished, total_queued, ok_now, fail_now),
+                                    None,
+                                );
+                                j.push_event(
+                                    "warn",
+                                    "process",
+                                    Some(key_c),
+                                    format!("Trace failed: {}", err_c),
+                                );
+                            });
+                        }
+                    }
+                    thread::sleep(std::time::Duration::from_millis(220));
+                }
+            }));
+        }
+        for h in handles {
+            let _ = h.join();
+        }
+        let ok_final = ok_cnt.load(Ordering::SeqCst);
+        let fail_final = fail_cnt.load(Ordering::SeqCst);
+        crate::pipeline::update_job(&app_root, &jid_bg, move |j| {
+            let summary = format!("{} AI trace(s) verified ({} failed)", ok_final, fail_final);
+            if fail_final > 0 && ok_final == 0 {
+                j.set_stage("process", "failed", summary.clone(), Some("All trace requests failed".into()));
+                j.set_stage("ready", "failed", summary, None);
+            } else if fail_final > 0 {
+                j.set_stage("process", "warning", summary.clone(), Some(format!("{} episode(s) failed", fail_final)));
+                j.set_stage("ready", "warning", summary, None);
+            } else {
+                j.set_stage("process", "done", summary.clone(), None);
+                j.set_stage("ready", "done", format!("Catalogue Traces 100% synced ({})", ok_final), None);
+                j.push_event("info", "ready", None, format!("Engine Trace sync complete: {} verified", ok_final));
+            }
+            j.recompute_overall_status();
+        });
+        TRACE_BACKFILL_RUNNING.store(false, Ordering::SeqCst);
+    });
+
+    Ok(serde_json::json!({
+        "ok": true,
+        "job_id": jid,
+        "pruned_orphans": pruned_orphans,
+        "invalid_queued": invalid_count,
+        "missing_queued": missing_count,
+        "queued": total_queued
+    }))
 }
 
 /// THE SINGLE UNIFIED AUTONOMOUS PIPELINE COORDINATOR:

@@ -937,6 +937,13 @@ pub(super) fn handle(
             (at, et, sp, st.synopsis_file.clone())
         };
         let force = query.contains("force=1");
+        let Some(p) = sub_path else {
+            return respond_err(req, 400, "No subtitles synced for this episode yet");
+        };
+        let cues = match subs::load_subtitles(&p) {
+            Ok(c) => c,
+            Err(e) => return respond_err(req, 500, &e),
+        };
         let key = format!("{}/{}", anime_id, episode_id);
         if !force {
             let cached = {
@@ -944,7 +951,7 @@ pub(super) fn handle(
                 st.synopses
                     .episodes
                     .get(&key)
-                    .filter(|e| e.ai_generated && !e.beats.is_empty())
+                    .filter(|e| synopsis::validate_episode_synopsis(e, &cues).is_ok())
                     .cloned()
             };
             if let Some(hit) = cached {
@@ -955,13 +962,6 @@ pub(super) fn handle(
         let auth = match resolve_ai_auth(&state_arc) {
             Ok(a) => a,
             Err(e) => return respond_err(req, 400, &e),
-        };
-        let Some(p) = sub_path else {
-            return respond_err(req, 400, "No subtitles synced for this episode yet");
-        };
-        let cues = match subs::load_subtitles(&p) {
-            Ok(c) => c,
-            Err(e) => return respond_err(req, 500, &e),
         };
         let (work_title, _) = synopsis::builtin_series_synopsis(&anime_id, &ep_title);
         let display_series = if anime_id == "example-japanese-stories" { work_title } else { anime_title };

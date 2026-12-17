@@ -649,9 +649,9 @@
   }
   #sangos-atom-stage .local-vid-wrap,
   #sangos-atom-stage .yt-stage-wrap {
-    flex: 1 1 auto !important;
+    flex: 1 1 0% !important;
     width: 100% !important;
-    height: 100% !important;
+    height: auto !important;
     max-height: none !important;
     min-height: 0 !important;
     aspect-ratio: auto !important;
@@ -753,6 +753,31 @@
   }
   #sangos-atom-waterfall .sub-bottom-bar {
     flex: none !important;
+  }
+  #sangos-atom-stage > .sangos-stage-mount > .sub-bottom-bar {
+    flex: none !important;
+    width: 100%;
+    padding: 6px 16px 8px;
+    background: rgba(8, 9, 15, .94);
+    border-top: 1px solid rgba(255, 255, 255, .06);
+  }
+  :root[data-theme="washi"] #sangos-atom-stage > .sangos-stage-mount > .sub-bottom-bar {
+    background: rgba(252, 250, 247, .94);
+    border-top-color: rgba(15, 23, 42, .08);
+  }
+  #sangos-atom-stage .yt-trace-wrap,
+  #sangos-atom-waterfall .yt-trace-wrap {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+  }
+  #sangos-atom-stage.trace-off .yt-trace-wrap,
+  #sangos-atom-waterfall.trace-off .yt-trace-wrap {
+    display: none !important;
+  }
+  #sangos-atom-stage.trace-off .sub-bottom-bar:not(:has(.sub-jump-btn:not([hidden]))):not(:has(.sub-chain-bar:not([hidden]))),
+  #sangos-atom-waterfall.trace-off .sub-bottom-bar:not(:has(.sub-jump-btn:not([hidden]))):not(:has(.sub-chain-bar:not([hidden]))) {
+    display: none !important;
   }
 
   /* Sleek Idle States for empty Stage / empty Waterfall */

@@ -580,7 +580,10 @@ function toggleFsTrace() {
   userPrefs.show_trace = fsTraceOn;
   $('#v-yt-play')?.classList.toggle('trace-off', !fsTraceOn);
   $('#v-subs')?.classList.toggle('trace-off', !fsTraceOn);
+  $('#sangos-atom-stage')?.classList.toggle('trace-off', !fsTraceOn);
+  $('#sangos-atom-waterfall')?.classList.toggle('trace-off', !fsTraceOn);
   $('#sg-trace-sw')?.classList.toggle('on', fsTraceOn);
+  if (typeof updateEphemeralSynopsis === 'function') updateEphemeralSynopsis();
   syncFullscreenOverlay();
   bumpFsHud();
   persistUserPrefs();

@@ -142,6 +142,8 @@ pub struct JobItem {
     #[serde(default)]
     pub tokenize: ItemStageCell,
     #[serde(default)]
+    pub trace: ItemStageCell,
+    #[serde(default)]
     pub prep: ItemStageCell,
     #[serde(default)]
     pub offload: ItemStageCell,
@@ -1590,6 +1592,10 @@ pub struct SeriesAuditFinding {
     pub missing_subs: usize,
     pub duplicate_sub_groups: usize,
     pub untokenized_subs: usize,
+    #[serde(default)]
+    pub missing_traces: usize,
+    #[serde(default)]
+    pub invalid_traces: usize,
     pub stranded_local_videos: usize,
     pub missing_thumbs: usize,
     pub has_meta: bool,
@@ -1656,6 +1662,7 @@ pub fn audit_library(
     let mut out = Vec::new();
     let mut total_issues = 0usize;
     let logos_dir = app_root.join("data").join("logos");
+    let syn_store = crate::synopsis::SynopsisStore::load(&app_root.join("data").join("synopses.json"));
 
     for ser in library {
         let dir = media_root.join(&ser.id);
@@ -1666,6 +1673,8 @@ pub fn audit_library(
         let mut issues = Vec::new();
         let mut missing_subs = 0usize;
         let mut untokenized_subs = 0usize;
+        let mut missing_traces = 0usize;
+        let mut invalid_traces = 0usize;
         let mut stranded_local_videos = 0usize;
         let mut missing_thumbs = 0usize;
         let mut sub_hashes: HashMap<u64, Vec<String>> = HashMap::new();
@@ -1688,6 +1697,21 @@ pub fn audit_library(
                     }
                     if let Some(h) = fnv1a_file_hash(&sp) {
                         sub_hashes.entry(h).or_default().push(sf.clone());
+                    }
+                    let syn_key = format!("{}/{}", ser.id, ep.id);
+                    match syn_store.episodes.get(&syn_key) {
+                        Some(entry) if entry.ai_generated => {
+                            if let Ok(cues) = crate::subs::load_subtitles(&sp) {
+                                if !cues.is_empty()
+                                    && crate::synopsis::validate_episode_synopsis(entry, &cues).is_err()
+                                {
+                                    invalid_traces += 1;
+                                }
+                            }
+                        }
+                        _ => {
+                            missing_traces += 1;
+                        }
                     }
                 }
             }
@@ -1768,6 +1792,18 @@ pub fn audit_library(
                 untokenized_subs
             ));
         }
+        if invalid_traces > 0 {
+            issues.push(format!(
+                "[TRACE_INVALID] {} episode(s) have drifted/incomplete AI Trace beats — regenerate in Engine",
+                invalid_traces
+            ));
+        }
+        if missing_traces > 0 {
+            issues.push(format!(
+                "[TRACE_MISSING] {} subtitled episode(s) missing Engine AI Trace",
+                missing_traces
+            ));
+        }
         if !has_franchise_graph {
             issues.push("[META_MISSING] Missing AniList franchise season/cour graph".into());
         }
@@ -1790,6 +1826,8 @@ pub fn audit_library(
             missing_subs,
             duplicate_sub_groups,
             untokenized_subs,
+            missing_traces,
+            invalid_traces,
             stranded_local_videos,
             missing_thumbs,
             has_meta,
