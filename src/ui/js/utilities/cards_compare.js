@@ -3234,15 +3234,13 @@ function buildPokerChipDescriptor(item, idx = 0) {
 
 function renderCoinTokenHtml(item, idx = 0) {
   const w = typeof item === 'string' ? item : (item.word || '');
-  const mn = typeof item === 'string' ? '' : (item.meaning || '');
   const rk = typeof item === 'string' ? null : item.freq_rank;
   const isKata = isKatakanaFlexItem(item);
   const subTag = isKata ? 'カタカナ' : (rk ? `#${Number(rk).toLocaleString()}` : '');
-  const tip = `${w}${rk ? ` · #${rk}` : ''}${mn ? ` · ${mn}` : ''} (Click ✓ · Right-click × · Shift+Hover Dict)`;
   const lenCls = w.length >= 6 ? ' is-long' : (w.length >= 4 ? ' is-med' : '');
   return `
-    <div class="td-coin tok${isKata ? ' is-kata' : ''}${idx === 0 ? ' is-lead' : ''}${lenCls}" data-cal-chip="${esc(w)}" data-td-coin-claim="${esc(w)}" data-word="${esc(w)}" data-surf="${esc(w)}" data-pos="" data-ctx="${esc(w)}" data-autoign="0" style="--stagger:${Math.min(idx, 8) * 28}ms" role="button" tabindex="0" title="${esc(tip)}" aria-label="${esc(w)}">
-      <button type="button" class="td-coin-skip" data-td-coin-skip="${esc(w)}" title="Skip" aria-label="Skip ${esc(w)}">×</button>
+    <div class="td-coin tok${isKata ? ' is-kata' : ''}${idx === 0 ? ' is-lead' : ''}${lenCls}" data-cal-chip="${esc(w)}" data-td-coin-claim="${esc(w)}" data-word="${esc(w)}" data-surf="${esc(w)}" data-pos="" data-ctx="${esc(w)}" data-autoign="0" style="--stagger:${Math.min(idx, 8) * 28}ms" role="button" tabindex="0" aria-label="${esc(w)}">
+      <button type="button" class="td-coin-skip" data-td-coin-skip="${esc(w)}" aria-label="Skip ${esc(w)}">×</button>
       <span class="td-coin-word jp">${esc(w)}</span>
       ${subTag ? `<span class="td-coin-sub">${esc(subTag)}</span>` : ''}
     </div>`;
