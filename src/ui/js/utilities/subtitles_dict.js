@@ -3345,6 +3345,9 @@ async function saveTrackProgress(forceCompleted = false, useBeacon = false) {
   if (!shouldComplete && !forceCompleted && pos < 1 && !nearEnd) return;
 
   const key = progressKey(aid, eid);
+  const partyMembers = (shouldComplete && typeof getCouchPartyMembers === 'function')
+    ? getCouchPartyMembers({ silent: true })
+    : [];
   const payload = {
     anime_id: aid,
     episode_id: eid,
@@ -3352,6 +3355,7 @@ async function saveTrackProgress(forceCompleted = false, useBeacon = false) {
     duration_secs: dur,
     completed: shouldComplete
   };
+  if (partyMembers.length) payload.party_members = partyMembers;
 
   // Update local cache immediately
   if (!state.progress) state.progress = {};
@@ -3443,6 +3447,9 @@ function updateLiveTimers() {
   if (dtEl && dtEl.textContent !== dockTimeStr) dtEl.textContent = dockTimeStr;
 
   // Self-healing live tracking:
+  if (liveActive && !paused && typeof touchCouchPartyActivity === 'function') {
+    touchCouchPartyActivity(false);
+  }
   // 1) If local media is playing without an active session (e.g. started via Watch Party sync or native video click), start one automatically!
   if (activeMediaSource === 'local' && currentTrack && !audio.paused && !sessionActive && !sessionStartInFlight) {
     startBackendSession(currentTrack.anime.id, currentTrack.ep.id, currentTrack.playlistId).catch(() => {});
@@ -3510,6 +3517,7 @@ function resetSessionAccountState() {
   const curId = (typeof SangoAcct !== 'undefined') ? SangoAcct.id() : (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '');
   const curGen = (typeof SangoAcct !== 'undefined') ? SangoAcct.gen() : 0;
   sessionPendingIntervals = sessionPendingIntervals.filter(iv => iv && iv.account_id === curId && (!curGen || iv.acct_gen === curGen));
+  if (typeof syncCouchPartyUI === 'function') syncCouchPartyUI();
 }
 
 async function startBackendSession(animeId, episodeId, playlistId) {
@@ -3521,12 +3529,19 @@ async function startBackendSession(animeId, episodeId, playlistId) {
   const acctId = (typeof SangoAcct !== 'undefined') ? SangoAcct.id() : (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '');
   sessionStartInFlight = true;
   try {
+    const partyMembers = (typeof getCouchPartyMembers === 'function') ? getCouchPartyMembers() : [];
+    if (partyMembers.length && typeof touchCouchPartyActivity === 'function') touchCouchPartyActivity(true);
     const res = await api('/api/session/start', {
       method: 'POST',
       acctGen,
       accountId: acctId,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ anime_id: animeId, episode_id: episodeId, playlist_id: playlistId || null })
+      body: JSON.stringify({
+        anime_id: animeId,
+        episode_id: episodeId,
+        playlist_id: playlistId || null,
+        party_members: partyMembers
+      })
     });
     if (typeof SangoAcct !== 'undefined' && !SangoAcct.isCurrent(acctGen, acctId)) return;
     state.active_session = res.active_session;
@@ -3582,6 +3597,7 @@ async function flushPendingSessionCheckpoints(silent = false) {
             playlist_id: iv.playlist_id || null,
             checkpoint: !!iv.checkpoint,
             account_id: iv.account_id || null,
+            party_members: Array.isArray(iv.party_members) ? iv.party_members : [],
           })
         });
         // Server acknowledged this exact (session_id, checkpoint_seq) — safe to remove!
@@ -3636,6 +3652,7 @@ async function stopBackendSession(silent = false, checkpoint = false) {
       sessionId = meta?.session_id || state.active_session?.id || makeClientSessionId();
     }
     const freshSecs = Math.max(0, Math.floor(sessionAccruedSecs));
+    const snapParty = (typeof getCouchPartyMembers === 'function') ? getCouchPartyMembers({ silent: true }) : [];
     if (checkpoint) {
       if (freshSecs > 0) {
         sessionPendingIntervals.push({
@@ -3648,6 +3665,7 @@ async function stopBackendSession(silent = false, checkpoint = false) {
           checkpoint: true,
           account_id: acctId,
           acct_gen: acctGen,
+          party_members: snapParty,
         });
         sessionAccruedSecs = Math.max(0, sessionAccruedSecs - freshSecs);
         sessionStartedMs = Date.now();
@@ -3665,6 +3683,7 @@ async function stopBackendSession(silent = false, checkpoint = false) {
         checkpoint: false,
         account_id: acctId,
         acct_gen: acctGen,
+        party_members: snapParty,
       });
       sessionActive = false;
       sessionStartedMs = 0;
@@ -4108,6 +4127,7 @@ window.addEventListener('beforeunload', () => {
   const meta = sessionMeta || (ytSessionRunning && ytCurrentVideo
     ? { anime_id: 'yt', episode_id: ytCurrentVideo.id, playlist_id: null }
     : (currentTrack ? { anime_id: currentTrack.anime.id, episode_id: currentTrack.ep.id, playlist_id: currentTrack.playlistId || null } : null));
+  const curParty = (typeof getCouchPartyMembers === 'function') ? getCouchPartyMembers({ silent: true }) : [];
   for (const iv of sessionPendingIntervals) {
     if (!iv || (iv.account_id && curAcct && iv.account_id !== curAcct)) continue;
     navigator.sendBeacon(`/api/session/stop${q}`, new Blob([JSON.stringify({
@@ -4120,6 +4140,7 @@ window.addEventListener('beforeunload', () => {
       playlist_id: iv.playlist_id || null,
       checkpoint: !!iv.checkpoint,
       account_id: iv.account_id || null,
+      party_members: Array.isArray(iv.party_members) ? iv.party_members : curParty,
     })], { type: 'application/json' }));
   }
   const freshTailSecs = sessionActive ? Math.max(0, Math.floor(sessionAccruedSecs)) : null;
@@ -4131,6 +4152,7 @@ window.addEventListener('beforeunload', () => {
     anime_id: meta?.anime_id || null,
     episode_id: meta?.episode_id || null,
     playlist_id: meta?.playlist_id || null,
+    party_members: curParty,
   })], { type: 'application/json' }));
   try {
     const flushFn = window['__sangoFlushAttention'];
@@ -4244,7 +4266,10 @@ window.addEventListener('beforeunload', () => {
     if (!q || !q.length) return false;
     const events = q.splice(0, BATCH_MAX);
     if (!q.length) queuesByAcct.delete(targetAcct);
-    const body = JSON.stringify({ account_id: targetAcct, events });
+    const partyMembers = (typeof getCouchPartyMembers === 'function') ? getCouchPartyMembers({ silent: true }) : [];
+    const bodyObj = { account_id: targetAcct, events };
+    if (partyMembers.length) bodyObj.party_members = partyMembers;
+    const body = JSON.stringify(bodyObj);
     const url = `/api/autopilot/telemetry?acct=${encodeURIComponent(targetAcct)}`;
     if (useBeacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
       try {

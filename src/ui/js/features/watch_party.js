@@ -1622,3 +1622,382 @@ if ($('#dm-msgs')) {
   });
 }
 
+/* ============================================================================
+ * COUCH PARTY (LOCAL CO-IMMERSION) — One screen, multi-account credit!
+ * Toggle friends who are sitting with you watching anime or ImmersionTube so
+ * every account gets watch-time history, episode completions, and passive
+ * subtitle exposures (without leaking personal word lookups/marks).
+ * ============================================================================ */
+const COUCH_PARTY_STORAGE_PREFIX = 'sango_couch_party_v1:';
+const COUCH_PARTY_IDLE_MS = 3 * 60 * 60 * 1000; // 3 hours idle auto-clear
+const COUCH_PARTY_ICON_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="3.5"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a3.5 3.5 0 0 1 0 6.74"/></svg>`;
+
+let couchPartyAnchorEl = null;
+let couchPartyLastTouchMs = 0;
+
+function couchPartyCurrentAcctId() {
+  if (typeof SangoAcct !== 'undefined' && typeof SangoAcct.id === 'function') {
+    const id = SangoAcct.id();
+    if (id) return String(id);
+  }
+  if (typeof activeClientAccountId !== 'undefined' && activeClientAccountId) {
+    return String(activeClientAccountId);
+  }
+  return String(state?.active_account?.id || 'default');
+}
+
+function couchPartyStorageKey(acctId) {
+  return COUCH_PARTY_STORAGE_PREFIX + String(acctId || couchPartyCurrentAcctId());
+}
+
+function readCouchPartyRaw(acctId) {
+  try {
+    const raw = localStorage.getItem(couchPartyStorageKey(acctId));
+    if (!raw) return { members: [], lastActiveMs: 0 };
+    const parsed = JSON.parse(raw);
+    const members = Array.isArray(parsed?.members)
+      ? parsed.members.map(x => String(x || '').trim()).filter(Boolean)
+      : [];
+    const lastActiveMs = Number(parsed?.lastActiveMs) || 0;
+    return { members, lastActiveMs };
+  } catch {
+    return { members: [], lastActiveMs: 0 };
+  }
+}
+
+function writeCouchPartyRaw(acctId, members, lastActiveMs = Date.now()) {
+  try {
+    const key = couchPartyStorageKey(acctId);
+    if (!members || !members.length) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, JSON.stringify({ members, lastActiveMs }));
+    }
+  } catch {}
+}
+
+function couchPartyAvailablePeers(myId) {
+  const me = String(myId || couchPartyCurrentAcctId());
+  const list = Array.isArray(state?.accounts) ? state.accounts : [];
+  return list.filter(a => a && a.id && String(a.id) !== me);
+}
+
+function getCouchPartyMembers(opts = {}) {
+  const myId = couchPartyCurrentAcctId();
+  const data = readCouchPartyRaw(myId);
+  if (!data.members.length) return [];
+
+  // Auto-clear safeguard after 3 hours of idle/no playback so solo watching tomorrow never miscredits friends!
+  const now = Date.now();
+  if (data.lastActiveMs > 0 && (now - data.lastActiveMs) > COUCH_PARTY_IDLE_MS) {
+    writeCouchPartyRaw(myId, [], 0);
+    if (!opts.silent && typeof toast === 'function') {
+      toast('Couch Party cleared after 3h idle');
+    }
+    setTimeout(() => syncCouchPartyUI(), 0);
+    return [];
+  }
+
+  const allAccts = Array.isArray(state?.accounts) ? state.accounts : [];
+  const hasCatalog = allAccts.length > 0;
+  const validSet = hasCatalog ? new Set(allAccts.map(a => String(a.id))) : null;
+  const clean = [];
+  for (const id of data.members) {
+    if (!id || id === myId || clean.includes(id)) continue;
+    if (validSet && !validSet.has(id)) continue;
+    clean.push(id);
+    if (clean.length >= 12) break;
+  }
+  if (clean.length !== data.members.length) {
+    writeCouchPartyRaw(myId, clean, data.lastActiveMs || now);
+  }
+  return clean;
+}
+
+function getCouchPartyMemberRecords() {
+  const ids = getCouchPartyMembers({ silent: true });
+  if (!ids.length) return [];
+  const accts = Array.isArray(state?.accounts) ? state.accounts : [];
+  return ids.map(id => accts.find(a => String(a.id) === id)).filter(Boolean);
+}
+
+function touchCouchPartyActivity(force = false) {
+  const now = Date.now();
+  if (!force && (now - couchPartyLastTouchMs) < 30000) return;
+  const myId = couchPartyCurrentAcctId();
+  const data = readCouchPartyRaw(myId);
+  if (!data.members.length) return;
+  couchPartyLastTouchMs = now;
+  writeCouchPartyRaw(myId, data.members, now);
+}
+
+async function flushSessionBeforeCouchPartyChange() {
+  try {
+    if (typeof sessionActive !== 'undefined' && sessionActive
+      && typeof sessionAccruedSecs !== 'undefined' && sessionAccruedSecs >= 3
+      && typeof stopBackendSession === 'function') {
+      await stopBackendSession(true, true);
+    }
+  } catch {}
+}
+
+async function toggleCouchPartyMember(targetAcctId) {
+  const tid = String(targetAcctId || '').trim();
+  const myId = couchPartyCurrentAcctId();
+  if (!tid || tid === myId) return;
+
+  // Flush currently accrued seconds under the PREVIOUS party roster so every minute credits the exact people in the room!
+  await flushSessionBeforeCouchPartyChange();
+
+  const cur = getCouchPartyMembers({ silent: true });
+  const idx = cur.indexOf(tid);
+  if (idx >= 0) cur.splice(idx, 1);
+  else if (cur.length < 12) cur.push(tid);
+
+  couchPartyLastTouchMs = Date.now();
+  writeCouchPartyRaw(myId, cur, couchPartyLastTouchMs);
+  syncCouchPartyUI();
+
+  const pop = document.getElementById('couch-party-pop');
+  if (pop && !pop.hidden) {
+    renderCouchPartyPopInner(pop);
+    requestAnimationFrame(() => positionCouchPartyPop(pop, couchPartyAnchorEl));
+  }
+}
+
+async function clearCouchParty(silent = false) {
+  const myId = couchPartyCurrentAcctId();
+  const prev = getCouchPartyMembers({ silent: true });
+  if (!prev.length) {
+    closeCouchPartyPop();
+    return;
+  }
+  await flushSessionBeforeCouchPartyChange();
+  writeCouchPartyRaw(myId, [], 0);
+  syncCouchPartyUI();
+  const pop = document.getElementById('couch-party-pop');
+  if (pop && !pop.hidden) {
+    renderCouchPartyPopInner(pop);
+    requestAnimationFrame(() => positionCouchPartyPop(pop, couchPartyAnchorEl));
+  }
+  if (!silent && typeof toast === 'function') toast('Couch Party cleared');
+}
+
+function buildCouchPartyAvatarHtml(acct, sizeCls = '') {
+  const col = acct?.avatar_color || '#6366F1';
+  const init = ((acct?.display_name || acct?.username || '?').trim()[0] || '?').toUpperCase();
+  const face = acct?.avatar_url
+    ? `<img src="${esc(acct.avatar_url)}" alt="" onerror="this.remove();this.parentNode.textContent='${esc(init)}'">`
+    : esc(init);
+  return `<span class="cp-av${sizeCls ? ' ' + sizeCls : ''}" style="--cp-col:${esc(col)}">${face}</span>`;
+}
+
+function syncCouchPartyUI() {
+  const recs = getCouchPartyMemberRecords();
+  const myAcct = state?.active_account || null;
+  const active = recs.length > 0;
+  const namesList = [
+    myAcct?.display_name || myAcct?.username || 'You',
+    ...recs.map(r => r.display_name || r.username || r.id),
+  ];
+  const tipText = active
+    ? `Couch Party (${namesList.join(', ')}) · Click to edit`
+    : 'Couch Party · Immerse together on one screen';
+
+  const stackHtml = active
+    ? `<span class="cp-av-stack">${recs.slice(0, 3).map(r => buildCouchPartyAvatarHtml(r, 'is-mini')).join('')}${recs.length > 3 ? `<span class="cp-av-more">+${recs.length - 3}</span>` : ''}</span><span class="cp-live-dot" aria-hidden="true"></span>`
+    : COUCH_PARTY_ICON_SVG;
+
+  document.querySelectorAll('[data-couch-party-btn]').forEach(btn => {
+    const isDock = btn.id === 'sangos-dock-party';
+    btn.classList.toggle('has-party', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.title = tipText;
+    if (isDock) {
+      btn.innerHTML = `${stackHtml}<span class="sangos-dock-tip">${esc(active ? `Party · ${recs.map(r => r.display_name || r.username).join(', ')}` : 'Couch Party')}</span>`;
+    } else {
+      btn.innerHTML = stackHtml;
+    }
+  });
+}
+
+function syncCouchPartyMount() {
+  const pop = document.getElementById('couch-party-pop');
+  if (!pop) return;
+  const fsEl = (typeof getActiveFsEl === 'function') ? getActiveFsEl() : document.fullscreenElement;
+  const targetParent = fsEl || document.body;
+  if (pop.parentElement !== targetParent) targetParent.appendChild(pop);
+}
+
+function positionCouchPartyPop(pop, anchorEl) {
+  if (!pop) return;
+  const rect = anchorEl?.getBoundingClientRect?.();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const popW = Math.min(284, vw - 24);
+  pop.style.width = `${popW}px`;
+  const popH = Math.min(pop.offsetHeight || 260, vh - 32);
+
+  if (!rect || (rect.width === 0 && rect.height === 0)) {
+    pop.style.left = `${Math.max(12, Math.round((vw - popW) / 2))}px`;
+    pop.style.top = `${Math.max(12, Math.round(vh - popH - 86))}px`;
+    return;
+  }
+
+  let left = rect.left + rect.width / 2 - popW / 2;
+  let top = rect.top - popH - 12;
+
+  // If anchored near the left vertical dock, pop out smoothly to the right of the dock!
+  if (anchorEl.id === 'sangos-dock-party' && rect.left < 96 && rect.top > 80 && rect.bottom < vh - 80) {
+    left = rect.right + 14;
+    top = rect.top + rect.height / 2 - popH / 2;
+  } else if (top < 14) {
+    top = rect.bottom + 12;
+  }
+
+  left = Math.max(12, Math.min(vw - popW - 12, left));
+  top = Math.max(12, Math.min(vh - popH - 12, top));
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+function renderCouchPartyPopInner(pop) {
+  const myId = couchPartyCurrentAcctId();
+  const activeIds = new Set(getCouchPartyMembers({ silent: true }));
+  const peers = couchPartyAvailablePeers(myId).slice().sort((a, b) => {
+    const aOn = activeIds.has(String(a.id)) ? 0 : 1;
+    const bOn = activeIds.has(String(b.id)) ? 0 : 1;
+    if (aOn !== bOn) return aOn - bOn;
+    return String(a.display_name || a.username || '').localeCompare(String(b.display_name || b.username || ''));
+  });
+  const totalWatching = 1 + activeIds.size;
+
+  const rowsHtml = peers.length
+    ? peers.map(p => {
+      const pid = String(p.id);
+      const isOn = activeIds.has(pid);
+      const name = p.display_name || p.username || pid;
+      return `
+        <button type="button" class="cp-row${isOn ? ' is-on' : ''}" data-cp-toggle="${esc(pid)}" aria-pressed="${isOn ? 'true' : 'false'}">
+          ${buildCouchPartyAvatarHtml(p)}
+          <span class="cp-row-meta">
+            <span class="cp-row-name">${esc(name)}</span>
+            ${p.username ? `<span class="cp-row-handle">@${esc(p.username)}</span>` : ''}
+          </span>
+          <span class="cp-check" aria-hidden="true">
+            ${isOn ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>` : ''}
+          </span>
+        </button>`;
+    }).join('')
+    : `<div class="cp-empty">No other accounts yet.</div>`;
+
+  pop.innerHTML = `
+    <div class="cp-hd">
+      <div class="cp-title">
+        <span>Couch Party</span>
+        <span class="cp-cnt${activeIds.size ? ' is-live' : ''}">${activeIds.size ? `${totalWatching} watching` : 'Solo'}</span>
+      </div>
+      ${activeIds.size ? `<button type="button" class="cp-clear-btn" data-cp-clear="1">Clear</button>` : ''}
+    </div>
+    <div class="cp-list">${rowsHtml}</div>
+    ${activeIds.size ? `<div class="cp-foot">Shared: time, completions &amp; cues · 3h idle clear</div>` : ''}
+  `;
+}
+
+function ensureCouchPartyPopEl() {
+  let pop = document.getElementById('couch-party-pop');
+  if (pop) return pop;
+  pop = document.createElement('div');
+  pop.id = 'couch-party-pop';
+  pop.className = 'couch-party-pop';
+  pop.hidden = true;
+  pop.setAttribute('role', 'dialog');
+  pop.setAttribute('aria-label', 'Couch Party');
+  pop.addEventListener('pointerdown', e => e.stopPropagation());
+  pop.addEventListener('click', e => {
+    e.stopPropagation();
+    const tog = e.target.closest('[data-cp-toggle]');
+    if (tog) {
+      toggleCouchPartyMember(tog.dataset.cpToggle);
+      return;
+    }
+    if (e.target.closest('[data-cp-clear]')) {
+      clearCouchParty(false);
+    }
+  });
+  document.body.appendChild(pop);
+  return pop;
+}
+
+function closeCouchPartyPop() {
+  const pop = document.getElementById('couch-party-pop');
+  if (pop) pop.hidden = true;
+  couchPartyAnchorEl = null;
+}
+
+function openCouchPartyPop(anchorEl) {
+  const pop = ensureCouchPartyPopEl();
+  syncCouchPartyMount();
+  couchPartyAnchorEl = anchorEl || null;
+  renderCouchPartyPopInner(pop);
+  pop.hidden = false;
+  requestAnimationFrame(() => positionCouchPartyPop(pop, couchPartyAnchorEl));
+}
+
+function toggleCouchPartyPop(anchorEl) {
+  const pop = document.getElementById('couch-party-pop');
+  if (pop && !pop.hidden && (!anchorEl || couchPartyAnchorEl === anchorEl)) {
+    closeCouchPartyPop();
+    return;
+  }
+  openCouchPartyPop(anchorEl);
+}
+
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-couch-party-btn]');
+  if (btn) {
+    e.preventDefault();
+    e.stopPropagation();
+    toggleCouchPartyPop(btn);
+    return;
+  }
+  const pop = document.getElementById('couch-party-pop');
+  if (pop && !pop.hidden && !pop.contains(e.target)) {
+    closeCouchPartyPop();
+  }
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    const pop = document.getElementById('couch-party-pop');
+    if (pop && !pop.hidden) closeCouchPartyPop();
+  }
+});
+
+window.addEventListener('resize', () => {
+  const pop = document.getElementById('couch-party-pop');
+  if (pop && !pop.hidden && couchPartyAnchorEl) positionCouchPartyPop(pop, couchPartyAnchorEl);
+});
+
+window.addEventListener('storage', e => {
+  if (e.key && e.key.startsWith(COUCH_PARTY_STORAGE_PREFIX)) {
+    syncCouchPartyUI();
+    const pop = document.getElementById('couch-party-pop');
+    if (pop && !pop.hidden) renderCouchPartyPopInner(pop);
+  }
+});
+
+// Check 3h idle auto-clear once per minute
+setInterval(() => {
+  getCouchPartyMembers({ silent: false });
+}, 60000);
+
+window.getCouchPartyMembers = getCouchPartyMembers;
+window.touchCouchPartyActivity = touchCouchPartyActivity;
+window.toggleCouchPartyMember = toggleCouchPartyMember;
+window.clearCouchParty = clearCouchParty;
+window.syncCouchPartyUI = syncCouchPartyUI;
+window.syncCouchPartyMount = syncCouchPartyMount;
+window.toggleCouchPartyPop = toggleCouchPartyPop;
+window.closeCouchPartyPop = closeCouchPartyPop;
+

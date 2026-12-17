@@ -207,6 +207,7 @@ if (ytShield) {
     e.stopPropagation();
     if (window._mobDragJustEndedAt && (Date.now() - window._mobDragJustEndedAt) < 280) return;
     if (popOpen) { closeDictPop(true); return; }
+    if (!$('#couch-party-pop')?.hidden) { if (typeof closeCouchPartyPop === 'function') closeCouchPartyPop(); return; }
     if (!$('#sub-gear-pop')?.hidden || !$('#fs-style-pop')?.hidden) { hideYtCinemaChrome(); return; }
     const stage = $('#yt-stage-fs');
     const inFs = !!getActiveFsEl();
@@ -733,7 +734,8 @@ function bumpFsHud(immediate = false) {
       const sp = $('#fs-style-pop');
       const gp = $('#sub-gear-pop');
       const ep = $('#sub-ep-pop');
-      if ((sp && !sp.hidden) || (gp && !gp.hidden) || (ep && !ep.hidden) || popOpen) return;
+      const cp = $('#couch-party-pop');
+      if ((sp && !sp.hidden) || (gp && !gp.hidden) || (ep && !ep.hidden) || (cp && !cp.hidden) || popOpen) return;
       if (getActiveFsEl()) ov.classList.add('fs-idle');
     }, isTouchMobile() ? 3600 : 2400);
   };
@@ -759,6 +761,7 @@ function onFullscreenChange() {
     if (sp && sp.parentElement !== fsEl) fsEl.appendChild(sp);
     if (tp && tp.parentElement !== fsEl) fsEl.appendChild(tp);
     if (typeof syncSubGearMount === 'function') syncSubGearMount();
+    if (typeof syncCouchPartyMount === 'function') syncCouchPartyMount();
     syncFullscreenOverlay();
     bumpFsHud(true);
     if (fsEl.id === 'local-vid-wrap') bumpLocalCinemaBar(true);
@@ -776,8 +779,10 @@ function onFullscreenChange() {
     if (sp) { sp.hidden = true; if (sp.parentElement !== document.body) document.body.appendChild(sp); }
     if (tp && tp.parentElement !== document.body) document.body.appendChild(tp);
     if (gp && !gp.hidden) closeSubGearPop();
+    if (typeof closeCouchPartyPop === 'function') closeCouchPartyPop();
     if (typeof closeSubEpPop === 'function') closeSubEpPop();
     if (typeof syncSubGearMount === 'function') syncSubGearMount();
+    if (typeof syncCouchPartyMount === 'function') syncCouchPartyMount();
     closeDictPop(false);
     syncMobileBackdrop();
   }

@@ -113,11 +113,13 @@
   }
   body.sangos-on #v-profile.sangos-tile #home-profile-sec,
   body.sangos-on #v-profile.sangos-tile #prof-pane-notifs {
+    --prof-pad-x: clamp(20px, 3vw, 48px);
     flex: 1 1 auto !important;
     min-height: 0 !important;
     height: 100% !important;
     overflow-y: auto !important;
-    padding: 58px clamp(20px, 3vw, 48px) 96px !important;
+    overflow-x: clip !important;
+    padding: 58px var(--prof-pad-x) 96px !important;
     box-sizing: border-box;
   }
   /* Full-bleed 100% container-scoped Arena inside Sangoland (zero sticky bar push-down, zero ticker clipping!) */
@@ -4643,7 +4645,7 @@ body:not(.sangos-on) #prof-dm-v-splitter {
 .td-poker-stage {
   position: relative;
   width: 100%;
-  height: clamp(390px, 37vw, 496px);
+  height: clamp(470px, 45vw, 610px);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -4651,6 +4653,10 @@ body:not(.sangos-on) #prof-dm-v-splitter {
   border: 0;
   box-shadow: none;
   overflow: visible;
+}
+body.sangos-on #v-profile.sangos-tile .td-poker-stage {
+  width: calc(100% + 2 * var(--prof-pad-x, clamp(20px, 3vw, 48px)));
+  margin-left: calc(-1 * var(--prof-pad-x, clamp(20px, 3vw, 48px)));
 }
 .td-poker-stage::before {
   content: '';
@@ -4713,12 +4719,12 @@ body.td-chip-grabbing * {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: 10px;
   z-index: 6;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  padding: 0 clamp(6px, 2vw, 24px) 2px;
+  padding: 0 clamp(14px, 2.6vw, 32px) 2px;
   pointer-events: none;
 }
 .td-poker-piles-bar > * {

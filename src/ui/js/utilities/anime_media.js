@@ -1440,6 +1440,7 @@ function renderHistoryView(filterQuery = '') {
           const openCat = expandedHistoryStat.get(h.id) || '';
           const openWords = openCat === 'lu' ? luList : (openCat === 'lr' ? lrList : (openCat === 'kn' ? knList : []));
           const tStr = h.started_at ? new Date(h.started_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+          const pwList = Array.isArray(h.party_with) ? h.party_with.filter(Boolean) : [];
           return `
             <article class="wa-card" data-wa-open="${isYt ? 'yt' : 'anime'}" data-wa-aid="${esc(h.anime_id)}" data-wa-eid="${esc(h.episode_id)}" data-wa-title="${esc(h.episode_title)}" data-wa-ch="${esc((h.anime_title || '').replace(/^YT\s*·\s*/i, ''))}">
               <div class="wa-art">
@@ -1456,7 +1457,7 @@ function renderHistoryView(filterQuery = '') {
               </div>
               <div class="wa-tray">
                 <div class="wa-title">${esc(h.episode_title)}</div>
-                <div class="wa-sub">${esc(h.anime_title)}${ep ? ` · EP ${pad(ep.number)}` : ''}${tStr ? ` · ${tStr}` : ''}</div>
+                <div class="wa-sub">${esc(h.anime_title)}${ep ? ` · EP ${pad(ep.number)}` : ''}${tStr ? ` · ${tStr}` : ''}${pwList.length ? ` · <span class="wa-party-tag">w/ ${esc(pwList.join(', '))}</span>` : ''}</div>
                 ${hasStats ? `
                   <div class="wa-stats">
                     ${luCnt ? `<button type="button" class="wa-stat lu${openCat === 'lu' ? ' on' : ''}" data-hstat="${esc(h.id)}:lu">${luCnt} looked up</button>` : ''}

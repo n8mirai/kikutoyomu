@@ -112,6 +112,8 @@ struct ProgressUpdateWithKey {
     base: ProgressUpdateReq,
     #[serde(default)]
     completion_key: Option<String>,
+    #[serde(default)]
+    party_members: Vec<String>,
 }
 
 fn recent_completion_cache() -> &'static Mutex<HashMap<String, VecDeque<(String, std::time::Instant)>>> {
@@ -241,6 +243,39 @@ fn apply_progress_update(
         clear_legacy_completion_guard(acct_id, anime_id, episode_id);
     }
     Ok((entry, duplicate_completion))
+}
+
+/// Credits an episode completion to a co-watching Couch Party guest without clobbering
+/// their solo mid-episode resume `position_secs`. Still respects per-account `completion_key` dedupe.
+pub(super) fn apply_party_completion_update(
+    st: &mut SharedState,
+    guest_acct_id: &str,
+    anime_id: &str,
+    episode_id: &str,
+    duration_secs: f64,
+    completion_key: Option<&str>,
+    now: std::time::Instant,
+) -> std::io::Result<bool> {
+    if !st.ensure_loaded_account(guest_acct_id) {
+        return Ok(false);
+    }
+    if is_duplicate_completion_at(guest_acct_id, anime_id, episode_id, completion_key, now) {
+        return Ok(false);
+    }
+    let key = format!("{}/{}", anime_id, episode_id);
+    st.mutate_account_data(guest_acct_id, |data| {
+        let p = data
+            .progress
+            .entry(key.clone())
+            .or_insert_with(EpisodeProgress::default);
+        if duration_secs > 0.0 && p.duration_secs <= 0.0 {
+            p.duration_secs = duration_secs;
+        }
+        p.completions = p.completions.saturating_add(1);
+        p.last_played_at = timeutil::now_utc_rfc3339();
+    })?;
+    record_completion_seen_at(guest_acct_id, anime_id, episode_id, completion_key, now);
+    Ok(true)
 }
 
 /// Safely extracts text subtitle files (.srt/.ass/.ssa/.vtt) from a .zip archive
@@ -1146,9 +1181,10 @@ pub(super) fn handle(
             Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
         };
         let key = format!("{}/{}", parsed.base.anime_id, parsed.base.episode_id);
-        let (entry, deduped) = {
+        let (entry, deduped, party_credited) = {
             let mut st = state_arc.lock().unwrap();
-            match apply_progress_update(
+            let now_inst = std::time::Instant::now();
+            let (entry, deduped) = match apply_progress_update(
                 &mut st,
                 &caller_acct_id,
                 &parsed.base.anime_id,
@@ -1157,16 +1193,45 @@ pub(super) fn handle(
                 parsed.base.duration_secs,
                 parsed.base.completed,
                 parsed.completion_key.as_deref(),
-                std::time::Instant::now(),
+                now_inst,
             ) {
                 Ok(res) => res,
                 Err(e) => return respond_err(req, 500, &format!("Failed to persist account data: {}", e)),
+            };
+            let mut credited: Vec<String> = Vec::new();
+            if parsed.base.completed && !parsed.party_members.is_empty() {
+                let guests = sanitize_couch_party_members(&st, &caller_acct_id, &parsed.party_members);
+                let party_ck = parsed
+                    .completion_key
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|ck| format!("party:{}:{}", caller_acct_id, ck));
+                for gid in guests {
+                    if let Ok(true) = apply_party_completion_update(
+                        &mut st,
+                        &gid,
+                        &parsed.base.anime_id,
+                        &parsed.base.episode_id,
+                        parsed.base.duration_secs,
+                        party_ck.as_deref(),
+                        now_inst,
+                    ) {
+                        credited.push(gid);
+                    }
+                }
             }
+            (entry, deduped, credited)
         };
         respond_json(
             req,
             200,
-            &serde_json::json!({ "key": key, "progress": entry, "deduped": deduped }),
+            &serde_json::json!({
+                "key": key,
+                "progress": entry,
+                "deduped": deduped,
+                "party_credited": party_credited
+            }),
         );
         return;
     }
@@ -2688,9 +2753,10 @@ pub(super) fn handle(
         // Close any previous active session cleanly first (strictly scoped to caller_acct_id!)
         let _ = stop_active_session_internal(&state_arc, Some(&caller_acct_id), None);
 
-        let (anime_title, episode_title, playlist_name, cfg) = {
+        let (anime_title, episode_title, playlist_name, cfg, party_members) = {
             let mut st = state_arc.lock().unwrap();
             let _ = st.ensure_loaded_account(&caller_acct_id);
+            let sanitized_party = sanitize_couch_party_members(&st, &caller_acct_id, &parsed.party_members);
             if parsed.anime_id == "yt" {
                 let yt_vid = st.youtube.videos.iter().find(|v| v.id == parsed.episode_id);
                 let feed_vid = st
@@ -2713,6 +2779,7 @@ pub(super) fn handle(
                     title,
                     None,
                     st.user_ref(&caller_acct_id).data.config.clone(),
+                    sanitized_party,
                 )
             } else {
                 let anime = st.library.iter().find(|a| a.id == parsed.anime_id);
@@ -2730,7 +2797,7 @@ pub(super) fn handle(
                         .find(|p| &p.id == pid)
                         .map(|p| p.name.clone())
                 });
-                (anime_title, episode_title, playlist_name, st.user_ref(&caller_acct_id).data.config.clone())
+                (anime_title, episode_title, playlist_name, st.user_ref(&caller_acct_id).data.config.clone(), sanitized_party)
             }
         };
 
@@ -2762,6 +2829,7 @@ pub(super) fn handle(
             committed_secs: 0,
             chunk_seq: 0,
             last_checkpoint_seq: None,
+            party_members,
         };
 
         let (history, stats) = {

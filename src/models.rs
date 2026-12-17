@@ -970,6 +970,9 @@ pub struct HistoryEntry {
     /// Stable logical session ID shared across chunks split by Toggl sync or midnight (SG-021).
     #[serde(default)]
     pub session_id: Option<String>,
+    /// Display names of co-watching Couch Party friends who shared this immersion session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub party_with: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1011,6 +1014,9 @@ pub struct ActiveSession {
     /// Highest committed `checkpoint_seq` processed for this logical session (SG-022).
     #[serde(default)]
     pub last_checkpoint_seq: Option<u64>,
+    /// Validated co-watching Couch Party guest account IDs sharing credit for this session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub party_members: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

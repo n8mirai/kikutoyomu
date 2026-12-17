@@ -1696,6 +1696,59 @@ export async function runUxAestheticSuite(ctx) {
   })()`);
   const canonIssues = [...(canonDark.issues || []), ...(canonWashi.issues || [])];
 
+  // ==========================================================================
+  // UX-12: Couch Party (Local Co-Immersion) Orb, Liquid Glass Popover & Toggle
+  // ==========================================================================
+  const couchPartyAudit = await cdp.eval(`(async () => {
+    ${BROWSER_HELPERS}
+    const issues = [];
+    const dockBtn = document.getElementById('sangos-dock-party');
+    if (!dockBtn) {
+      issues.push('missing #sangos-dock-party orb in Sangoland dock');
+      return { issues, peersFound: 0 };
+    }
+    if (typeof toggleCouchPartyPop !== 'function' || typeof getCouchPartyMembers !== 'function') {
+      issues.push('Couch Party globals not mounted');
+      return { issues, peersFound: 0 };
+    }
+    // Open popover in Washi first and check Cool Porcelain compliance
+    toggleCouchPartyPop(dockBtn);
+    await new Promise(r => setTimeout(r, 120));
+    const pop = document.getElementById('couch-party-pop');
+    if (!pop || pop.hidden || !isVisible(pop)) {
+      issues.push('#couch-party-pop did not open cleanly');
+      return { issues, peersFound: 0 };
+    }
+    const bgW = parseRgba(getComputedStyle(pop).backgroundColor);
+    if (bgW.a >= 0.4 && bgW.r > 200 && (bgW.r - bgW.b) > 10) {
+      issues.push('washi warm-beige cast on #couch-party-pop (rgb=' + Math.round(bgW.r) + ',' + Math.round(bgW.g) + ',' + Math.round(bgW.b) + ')');
+    }
+    const rows = [...pop.querySelectorAll('.cp-row')];
+    let toggledOk = true;
+    if (rows.length > 0) {
+      const firstId = rows[0].dataset.cpToggle;
+      rows[0].click();
+      await new Promise(r => setTimeout(r, 120));
+      const members = getCouchPartyMembers({ silent: true });
+      if (!members.includes(firstId)) {
+        issues.push('clicking friend row did not add member to Couch Party');
+        toggledOk = false;
+      }
+      if (!dockBtn.classList.contains('has-party') || !dockBtn.querySelector('.cp-av-stack')) {
+        issues.push('dock party button missing .has-party / .cp-av-stack when active');
+        toggledOk = false;
+      }
+      // Clear back to pristine solo state
+      await clearCouchParty(true);
+      await new Promise(r => setTimeout(r, 80));
+      if (getCouchPartyMembers({ silent: true }).length !== 0 || dockBtn.classList.contains('has-party')) {
+        issues.push('clearCouchParty did not restore solo state');
+      }
+    }
+    closeCouchPartyPop();
+    return { issues, peersFound: rows.length, toggledOk };
+  })()`);
+
   // Restore pristine state for downstream tiers
   await cdp.setTheme('dark');
   await cdp.eval(`if (typeof applyRoundedEdges === 'function') applyRoundedEdges(${!!initialRounded}); else if (${!!initialRounded}) document.documentElement.setAttribute('data-corners', 'rounded'); else document.documentElement.removeAttribute('data-corners');`);
@@ -1752,6 +1805,13 @@ export async function runUxAestheticSuite(ctx) {
     canonIssues.length
       ? canonIssues.slice(0, 4).join(' | ')
       : `orbs=${canonDark.orbsChecked}, rails=${canonWashi.railsChecked}, porcelain=${canonWashi.porcelainChecked} verified`,
+  );
+  reporter.check(
+    'UX-12: Couch Party (Local Co-Immersion) Dock Orb, Liquid Glass Popover & Multi-Account Toggle',
+    (couchPartyAudit.issues || []).length === 0,
+    (couchPartyAudit.issues || []).length
+      ? couchPartyAudit.issues.slice(0, 4).join(' | ')
+      : `peers=${couchPartyAudit.peersFound}, cool-porcelain popover + live avatar stack verified`,
   );
   reporter.check(
     'UX-6b: Zero JS exceptions across all UX aesthetic, viewport, Shift+Hover & theme checks',

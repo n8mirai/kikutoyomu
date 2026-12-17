@@ -1562,6 +1562,207 @@ fn record_committed_checkpoint_seq(
     }
 }
 
+const COUCH_PARTY_MAX_MEMBERS: usize = 12;
+
+/// Validates and deduplicates Couch Party guest account IDs (excludes host, unknown IDs, caps at 12).
+fn sanitize_couch_party_members(
+    st: &SharedState,
+    host_id: &str,
+    raw: &[String],
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in raw {
+        let aid = item.trim();
+        if aid.is_empty() || aid == host_id || out.iter().any(|x| x == aid) {
+            continue;
+        }
+        if st.accounts.accounts.iter().any(|a| a.id == aid) {
+            out.push(aid.to_string());
+            if out.len() >= COUCH_PARTY_MAX_MEMBERS {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn account_display_name(st: &SharedState, acct_id: &str) -> String {
+    st.accounts
+        .accounts
+        .iter()
+        .find(|a| a.id == acct_id)
+        .map(|a| {
+            let dn = a.display_name.trim();
+            if !dn.is_empty() {
+                dn.to_string()
+            } else {
+                a.username.clone()
+            }
+        })
+        .unwrap_or_else(|| acct_id.to_string())
+}
+
+fn merge_party_names(dst: &mut Vec<String>, names: &[String]) {
+    for n in names {
+        let trimmed = n.trim();
+        if !trimmed.is_empty() && !dst.iter().any(|x| x == trimmed) {
+            dst.push(trimmed.to_string());
+        }
+    }
+}
+
+/// Credits a validated Couch Party immersion slice to a single guest account.
+/// Enforces per-guest SG-022 checkpoint dedupe, wall-clock de-overlapping, zero host word-pollution,
+/// and transactional rollback if persisting the guest profile fails.
+#[allow(clippy::too_many_arguments)]
+fn credit_couch_party_guest_history(
+    st: &mut SharedState,
+    guest_id: &str,
+    host_id: &str,
+    all_party_ids: &[String],
+    logical_session_id: &str,
+    req_checkpoint_seq: Option<u64>,
+    anime_id: &str,
+    anime_title: &str,
+    episode_id: &str,
+    episode_title: &str,
+    delta_secs: u64,
+    ended_at: &str,
+    now_unix: i64,
+) {
+    if delta_secs == 0 || guest_id == host_id {
+        return;
+    }
+    if !st.ensure_loaded_account(guest_id) {
+        return;
+    }
+    let party_sid = format!("party:{}:{}", host_id, logical_session_id);
+    if let Some(seq) = req_checkpoint_seq {
+        let already = st
+            .user_ref(guest_id)
+            .committed_checkpoint_seqs
+            .get(&party_sid)
+            .copied()
+            .map(|prev| seq <= prev)
+            .unwrap_or(false);
+        if already {
+            return;
+        }
+    }
+
+    let today_day = timeutil::local_day_index(now_unix);
+    let cand_start = now_unix - delta_secs as i64;
+    let non_overlap_secs = compute_non_overlapping_secs(
+        cand_start,
+        now_unix,
+        &st.user_ref(guest_id).data.history,
+    );
+    if non_overlap_secs == 0 {
+        if let Some(seq) = req_checkpoint_seq {
+            record_committed_checkpoint_seq(
+                &mut st.user_mut(guest_id).committed_checkpoint_seqs,
+                &party_sid,
+                seq,
+            );
+        }
+        return;
+    }
+
+    // Build peer display names from this guest's perspective: [host, other guests...]
+    let mut party_with_names: Vec<String> = Vec::with_capacity(all_party_ids.len());
+    party_with_names.push(account_display_name(st, host_id));
+    for other_id in all_party_ids {
+        if other_id != guest_id {
+            let name = account_display_name(st, other_id);
+            if !party_with_names.contains(&name) {
+                party_with_names.push(name);
+            }
+        }
+    }
+
+    let prev_data = st.user_ref(guest_id).data.clone();
+    let prev_seqs = st.user_ref(guest_id).committed_checkpoint_seqs.clone();
+
+    if let Some(seq) = req_checkpoint_seq {
+        record_committed_checkpoint_seq(
+            &mut st.user_mut(guest_id).committed_checkpoint_seqs,
+            &party_sid,
+            seq,
+        );
+    }
+
+    let mut merged = false;
+    if let Some(prev) = st.user_mut(guest_id).data.history.first_mut() {
+        let prev_start_unix = timeutil::parse_rfc3339_unix(&prev.started_at);
+        let same_local_day = prev_start_unix
+            .map(|u| timeutil::local_day_index(u) == today_day)
+            .unwrap_or(false);
+        let recent_enough = timeutil::parse_rfc3339_unix(&prev.ended_at)
+            .map(|u| (now_unix - u).abs() <= 7200)
+            .unwrap_or(false);
+        if !prev.toggl_synced
+            && same_local_day
+            && recent_enough
+            && prev.anime_id == anime_id
+            && prev.episode_id == episode_id
+        {
+            let max_wall = prev_start_unix
+                .map(|su| (now_unix - su).max(0) as u64 + 3)
+                .unwrap_or(u64::MAX);
+            prev.duration_secs = (prev.duration_secs + non_overlap_secs).min(max_wall);
+            prev.ended_at = ended_at.to_string();
+            if prev.session_id.is_none() {
+                prev.session_id = Some(party_sid.clone());
+            }
+            merge_party_names(&mut prev.party_with, &party_with_names);
+            merged = true;
+        }
+    }
+
+    if !merged {
+        let mut guest_chunk_seq: u32 = 0;
+        let row_id = {
+            let u = st.user_ref(guest_id);
+            allocate_unique_history_id(
+                &party_sid,
+                &mut guest_chunk_seq,
+                &u.data.history,
+                &u.data.deleted_history_ids,
+            )
+        };
+        let entry = HistoryEntry {
+            id: row_id,
+            anime_id: anime_id.to_string(),
+            anime_title: anime_title.to_string(),
+            episode_id: episode_id.to_string(),
+            episode_title: episode_title.to_string(),
+            playlist_id: None,
+            playlist_name: None,
+            started_at: timeutil::format_utc_rfc3339(cand_start),
+            ended_at: ended_at.to_string(),
+            duration_secs: non_overlap_secs,
+            toggl_entry_id: None,
+            toggl_synced: false,
+            toggl_error: None,
+            words_looked_up: 0,
+            words_marked_known: 0,
+            looked_up_words: Vec::new(),
+            learning_words: Vec::new(),
+            known_words: Vec::new(),
+            session_id: Some(party_sid),
+            party_with: party_with_names,
+        };
+        st.user_mut(guest_id).data.history.insert(0, entry);
+    }
+
+    if let Err(e) = st.try_save_account(guest_id) {
+        eprintln!("[sango] Couch Party history save failed for {} (rolling back): {e}", guest_id);
+        let u = st.user_mut(guest_id);
+        u.data = prev_data;
+        u.committed_checkpoint_seqs = prev_seqs;
+    }
+}
+
 fn stop_active_session_internal(
     state_arc: &Arc<Mutex<SharedState>>,
     acct_id: Option<&str>,
@@ -1690,9 +1891,24 @@ fn stop_active_session_at(
                 committed_secs: 0,
                 chunk_seq: 0,
                 last_checkpoint_seq: None,
+                party_members: req
+                    .party_members
+                    .as_deref()
+                    .map(|raw| sanitize_couch_party_members(&st, &target_aid, raw))
+                    .unwrap_or_default(),
             }
         }
     };
+
+    let effective_party_ids: Vec<String> = match stop_req.and_then(|r| r.party_members.as_deref()) {
+        Some(raw) => sanitize_couch_party_members(&st, &target_aid, raw),
+        None => sanitize_couch_party_members(&st, &target_aid, &active.party_members),
+    };
+    active.party_members = effective_party_ids.clone();
+    let host_party_names: Vec<String> = effective_party_ids
+        .iter()
+        .map(|gid| account_display_name(&st, gid))
+        .collect();
 
     if let Some(seq) = req_checkpoint_seq {
         active.last_checkpoint_seq = Some(seq);
@@ -1801,6 +2017,7 @@ fn stop_active_session_at(
             for w in &active.known_words {
                 if !prev.known_words.contains(w) { prev.known_words.push(w.clone()); }
             }
+            merge_party_names(&mut prev.party_with, &host_party_names);
             merged_into_prev = Some(prev.clone());
         }
     }
@@ -1839,16 +2056,23 @@ fn stop_active_session_at(
             learning_words: active.learning_words.clone(),
             known_words: active.known_words.clone(),
             session_id: Some(active.id.clone()),
+            party_with: host_party_names.clone(),
         };
         st.user_mut(&target_aid).data.history.insert(0, entry.clone());
         entry
     };
 
+    let fanout_sid = active.id.clone();
+    let fanout_anime_id = active.anime_id.clone();
+    let fanout_anime_title = active.anime_title.clone();
+    let fanout_episode_id = active.episode_id.clone();
+    let fanout_episode_title = active.episode_title.clone();
+
     if checkpoint {
         active.committed_secs = active.committed_secs.saturating_add(duration_secs);
         active.pending_secs = 0;
         active.pending_started_at = None;
-        active.started_at = ended_at;
+        active.started_at = ended_at.clone();
         active.words_looked_up = 0;
         active.words_marked_known = 0;
         active.looked_up_words.clear();
@@ -1864,6 +2088,25 @@ fn stop_active_session_at(
         u.active_session = prev_active;
         u.committed_checkpoint_seqs = prev_seqs;
         return None;
+    }
+
+    // Couch Party fan-out: credit the exact committed delta to every co-watching guest account!
+    for guest_id in &effective_party_ids {
+        credit_couch_party_guest_history(
+            &mut st,
+            guest_id,
+            &target_aid,
+            &effective_party_ids,
+            &fanout_sid,
+            req_checkpoint_seq,
+            &fanout_anime_id,
+            &fanout_anime_title,
+            &fanout_episode_id,
+            &fanout_episode_title,
+            duration_secs,
+            &ended_at,
+            now_unix,
+        );
     }
 
     Some(committed_entry)
@@ -1984,6 +2227,8 @@ struct SessionStartReq {
     episode_id: String,
     #[serde(default)]
     playlist_id: Option<String>,
+    #[serde(default)]
+    party_members: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -2002,6 +2247,8 @@ struct SessionStopReq {
     session_id: Option<String>,
     #[serde(default)]
     checkpoint_seq: Option<u64>,
+    #[serde(default)]
+    party_members: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -3121,9 +3368,20 @@ fn handle_autopilot_request(
             acct.clone()
         };
 
-        let (app_root, auto_trans, vocab, overrides, jm_arc, fr_arc) = {
+        let raw_party_ids: Vec<String> = payload
+            .get("party_members")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let (app_root, auto_trans, vocab, overrides, jm_arc, fr_arc, party_guests) = {
             let mut st = state_arc.lock().unwrap();
             let _ = st.ensure_loaded_account(&target_acct);
+            let guests = sanitize_couch_party_members(&st, &target_acct, &raw_party_ids);
             let u = st.user_ref(&target_acct);
             (
                 st.app_root.clone(),
@@ -3132,10 +3390,42 @@ fn handle_autopilot_request(
                 u.data.continuum_overrides.clone(),
                 Arc::clone(&st.jmdict),
                 Arc::clone(&st.freq),
+                guests,
             )
         };
         match crate::attention::ingest_telemetry_batch(&app_root, &target_acct, &payload) {
             Ok(ingested) => {
+                // Couch Party passive subtitle exposure fan-out: share strictly `kind == "exposure"`
+                // events so guests' Grammar Cinema & passive exposure reflect co-watched lines,
+                // while NEVER leaking host dictionary lookups or replays!
+                let mut party_ingested: usize = 0;
+                if !party_guests.is_empty() {
+                    let exposure_only: Vec<serde_json::Value> = payload
+                        .get("events")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter(|ev| {
+                                    ev.get("kind")
+                                        .and_then(|k| k.as_str())
+                                        .map(|k| k.trim().eq_ignore_ascii_case("exposure"))
+                                        .unwrap_or(false)
+                                })
+                                .cloned()
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if !exposure_only.is_empty() {
+                        let guest_payload = serde_json::json!({ "events": exposure_only });
+                        for gid in &party_guests {
+                            if let Ok(cnt) =
+                                crate::attention::ingest_telemetry_batch(&app_root, gid, &guest_payload)
+                            {
+                                party_ingested += cnt;
+                            }
+                        }
+                    }
+                }
                 if auto_trans && ingested > 0 {
                     let jm_g = jm_arc.lock().unwrap();
                     let fr_g = fr_arc.lock().unwrap();
@@ -3159,7 +3449,12 @@ fn handle_autopilot_request(
                 respond_json(
                     req,
                     200,
-                    &serde_json::json!({ "ok": true, "ingested": ingested, "account_id": target_acct }),
+                    &serde_json::json!({
+                        "ok": true,
+                        "ingested": ingested,
+                        "party_ingested": party_ingested,
+                        "account_id": target_acct
+                    }),
                 );
             }
             Err(e) => respond_err(req, 400, &e),
@@ -4756,6 +5051,7 @@ mod vocab_truth_tests {
             learning_words: Vec::new(),
             known_words: Vec::new(),
             session_id: None,
+            party_with: Vec::new(),
         };
 
         // 1. Concurrent Tab B overlapping the exact same 45s window as Tab A -> 0s added!
@@ -5511,6 +5807,7 @@ mod wave1_audit_regression_tests {
             learning_words: Vec::new(),
             known_words: Vec::new(),
             session_id: None,
+            party_with: Vec::new(),
         };
 
         let cloud = MockCloud {
@@ -5902,6 +6199,7 @@ mod wave1_audit_regression_tests {
                 committed_secs: 0,
                 chunk_seq: 0,
                 last_checkpoint_seq: None,
+                party_members: Vec::new(),
             });
         }
 
@@ -5916,6 +6214,7 @@ mod wave1_audit_regression_tests {
                 checkpoint: true,
                 session_id: Some("ses-900".into()),
                 checkpoint_seq: Some(i),
+                party_members: None,
             };
             let res = stop_active_session_at(&state_arc, Some("default"), Some(&req), t);
             if i == 1 {
@@ -5933,6 +6232,7 @@ mod wave1_audit_regression_tests {
             checkpoint: false,
             session_id: Some("ses-900".into()),
             checkpoint_seq: Some(21),
+            party_members: None,
         };
         let _ = stop_active_session_at(&state_arc, Some("default"), Some(&final_req), base_t + 900);
 
@@ -5971,6 +6271,7 @@ mod wave1_audit_regression_tests {
                 committed_secs: 0,
                 chunk_seq: 0,
                 last_checkpoint_seq: None,
+                party_members: Vec::new(),
             });
         }
         let short_req = SessionStopReq {
@@ -5981,6 +6282,7 @@ mod wave1_audit_regression_tests {
             checkpoint: false,
             session_id: Some("ses-short".into()),
             checkpoint_seq: Some(1),
+            party_members: None,
         };
         let short_res = stop_active_session_at(&state_arc, Some("default"), Some(&short_req), base_t + 2030);
         assert!(short_res.is_none(), "isolated 30s session below 60s min must record nothing");
@@ -6033,6 +6335,7 @@ mod wave1_audit_regression_tests {
                 committed_secs: 0,
                 chunk_seq: 0,
                 last_checkpoint_seq: None,
+                party_members: Vec::new(),
             });
         }
 
@@ -6045,6 +6348,7 @@ mod wave1_audit_regression_tests {
             checkpoint: true,
             session_id: Some("ses-one".into()),
             checkpoint_seq: Some(1),
+            party_members: None,
         };
         let row1 = stop_active_session_at(&state_arc, Some("default"), Some(&cp1), start_t + 45).unwrap();
 
@@ -6065,6 +6369,7 @@ mod wave1_audit_regression_tests {
             checkpoint: true,
             session_id: Some("ses-one".into()),
             checkpoint_seq: Some(2),
+            party_members: None,
         };
         let row2 = stop_active_session_at(&state_arc, Some("default"), Some(&cp2), start_t + 90).unwrap();
 
@@ -6077,6 +6382,7 @@ mod wave1_audit_regression_tests {
             checkpoint: false,
             session_id: Some("ses-one".into()),
             checkpoint_seq: Some(3),
+            party_members: None,
         };
         let t_post_mid = t_pre_mid + 90;
         assert_eq!(timeutil::local_day_index(t_post_mid), day1 + 1);
@@ -6152,6 +6458,7 @@ mod wave1_audit_regression_tests {
                 committed_secs: 0,
                 chunk_seq: 0,
                 last_checkpoint_seq: None,
+                party_members: Vec::new(),
             });
         }
 
@@ -6163,6 +6470,7 @@ mod wave1_audit_regression_tests {
             checkpoint: true,
             session_id: Some("ses-idem".into()),
             checkpoint_seq: Some(1),
+            party_members: None,
         };
         let first = stop_active_session_at(&state_arc, Some("default"), Some(&cp1), base_t + 45).unwrap();
         assert_eq!(first.duration_secs, 45);
@@ -6181,6 +6489,7 @@ mod wave1_audit_regression_tests {
             checkpoint: true,
             session_id: Some("ses-idem".into()),
             checkpoint_seq: Some(2),
+            party_members: None,
         };
         let second = stop_active_session_at(&state_arc, Some("default"), Some(&cp2), base_t + 90).unwrap();
         assert_eq!(second.duration_secs, 90);
@@ -6194,6 +6503,7 @@ mod wave1_audit_regression_tests {
             checkpoint: false,
             session_id: Some("ses-idem".into()),
             checkpoint_seq: Some(3),
+            party_members: None,
         };
         let third = stop_active_session_at(&state_arc, Some("default"), Some(&stop3), base_t + 120).unwrap();
         assert_eq!(third.duration_secs, 120);
@@ -6761,6 +7071,317 @@ mod wave1_audit_regression_tests {
             );
             assert_eq!(st.google_oauth.email, "owner@example.com");
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_couch_party_session_fanout_deoverlap_and_privacy() {
+        let dir = fresh_temp_dir("sango_couch_party_sess");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        let base_t: i64 = 1_765_800_000;
+
+        {
+            let mut st = state_arc.lock().unwrap();
+            // Name default host + add two guest accounts (Alana & Schoenin)
+            if let Some(def) = st.accounts.accounts.iter_mut().find(|a| a.id == "default") {
+                def.display_name = "Nathan".into();
+            }
+            for (id, uname, dname) in [
+                ("u-alana", "alana", "Alana"),
+                ("u-schoenin", "schoenin", "Schoenin"),
+            ] {
+                st.accounts.accounts.push(AccountRecord {
+                    id: id.into(),
+                    username: uname.into(),
+                    display_name: dname.into(),
+                    avatar_color: "#6366F1".into(),
+                    avatar_url: String::new(),
+                    background_url: String::new(),
+                    pin_hash: String::new(),
+                    created_at: "2026-12-16T00:00:00Z".into(),
+                    onboarded: true,
+                });
+                let _ = st.ensure_loaded_account(id);
+            }
+            let _ = st.ensure_loaded_account("default");
+            st.user_mut("default").data.config.toggl_min_seconds = 30;
+            st.user_mut("default").active_session = Some(ActiveSession {
+                id: "ses-couch-1".into(),
+                anime_id: "frieren".into(),
+                anime_title: "Frieren".into(),
+                episode_id: "ep04".into(),
+                episode_title: "Ep 04: The Land Where Souls Rest".into(),
+                playlist_id: None,
+                playlist_name: None,
+                started_at: timeutil::format_utc_rfc3339(base_t),
+                toggl_entry_id: None,
+                toggl_workspace_id: None,
+                toggl_live: false,
+                toggl_error: None,
+                words_looked_up: 3,
+                words_marked_known: 2,
+                looked_up_words: vec!["魔法".into()],
+                learning_words: vec!["旅".into()],
+                known_words: vec!["勇者".into()],
+                pending_secs: 0,
+                pending_started_at: None,
+                committed_secs: 0,
+                chunk_seq: 0,
+                last_checkpoint_seq: None,
+                party_members: vec!["u-alana".into(), "u-schoenin".into(), "default".into(), "u-ghost".into()],
+            });
+        }
+
+        // Checkpoint 1: 45s -> credits Nathan, Alana, and Schoenin!
+        let cp1 = SessionStopReq {
+            elapsed_secs: Some(45),
+            anime_id: Some("frieren".into()),
+            episode_id: Some("ep04".into()),
+            playlist_id: None,
+            checkpoint: true,
+            session_id: Some("ses-couch-1".into()),
+            checkpoint_seq: Some(1),
+            party_members: None,
+        };
+        let host_e1 = stop_active_session_at(&state_arc, Some("default"), Some(&cp1), base_t + 45).unwrap();
+        assert_eq!(host_e1.duration_secs, 45);
+        assert_eq!(host_e1.party_with, vec!["Alana", "Schoenin"]);
+
+        // Retry exact cp1 -> must NOT double-credit Nathan, Alana, OR Schoenin!
+        let _ = stop_active_session_at(&state_arc, Some("default"), Some(&cp1), base_t + 47).unwrap();
+
+        // Checkpoint 2: another 45s with Alana still in party, Schoenin stepped out -> Alana gets +45s (90s), Schoenin stays 45s!
+        let cp2 = SessionStopReq {
+            elapsed_secs: Some(45),
+            anime_id: Some("frieren".into()),
+            episode_id: Some("ep04".into()),
+            playlist_id: None,
+            checkpoint: false,
+            session_id: Some("ses-couch-1".into()),
+            checkpoint_seq: Some(2),
+            party_members: Some(vec!["u-alana".into()]),
+        };
+        let host_e2 = stop_active_session_at(&state_arc, Some("default"), Some(&cp2), base_t + 90).unwrap();
+        assert_eq!(host_e2.duration_secs, 90);
+
+        {
+            let st = state_arc.lock().unwrap();
+            let alana_h = &st.user_ref("u-alana").data.history;
+            let schoe_h = &st.user_ref("u-schoenin").data.history;
+            assert_eq!(alana_h.len(), 1);
+            assert_eq!(alana_h[0].duration_secs, 90, "Alana watched both 45s slices");
+            assert_eq!(alana_h[0].party_with, vec!["Nathan", "Schoenin"]);
+            assert_eq!(alana_h[0].words_looked_up, 0, "Host lookups must NEVER leak to guests");
+            assert!(alana_h[0].known_words.is_empty(), "Host known words must NEVER leak to guests");
+
+            assert_eq!(schoe_h.len(), 1);
+            assert_eq!(schoe_h[0].duration_secs, 45, "Schoenin only watched first 45s slice");
+            assert_eq!(schoe_h[0].party_with, vec!["Nathan", "Alana"]);
+        }
+
+        // Wall-clock de-overlap check: if Alana already has a session covering [base_t+90..base_t+135],
+        // a new Couch Party session overlapping that exact window adds 0s to Alana!
+        {
+            let mut st = state_arc.lock().unwrap();
+            st.user_mut("u-alana").data.history.insert(0, HistoryEntry {
+                id: "alana-solo".into(),
+                anime_id: "yt".into(),
+                anime_title: "YT · Solo".into(),
+                episode_id: "vid1".into(),
+                episode_title: "Solo".into(),
+                playlist_id: None,
+                playlist_name: None,
+                started_at: timeutil::format_utc_rfc3339(base_t + 90),
+                ended_at: timeutil::format_utc_rfc3339(base_t + 135),
+                duration_secs: 45,
+                toggl_entry_id: None,
+                toggl_synced: false,
+                toggl_error: None,
+                words_looked_up: 0,
+                words_marked_known: 0,
+                looked_up_words: Vec::new(),
+                learning_words: Vec::new(),
+                known_words: Vec::new(),
+                session_id: None,
+                party_with: Vec::new(),
+            });
+            st.user_mut("default").active_session = Some(ActiveSession {
+                id: "ses-couch-2".into(),
+                anime_id: "frieren".into(),
+                anime_title: "Frieren".into(),
+                episode_id: "ep05".into(),
+                episode_title: "Ep 05".into(),
+                playlist_id: None,
+                playlist_name: None,
+                started_at: timeutil::format_utc_rfc3339(base_t + 90),
+                toggl_entry_id: None,
+                toggl_workspace_id: None,
+                toggl_live: false,
+                toggl_error: None,
+                words_looked_up: 0,
+                words_marked_known: 0,
+                looked_up_words: Vec::new(),
+                learning_words: Vec::new(),
+                known_words: Vec::new(),
+                pending_secs: 0,
+                pending_started_at: None,
+                committed_secs: 0,
+                chunk_seq: 0,
+                last_checkpoint_seq: None,
+                party_members: vec!["u-alana".into()],
+            });
+        }
+        let ov_req = SessionStopReq {
+            elapsed_secs: Some(45),
+            anime_id: Some("frieren".into()),
+            episode_id: Some("ep05".into()),
+            playlist_id: None,
+            checkpoint: false,
+            session_id: Some("ses-couch-2".into()),
+            checkpoint_seq: Some(1),
+            party_members: Some(vec!["u-alana".into()]),
+        };
+        let _ = stop_active_session_at(&state_arc, Some("default"), Some(&ov_req), base_t + 135).unwrap();
+        {
+            let st = state_arc.lock().unwrap();
+            let alana_total: u64 = st.user_ref("u-alana").data.history.iter().map(|h| h.duration_secs).sum();
+            assert_eq!(alana_total, 135, "overlapping couch party window must not double-count Alana");
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_couch_party_completion_preserves_guest_resume_position() {
+        let dir = fresh_temp_dir("sango_couch_party_prog");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        {
+            let mut st = state_arc.lock().unwrap();
+            st.accounts.accounts.push(AccountRecord {
+                id: "u-alana".into(),
+                username: "alana".into(),
+                display_name: "Alana".into(),
+                avatar_color: "#10B981".into(),
+                avatar_url: String::new(),
+                background_url: String::new(),
+                pin_hash: String::new(),
+                created_at: "2026-12-16T00:00:00Z".into(),
+                onboarded: true,
+            });
+            let _ = st.ensure_loaded_account("u-alana");
+            // Give Alana an existing mid-episode solo rewatch position at 420.5s
+            st.mutate_account_data("u-alana", |d| {
+                d.progress.insert("frieren/ep04".into(), EpisodeProgress {
+                    position_secs: 420.5,
+                    duration_secs: 1440.0,
+                    completions: 1,
+                    last_played_at: "2026-12-15T10:00:00Z".into(),
+                });
+            }).unwrap();
+
+            let now_inst = std::time::Instant::now();
+            let c1 = routes_library_session::apply_party_completion_update(
+                &mut st,
+                "u-alana",
+                "frieren",
+                "ep04",
+                1440.0,
+                Some("party:default:ck-42"),
+                now_inst,
+            ).unwrap();
+            assert!(c1, "first party completion must credit guest");
+
+            // Duplicate completion key must dedupe cleanly
+            let c2 = routes_library_session::apply_party_completion_update(
+                &mut st,
+                "u-alana",
+                "frieren",
+                "ep04",
+                1440.0,
+                Some("party:default:ck-42"),
+                now_inst,
+            ).unwrap();
+            assert!(!c2, "duplicate completion_key must not double-credit guest");
+
+            let p = st.user_ref("u-alana").data.progress.get("frieren/ep04").unwrap();
+            assert_eq!(p.completions, 2);
+            assert!((p.position_secs - 420.5).abs() < 0.01, "guest's solo resume position must stay intact");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_couch_party_telemetry_shares_only_passive_exposure() {
+        let dir = fresh_temp_dir("sango_couch_party_tel");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        {
+            let mut st = state_arc.lock().unwrap();
+            st.accounts.accounts.push(AccountRecord {
+                id: "u-alana".into(),
+                username: "alana".into(),
+                display_name: "Alana".into(),
+                avatar_color: "#10B981".into(),
+                avatar_url: String::new(),
+                background_url: String::new(),
+                pin_hash: String::new(),
+                created_at: "2026-12-16T00:00:00Z".into(),
+                onboarded: true,
+            });
+            let _ = st.ensure_loaded_account("u-alana");
+        }
+        let (port, server) = run_server(0, Arc::clone(&state_arc)).expect("bind test server");
+        let st_srv = Arc::clone(&state_arc);
+        thread::spawn(move || {
+            for req in server.incoming_requests() {
+                handle_request(req, Arc::clone(&st_srv));
+            }
+        });
+
+        let payload = serde_json::json!({
+            "account_id": "default",
+            "party_members": ["u-alana"],
+            "events": [
+                {
+                    "kind": "exposure",
+                    "words": ["魔法", "勇者"],
+                    "media_id": "frieren",
+                    "ep_key": "frieren/ep04",
+                    "sentence": "魔法は想像の世界だ",
+                    "start_sec": 12.0,
+                    "end_sec": 15.5,
+                    "active_playing": true,
+                    "tab_visible": true,
+                    "en_hidden": true
+                },
+                {
+                    "kind": "lookup",
+                    "words": ["秘密"],
+                    "media_id": "frieren",
+                    "ep_key": "frieren/ep04",
+                    "sentence": "秘密がある",
+                    "hover_ms": 900,
+                    "active_playing": true,
+                    "tab_visible": true,
+                    "en_hidden": true
+                }
+            ]
+        });
+        let (code, body) = http_raw_request(
+            port,
+            "POST",
+            "/api/autopilot/telemetry",
+            &[("Content-Type", "application/json")],
+            &payload.to_string(),
+        );
+        assert_eq!(code, 200, "telemetry failed: {}", body);
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["ingested"].as_u64(), Some(3), "host should ingest 2 exposure words + 1 lookup word");
+        assert_eq!(v["party_ingested"].as_u64(), Some(2), "guest must ingest ONLY the 2 passive exposure words");
+
+        let alana_raw = fs::read_to_string(dir.join("profile").join("attention_u-alana.json")).unwrap();
+        assert!(alana_raw.contains("魔法"), "Alana should receive passive exposure word");
+        assert!(!alana_raw.contains("秘密"), "Host's personal lookup must NEVER leak to Alana!");
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

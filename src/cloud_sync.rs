@@ -1656,6 +1656,7 @@ mod tests {
                 learning_words: Vec::new(),
                 known_words: Vec::new(),
                 session_id: None,
+                party_with: Vec::new(),
             });
 
             // Capture symmetric reverse-merge inputs to prove SG-013 commutativity / convergence

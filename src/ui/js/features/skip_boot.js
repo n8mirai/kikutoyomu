@@ -313,6 +313,7 @@ if (localShield) {
     e.stopPropagation();
     if (window._mobDragJustEndedAt && (Date.now() - window._mobDragJustEndedAt) < 280) return;
     if (popOpen) { closeDictPop(true); return; }
+    if (!$('#couch-party-pop')?.hidden) { if (typeof closeCouchPartyPop === 'function') closeCouchPartyPop(); return; }
     if (!$('#sub-gear-pop')?.hidden || !$('#sub-ep-pop')?.hidden || !$('#fs-style-pop')?.hidden) { hideLocalCinemaChrome(); return; }
     const wrap = $('#local-vid-wrap');
     const inFs = !!getActiveFsEl();
@@ -496,7 +497,7 @@ if ($('#yt-min-btn')) {
       if (typeof getActiveFsEl === 'function' && getActiveFsEl()) return;
       if (sec.classList.contains('audio-only')) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
-      if (e.target.closest('.yt-cinema-bar, button, input, .skip-pill, #sub-gear-pop, #sub-ep-pop, #dict-pop')) return;
+      if (e.target.closest('.yt-cinema-bar, button, input, .skip-pill, #sub-gear-pop, #sub-ep-pop, #couch-party-pop, #dict-pop')) return;
       ptrId = e.pointerId;
       startX = e.clientX;
       startY = e.clientY;

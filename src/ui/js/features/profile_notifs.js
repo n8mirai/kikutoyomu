@@ -1263,11 +1263,12 @@ function renderIconicLedger(pub, sliceHist = null, sliceReviews = 0) {
                 const tStr = h.started_at ? new Date(h.started_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
                 const kw = Array.isArray(h.known_words) ? h.known_words.slice(0, 6) : [];
                 const lw = Array.isArray(h.looked_up_words) ? h.looked_up_words.slice(0, 6) : [];
+                const pw = Array.isArray(h.party_with) ? h.party_with.filter(Boolean) : [];
                 return `
                   <div class="prof-lg-subrow">
                     <div class="prof-lg-sub-l">
                       <span class="prof-lg-ep">${esc(h.episode_title || h.episode_id)}</span>
-                      <span class="prof-lg-ts">${esc(tStr)}</span>
+                      <span class="prof-lg-ts">${esc(tStr)}${pw.length ? ` <span class="prof-lg-party" title="Couch Party with ${esc(pw.join(', '))}">w/ ${esc(pw.join(', '))}</span>` : ''}</span>
                       ${kw.length || lw.length ? `
                         <div class="prof-lg-words">
                           ${kw.map(w => `<span class="prof-lg-w is-kn">${esc(w)}</span>`).join('')}

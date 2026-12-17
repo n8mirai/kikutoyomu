@@ -637,6 +637,7 @@ async function loadState() {
     setClientAccountId(state.active_account.id);
   }
   if (typeof syncArenaDevNavIcon === 'function') syncArenaDevNavIcon();
+  if (typeof syncCouchPartyUI === 'function') syncCouchPartyUI();
   loadVocabFromState(state.vocab, state.vocab_rev);
   const resolvedAcctId = state.active_account?.id || activeClientAccountId || 'default';
   const scheduleBootIdle = fn => {

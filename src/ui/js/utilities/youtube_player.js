@@ -160,6 +160,10 @@ async function saveYtProgress(forceCompleted = false, useBeacon = false) {
   if (completionKey) {
     payload.completion_key = completionKey;
   }
+  if (shouldComplete && typeof getCouchPartyMembers === 'function') {
+    const pm = getCouchPartyMembers({ silent: true });
+    if (pm.length) payload.party_members = pm;
+  }
   if (!state.progress) state.progress = {};
   const key = progressKey('yt', ytCurrentVideo.id);
   const prev = state.progress[key] || { position_secs: 0, duration_secs: dur, completions: 0, last_played_at: '' };

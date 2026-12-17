@@ -3091,6 +3091,21 @@
         openDockCtxMenu('profile', pfpBtn);
       });
       dockEl.insertBefore(pfpBtn, coreWrap);
+
+      // Couch Party (Local Co-Immersion) orb right beside Profile PFP — expands into live overlapping avatar stack when active!
+      const partyBtn = document.createElement('button');
+      partyBtn.type = 'button';
+      partyBtn.id = 'sangos-dock-party';
+      partyBtn.className = 'sangos-dock-party-btn';
+      partyBtn.dataset.couchPartyBtn = '1';
+      partyBtn.setAttribute('aria-label', 'Couch Party');
+      partyBtn.setAttribute('aria-pressed', 'false');
+      partyBtn.innerHTML = `
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="3.5"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a3.5 3.5 0 0 1 0 6.74"/></svg>
+        <span class="sangos-dock-tip">Couch Party</span>
+      `;
+      dockEl.insertBefore(partyBtn, coreWrap);
+
       const divL = document.createElement('span');
       divL.className = 'sangos-dock-div';
       dockEl.insertBefore(divL, coreWrap);
@@ -3215,6 +3230,7 @@
       setDockBtn.classList.toggle('is-open', !!os.settingsFloatOpen);
       setDockBtn.classList.toggle('is-focused', !!os.settingsFloatOpen);
     }
+    if (typeof syncCouchPartyUI === 'function') syncCouchPartyUI();
 
     // Sync unified Cards Studio queue count pill
     const srsCnt = document.getElementById('sangos-srs-q-cnt');
