@@ -1284,26 +1284,46 @@ function renderVocabRankCard() {
 
   // Horizontal right-edge soft mask so areaD NEVER terminates in a harsh vertical wall at Today!
   const maskFadeStart = Math.max(padL, xNow - 96);
-  el.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <span class="rank-pill" style="--rk-c:${rk.color};font-size:12.5px;padding:3px 10px"${rkPillTip ? ` title="${esc(rkPillTip)}"` : ''}>${esc(rk.full_title)}</span>
-        ${monoPillHtml}
-        <span style="font-size:12.5px;color:var(--muted)">${esc(rk.subtitle)}</span>
-      </div>
-      <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
-        <button type="button" class="cmp-known-explore-btn" data-open-known-explorer="${esc(meId)}" title="Explore everyone's complete known word lists">
-          ${myKnown.toLocaleString()}語 ↗
-        </button>
-        ${rkMetaHtml}
-        <div class="rk-scale-seg" role="group" aria-label="Graph scale">
-          <button type="button" class="rk-scale-btn${rankGraphScale === 'horizon' ? ' on' : ''}" data-rk-scale="horizon">Horizon</button>
-          <button type="button" class="rk-scale-btn${rankGraphScale === 'full' ? ' on' : ''}" data-rk-scale="full">Full</button>
+  const inProfileMonolith = !!el.closest('#v-profile');
+  const mapOpen = inProfileMonolith ? true : rankMapExpanded;
+  const rkPaceStr = `~+${effPacePerDay} core/day${daysToNext > 0 ? ` · ${esc(rk.next_label || '')} in ~${daysToNext}d` : ''}`;
+  const headerHtml = inProfileMonolith
+    ? `
+      <div class="rk-monolith-hd">
+        <div class="rk-monolith-hd-l">
+          <span class="rk-monolith-lbl"><i style="background:${rk.color}"></i>Fluency Trajectory</span>
+          ${monoPillHtml}
+          <span class="rk-monolith-pace">${rkPaceStr}</span>
         </div>
-        <button type="button" class="vp-rank-toggle" id="vp-rank-map-btn">${rankMapExpanded ? 'Hide ▴' : 'Show ▾'}</button>
-      </div>
-    </div>
-    <div class="vp-rank-map" id="vp-rank-map"${rankMapExpanded ? '' : ' hidden'}>
+        <div class="rk-monolith-hd-r">
+          <div class="rk-scale-seg" role="group" aria-label="Graph scale">
+            <button type="button" class="rk-scale-btn${rankGraphScale === 'horizon' ? ' on' : ''}" data-rk-scale="horizon">Horizon</button>
+            <button type="button" class="rk-scale-btn${rankGraphScale === 'full' ? ' on' : ''}" data-rk-scale="full">Full</button>
+          </div>
+        </div>
+      </div>`
+    : `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="rank-pill" style="--rk-c:${rk.color};font-size:12.5px;padding:3px 10px"${rkPillTip ? ` title="${esc(rkPillTip)}"` : ''}>${esc(rk.full_title)}</span>
+          ${monoPillHtml}
+          <span style="font-size:12.5px;color:var(--muted)">${esc(rk.subtitle)}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
+          <button type="button" class="cmp-known-explore-btn" data-open-known-explorer="${esc(meId)}" title="Explore everyone's complete known word lists">
+            ${myKnown.toLocaleString()}語 ↗
+          </button>
+          ${rkMetaHtml}
+          <div class="rk-scale-seg" role="group" aria-label="Graph scale">
+            <button type="button" class="rk-scale-btn${rankGraphScale === 'horizon' ? ' on' : ''}" data-rk-scale="horizon">Horizon</button>
+            <button type="button" class="rk-scale-btn${rankGraphScale === 'full' ? ' on' : ''}" data-rk-scale="full">Full</button>
+          </div>
+          <button type="button" class="vp-rank-toggle" id="vp-rank-map-btn">${rankMapExpanded ? 'Hide ▴' : 'Show ▾'}</button>
+        </div>
+      </div>`;
+  el.innerHTML = `
+    ${headerHtml}
+    <div class="vp-rank-map" id="vp-rank-map"${mapOpen ? '' : ' hidden'}>
       <div class="rk-graph-shell" id="rk-graph-shell">
         <div class="rk-graph-tip" id="rk-graph-tip"></div>
         ${monoHorizonPillHtml}

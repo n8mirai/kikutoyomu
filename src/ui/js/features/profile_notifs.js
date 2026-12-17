@@ -426,10 +426,11 @@ function syncPeerLensVisibility() {
   const isPeer = !!viewingProfileId && viewingProfileId !== (state.active_account?.id || '');
   const showSeedAndLedger = !isPeer || profPeerLens === 'activity';
   if ($('#prof-seed-root')) $('#prof-seed-root').hidden = !showSeedAndLedger;
+  if ($('#prof-activity-root')) $('#prof-activity-root').hidden = !showSeedAndLedger;
   if ($('#prof-ledger-root')) $('#prof-ledger-root').hidden = !showSeedAndLedger;
+  if ($('#prof-drawer-absorption')) $('#prof-drawer-absorption').hidden = isPeer;
   if (!showSeedAndLedger) {
     if ($('#prof-drawer-input')) $('#prof-drawer-input').hidden = true;
-    if ($('#prof-drawer-absorption')) $('#prof-drawer-absorption').hidden = true;
     if ($('#prof-drawer-retention')) $('#prof-drawer-retention').hidden = true;
   }
   const tradeBody = $('#cmp-trade-body');
@@ -849,108 +850,379 @@ function renderProfilePeerWords(pub) {
   }).join('') + (shown.length > lim ? `<div style="width:100%;font-size:11.5px;color:var(--faint);padding-top:8px">Showing ${lim} of ${shown.length.toLocaleString()} words — use the filter bar to narrow down.</div>` : '');
 }
 
+// 2,136 real Japanese kanji ordered by combined JPDB × BCCWJ immersion frequency (0ms first-paint canon for the Monolith Banner)
+const SANGO_KANJI_2136 = '言思私見行来事人出一自分何中様知時無今考聞前方持本年為日顔入彼二話場的十目手使所仕成間上同葉作声有三物男少当合家必要違気者会後良因次子取多受居問題誰対悪呼待世界食性強下書意味置感早相教度大頭部心以高好緒変生女屋関係達姿然続動力五立死戻始僕座音在先四得体終買向他口供歳開通月初理由別最第歩活長法特名全結果読俺六国答新存形用飲状況残不与忘水外内求八情七認若乗夜説明御回態調足番万化円決普報小選楽起笑重走進止返覚道守君学校近張働直簡単可能切九未送現点訳員伝頃備及信解夢配離確族驚消昔済深困過付示千皆表落代絶安元側業舞約朝風原地期欲住実身例険許容利百経失条似我願夫広母準色平頑余逃処完車娘等程丈急社父件写真花寝計嫌胸殺探光難美質応掛定識研究語引指白共山毎局面店神金画貴含集遣木頂加非常描育料発友際参婚戦機首助午途電海市唯頼既帰保町談運軽労低怖親再渡任優昨着影響象腕触耳逆増否数故和奥告構型打議勝周遊空正負肩技術効比額判断図査繰限価泣突壁届連記協量喜験痛流命域愛詳環境論血反腰瞬予制敵赤飛危怒激去絡横妻並憶客窓詰静格隠隣厳髪売紹介文捨嬉責黒麗川振雨接黙背此息囲押奴更恐避従主病寸迎叫遅注零越氏涙号位基降役異素至興支差像仲系矢線火追整施管夏半駄望雰設想払建抱般省右述勢東服室式念評移勉院古幸京短種類眠其珍改疲席字束権組各規村努握致弱甘歴史品奇値暗易伸申精遠具功警除争冷展察映訪習階希狙産左暮織企犬借熱腹害辺個都積派枚慣放治薄減門士導紙策土駅段尋投凄視義歌込諦抜敗庭疑恥提貰将悩央眺援奪択倒伴絵襲包扱忙民酒匂療裕寧館健康政府団満練担裏医商契委納誘迫嘘案森務資船又馬交互街緊証休輝謝薬猫寒割礼適景捕狭営叩費台器億床徒石超雪転齢護罪細試救春寂迷晴攻撃邪妙即辛兄宅旅拠率両天丁録王角筈占県丸令鹿悲被浮亡肌苦唇偶抑穴訴焼随慌速慮標推複雑汗秘密震摘極課徴耐慢冬椅照印検討魚監登肉沢防茶掲銀寄酷範算距己軍専了於妹固公模魔洗犯園授島勧較箇福閉材鼻週復秋噂膝観冗弟倍挨拶路星曲繋鍵香扉西師巨北飯姉踏英傷野区造促仮項益貸障或闇到城南旨収律箱訓悟隊机温覗純拡恋撮太陽廊袋患維青械緑婦底傾惑抵吸略末瞳久剣換脳鳥巻魂暇抗輩混乱是覆挟購鋭卒菜飽昭喉趣杯破壊携帯魅荷雇歯豊析章挙臣纏舌老掴玄臓鳴折揃築捜微褒鉄靴雲頬刺揺幾秒仰骨把端武球殊渉載販科吐濃依偉弁暑志紀督禁吹厚怪招染癖穏句井便掃油飾鏡悔暴操波脱職踊奮拾属呟漂総季節謎濡承勇針勿柔堂層充昼僅夕炎官催徐財沈装橋裁順幅幼衝伺燃翌誕懐宣控躍卵症恵退祈塗揮昇鮮咲喋善殴浴慎皮盛才工宙補崩根如爆永隙縁埋製釈旦刻宇陥独尽草秀戒衛虫勤請糸布誌片群譲呉預桜漏徹汚巡陰替焦懸寺玉柱植那筋涯犠牲礎騒泊潰削諸戸頷田氷審停旧爪兎誤添塩宿跡遂泳継看煙米殆領鬼均圧措拭宗叱散猶敷兵革菓岩党呂遥粋採締測脇貫獄乾績融稼拒演農欠盗隅則溜栄挑索匹税庁辿募泉敢勘堪該湯溶脚枝狂祭蹴副闘侵批級株殿尊斉修概留噛履射版誇獲喧司液烈砂候輸給皿皇災顎核遺統鍋餌絞縛林傍庫騙漫浅州膨芸執港毒源飼沿詞胞唱畑眼溢憩酔塵棚聴列逮但競賛滑干誓舎棄詩屈毛敬掻膚刀晩博兼囁尻弾養肝奏刑暫伏郷眉哀雄帽損蓋柄縄銃妊娠輪璧札撫盾孫排腐贈透棒嵐睨滅粧嫁講称丘牛歓陣掌却児駆曜酬宜著蔵池板伯嬢威裸童快陸緩厄免呆硬需胆胃凡塔延衣就磨緯糖濯賞霧谷粉富捧拍幕蘇祖墓閣侭蛇怯辞鍛枠恨据霊羨湖臭荒遮祝嫉妬僚紅翼編黄戚診洋這羽儀矛封託践貢献袖裾慰憧聖憎惜幹紐誉冊瓶淡沸拘序愚岸巣頻繁沖繊劇且塞掘痩駐釣脅暖滞吉班穫刷露灰孤刃署猿劣紛潜華敏坂謂忠償乳河逸冒貿双筆嘩凍尾松臨縦倉励祉汁鎖傘裂熟坊叶軒罰豆涼贅剰秩鈍漢籠芝杖獣遇肯窺廃晒姫還貧鼓剤歪宝漸馴燥賢滲麻往垂雷尖豪顧航斜覧只稿哲浸創阪稀網幽豚縮曖昧箸嘗舗樹浜遭凝愉妨筒嘆噌兆僧宮曇紫泥賑滝肘稽肢虎乏枕喫擦稚睡揉乃粒煮軸迅寿酸澄賃竜軟房翻咳赴軌郡盤欄泡芯圏狩枯嗅錯典詐欺肺縫畳甲崖銘銭漁盟糧帳阻蓄剥埃吊脂漠湿庶券竹票旗衆貨妥醤湧卓巧郎乙鶏鈴婆隔吠鐘砕痺遡拳醜弓塊噴缶紳肪里惚訂挿猛艦栽培芽葬脈偽痴些煩清郵庇隷槍斐綻渋唐戯熊誠仏怠潮尤恩玩披江灯彩襟克薦慕騎併郊賭奉癌跳朴赦渦債惨鞄胡鬱塀躊躇斬諾循塾溺憲唾潤衰柵幻爺罠抽癒潔鼠鑑匠捻韓梅羊径津侍蝶妄撒雌帝棟沼炒爽唸絆溝拝耗莫濁顕湾徳膜宛貯焚詮狼尚偏汲詫寮晶彫廷云俳蜜苛俯堵衡炭邸咄嗟杉訟蔑餅宴皺懲拓麦酢卑讐欧薔薇雅眩枢鋼匙瞼辱娯呪砲儲齎煽罵殻憂茹虚瓦戴籍醒堅蒸冴畜洒滴召旋撤邦沙汰鉛嵌絹菌倣飢捲臆盆荘繕釘炉茂茎貝没腫昆斎窮疾殖峠簿笛墨岡騰碗稲迚謙綺閲凌壺桃踵蚊虹謀姓曰括襖虜洪麓粘忽股鎧賜侮揚拐髭垣搬奢賠剖愕鉱傑鉢跨艶崎藩蜂征桁浄飴汽痙攣恰陛鞭俗壇綴瞭胴貼架繍佇壮懇寛鹸刊牙朗苗竿捉凶呈綱紡奨賊偵窒檻弄訝袈裟檎某芋藤痕呑摩釜狐堀陶卸亀搭雛竦峰脆銅摂牧疎嘲腿須綿霞慨撲郭倫腸拗岳符幣喪俄蕾舶藁賀旬粗虐馳吟浪甚葛蕎峙蛍崇岬隻瀬拷貌弧婿垢卿駒棋憐墜佐斡槌紋賄伊錆凹咎鎌囚穂啓鯨忍珠梯耽尿煉麺漬顰姻遍穀逞椒喘悠阿呻錠洞窟朽躱冠瞑汝碑憤刹獅耕唆傲椀薪蜘蛛妃絨毯擁萎粥磁牽紺炊喚屑狡暦孕享疫箋諭遜姪伐蛋巾儚躓嚇扇羅啜龍烏弊拉狽爵渇縞暁刈妖跪禄轄摯惧愈縋櫛琴巫亭扶鞘諺蝋燭摺膳猟瞥堤謹舟嗜韻閃丼柳箒剃攫鱗槽遽砦轟侶葡萄泌鷹儘骸弦蛙宥陳肥痢沌菊宰禅閥鶴捗屡輿塚栗逝壌';
+const SANGO_KANJI_CHARS = Array.from(SANGO_KANJI_2136);
+const profKanjiCache = new Map();
+let profKanjiResizeObs = null;
+let profKanjiThemeObs = null;
+
+function buildProfKanjiIndex(wordsIterable, cacheKey) {
+  if (cacheKey && profKanjiCache.has(cacheKey)) return profKanjiCache.get(cacheKey);
+  const byChar = new Map();
+  if (wordsIterable) {
+    for (const w of wordsIterable) {
+      if (!w || typeof w !== 'string') continue;
+      let seen = null;
+      for (const ch of w) {
+        const cp = ch.codePointAt(0);
+        if (cp >= 0x4E00 && cp <= 0x9FFF) {
+          if (!seen) seen = new Set();
+          if (seen.has(ch)) continue;
+          seen.add(ch);
+          let arr = byChar.get(ch);
+          if (!arr) { arr = []; byChar.set(ch, arr); }
+          if (arr.length < 8) arr.push(w);
+          else arr._extra = (arr._extra || 0) + 1;
+        }
+      }
+    }
+  }
+  let reinforcedCount = 0;
+  for (const arr of byChar.values()) {
+    const total = arr.length + (arr._extra || 0);
+    if (total >= 2) reinforcedCount++;
+  }
+  const res = { byChar, rawCount: byChar.size, reinforcedCount };
+  if (cacheKey) {
+    if (profKanjiCache.size > 16) profKanjiCache.clear();
+    profKanjiCache.set(cacheKey, res);
+  }
+  return res;
+}
+
+function showProfMonolithTip(tipEl, hostEl, clientX, clientY, titleHtml, subHtml) {
+  if (!tipEl || !hostEl) return;
+  const hr = hostEl.getBoundingClientRect();
+  const lx = Math.max(96, Math.min(hr.width - 96, clientX - hr.left));
+  const ly = Math.max(44, clientY - hr.top - 12);
+  tipEl.innerHTML = `<div class="pkt-hd">${titleHtml}</div>${subHtml ? `<div class="pkt-sub">${subHtml}</div>` : ''}`;
+  tipEl.style.left = `${lx.toFixed(1)}px`;
+  tipEl.style.top = `${ly.toFixed(1)}px`;
+  tipEl.hidden = false;
+  tipEl.classList.add('show');
+}
+
+function hideProfMonolithTip(tipEl) {
+  if (!tipEl) return;
+  tipEl.classList.remove('show');
+  tipEl.hidden = true;
+}
+
+function mountProfKanjiCanvas(canvas, kanjiIndex, heroEl, tipEl) {
+  if (!canvas || !heroEl) return;
+  const total = SANGO_KANJI_CHARS.length;
+  let hoverIdx = -1;
+  let rafId = 0;
+  let layout = null;
+
+  const paint = () => {
+    rafId = 0;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pw = Math.round(rect.width * dpr);
+    const ph = Math.round(rect.height * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, rect.width, rect.height);
+
+    const isWashi = document.documentElement.dataset.theme === 'washi';
+    const aspect = rect.width / Math.max(120, rect.height);
+    const cols = Math.max(36, Math.min(82, Math.round(Math.sqrt(total * aspect * 1.05))));
+    const rows = Math.ceil(total / cols);
+    const cellW = rect.width / cols;
+    const cellH = rect.height / rows;
+    const baseSize = Math.max(7.2, Math.min(cellW * 0.84, cellH * 0.84));
+    layout = { cols, rows, cellW, cellH, total };
+
+    const hoverCol = hoverIdx >= 0 ? (hoverIdx % cols) : -99;
+    const hoverRow = hoverIdx >= 0 ? Math.floor(hoverIdx / cols) : -99;
+
+    // Dynamically measure foreground text & bubble rects so kanji gently soften right behind them at ANY viewport width (zero boxes!)
+    const cRect = rect;
+    const quietZones = [];
+    const addQuietEl = (sel, padX, padY, minAlpha) => {
+      const qEl = heroEl.querySelector(sel);
+      if (!qEl) return;
+      const qr = qEl.getBoundingClientRect();
+      if (!qr.width || !qr.height) return;
+      quietZones.push({
+        cx: (qr.left - cRect.left) + qr.width * 0.5,
+        cy: (qr.top - cRect.top) + qr.height * 0.5,
+        rx: Math.max(84, qr.width * 0.56 + padX),
+        ry: Math.max(46, qr.height * 0.58 + padY),
+        minAlpha,
+      });
+    };
+    addQuietEl('.prof-monolith-left', 26, 20, 0.22);
+    addQuietEl('.prof-vocab-field', 26, 20, 0.22);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const fontReg = `500 ${baseSize.toFixed(1)}px "Zen Kaku Gothic New","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif`;
+    const fontBold = `700 ${baseSize.toFixed(1)}px "Zen Kaku Gothic New","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif`;
+    const fontHeavy = `800 ${(baseSize * 1.04).toFixed(1)}px "Zen Kaku Gothic New","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif`;
+
+    for (let i = 0; i < total; i++) {
+      const col = i % cols;
+      const row = (i / cols) | 0;
+      const cx = col * cellW + cellW * 0.5;
+      const cy = row * cellH + cellH * 0.5;
+      const ch = SANGO_KANJI_CHARS[i];
+      const words = kanjiIndex.byChar.get(ch);
+      const cnt = words ? (words.length + (words._extra || 0)) : 0;
+
+      let quietFactor = 1;
+      for (let z = 0; z < quietZones.length; z++) {
+        const qz = quietZones[z];
+        const d = Math.hypot((cx - qz.cx) / qz.rx, (cy - qz.cy) / qz.ry);
+        if (d < 1) {
+          const f = qz.minAlpha + (1 - qz.minAlpha) * d * d;
+          if (f < quietFactor) quietFactor = f;
+        }
+      }
+
+      // Hover proximity magnetic bloom
+      let prox = 0;
+      if (hoverIdx >= 0) {
+        const dist = Math.hypot(col - hoverCol, row - hoverRow);
+        if (dist < 3.4) prox = 1 - dist / 3.4;
+      }
+
+      if (i === hoverIdx) continue; // Draw hovered glyph crisp on top after pass
+
+      if (cnt >= 4) {
+        ctx.font = fontHeavy;
+        const a = Math.min(1, (isWashi ? 0.88 : 0.90) * quietFactor + prox * 0.35);
+        ctx.fillStyle = isWashi ? `rgba(154, 52, 18, ${a.toFixed(3)})` : `rgba(253, 224, 138, ${a.toFixed(3)})`;
+      } else if (cnt >= 2) {
+        ctx.font = fontBold;
+        const a = Math.min(1, (isWashi ? 0.76 : 0.76) * quietFactor + prox * 0.35);
+        ctx.fillStyle = isWashi ? `rgba(180, 83, 9, ${a.toFixed(3)})` : `rgba(251, 191, 36, ${a.toFixed(3)})`;
+      } else if (cnt === 1) {
+        ctx.font = fontReg;
+        const a = Math.min(1, (isWashi ? 0.44 : 0.38) * quietFactor + prox * 0.38);
+        ctx.fillStyle = isWashi ? `rgba(217, 119, 6, ${a.toFixed(3)})` : `rgba(245, 158, 11, ${a.toFixed(3)})`;
+      } else {
+        ctx.font = fontReg;
+        const a = Math.min(0.75, (isWashi ? 0.082 : 0.082) * (0.6 + 0.4 * quietFactor) + prox * 0.40);
+        ctx.fillStyle = isWashi ? `rgba(24, 19, 26, ${a.toFixed(3)})` : `rgba(220, 212, 245, ${a.toFixed(3)})`;
+      }
+      ctx.fillText(ch, cx, cy);
+    }
+
+    // Crisp luminous spotlight on the exact hovered glyph
+    if (hoverIdx >= 0 && hoverIdx < total) {
+      const ch = SANGO_KANJI_CHARS[hoverIdx];
+      const words = kanjiIndex.byChar.get(ch);
+      const cnt = words ? (words.length + (words._extra || 0)) : 0;
+      const hx = hoverCol * cellW + cellW * 0.5;
+      const hy = hoverRow * cellH + cellH * 0.5;
+      const haloR = Math.max(15, baseSize * 1.45);
+      const grad = ctx.createRadialGradient(hx, hy, 2, hx, hy, haloR);
+      if (cnt > 0) {
+        grad.addColorStop(0, isWashi ? 'rgba(180,83,9,0.28)' : 'rgba(251,191,36,0.34)');
+        grad.addColorStop(1, 'rgba(251,191,36,0)');
+      } else {
+        grad.addColorStop(0, isWashi ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.18)');
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(hx, hy, haloR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.font = `900 ${(baseSize * 1.55).toFixed(1)}px "Zen Kaku Gothic New","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif`;
+      ctx.fillStyle = cnt > 0 ? (isWashi ? '#9A3412' : '#FEF3C7') : (isWashi ? '#0F172A' : '#FFFFFF');
+      ctx.fillText(ch, hx, hy);
+    }
+  };
+
+  const schedulePaint = () => {
+    if (!rafId) rafId = requestAnimationFrame(paint);
+  };
+
+  canvas.onpointermove = ev => {
+    if (!layout) return;
+    const r = canvas.getBoundingClientRect();
+    const col = Math.floor((ev.clientX - r.left) / layout.cellW);
+    const row = Math.floor((ev.clientY - r.top) / layout.cellH);
+    const idx = (col >= 0 && col < layout.cols && row >= 0 && row < layout.rows) ? (row * layout.cols + col) : -1;
+    if (idx < 0 || idx >= layout.total) {
+      if (hoverIdx !== -1) { hoverIdx = -1; schedulePaint(); }
+      hideProfMonolithTip(tipEl);
+      return;
+    }
+    if (idx !== hoverIdx) {
+      hoverIdx = idx;
+      schedulePaint();
+    }
+    const ch = SANGO_KANJI_CHARS[idx];
+    const words = kanjiIndex.byChar.get(ch);
+    const cnt = words ? (words.length + (words._extra || 0)) : 0;
+    const statusCls = cnt >= 2 ? 'is-solid' : (cnt === 1 ? 'is-one' : 'is-unseen');
+    const statusLbl = cnt >= 2 ? `Solid · ${cnt} words` : (cnt === 1 ? '1 word' : 'Unseen · Click to look up');
+    const titleHtml = `<span class="pkt-kanji">${esc(ch)}</span><span class="pkt-rank">#${idx + 1}</span><span class="pkt-badge ${statusCls}">${statusLbl}</span>`;
+    const subHtml = words && words.length ? words.slice(0, 5).map(w => esc(w)).join(' · ') + (cnt > 5 ? ` +${cnt - 5}` : '') : '';
+    showProfMonolithTip(tipEl, heroEl, ev.clientX, ev.clientY, titleHtml, subHtml);
+  };
+
+  canvas.onpointerleave = () => {
+    if (hoverIdx !== -1) { hoverIdx = -1; schedulePaint(); }
+    hideProfMonolithTip(tipEl);
+  };
+
+  canvas.onclick = () => {
+    if (hoverIdx < 0 || hoverIdx >= total) return;
+    const ch = SANGO_KANJI_CHARS[hoverIdx];
+    hideProfMonolithTip(tipEl);
+    if (typeof setTab === 'function') setTab('books');
+    if (typeof setDictStudioMode === 'function') setDictStudioMode('dict');
+    if (typeof syncDictSearchInputs === 'function') {
+      syncDictSearchInputs(ch);
+    } else {
+      const qInp = $('#ds-search-inp');
+      if (qInp) qInp.value = ch;
+      if (typeof dsQuery !== 'undefined') dsQuery = ch;
+    }
+    if (typeof runDictStudioSearch === 'function') runDictStudioSearch(true);
+  };
+
+  if (profKanjiResizeObs) { try { profKanjiResizeObs.disconnect(); } catch {} }
+  if (typeof ResizeObserver !== 'undefined') {
+    profKanjiResizeObs = new ResizeObserver(() => schedulePaint());
+    profKanjiResizeObs.observe(canvas);
+  }
+  if (profKanjiThemeObs) { try { profKanjiThemeObs.disconnect(); } catch {} }
+  if (typeof MutationObserver !== 'undefined') {
+    profKanjiThemeObs = new MutationObserver(() => schedulePaint());
+    profKanjiThemeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
+  schedulePaint();
+}
+
+function renderProfVocabBubblesHtml(rk, knownN) {
+  const effVocab = Math.max(0, Math.round(Number(rk?.effective_vocab ?? rk?.pillars?.vocab?.value ?? knownN) || 0));
+  const fullCount = Math.floor(effVocab / 100);
+  const partialFrac = (effVocab % 100) / 100;
+  const covRounded = Number(rk?.coverage_pct) > 0 ? Math.round(Number(rk.coverage_pct)) : 0;
+  const horizonSlots = fullCount < 45 ? 45 : (fullCount < 80 ? 80 : Math.min(140, Math.ceil((fullCount + 8) / 20) * 20));
+  const gridCols = horizonSlots <= 45 ? 15 : (horizonSlots <= 80 ? 16 : 20);
+
+  const tierOfBubble = i => {
+    if (i < 8) return { col: '#94A3B8', lbl: 'N5 Core', sz: 18 };
+    if (i < 20) return { col: '#34D399', lbl: 'N4 Core', sz: 17 };
+    if (i < 45) return { col: '#38BDF8', lbl: 'N3 Core', sz: 16 };
+    if (i < 80) return { col: '#A78BFA', lbl: 'N2 Core', sz: 14 };
+    if (i < 140) return { col: '#FB7185', lbl: 'N1 Core', sz: 12 };
+    return { col: '#FBBF24', lbl: 'ぺらぺら', sz: 12 };
+  };
+
+  let orbs = '';
+  for (let i = 0; i < horizonSlots; i++) {
+    const t = tierOfBubble(i);
+    const isFull = i < fullCount;
+    const isCharging = i === fullCount && partialFrac >= 0.04;
+    const isN2Mark = i === 44;
+    const cls = isFull ? 'is-full' : (isCharging ? 'is-charge' : 'is-ghost');
+    const chargePct = Math.round(partialFrac * 100);
+    const tipTitle = `#${i + 1} · ${t.lbl}`;
+    const tipSub = isFull
+      ? `${(i * 100 + 1).toLocaleString()}–${((i + 1) * 100).toLocaleString()} core · Mastered`
+      : isCharging
+        ? `${chargePct}/100 toward #${i + 1} (${effVocab.toLocaleString()} core)`
+        : (isN2Mark ? '✦ N2 Horizon · 4,500 core' : `${(i * 100 + 1).toLocaleString()}–${((i + 1) * 100).toLocaleString()} core`);
+    orbs += `<span class="prof-vb-orb ${cls}${isN2Mark ? ' is-n2-mark' : ''}" style="--vb-c:${t.col};--vb-sz:${t.sz}px${isCharging ? `;--vb-fill:${chargePct}%` : ''}" data-mtip-t="${esc(tipTitle)}" data-mtip-s="${esc(tipSub)}"></span>`;
+  }
+
+  return `
+    <div class="prof-vocab-field">
+      <button type="button" class="prof-vocab-hd" data-seed-act="known" title="Browse all ${knownN.toLocaleString()} known words">
+        <span class="prof-vocab-num">${effVocab.toLocaleString()}</span>
+        <span class="prof-vocab-lbl">core${covRounded > 0 ? ` · ~${covRounded}% cov` : ''}</span>
+        <span class="prof-vocab-cnt">${fullCount}○</span>
+      </button>
+      <div class="prof-vb-grid" style="--vb-cols:${gridCols}" data-seed-act="known" role="button" tabindex="0" aria-label="${fullCount} core vocabulary bubbles (${effVocab.toLocaleString()} core words)">
+        ${orbs}
+      </div>
+    </div>`;
+}
+
+function renderProfGrammarSpineHtml(pub, rk) {
+  const gs = pub?.grammar_summary;
+  const fallbackTotals = [
+    { level: 'N5', settled: 0, reading: 0, total: 82 },
+    { level: 'N4', settled: 0, reading: 0, total: 133 },
+    { level: 'N3', settled: 0, reading: 0, total: 140 },
+    { level: 'N2', settled: 0, reading: 0, total: 142 },
+    { level: 'N1', settled: 0, reading: 0, total: 237 },
+  ];
+  const levels = (gs && Array.isArray(gs.levels) && gs.levels.length) ? gs.levels : fallbackTotals;
+  const gSettled = Number(gs?.total ? gs.settled : (rk?.grammar_settled ?? rk?.pillars?.grammar?.settled ?? 0));
+  const gTotal = Number(gs?.total || rk?.grammar_total || rk?.pillars?.grammar?.total || 734);
+  const gReading = Number(gs?.total ? gs.reading : (rk?.grammar_reading ?? rk?.pillars?.grammar?.reading ?? 0));
+  const gramLvl = Number(rk?.pillars?.grammar?.level || 0);
+
+  const cellsHtml = levels.map((lv, idx) => {
+    const tot = Math.max(1, Number(lv.total) || 1);
+    const set = Math.max(0, Number(lv.settled) || 0);
+    const rd = Math.max(0, Number(lv.reading) || 0);
+    const vPct = Math.min(100, Math.round((set * 100) / tot));
+    const rPct = Math.min(100 - vPct, Math.round((rd * 100) / tot));
+    const floorPct = Math.max(vPct, Math.min(100, Math.round(Math.max(0, Math.min(1, gramLvl - idx)) * 100)));
+    const tipTitle = `${lv.level} Grammar Charge`;
+    const tipSub = `${set}/${tot} settled (${vPct}%)${rd > 0 ? ` · ${rd} active` : ''}${floorPct > vPct ? ` · ~${floorPct}% immersion floor` : ''}`;
+    return `
+      <div class="prof-gc-cell" data-mtip-t="${esc(tipTitle)}" data-mtip-s="${esc(tipSub)}">
+        <div class="prof-gc-meta">
+          <span class="prof-gc-lv${vPct > 0 || floorPct >= 20 ? ' is-lit' : ''}">${esc(lv.level)}</span>
+          <span class="prof-gc-num">${set}/${tot}</span>
+        </div>
+        <div class="prof-gc-track">
+          ${floorPct > 0 ? `<span class="prof-gc-floor" style="width:${floorPct}%"></span>` : ''}
+          ${vPct > 0 ? `<span class="prof-gc-core" style="width:${vPct}%"></span>` : ''}
+          ${rPct > 0 ? `<span class="prof-gc-read" style="left:${vPct}%;width:${Math.max(2, rPct)}%"></span>` : ''}
+        </div>
+      </div>`;
+  }).join('');
+
+  return `
+    <div class="prof-gram-spine" data-pillar-open="grammar" role="button" tabindex="0" aria-label="Open Grammar Cinema — ${gSettled} of ${gTotal} grammar points settled">
+      <div class="prof-gram-spine-hd">
+        <span class="prof-gram-spine-l">
+          <i class="prof-gram-dot"></i>
+          <span class="prof-gram-k">Grammar</span>
+          <strong class="prof-gram-v">${gSettled} / ${gTotal}</strong>
+          ${gReading > 0 ? `<span class="prof-gram-act">${gReading} active</span>` : ''}
+        </span>
+        <span class="prof-gram-go">Cinema ↗</span>
+      </div>
+      <div class="prof-gc-rail">
+        ${cellsHtml}
+      </div>
+    </div>`;
+}
+
 function syncProfileRingDrawers(pub, rkArg = null) {
   const dIn = $('#prof-drawer-input');
   const dAb = $('#prof-drawer-absorption');
   const dRe = $('#prof-drawer-retention');
+  const isPeer = !!viewingProfileId;
   if (dIn) dIn.hidden = profActiveRing !== 'input';
-  if (dAb) dAb.hidden = profActiveRing !== 'absorption';
   if (dRe) dRe.hidden = profActiveRing !== 'retention';
+  if (dAb) dAb.hidden = isPeer;
+  if ($('#prof-grammar-drawer')) $('#prof-grammar-drawer').hidden = true;
 
-  if (profActiveRing === 'absorption') {
-    const isPeer = !!viewingProfileId;
-    if (!isPeer && typeof renderVocabRankCard === 'function') {
-      rankMapExpanded = true;
-      renderVocabRankCard();
-    }
-    const gBox = $('#prof-grammar-drawer');
-    const gs = pub?.grammar_summary;
-    const me = state.active_account;
-    const acc = isPeer ? (pub?.account || (state.accounts || []).find(a => a.id === viewingProfileId) || me) : (me || pub?.account);
-    const knownN = isPeer ? Number(pub?.stats?.known_count || 0) : (typeof vocab !== 'undefined' ? vocab.known.size : Number(pub?.stats?.known_count || 0));
-    const rk = rkArg || resolveProfileRank(pub, acc, knownN);
-    const st = pub?.stats || state.stats || {};
-
-    if (gBox) {
-      let pillarsHtml = '';
-      if (rk && rk.pillars) {
-        const pV = rk.pillars.vocab || {};
-        const pK = rk.pillars.kanji || {};
-        const pG = rk.pillars.grammar || {};
-        const isSummit = Number(rk.tier || 0) >= 6 && Number(rk.to_next || 0) === 0;
-        const bnKey = !isSummit ? String(rk.bottleneck || '').toLowerCase() : '';
-        const rkTitle = fmtRankRoman(rk.full_title || rk.jp);
-        const rkNextLbl = fmtRankRoman(rk.next_label || '');
-        const vPct = Math.max(0, Math.min(100, Math.round(Number(pV.pct ?? 0))));
-        const kPct = Math.max(0, Math.min(100, Math.round(Number(pK.pct ?? 0))));
-        const gPct = Math.max(0, Math.min(100, Math.round(Number(pG.pct ?? 0))));
-        const vEff = Number(rk.effective_vocab ?? pV.value ?? knownN);
-        const vCov = Math.round(Number(rk.coverage_pct ?? pV.coverage_pct ?? 0));
-        const vNat = Number(rk.native_count ?? Math.max(0, Number(pV.raw ?? knownN) - Number(pV.katakana ?? 0)));
-        const vKata = Number(rk.katakana_count ?? pV.katakana ?? 0);
-        const kRaw = Number(rk.kanji_raw ?? pK.raw ?? st.kanji_known ?? 0);
-        const kEff = Number(rk.kanji_effective ?? pK.value ?? 0);
-        const gSet = Number(rk.grammar_settled ?? pG.settled ?? gs?.settled ?? 0);
-        const gTot = Number(rk.grammar_total ?? pG.total ?? gs?.total ?? 0);
-        const gRead = Number(rk.grammar_reading ?? pG.reading ?? gs?.reading ?? 0);
-        const vTip = `${vNat.toLocaleString()} native · ${vKata.toLocaleString()} katakana dampened`;
-        const kTip = `${kEff.toLocaleString()} reinforced in ≥2 words`;
-        const gTip = `${gSet}/${gTot} settled${gRead > 0 ? ` · ${gRead} active` : ''}${pG.inferred ? ' · immersion floor active' : ''} · Open Grammar Cinema`;
-        const vMeta = vCov > 0 ? `${vEff.toLocaleString()} core · ~${vCov}% cov` : `${vEff.toLocaleString()} core`;
-        pillarsHtml = `
-          <div class="prof-pillars">
-            <div class="prof-bento-hd">
-              <span class="prof-bento-title">Fluency Pillars</span>
-              <span class="prof-bento-sub">${esc(rkTitle)}${isSummit ? ' · Summit' : (rkNextLbl ? ` · ${Number(rk.pct || 0)}% → ${esc(rkNextLbl)}` : '')}</span>
-            </div>
-            <div class="prof-pillars-list">
-              <div class="prof-pillar-row${bnKey === 'vocab' ? ' is-bottleneck' : ''}" style="--pl-c:#38BDF8" title="${esc(vTip)}">
-                <span class="prof-pillar-lbl"><i class="prof-pillar-dot"></i>Core Vocab${bnKey === 'vocab' ? '<em class="prof-pillar-next">next</em>' : ''}</span>
-                <span class="prof-pillar-rk">${esc(fmtRankRoman(pV.rank || rkTitle))}</span>
-                <div class="prof-pillar-bar"><div class="prof-pillar-fill" style="width:${vPct}%;background:#38BDF8"></div></div>
-                <span class="prof-pillar-meta">${esc(vMeta)}</span>
-              </div>
-              <div class="prof-pillar-row${bnKey === 'kanji' ? ' is-bottleneck' : ''}" style="--pl-c:#F59E0B" title="${esc(kTip)}">
-                <span class="prof-pillar-lbl"><i class="prof-pillar-dot"></i>Kanji${bnKey === 'kanji' ? '<em class="prof-pillar-next">next</em>' : ''}</span>
-                <span class="prof-pillar-rk">${esc(fmtRankRoman(pK.rank || ''))}</span>
-                <div class="prof-pillar-bar"><div class="prof-pillar-fill" style="width:${kPct}%;background:#F59E0B"></div></div>
-                <span class="prof-pillar-meta">${kRaw.toLocaleString()}字</span>
-              </div>
-              <button type="button" class="prof-pillar-row is-action${bnKey === 'grammar' ? ' is-bottleneck' : ''}" style="--pl-c:#A78BFA" data-pillar-open="grammar" title="${esc(gTip)}">
-                <span class="prof-pillar-lbl"><i class="prof-pillar-dot"></i>Grammar${bnKey === 'grammar' ? '<em class="prof-pillar-next">next</em>' : ''}</span>
-                <span class="prof-pillar-rk">${esc(fmtRankRoman(pG.rank || ''))}</span>
-                <div class="prof-pillar-bar"><div class="prof-pillar-fill" style="width:${gPct}%;background:#A78BFA"></div></div>
-                <span class="prof-pillar-meta">${gSet}/${gTot}<span class="prof-pillar-arrow" aria-hidden="true">↗</span></span>
-              </button>
-            </div>
-          </div>`;
-      }
-
-      let gramHtml = '';
-      if (gs && gs.total > 0) {
-        const pct = Math.round((gs.settled * 100) / Math.max(1, gs.total));
-        gramHtml = `
-          <div class="prof-bento-card prof-gram-card">
-            <div class="prof-bento-hd">
-              <span class="prof-bento-title">Bayesian Grammar Mastery</span>
-              <span class="prof-bento-sub">${gs.settled} / ${gs.total} settled (${pct}%) · ${gs.reading || 0} active</span>
-            </div>
-            <div class="prof-gram-levels">
-              ${(gs.levels || []).map(lv => {
-                const lp = lv.total ? Math.round((lv.settled * 100) / lv.total) : 0;
-                return `
-                  <div class="prof-gram-row">
-                    <span class="prof-gram-lvl">${esc(lv.level)}</span>
-                    <div class="prof-gb-track"><div class="prof-gb-fill" style="width:${lp}%;background:#A78BFA"></div></div>
-                    <span class="prof-gram-num">${lv.settled}/${lv.total}</span>
-                  </div>`;
-              }).join('')}
-            </div>
-          </div>`;
-      }
-
-      gBox.innerHTML = pillarsHtml + gramHtml;
-    }
+  if (!isPeer && typeof renderVocabRankCard === 'function') {
+    rankMapExpanded = true;
+    renderVocabRankCard();
   }
 }
 
@@ -1078,22 +1350,8 @@ function renderLivingTimelineSeed(pub) {
     if (!profSelectedDay || b.key === profSelectedDay) sliceReviews += b.reviews;
   }
 
-  // 3 First-Principle Concentric Ring percentages (all grounded in Rank!)
-  const weeklyGoalSecs = Math.max(3600, Number(state.config?.daily_goal_minutes || 60) * 60 * 7);
   const weekSecs = Number(st.week_secs || 0);
-  const inputPct = Math.min(100, Math.round((weekSecs / weeklyGoalSecs) * 100));
-  const absorbPct = Math.min(100, Math.max(4, Number(rk.pct || 0)));
   const hasAnki = !!bd.has_anki_data;
-  const retainPct = hasAnki ? Math.min(100, Math.round(Number(bd.retention_pct || 0))) : Math.min(100, Number(gr.score || 0));
-
-  const ringStroke = (r, pct) => {
-    const c = 2 * Math.PI * r;
-    const clamped = Math.max(3, Math.min(100, pct));
-    return { c: c.toFixed(1), off: (c * (1 - clamped / 100)).toFixed(1) };
-  };
-  const rOut = ringStroke(50, inputPct);
-  const rMid = ringStroke(38, absorbPct);
-  const rIn  = ringStroke(26, retainPct);
 
   const maxBarSec = Math.max(300, ...bars.map(b => b.total));
   const maxBarRev = Math.max(10, ...bars.map(b => b.reviews));
@@ -1134,105 +1392,70 @@ function renderLivingTimelineSeed(pub) {
       ].filter(Boolean).join(' · ')
     : `Japanese Rank ${rkSunset} · Weekly Standing (${gr.score || 0} pts)`;
 
-  const bnColorMap = { vocab: '#38BDF8', kanji: '#F59E0B', grammar: '#A78BFA' };
-  const bnKey = hasPillars && !isSummit ? String(rk.bottleneck || '').toLowerCase() : '';
-  const bnCol = bnColorMap[bnKey] || '#A78BFA';
-  const bnInlineHtml = bnKey && rk.bottleneck_label
-    ? `<button type="button" class="prof-rk-bn" data-seed-ring="absorption" style="--bn-c:${bnCol}" title="Limiting pillar: ${esc(rk.bottleneck_label)} — click to inspect fluency pillars"><i></i>${esc(rk.bottleneck_label)}</button>`
-    : '';
-  const rkMetaHtml = hasPillars
-    ? (isSummit
-        ? `${covRounded > 0 ? `~${covRounded}% cov · ` : ''}Summit`
-        : `${covRounded > 0 ? `~${covRounded}% cov · ` : ''}${Number(rk.pct || 0)}% → <b>${esc(rkNext)}</b>`)
-    : (rk.to_next > 0 ? `あと${rk.to_next.toLocaleString()}語 → <b>${esc(rkNext)}</b>` : 'Summit');
+  const kanjiWordsSrc = isPeer ? (pub?.known_words || []) : (typeof vocab !== 'undefined' ? vocab.known : (pub?.known_words || []));
+  const kanjiCacheKey = `${acc.id || 'me'}:${knownN}`;
+  const kanjiIdx = buildProfKanjiIndex(kanjiWordsSrc, kanjiCacheKey);
+  const kanjiKnownDisp = Math.max(kanjiKnownN, kanjiIdx.rawCount);
+  const kanjiSolidDisp = kanjiIdx.reinforcedCount || Number(rk?.kanji_effective || 0);
+  const joyoPct = Math.min(100, Math.round((kanjiKnownDisp * 100) / 2136));
+  const vocabBubblesHtml = renderProfVocabBubblesHtml(rk, knownN);
+  const gramSpineHtml = renderProfGrammarSpineHtml(pub, rk);
 
-  const absorbMain = covRounded > 0 ? `~${covRounded}% cov` : `${knownN.toLocaleString()}語`;
-  const absorbSmallParts = [];
-  if (covRounded > 0) absorbSmallParts.push(`${knownN.toLocaleString()}語`);
-  absorbSmallParts.push(`${kanjiKnownN.toLocaleString()}字`);
-  if (gramTotalN > 0) absorbSmallParts.push(`${gramSettledN}/${gramTotalN}`);
-  const absorbTip = `${rkSunset}${covRounded > 0 ? ` · ~${covRounded}% cov` : ''} · ${knownN.toLocaleString()}語 · ${kanjiKnownN.toLocaleString()}字${gramTotalN > 0 ? ` · ${gramSettledN}/${gramTotalN} grammar` : ''}`;
-
-  const personalHeroHtml = isPeer ? '' : `
-    <header class="prof-orbital-hero" style="--rk-c:${esc(rk.color || '#38BDF8')};--gr-c:${esc(gr.color || '#F59E0B')}">
-      <div class="prof-orbital-utils">
-        ${peerChipsHtml}
-        <button type="button" class="prof-seed-act" data-seed-act="known" title="Browse Known Words">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-          <span>${knownN.toLocaleString()}</span>
-        </button>
-        <button type="button" class="prof-seed-act" data-seed-act="edit" title="Edit Profile">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
-        </button>
-      </div>
-      <div class="prof-orbital-stage">
-        <div class="prof-orbital-sunset" title="${esc(sunsetTip)}">
-          <span class="prof-sunset-rk">${esc(rkSunset)}</span>
-          <span class="prof-sunset-dot">·</span>
-          <span class="prof-sunset-gr">${esc(gr.grade || 'C')}<small>${gr.score != null ? gr.score : ''}</small></span>
-        </div>
-        <div class="prof-orbit-core">
-          <div class="prof-orbital-top">
-            <div class="prof-seed-av-wrap prof-orbital-av">${renderCompareAvatarHtml(acc, 'prof-seed-av')}</div>
-            <div class="prof-orbital-id">
-              <div class="prof-seed-name-row">
-                <h1 class="prof-seed-name">${esc(acc.display_name || acc.username)}</h1>
+  const monolithBannerHtml = `
+    <header class="prof-orbital-hero prof-monolith-hero${isPeer ? ' is-peer-monolith' : ''}" style="--rk-c:${esc(rk.color || '#38BDF8')};--gr-c:${esc(gr.color || '#F59E0B')}">
+      <div class="prof-monolith-stage">
+        <canvas class="prof-kanji-canvas" id="prof-kanji-canvas" aria-label="${kanjiKnownDisp.toLocaleString()} of 2,136 Japanese kanji mastered"></canvas>
+        <div class="prof-kanji-tip" id="prof-kanji-tip" hidden></div>
+        ${!isPeer ? `
+        <div class="prof-orbital-utils">
+          ${peerChipsHtml}
+          <button type="button" class="prof-seed-act" data-seed-act="known" title="Browse Known Words">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <span>${knownN.toLocaleString()}</span>
+          </button>
+          <button type="button" class="prof-seed-act" data-seed-act="edit" title="Edit Profile">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+          </button>
+        </div>` : ''}
+        <div class="prof-monolith-fg">
+          <div class="prof-monolith-left">
+            ${!isPeer ? `
+            <div class="prof-orbital-sunset" title="${esc(sunsetTip)}">
+              <span class="prof-sunset-rk">${esc(rkSunset)}</span>
+              <span class="prof-sunset-dot">·</span>
+              <span class="prof-sunset-gr">${esc(gr.grade || 'C')}<small>${gr.score != null ? gr.score : ''}</small></span>
+            </div>` : ''}
+            <div class="prof-orbit-core">
+              <div class="prof-orbital-top">
+                ${!isPeer ? `<div class="prof-seed-av-wrap prof-orbital-av">${renderCompareAvatarHtml(acc, 'prof-seed-av')}</div>` : ''}
+                <div class="prof-orbital-id">
+                  ${!isPeer ? `
+                  <div class="prof-seed-name-row">
+                    <h1 class="prof-seed-name">${esc(acc.display_name || acc.username)}</h1>
+                    <span class="prof-seed-rk-meta">${isSummit ? 'Summit' : `${Number(rk.pct || 0)}% → <b>${esc(rkNext)}</b>`}</span>
+                  </div>` : ''}
+                  <div class="prof-kanji-hero-row">
+                    <span class="prof-kanji-hero-num">${kanjiKnownDisp.toLocaleString()}<small>字</small></span>
+                    <span class="prof-kanji-hero-meta">/ 2,136 · ${joyoPct}% · ${kanjiSolidDisp.toLocaleString()} solid</span>
+                  </div>
+                </div>
               </div>
-              <div class="prof-seed-rank-line">
-                <button type="button" class="prof-orbital-known-link" data-seed-act="known" title="Explore all ${knownN.toLocaleString()} known words"><b>${knownN.toLocaleString()}語</b> ↗</button>
-                <span class="prof-seed-rk-meta">${rkMetaHtml}</span>
-                ${bnInlineHtml}
-              </div>
-              <div class="prof-seed-rk-track prof-orbital-track"><div class="prof-seed-rk-fill" style="width:${rk.pct || 0}%;background:${esc(rk.color || '#38BDF8')}"></div></div>
             </div>
+          </div>
+          <div class="prof-monolith-right">
+            ${vocabBubblesHtml}
           </div>
         </div>
       </div>
+      ${gramSpineHtml}
     </header>`;
 
-  root.innerHTML = `
-    ${personalHeroHtml}
+  root.innerHTML = monolithBannerHtml;
 
-    <section class="prof-timeline-card">
-      <div class="prof-rings-zone">
-        <div class="prof-rings-svg-wrap" title="Click any ring to expand">
-          <svg class="prof-rings-svg" viewBox="0 0 120 120" aria-hidden="true">
-            <circle cx="60" cy="60" r="50" class="prof-ring-bg" stroke="#FB7185"/>
-            <circle cx="60" cy="60" r="38" class="prof-ring-bg" stroke="#38BDF8"/>
-            <circle cx="60" cy="60" r="26" class="prof-ring-bg" stroke="#34D399"/>
-            <circle cx="60" cy="60" r="50" class="prof-ring-fg${profActiveRing === 'input' ? ' is-hi' : ''}" data-seed-ring="input" stroke="#FB7185" stroke-dasharray="${rOut.c}" stroke-dashoffset="${rOut.off}"/>
-            <circle cx="60" cy="60" r="38" class="prof-ring-fg${profActiveRing === 'absorption' ? ' is-hi' : ''}" data-seed-ring="absorption" stroke="#38BDF8" stroke-dasharray="${rMid.c}" stroke-dashoffset="${rMid.off}"/>
-            <circle cx="60" cy="60" r="26" class="prof-ring-fg${profActiveRing === 'retention' ? ' is-hi' : ''}" data-seed-ring="retention" stroke="#34D399" stroke-dasharray="${rIn.c}" stroke-dashoffset="${rIn.off}"/>
-          </svg>
-        </div>
-        <div class="prof-axes-list">
-          <button type="button" class="prof-axis-row${profActiveRing === 'input' ? ' on' : ''}" data-seed-ring="input" title="${fmtHoursShort(st.total_secs || 0)} total">
-            <span class="prof-axis-dot" style="background:#FB7185"></span>
-            <span class="prof-axis-body">
-              <span class="prof-axis-k">Input</span>
-              <span class="prof-axis-v">${fmtHoursShort(weekSecs)} <small>${Number(st.streak_days || 0)}d · ${fmtHoursShort(st.total_secs || 0)}</small></span>
-            </span>
-            <span class="prof-axis-chev">▾</span>
-          </button>
-          <button type="button" class="prof-axis-row${profActiveRing === 'absorption' ? ' on' : ''}" data-seed-ring="absorption" title="${esc(absorbTip)}">
-            <span class="prof-axis-dot" style="background:#38BDF8"></span>
-            <span class="prof-axis-body">
-              <span class="prof-axis-k">Absorption</span>
-              <span class="prof-axis-v">${absorbMain} <small>${absorbSmallParts.join(' · ')}</small></span>
-            </span>
-            <span class="prof-axis-chev">▾</span>
-          </button>
-          <button type="button" class="prof-axis-row${profActiveRing === 'retention' ? ' on' : ''}" data-seed-ring="retention">
-            <span class="prof-axis-dot" style="background:#34D399"></span>
-            <span class="prof-axis-body">
-              <span class="prof-axis-k">Retention</span>
-              <span class="prof-axis-v">${hasAnki ? `${Math.round(bd.retention_pct || 0)}% R` : `${gr.score || 0}`} <small>${hasAnki ? `${bd.reviews_7d || 0} reps · ${Number(st.cards_count || 0)} cards` : `${Number(st.cards_count || 0)} cards`}</small></span>
-            </span>
-            <span class="prof-axis-chev">▾</span>
-          </button>
-        </div>
-      </div>
-
+  const actRoot = $('#prof-activity-root');
+  if (actRoot) {
+    actRoot.innerHTML = `
+    <section class="prof-timeline-card prof-activity-strip">
       <div class="prof-tl-zone">
         <div class="prof-tl-head">
           <div class="prof-tl-summary">
@@ -1245,10 +1468,20 @@ function renderLivingTimelineSeed(pub) {
             </span>
             ${profSelectedDay ? `<button type="button" class="prof-tl-clear" data-tl-clear="1" title="Clear day filter">✕</button>` : ''}
           </div>
-          <div class="prof-tl-ranges" role="tablist" aria-label="Timeline range">
-            <button type="button" class="prof-tl-rbtn${profTimelineRange === '7d' ? ' on' : ''}" data-tl-range="7d">7d</button>
-            <button type="button" class="prof-tl-rbtn${profTimelineRange === '30d' ? ' on' : ''}" data-tl-range="30d">30d</button>
-            <button type="button" class="prof-tl-rbtn${profTimelineRange === 'all' ? ' on' : ''}" data-tl-range="all">All</button>
+          <div class="prof-tl-right">
+            <div class="prof-act-toggles">
+              <button type="button" class="prof-act-pill${profActiveRing === 'input' ? ' on' : ''}" data-seed-ring="input" title="${fmtHoursShort(st.total_secs || 0)} total · Open 6-month heatmap">
+                <i style="background:#FB7185"></i>${fmtHoursShort(weekSecs)} · ${Number(st.streak_days || 0)}d <span>▾</span>
+              </button>
+              <button type="button" class="prof-act-pill${profActiveRing === 'retention' ? ' on' : ''}" data-seed-ring="retention" title="Weekly Immersion Grade breakdown">
+                <i style="background:#34D399"></i>${hasAnki ? `${Math.round(bd.retention_pct || 0)}% R` : `${esc(gr.grade || 'C')} ${gr.score || 0}`} · ${Number(st.cards_count || 0)} cards <span>▾</span>
+              </button>
+            </div>
+            <div class="prof-tl-ranges" role="tablist" aria-label="Timeline range">
+              <button type="button" class="prof-tl-rbtn${profTimelineRange === '7d' ? ' on' : ''}" data-tl-range="7d">7d</button>
+              <button type="button" class="prof-tl-rbtn${profTimelineRange === '30d' ? ' on' : ''}" data-tl-range="30d">30d</button>
+              <button type="button" class="prof-tl-rbtn${profTimelineRange === 'all' ? ' on' : ''}" data-tl-range="all">All</button>
+            </div>
           </div>
         </div>
         <div class="prof-tl-bars range-${profTimelineRange}">
@@ -1277,8 +1510,27 @@ function renderLivingTimelineSeed(pub) {
           <span><i style="background:#34D399"></i>Reps</span>
         </div>
       </div>
-    </section>
-  `;
+    </section>`;
+  }
+
+  // Mount live HiDPI 2,136 Kanji Canvas + crisp hover tooltips for bubbles & grammar cells
+  const heroStage = root.querySelector('.prof-monolith-hero');
+  const kCanvas = $('#prof-kanji-canvas');
+  const kTip = $('#prof-kanji-tip');
+  if (kCanvas && heroStage) {
+    mountProfKanjiCanvas(kCanvas, kanjiIdx, heroStage, kTip);
+  }
+  if (heroStage && kTip) {
+    heroStage.querySelectorAll('[data-mtip-t]').forEach(el => {
+      el.addEventListener('pointerenter', ev => {
+        showProfMonolithTip(kTip, heroStage, ev.clientX, ev.clientY, `<span>${esc(el.dataset.mtipT || '')}</span>`, esc(el.dataset.mtipS || ''));
+      });
+      el.addEventListener('pointermove', ev => {
+        showProfMonolithTip(kTip, heroStage, ev.clientX, ev.clientY, `<span>${esc(el.dataset.mtipT || '')}</span>`, esc(el.dataset.mtipS || ''));
+      });
+      el.addEventListener('pointerleave', () => hideProfMonolithTip(kTip));
+    });
+  }
 
   syncProfileRingDrawers(pub, rk);
   renderIconicLedger(pub, sliceHist, sliceReviews);
@@ -1853,6 +2105,12 @@ if ($('#prof-seed-root')) {
       }
       return;
     }
+    const gramOpen = e.target.closest('[data-pillar-open="grammar"]');
+    if (gramOpen) {
+      if (typeof setTab === 'function') setTab('books');
+      if (typeof setDictStudioMode === 'function') setDictStudioMode('grammar');
+      return;
+    }
     const ringBtn = e.target.closest('[data-seed-ring]');
     if (ringBtn) {
       const r = ringBtn.dataset.seedRing;
@@ -1860,6 +2118,41 @@ if ($('#prof-seed-root')) {
       const tid = viewingProfileId || state.active_account?.id || '';
       const pub = profPublicCache.get(tid)?.data || null;
       renderLivingTimelineSeed(pub);
+      return;
+    }
+    const rngBtn = e.target.closest('[data-tl-range]');
+    if (rngBtn) {
+      profTimelineRange = rngBtn.dataset.tlRange || '7d';
+      profSelectedDay = null;
+      const tid = viewingProfileId || state.active_account?.id || '';
+      renderLivingTimelineSeed(profPublicCache.get(tid)?.data || null);
+      return;
+    }
+    const clrBtn = e.target.closest('[data-tl-clear]');
+    if (clrBtn) {
+      profSelectedDay = null;
+      const tid = viewingProfileId || state.active_account?.id || '';
+      renderLivingTimelineSeed(profPublicCache.get(tid)?.data || null);
+      return;
+    }
+    const dayBtn = e.target.closest('[data-tl-day]');
+    if (dayBtn) {
+      const k = dayBtn.dataset.tlDay;
+      profSelectedDay = profSelectedDay === k ? null : k;
+      const tid = viewingProfileId || state.active_account?.id || '';
+      renderLivingTimelineSeed(profPublicCache.get(tid)?.data || null);
+    }
+  });
+}
+
+if ($('#prof-activity-root')) {
+  $('#prof-activity-root').addEventListener('click', e => {
+    const ringBtn = e.target.closest('[data-seed-ring]');
+    if (ringBtn) {
+      const r = ringBtn.dataset.seedRing;
+      profActiveRing = profActiveRing === r ? null : r;
+      const tid = viewingProfileId || state.active_account?.id || '';
+      renderLivingTimelineSeed(profPublicCache.get(tid)?.data || null);
       return;
     }
     const rngBtn = e.target.closest('[data-tl-range]');

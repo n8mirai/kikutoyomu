@@ -1483,8 +1483,8 @@ export async function runUxAestheticSuite(ctx) {
     const profRoot = document.getElementById('v-profile');
     if (!profRoot) return { issues: ['#v-profile missing'], peerChecked: false, cardImgsChecked: 0 };
 
-    // 1. Personal Profile open-canvas, single-readout Sunset & zero personal orbit dots check
-    checkNoFrostedBox(profRoot, ['.prof-orbital-hero', '.prof-timeline-card', '.prof-axis-row', '.prof-lg-row', '.prof-bento-card'], 'personal');
+    // 1. Personal Profile open-canvas, Monolith Kanji Banner, Vocab Bubbles, Grammar Spine & Unboxed Zone Graph check
+    checkNoFrostedBox(profRoot, ['.prof-orbital-hero', '.prof-timeline-card', '.prof-axis-row', '.prof-lg-row', '.prof-bento-card', '#vp-rank-card'], 'personal');
     const heroEl = profRoot.querySelector('.prof-orbital-hero');
     if (heroEl) {
       if (heroEl.querySelector('.cmp-hero-orb, .cmp-orbit-ring')) {
@@ -1502,6 +1502,27 @@ export async function runUxAestheticSuite(ctx) {
           issues.push('personal Sunset is buried behind avatar/name instead of rising cleanly above');
         }
       }
+      const kCanvas = heroEl.querySelector('#prof-kanji-canvas');
+      if (!kCanvas || kCanvas.getBoundingClientRect().width < 300 || kCanvas.getBoundingClientRect().height < 140) {
+        issues.push('Monolith 2,136 Kanji Banner canvas missing or collapsed');
+      }
+      const kNum = heroEl.querySelector('.prof-kanji-hero-num');
+      if (!kNum || !/[0-9]/.test(kNum.textContent || '')) {
+        issues.push('Monolith Kanji monumental readout missing');
+      }
+      const vbOrbs = heroEl.querySelectorAll('.prof-vb-orb');
+      if (vbOrbs.length < 45) {
+        issues.push('Core Vocab bubble field missing horizon slots (found ' + vbOrbs.length + ')');
+      }
+      const gCells = heroEl.querySelectorAll('.prof-gc-cell');
+      if (gCells.length !== 5) {
+        issues.push('Grammar Charge Spine must show all 5 JLPT cells (found ' + gCells.length + ')');
+      }
+    }
+    const rankStage = document.getElementById('prof-drawer-absorption');
+    const rankSvg = document.querySelector('#vp-rank-card svg');
+    if (!rankStage || rankStage.hidden || !rankSvg || rankSvg.getBoundingClientRect().height < 180) {
+      issues.push('Unified 0-6 Zone Graph must be visible directly below Monolith Banner (not buried in hidden drawer)');
     }
     if (profRoot.querySelector('.prof-rings-center')) {
       issues.push('redundant rank text still mounted inside concentric rings center');
