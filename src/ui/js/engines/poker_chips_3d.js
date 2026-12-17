@@ -73,6 +73,8 @@ const SangoPoker3D = (() => {
     slots: [],
     flyers: [],
     hoverIdx: -1,
+    hoverTargetNx: 0,
+    hoverTargetNy: 0,
     hoverNx: 0,
     hoverNy: 0,
 
@@ -969,27 +971,63 @@ const SangoPoker3D = (() => {
     return st.raycaster.ray.intersectPlane(st.grabPlane, hit) ? hit : null;
   }
 
+  // Analytical critically-damped 2nd-order spring (C1-continuous velocity, zero overshoot, silky frame-rate independent!)
+  function stepSpring(cur, vel, target, omega, dt) {
+    const f = 1 + 2 * dt * omega;
+    const oo = omega * omega;
+    const hoo = dt * oo;
+    const hhoo = dt * hoo;
+    const detInv = 1 / (f + hhoo);
+    const detX = f * cur + dt * vel + hhoo * target;
+    const detV = vel + hoo * (target - cur);
+    return [detX * detInv, detV * detInv];
+  }
+
   function syncHitTargets() {
     if (!st.hitLayer || !st.camera || !st.canvas || !st.THREE) return;
     const rect = st.canvas.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
     const vCenter = new st.THREE.Vector3();
-    const vEdge = new st.THREE.Vector3();
+    const vEdgeX = new st.THREE.Vector3();
+    const vEdgeZ = new st.THREE.Vector3();
+    const restY = minChipClearY(REST_TILT_X, 0, ACTIVE_CHIP_SCALE, 0.04);
 
     for (let i = 0; i < st.slots.length; i++) {
       const slot = st.slots[i];
-      const el = st.hitLayer.querySelector(`.td-coin[data-cal-chip="${CSS.escape(slot.word)}"]`);
-      if (!el) continue;
-      vCenter.set(slot.x, slot.y + CHIP_H * 0.5, slot.z).project(st.camera);
-      vEdge.set(slot.x + CHIP_R * ACTIVE_CHIP_SCALE, slot.y + CHIP_H * 0.5, slot.z).project(st.camera);
+      // CRITICAL: Always project hit targets from the chip's STABLE RESTING table anchor (slot.tx, restY, slot.tz),
+      // NEVER from animated lift/tilt `slot.y` — otherwise lifting on hover shifts the hitbox away from a stationary
+      // cursor on the rim and triggers a 60Hz enter/leave spazz loop!
+      const ax = slot.tx;
+      const az = slot.tz;
+      vCenter.set(ax, restY, az).project(st.camera);
+      vEdgeX.set(ax + CHIP_R * ACTIVE_CHIP_SCALE, restY, az).project(st.camera);
+      vEdgeZ.set(ax, restY, az + CHIP_R * ACTIVE_CHIP_SCALE).project(st.camera);
+
       const cx = (vCenter.x * 0.5 + 0.5) * rect.width;
       const cy = (-vCenter.y * 0.5 + 0.5) * rect.height;
-      const rxPx = Math.abs((vEdge.x - vCenter.x) * 0.5 * rect.width);
-      const diam = Math.max(92, Math.min(248, Math.round(rxPx * 2.08)));
-      el.style.left = `${cx.toFixed(1)}px`;
-      el.style.top = `${cy.toFixed(1)}px`;
-      el.style.width = `${diam}px`;
-      el.style.height = `${Math.round(diam * 0.88)}px`;
+      const rxPx = Math.max(44, Math.min(130, Math.abs((vEdgeX.x - vCenter.x) * 0.5 * rect.width)));
+      const ryPx = Math.max(38, Math.min(118, Math.abs((vEdgeZ.y - vCenter.y) * 0.5 * rect.height)));
+      slot.screenCx = cx;
+      slot.screenCy = cy;
+      slot.screenRx = rxPx;
+      slot.screenRy = ryPx;
+
+      const el = st.hitLayer.querySelector(`.td-coin[data-cal-chip="${CSS.escape(slot.word)}"]`);
+      if (!el) continue;
+      const wPx = Math.round(rxPx * 2.04);
+      const hPx = Math.round(ryPx * 2.04);
+      const lx = Math.round(cx * 2) / 2;
+      const ly = Math.round(cy * 2) / 2;
+      if (slot._lastHitLx !== lx || slot._lastHitLy !== ly || slot._lastHitW !== wPx || slot._lastHitH !== hPx) {
+        slot._lastHitLx = lx;
+        slot._lastHitLy = ly;
+        slot._lastHitW = wPx;
+        slot._lastHitH = hPx;
+        el.style.left = `${lx}px`;
+        el.style.top = `${ly}px`;
+        el.style.width = `${wPx}px`;
+        el.style.height = `${hPx}px`;
+      }
     }
   }
 
@@ -1018,6 +1056,102 @@ const SangoPoker3D = (() => {
       samples: hit ? [{ x: hit.x, z: hit.z, t: performance.now() }] : [],
       zone: '',
     };
+    startLoop();
+    return true;
+  }
+
+  // Reverse a shot chip with a real physical 3D fly-back onto the wooden table (Ctrl+Z / Cmd+Z)!
+  function restoreChip(item, fromMode = 'claim', evictedWord = '', insertIdx = 0) {
+    if (!st.renderer || !st.scene || !st.THREE || !item || !item.word) return false;
+    if (st.slots.some(s => s.word === item.word)) return true;
+
+    // If a replacement chip had been dealt in to fill the 10th slot, fly it cleanly back to peer's stack!
+    if (evictedWord) {
+      const evIdx = st.slots.findIndex(s => s.word === evictedWord);
+      if (evIdx >= 0) {
+        const ev = st.slots.splice(evIdx, 1)[0];
+        if (st.hoverIdx === evIdx) st.hoverIdx = -1;
+        else if (st.hoverIdx > evIdx) st.hoverIdx--;
+        const dest = getTowerTopPos('peer');
+        st.flyers.push({
+          mode: 'return',
+          mesh: ev.mesh,
+          shadow: ev.shadow,
+          t: 0,
+          dur: 0.30,
+          sx: ev.x, sy: ev.y, sz: ev.z,
+          cx: (ev.x + dest.x) * 0.5, cy: Math.max(ev.y, dest.y) + 1.85, cz: Math.min(ev.z, dest.z) - 0.35,
+          ex: dest.x, ey: dest.y, ez: dest.z,
+          spinV: -9.0,
+        });
+      }
+    }
+
+    const mode = String(fromMode || 'claim');
+    let spawn;
+    if (mode === 'claim') {
+      spawn = getTowerTopPos('me');
+      st.meCount = Math.max(0, st.meCount - 1);
+      st.peerCount = st.peerCount + 1;
+      rebuildTowers();
+      st.meImpactBounce = 0.78;
+    } else if (mode === 'return') {
+      spawn = getTowerTopPos('peer');
+      st.peerImpactBounce = 0.78;
+    } else {
+      // Trashed chip pops smoothly back up over the front mahogany lip!
+      const est = getSlotCoords(Math.max(0, Math.min(st.slots.length, insertIdx)), Math.max(1, st.slots.length + 1));
+      spawn = { x: est.x, y: 0.6, z: ((st.tableCenterZ ?? -5.6) + (st.tableDepth || 26.0) * 0.5) + 1.6 };
+    }
+
+    const accent = item.isLead
+      ? '#34D399'
+      : (item.isKata ? '#38BDF8' : st.peerCol);
+    const mesh = makeChipMesh(st.THREE, item.word, item.sub, accent, item.isKata, item.isLead, st.theme);
+    const shadow = makeShadowMesh(st.THREE, 1.28);
+    st.scene.add(shadow);
+    st.scene.add(mesh);
+    mesh.scale.setScalar(ACTIVE_CHIP_SCALE);
+    mesh.position.set(spawn.x, spawn.y, spawn.z);
+
+    const safeIdx = Math.max(0, Math.min(st.slots.length, Number.isFinite(insertIdx) ? insertIdx : 0));
+    const slot = {
+      word: item.word,
+      sub: item.sub,
+      isKata: !!item.isKata,
+      isLead: !!item.isLead,
+      mesh,
+      shadow,
+      x: spawn.x,
+      y: spawn.y,
+      z: spawn.z,
+      tx: 0, ty: CHIP_H * 0.5, tz: 0.5,
+      rotY: REST_ROT_Y + (mode === 'claim' ? -1.4 : 1.4),
+      spinV: mode === 'claim' ? 8.2 : -8.2,
+      wobbleAmp: 0.28,
+      wobblePhase: 0,
+      lift: mode === 'trash' ? 0.55 : 0.85,
+      vLift: 0,
+      vx: 0,
+      vz: 0,
+      curSc: ACTIVE_CHIP_SCALE,
+      vSc: 0,
+      tiltX: REST_TILT_X,
+      vTiltX: 0,
+      tiltZ: mode === 'claim' ? -0.26 : (mode === 'return' ? 0.26 : 0),
+      vTiltZ: 0,
+    };
+    st.slots.splice(safeIdx, 0, slot);
+
+    const n = st.slots.length;
+    st.slots.forEach((s, i) => {
+      const pos = getSlotCoords(i, n);
+      s.tx = pos.x;
+      s.ty = pos.y;
+      s.tz = pos.z;
+      s.isLead = i === 0;
+    });
+
     startLoop();
     return true;
   }
@@ -1112,32 +1246,42 @@ const SangoPoker3D = (() => {
       rebuildThemeVisuals();
     }
 
-    // 1. Update Active Center Poker Chips (grab tracking OR wooden-table slide + gyroscopic wobble!)
+    // Smooth pointer-tilt vector so micro hand jitter never causes twitchy tilt
+    const kHov = 1 - Math.exp(-dt * 9.5);
+    st.hoverNx += (st.hoverTargetNx - st.hoverNx) * kHov;
+    st.hoverNy += (st.hoverTargetNy - st.hoverNy) * kHov;
+
+    // 1. Update Active Center Poker Chips (grab tracking OR critically-damped spring hover/slide + smooth gyroscopic wobble!)
     for (let i = 0; i < st.slots.length; i++) {
       const s = st.slots[i];
       const isGrabbed = !!(st.grab && st.grab.slot === s && st.grab.movedPx >= 8);
       const isHov = !st.grab && st.hoverIdx === i;
 
       if (isGrabbed) {
-        const kGrab = Math.min(1, dt * 22);
-        s.x += (st.grab.targetX - s.x) * kGrab;
-        s.z += (st.grab.targetZ - s.z) * kGrab;
-        s.lift += (0.76 - s.lift) * Math.min(1, dt * 18);
-        const velTiltZ = Math.max(-0.42, Math.min(0.42, -st.grab.vx * 0.032));
-        const velTiltX = Math.max(-0.28, Math.min(0.42, 0.24 + st.grab.vz * 0.024));
-        s.tiltX += (velTiltX - s.tiltX) * Math.min(1, dt * 16);
-        s.tiltZ += (velTiltZ - s.tiltZ) * Math.min(1, dt * 16);
+        const [nx, nvx] = stepSpring(s.x, s.vx || 0, st.grab.targetX, 24, dt);
+        const [nz, nvz] = stepSpring(s.z, s.vz || 0, st.grab.targetZ, 24, dt);
+        s.x = nx; s.vx = nvx;
+        s.z = nz; s.vz = nvz;
+        const [nl, nvl] = stepSpring(s.lift, s.vLift || 0, 0.72, 16, dt);
+        s.lift = nl; s.vLift = nvl;
+        const velTiltZ = Math.max(-0.38, Math.min(0.38, -st.grab.vx * 0.028));
+        const velTiltX = Math.max(-0.24, Math.min(0.38, 0.20 + st.grab.vz * 0.022));
+        const [ntx, nvtx] = stepSpring(s.tiltX, s.vTiltX || 0, velTiltX, 15, dt);
+        const [ntz, nvtz] = stepSpring(s.tiltZ, s.vTiltZ || 0, velTiltZ, 15, dt);
+        s.tiltX = ntx; s.vTiltX = nvtx;
+        s.tiltZ = ntz; s.vTiltZ = nvtz;
         s.wobbleAmp = 0;
         const diff = s.rotY - REST_ROT_Y;
-        s.rotY -= Math.atan2(Math.sin(diff), Math.cos(diff)) * Math.min(1, dt * 10);
+        s.rotY -= Math.atan2(Math.sin(diff), Math.cos(diff)) * (1 - Math.exp(-dt * 10));
       } else {
-        const kSlide = Math.min(1, dt * 11.5);
-        s.x += (s.tx - s.x) * kSlide;
-        s.z += (s.tz - s.z) * kSlide;
+        const [nx, nvx] = stepSpring(s.x, s.vx || 0, s.tx, 12.5, dt);
+        const [nz, nvz] = stepSpring(s.z, s.vz || 0, s.tz, 12.5, dt);
+        s.x = nx; s.vx = nvx;
+        s.z = nz; s.vz = nvz;
 
         if (s.wobbleAmp > 0.0015) {
-          s.wobblePhase += dt * 18.5;
-          s.wobbleAmp *= Math.exp(-dt * 4.2);
+          s.wobblePhase += dt * 16.5;
+          s.wobbleAmp *= Math.exp(-dt * 4.8);
         } else {
           s.wobbleAmp = 0;
         }
@@ -1148,25 +1292,30 @@ const SangoPoker3D = (() => {
         } else {
           const diff = s.rotY - REST_ROT_Y;
           const rem = Math.atan2(Math.sin(diff), Math.cos(diff));
-          s.rotY -= rem * Math.min(1, dt * 8.5);
+          s.rotY -= rem * (1 - Math.exp(-dt * 8.5));
         }
 
-        const targetLift = isHov ? 0.36 : (s.isLead ? 0.08 : 0.04);
-        s.lift += (targetLift - s.lift) * Math.min(1, dt * 13);
+        const targetLift = isHov ? 0.28 : (s.isLead ? 0.06 : 0.03);
+        const [nl, nvl] = stepSpring(s.lift, s.vLift || 0, targetLift, 13.5, dt);
+        s.lift = nl; s.vLift = nvl;
 
-        const targetTiltX = isHov ? (0.20 + st.hoverNy * 0.14) : (s.isLead ? (REST_TILT_X + 0.03) : REST_TILT_X);
-        const targetTiltZ = isHov ? (-st.hoverNx * 0.18) : 0;
-        s.tiltX += (targetTiltX - s.tiltX) * Math.min(1, dt * 12);
-        s.tiltZ += (targetTiltZ - s.tiltZ) * Math.min(1, dt * 12);
+        const targetTiltX = isHov ? (REST_TILT_X + 0.11 + st.hoverNy * 0.10) : (s.isLead ? (REST_TILT_X + 0.02) : REST_TILT_X);
+        const targetTiltZ = isHov ? (-st.hoverNx * 0.13) : 0;
+        const [ntx, nvtx] = stepSpring(s.tiltX, s.vTiltX || 0, targetTiltX, 11.5, dt);
+        const [ntz, nvtz] = stepSpring(s.tiltZ, s.vTiltZ || 0, targetTiltZ, 11.5, dt);
+        s.tiltX = ntx; s.vTiltX = nvtx;
+        s.tiltZ = ntz; s.vTiltZ = nvtz;
       }
 
       const wobX = Math.cos(s.wobblePhase) * s.wobbleAmp;
       const wobZ = Math.sin(s.wobblePhase) * s.wobbleAmp;
-      const wobLift = Math.abs(Math.sin(s.wobblePhase * 0.5)) * s.wobbleAmp * 0.24;
-      const idleFloat = s.isLead && !isHov && !isGrabbed ? Math.sin(nowSec * 2.4 + i) * 0.02 : 0;
+      const wobLift = Math.abs(Math.sin(s.wobblePhase * 0.5)) * s.wobbleAmp * 0.20;
+      const idleFloat = s.isLead && !isHov && !isGrabbed ? Math.sin(nowSec * 2.2 + i) * 0.016 : 0;
 
-      const targetSc = ACTIVE_CHIP_SCALE * (isGrabbed ? 1.12 : (isHov ? 1.09 : (s.isLead ? 1.04 : 1.0)));
-      const curSc = s.mesh.scale.x + (targetSc - s.mesh.scale.x) * Math.min(1, dt * 14);
+      const targetSc = ACTIVE_CHIP_SCALE * (isGrabbed ? 1.10 : (isHov ? 1.07 : (s.isLead ? 1.03 : 1.0)));
+      const [curSc, nextVSc] = stepSpring(s.curSc ?? s.mesh.scale.x, s.vSc || 0, targetSc, 13.5, dt);
+      s.curSc = curSc;
+      s.vSc = nextVSc;
       s.mesh.scale.setScalar(curSc);
 
       const finalRotX = s.tiltX + wobX;
@@ -1362,9 +1511,17 @@ const SangoPoker3D = (() => {
         wobbleAmp: animateDeal ? (0.24 + (idx % 5) * 0.025) : 0.08,
         wobblePhase: idx * 0.9,
         lift: 0,
-        tiltX: 0.14,
+        vLift: 0,
+        vx: 0,
+        vz: 0,
+        curSc: ACTIVE_CHIP_SCALE,
+        vSc: 0,
+        tiltX: REST_TILT_X,
+        vTiltX: 0,
         tiltZ: 0,
+        vTiltZ: 0,
       };
+      mesh.scale.setScalar(ACTIVE_CHIP_SCALE);
       mesh.position.set(slot.x, slot.y, slot.z);
       st.slots.push(slot);
     });
@@ -1606,8 +1763,15 @@ const SangoPoker3D = (() => {
         wobbleAmp: 0.30,
         wobblePhase: 0,
         lift: 0,
-        tiltX: 0.14,
+        vLift: 0,
+        vx: 0,
+        vz: 0,
+        curSc: ACTIVE_CHIP_SCALE,
+        vSc: 0,
+        tiltX: REST_TILT_X,
+        vTiltX: 0,
         tiltZ: 0,
+        vTiltZ: 0,
       });
     }
 
@@ -1626,15 +1790,173 @@ const SangoPoker3D = (() => {
     return true;
   }
 
+  // Reverse a shot chip with a real physical 3D fly-back onto the wooden table (Ctrl+Z / Cmd+Z)!
+  function restoreChip(item, fromMode = 'claim', evictedWord = '', insertIdx = 0) {
+    if (!st.renderer || !st.scene || !st.THREE || !item || !item.word) return false;
+    if (st.slots.some(s => s.word === item.word)) return true;
+
+    // If a replacement chip had been dealt in to fill the 10th slot, fly it cleanly back to peer's stack!
+    if (evictedWord) {
+      const evIdx = st.slots.findIndex(s => s.word === evictedWord);
+      if (evIdx >= 0) {
+        const ev = st.slots.splice(evIdx, 1)[0];
+        if (st.hoverIdx === evIdx) st.hoverIdx = -1;
+        else if (st.hoverIdx > evIdx) st.hoverIdx--;
+        const dest = getTowerTopPos('peer');
+        st.flyers.push({
+          mode: 'return',
+          mesh: ev.mesh,
+          shadow: ev.shadow,
+          t: 0,
+          dur: 0.30,
+          sx: ev.x, sy: ev.y, sz: ev.z,
+          cx: (ev.x + dest.x) * 0.5, cy: Math.max(ev.y, dest.y) + 1.85, cz: Math.min(ev.z, dest.z) - 0.35,
+          ex: dest.x, ey: dest.y, ez: dest.z,
+          spinV: -9.0,
+        });
+      }
+    }
+
+    const mode = String(fromMode || 'claim');
+    let spawn;
+    if (mode === 'claim') {
+      spawn = getTowerTopPos('me');
+      st.meCount = Math.max(0, st.meCount - 1);
+      st.peerCount = st.peerCount + 1;
+      rebuildTowers();
+      st.meImpactBounce = 0.78;
+    } else if (mode === 'return') {
+      spawn = getTowerTopPos('peer');
+      st.peerImpactBounce = 0.78;
+    } else {
+      // Trashed chip pops smoothly back up over the front mahogany lip!
+      const est = getSlotCoords(Math.max(0, Math.min(st.slots.length, insertIdx)), Math.max(1, st.slots.length + 1));
+      spawn = { x: est.x, y: 0.6, z: ((st.tableCenterZ ?? -5.6) + (st.tableDepth || 26.0) * 0.5) + 1.6 };
+    }
+
+    const accent = item.isLead
+      ? '#34D399'
+      : (item.isKata ? '#38BDF8' : st.peerCol);
+    const mesh = makeChipMesh(st.THREE, item.word, item.sub, accent, item.isKata, item.isLead, st.theme);
+    const shadow = makeShadowMesh(st.THREE, 1.28);
+    st.scene.add(shadow);
+    st.scene.add(mesh);
+    mesh.scale.setScalar(ACTIVE_CHIP_SCALE);
+    mesh.position.set(spawn.x, spawn.y, spawn.z);
+
+    const safeIdx = Math.max(0, Math.min(st.slots.length, Number.isFinite(insertIdx) ? insertIdx : 0));
+    const slot = {
+      word: item.word,
+      sub: item.sub,
+      isKata: !!item.isKata,
+      isLead: !!item.isLead,
+      mesh,
+      shadow,
+      x: spawn.x,
+      y: spawn.y,
+      z: spawn.z,
+      tx: 0, ty: CHIP_H * 0.5, tz: 0.5,
+      rotY: REST_ROT_Y + (mode === 'claim' ? -1.4 : 1.4),
+      spinV: mode === 'claim' ? 8.2 : -8.2,
+      wobbleAmp: 0.28,
+      wobblePhase: 0,
+      lift: mode === 'trash' ? 0.55 : 0.85,
+      vLift: 0,
+      vx: 0,
+      vz: 0,
+      curSc: ACTIVE_CHIP_SCALE,
+      vSc: 0,
+      tiltX: REST_TILT_X,
+      vTiltX: 0,
+      tiltZ: mode === 'claim' ? -0.26 : (mode === 'return' ? 0.26 : 0),
+      vTiltZ: 0,
+    };
+    st.slots.splice(safeIdx, 0, slot);
+
+    const n = st.slots.length;
+    st.slots.forEach((s, i) => {
+      const pos = getSlotCoords(i, n);
+      s.tx = pos.x;
+      s.ty = pos.y;
+      s.tz = pos.z;
+      s.isLead = i === 0;
+    });
+
+    startLoop();
+    return true;
+  }
+
   function setHover(word, nx = 0, ny = 0) {
     if (!word) {
       st.hoverIdx = -1;
+      st.hoverTargetNx = 0;
+      st.hoverTargetNy = 0;
       return;
     }
     st.hoverIdx = st.slots.findIndex(s => s.word === word);
-    st.hoverNx = nx;
-    st.hoverNy = ny;
+    st.hoverTargetNx = Math.max(-1, Math.min(1, Number(nx) || 0));
+    st.hoverTargetNy = Math.max(-1, Math.min(1, Number(ny) || 0));
     startLoop();
+  }
+
+  // Elliptical resting-anchor hit-test with 12% deadband hysteresis — makes rim-hover spazzing impossible!
+  function setHoverFromPointer(clientX, clientY) {
+    if (st.grab || !st.canvas || !st.slots.length) return;
+    const rect = st.canvas.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+
+    // Quick out-of-stage bounds guard
+    if (px < -16 || px > rect.width + 16 || py < -16 || py > rect.height + 16) {
+      if (st.hoverIdx !== -1) setHover('');
+      return;
+    }
+
+    const normDist = s => {
+      if (!s || !s.screenRx || !s.screenRy) return Infinity;
+      const dx = (px - s.screenCx) / s.screenRx;
+      const dy = (py - s.screenCy) / s.screenRy;
+      return Math.hypot(dx, dy);
+    };
+
+    let bestIdx = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < st.slots.length; i++) {
+      const d = normDist(st.slots[i]);
+      if (d < bestD) {
+        bestD = d;
+        bestIdx = i;
+      }
+    }
+
+    const ENTER_R = 0.96;
+    const STAY_R = 1.08;
+    let nextIdx = -1;
+    if (st.hoverIdx >= 0 && st.hoverIdx < st.slots.length) {
+      const curD = normDist(st.slots[st.hoverIdx]);
+      if (bestIdx !== st.hoverIdx && bestD <= ENTER_R * 0.94 && bestD + 0.10 < curD) {
+        nextIdx = bestIdx;
+      } else if (curD <= STAY_R) {
+        nextIdx = st.hoverIdx;
+      } else if (bestD <= ENTER_R) {
+        nextIdx = bestIdx;
+      }
+    } else if (bestD <= ENTER_R) {
+      nextIdx = bestIdx;
+    }
+
+    if (nextIdx >= 0) {
+      const s = st.slots[nextIdx];
+      const nx = Math.max(-1, Math.min(1, (px - s.screenCx) / s.screenRx));
+      const ny = Math.max(-1, Math.min(1, (py - s.screenCy) / s.screenRy));
+      st.hoverIdx = nextIdx;
+      st.hoverTargetNx = nx;
+      st.hoverTargetNy = ny;
+      startLoop();
+    } else if (st.hoverIdx !== -1) {
+      setHover('');
+    }
   }
 
   function setTowerHover(side, on) {
@@ -1647,10 +1969,12 @@ const SangoPoker3D = (() => {
     mount,
     dispose,
     shootChip,
+    restoreChip,
     beginGrab,
     moveGrab,
     endGrab,
     setHover,
+    setHoverFromPointer,
     setTowerHover,
     startLoop,
     getState: () => ({

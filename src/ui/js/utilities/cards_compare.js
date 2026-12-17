@@ -966,6 +966,12 @@ async function createBlankCard() {
 
 async function deleteCardById(cid) {
   if (!cid) return;
+  const cardSnap = (typeof mingoCards !== 'undefined' && Array.isArray(mingoCards))
+    ? (() => {
+        const hit = mingoCards.find(c => c && c.id === cid);
+        return hit ? JSON.parse(JSON.stringify(hit)) : null;
+      })()
+    : null;
   try {
     const res = await api(`/api/cards/${encodeURIComponent(cid)}`, { method: 'DELETE' });
     if (res.anki_card_counts) state.anki_card_counts = res.anki_card_counts;
@@ -983,7 +989,28 @@ async function deleteCardById(cid) {
       if (dock) { dock.dataset.curKey = ''; if (typeof syncFullscreenOverlay === 'function') syncFullscreenOverlay(); }
     }
     renderCardsStudio(true);
-    toast('Removed from queue');
+    if (cardSnap && typeof sangoPushUndo === 'function') {
+      const lbl = `Delete card 「${cardSnap.word || cardSnap.id}」`;
+      sangoPushUndo(lbl, async () => {
+        const r = await api('/api/cards/restore', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ card: cardSnap }),
+        });
+        if (r && r.anki_card_counts) state.anki_card_counts = r.anki_card_counts;
+        if (r && Array.isArray(r.cards)) {
+          mingoCards = r.cards;
+        } else if (!mingoCards.some(c => c && c.id === cardSnap.id)) {
+          mingoCards.unshift(cardSnap);
+        }
+        selectedCardId = cardSnap.id;
+        rebuildMinedSentenceMap();
+        refreshVisibleSubAnkiStars();
+        syncCardsNavBadge(false);
+        renderCardsStudio(true);
+      });
+    }
+    toast('Removed from queue · Ctrl+Z to undo');
   } catch (e) { toast(e.message || 'Delete failed', true); }
 }
 
@@ -2661,6 +2688,33 @@ function syncCompareFlexWordInPlace(w, newStatus, altWord = '') {
       const meTok = shell.querySelector(`.cmp-flex-me-grid .tok[data-word="${CSS.escape(k)}"]`);
       if (meTok) meTok.remove();
     }
+    if (keys.some(k => cmpFlexDismissed.has(k))) {
+      // Reversed from Known back to Unknown/Learning (e.g. via Ctrl+Z after marking in Dictionary popup) -> fly token back onto table!
+      keys.forEach(k => { cmpFlexDismissed.delete(k); clearFlexTokenCooldown(k); });
+      const liveLane = document.getElementById('td-coin-lane');
+      const liveItem = (compareData?.overlap?.only_them || []).find(it => keys.includes(typeof it === 'string' ? it : it.word));
+      if (liveLane && liveItem && !liveLane.querySelector(`.td-coin[data-cal-chip="${CSS.escape(matchedKey)}"]`)) {
+        const emptyEl = liveLane.querySelector('.td-empty');
+        if (emptyEl) emptyEl.remove();
+        const existingCoins = liveLane.querySelectorAll('.td-coin');
+        let evictedW = '';
+        if (existingCoins.length >= 10) {
+          const lastCoin = existingCoins[existingCoins.length - 1];
+          evictedW = lastCoin?.dataset?.calChip || '';
+          if (evictedW) cmpFlexShown.delete(evictedW);
+          lastCoin.remove();
+        }
+        cmpFlexShown.add(matchedKey);
+        const tmp = document.createElement('div');
+        tmp.innerHTML = renderCoinTokenHtml(liveItem, 0);
+        const restoredEl = tmp.firstElementChild;
+        if (restoredEl) liveLane.insertBefore(restoredEl, liveLane.firstElementChild);
+        liveLane.querySelectorAll('.td-coin').forEach((el, i) => el.classList.toggle('is-lead', i === 0));
+        if (window.SangoPoker3D && typeof window.SangoPoker3D.restoreChip === 'function') {
+          window.SangoPoker3D.restoreChip(buildPokerChipDescriptor(liveItem, 0), 'claim', evictedW, 0);
+        }
+      }
+    }
   }
 }
 
@@ -3434,14 +3488,36 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
   const isClaim = mode === 'claim';
 
   if (popOpen && popAnchorEl && coinEl.contains(popAnchorEl)) closeDictPop(false);
-  cmpFlexDismissed.add(w);
   const lane = coinEl.parentElement;
+  const origLaneIdx = lane ? Array.from(lane.querySelectorAll('.td-coin')).indexOf(coinEl) : 0;
+
+  // Snapshot full pre-action item & vocab/continuum state so Ctrl+Z sends the token right back onto the table!
+  const ovListBefore = compareData?.overlap?.only_them;
+  const origItemRef = Array.isArray(ovListBefore)
+    ? ovListBefore.find(it => (typeof it === 'string' ? it : it.word) === w)
+    : null;
+  const origItemSnap = origItemRef
+    ? (typeof origItemRef === 'string' ? { word: origItemRef } : { ...origItemRef })
+    : { word: w };
+  const prevStatusForUndo = typeof getWordStatus === 'function' ? getWordStatus(w, false) : 'unknown';
+  const prevProbForUndo = (typeof dictContCache !== 'undefined' && dictContCache instanceof Map && typeof dictContCache.get(w)?.data?.prob === 'number')
+    ? dictContCache.get(w).data.prob
+    : (typeof apUiState !== 'undefined' && apUiState?.probs && typeof apUiState.probs[w] === 'number'
+      ? apUiState.probs[w]
+      : (typeof origItemSnap.likely_prob === 'number' ? Math.max(0.05, Math.min(0.95, origItemSnap.likely_prob / 100)) : null));
+  const hadExplicitOverride = (typeof dictContCache !== 'undefined' && dictContCache instanceof Map && typeof dictContCache.get(w)?.data?.prob === 'number')
+    || (typeof apUiState !== 'undefined' && apUiState?.probs && typeof apUiState.probs[w] === 'number');
+
+  cmpFlexDismissed.add(w);
 
   const eligible = filterCmpFlexItems(getCmpFlexEligibleList('only_them'), cmpThemFlexQuery);
   const replacement = eligible.find(cand => {
     const cw = typeof cand === 'string' ? cand : (cand.word || '');
     return cw && cw !== w && !cmpFlexShown.has(cw);
   }) || null;
+  const replacementWord = replacement ? (typeof replacement === 'string' ? replacement : (replacement.word || '')) : '';
+
+  const runNoUndo = fn => (typeof sangoWithoutUndo === 'function' ? sangoWithoutUndo(fn) : fn());
 
   if (isClaim) {
     const streak = playTradeHaptic('token-claim');
@@ -3449,7 +3525,7 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
     clearFlexTokenCooldown(w);
     if (!fromDictSync) {
       updateCmpOverlapCountsInPlace(w, 'known');
-      setWordStatus(w, 'known', '', true);
+      runNoUndo(() => setWordStatus(w, 'known', '', true));
     }
     const comboEl = $('#td-combo-badge');
     if (comboEl) {
@@ -3471,7 +3547,7 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
     // so it stays off the table for 7d across refreshes and remains marked Unknown!
     const cdUnix = setFlexTokenCooldown(w, CMP_FLEX_COOLDOWN_DAYS);
     if (!fromDictSync && typeof setWordContinuumProb === 'function') {
-      setWordContinuumProb(w, 0.08, { flexCooldownDays: CMP_FLEX_COOLDOWN_DAYS }).catch(() => {});
+      runNoUndo(() => setWordContinuumProb(w, 0.08, { flexCooldownDays: CMP_FLEX_COOLDOWN_DAYS })).catch(() => {});
     }
     const ovList = compareData?.overlap?.only_them;
     if (Array.isArray(ovList)) {
@@ -3483,6 +3559,72 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
       }
     }
     updateLiveKataPillCount();
+  }
+
+  // Register unified reversible Ctrl+Z / Cmd+Z undo that restores BOTH backend state AND flies the 3D token back onto the table!
+  if (!fromDictSync && typeof sangoPushUndo === 'function') {
+    const actionLabel = isClaim ? `Claim 「${w}」` : (mode === 'return' ? `Return 「${w}」` : `Skip 「${w}」`);
+    sangoPushUndo(actionLabel, async () => {
+      cmpFlexDismissed.delete(w);
+      clearFlexTokenCooldown(w);
+
+      if (isClaim) {
+        updateCmpOverlapCountsInPlace(w, prevStatusForUndo || 'unknown');
+        await runNoUndo(() => setWordStatus(w, prevStatusForUndo || 'unknown', '', true));
+      } else {
+        const restoreP = (prevProbForUndo !== null && Number.isFinite(prevProbForUndo)) ? prevProbForUndo : 0.25;
+        if (typeof setWordContinuumProb === 'function') {
+          await runNoUndo(() => setWordContinuumProb(w, restoreP, {
+            clearFlexCooldown: true,
+            clearOverride: !hadExplicitOverride,
+          }));
+        }
+        const ovList = compareData?.overlap?.only_them;
+        if (Array.isArray(ovList)) {
+          const hit = ovList.find(it => (typeof it === 'string' ? it : it.word) === w);
+          if (hit && typeof hit === 'object') {
+            hit.likely = !!origItemSnap.likely;
+            if (origItemSnap.likely_prob !== undefined) hit.likely_prob = origItemSnap.likely_prob;
+            delete hit.cooldown_until;
+          }
+        }
+        updateLiveKataPillCount();
+      }
+
+      // Restore the chip back into the live DOM lane & 3D poker table!
+      const liveLane = document.getElementById('td-coin-lane');
+      const liveItem = (compareData?.overlap?.only_them || []).find(it => (typeof it === 'string' ? it : it.word) === w) || origItemSnap;
+      if (liveLane) {
+        const emptyEl = liveLane.querySelector('.td-empty');
+        if (emptyEl) emptyEl.remove();
+        if (replacementWord) {
+          const repEl = liveLane.querySelector(`.td-coin[data-cal-chip="${CSS.escape(replacementWord)}"]`);
+          if (repEl) repEl.remove();
+          cmpFlexShown.delete(replacementWord);
+        }
+        if (!liveLane.querySelector(`.td-coin[data-cal-chip="${CSS.escape(w)}"]`)) {
+          cmpFlexShown.add(w);
+          const tmp = document.createElement('div');
+          tmp.innerHTML = renderCoinTokenHtml(liveItem, Math.max(0, origLaneIdx));
+          const restoredEl = tmp.firstElementChild;
+          if (restoredEl) {
+            const kids = liveLane.querySelectorAll('.td-coin');
+            const refNode = kids[Math.max(0, Math.min(kids.length, origLaneIdx))] || null;
+            liveLane.insertBefore(restoredEl, refNode);
+          }
+        }
+        liveLane.querySelectorAll('.td-coin').forEach((el, i) => el.classList.toggle('is-lead', i === 0));
+      }
+      if (window.SangoPoker3D && typeof window.SangoPoker3D.restoreChip === 'function') {
+        window.SangoPoker3D.restoreChip(
+          buildPokerChipDescriptor(liveItem, Math.max(0, origLaneIdx)),
+          mode,
+          replacementWord,
+          Math.max(0, origLaneIdx)
+        );
+      }
+      playTradeHaptic('token-claim');
+    });
   }
 
   const used3d = !!(window.SangoPoker3D && window.SangoPoker3D.shootChip(
@@ -3825,17 +3967,21 @@ if ($('#cmp-shell')) {
     }
   });
 
-  // Feed live hover coordinates into the Three.js 3D Poker Chip engine (lifts, tilts, and ruffles stacks!)
+  // Feed live hover coordinates into the Three.js 3D Poker Chip engine (hysteresis-locked resting anchors — zero edge spazz!)
   $('#cmp-shell').addEventListener('pointermove', e => {
     if (window.SangoPoker3D) {
-      const coin = e.target.closest('.td-coin');
-      if (coin && coin.dataset.calChip) {
-        const r = coin.getBoundingClientRect();
-        const nx = r.width > 4 ? ((e.clientX - r.left) / r.width) * 2 - 1 : 0;
-        const ny = r.height > 4 ? ((e.clientY - r.top) / r.height) * 2 - 1 : 0;
-        window.SangoPoker3D.setHover(coin.dataset.calChip, nx, ny);
+      if (typeof window.SangoPoker3D.setHoverFromPointer === 'function') {
+        window.SangoPoker3D.setHoverFromPointer(e.clientX, e.clientY);
       } else {
-        window.SangoPoker3D.setHover('');
+        const coin = e.target.closest('.td-coin');
+        if (coin && coin.dataset.calChip) {
+          const r = coin.getBoundingClientRect();
+          const nx = r.width > 4 ? ((e.clientX - r.left) / r.width) * 2 - 1 : 0;
+          const ny = r.height > 4 ? ((e.clientY - r.top) / r.height) * 2 - 1 : 0;
+          window.SangoPoker3D.setHover(coin.dataset.calChip, nx, ny);
+        } else {
+          window.SangoPoker3D.setHover('');
+        }
       }
       const tower = e.target.closest('[data-td-tower]');
       window.SangoPoker3D.setTowerHover('me', tower?.dataset.tdTower === 'me');
@@ -4099,6 +4245,14 @@ if ($('#cmp-shell')) {
           if (claimOrb && claimOrb.classList.contains('ca-trade-claim')) {
             claimOrb.classList.add('saved');
             claimOrb.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+          }
+          if (res.card.id && typeof sangoRegisterCardUndo === 'function') {
+            sangoRegisterCardUndo(res.card.id, `Claim card 「${res.card.word || ''}」`, () => {
+              if (claimOrb && claimOrb.isConnected && claimOrb.classList.contains('ca-trade-claim')) {
+                claimOrb.classList.remove('saved');
+                claimOrb.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
+              }
+            });
           }
           const alreadyOpenInSangos = isCardsStudioVisible();
           if (alreadyOpenInSangos) {

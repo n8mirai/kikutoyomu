@@ -769,6 +769,63 @@ pub(super) fn handle(
             return;
         }
 
+        // POST /api/cards/restore — Losslessly restores a recently deleted card (Ctrl+Z undo) + its .trash media!
+        if method == Method::Post && path_only == "/api/cards/restore" {
+            let body = match read_body_string(&mut req) {
+                Ok(b) => b,
+                Err(e) => return respond_err(req, 400, &e),
+            };
+            let parsed: serde_json::Value = match serde_json::from_str(&body) {
+                Ok(v) => v,
+                Err(e) => return respond_err(req, 400, &format!("Invalid JSON: {}", e)),
+            };
+            let card_val = parsed.get("card").cloned().unwrap_or(parsed);
+            let card: MingoCard = match serde_json::from_value(card_val) {
+                Ok(c) => c,
+                Err(e) => return respond_err(req, 400, &format!("Invalid card payload: {}", e)),
+            };
+            let Some(safe_id) = safe_segment(&card.id) else {
+                return respond_err(req, 400, "Invalid card id");
+            };
+            let mut deck = match DeckWrite::open(&cards_file) {
+                Ok(deck) => deck,
+                Err(e) => return deck_error(req, e),
+            };
+            let already = deck.cards.iter().any(|c| c.id == safe_id);
+            if !already {
+                let trash_dir = media_dir.join(".trash");
+                for ext in ["jpg", "mp3"] {
+                    let trashed = trash_dir.join(format!("{}.{}", safe_id, ext));
+                    let dst = media_dir.join(format!("{}.{}", safe_id, ext));
+                    if trashed.is_file() && !dst.exists() {
+                        let _ = fs::rename(&trashed, &dst);
+                    }
+                }
+                deck.cards.insert(0, card.clone());
+                if let Err(e) = deck.commit() {
+                    return deck_error(req, e);
+                }
+            }
+            let cards = deck.into_cards();
+            let counts = {
+                let mut st = state_arc.lock().unwrap();
+                if !already && !card.source_id.is_empty() {
+                    match st.mutate_account_data(&caller_acct_id, |data| {
+                        *data.anki_card_counts.entry(card.source_id.clone()).or_insert(0) += 1;
+                        data.anki_card_counts.clone()
+                    }) {
+                        Ok(c) => c,
+                        Err(e) => return respond_err(req, 500, &format!("Failed to persist account data: {}", e)),
+                    }
+                } else {
+                    let _ = st.ensure_loaded_account(&caller_acct_id);
+                    st.user_ref(&caller_acct_id).data.anki_card_counts.clone()
+                }
+            };
+            respond_json(req, 200, &serde_json::json!({ "ok": true, "card": card, "cards": cards, "anki_card_counts": counts }));
+            return;
+        }
+
         // DELETE /api/cards/<id>
         if method == Method::Delete && path_only.starts_with("/api/cards/") {
             let del_id = path_only["/api/cards/".len()..].trim().to_string();
@@ -789,8 +846,17 @@ pub(super) fn handle(
                 if let Err(e) = deck.commit() {
                     return deck_error(req, e);
                 }
-                let _ = fs::remove_file(media_dir.join(format!("{}.jpg", del_id)));
-                let _ = fs::remove_file(media_dir.join(format!("{}.mp3", del_id)));
+                // Move media into .trash/ instead of hard unlinking so Ctrl+Z can losslessly restore audio + image!
+                if let Some(safe_id) = safe_segment(&del_id) {
+                    let trash_dir = media_dir.join(".trash");
+                    let _ = fs::create_dir_all(&trash_dir);
+                    for ext in ["jpg", "mp3"] {
+                        let src_f = media_dir.join(format!("{}.{}", safe_id, ext));
+                        if src_f.is_file() {
+                            let _ = fs::rename(&src_f, trash_dir.join(format!("{}.{}", safe_id, ext)));
+                        }
+                    }
+                }
                 let cards = deck.into_cards();
                 let counts = {
                     let mut st = state_arc.lock().unwrap();

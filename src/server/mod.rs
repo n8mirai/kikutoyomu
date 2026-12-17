@@ -3081,6 +3081,8 @@ struct AutopilotConfigReq {
 #[derive(Deserialize)]
 struct AutopilotWordActionReq {
     word: String,
+    #[serde(default)]
+    undo: bool,
 }
 
 #[derive(Deserialize)]
@@ -3089,6 +3091,10 @@ struct AutopilotSetWordProbReq {
     prob: f64,
     #[serde(default)]
     flex_cooldown_days: Option<u32>,
+    #[serde(default)]
+    clear_flex_cooldown: bool,
+    #[serde(default)]
+    clear_override: bool,
 }
 
 fn handle_autopilot_request(
@@ -3798,10 +3804,14 @@ fn handle_autopilot_request(
                     u.data.continuum_overrides.remove(&raw);
                     u.data.flex_cooldowns.remove(&raw);
                 }
-                u.data.continuum_overrides.insert(canon.clone(), prob);
+                if payload.clear_override {
+                    u.data.continuum_overrides.remove(&canon);
+                } else {
+                    u.data.continuum_overrides.insert(canon.clone(), prob);
+                }
                 u.vocab.set_status(&canon, status);
                 u.data.flex_cooldowns.retain(|_, exp| *exp > now_unix);
-                if status == "known" {
+                if status == "known" || payload.clear_flex_cooldown {
                     u.data.flex_cooldowns.remove(&canon);
                 } else if let Some(days) = payload.flex_cooldown_days {
                     let clamped_days = days.clamp(1, 365) as i64;
@@ -3918,9 +3928,16 @@ fn handle_autopilot_request(
         {
             let mut st = state_arc.lock().unwrap();
             if let Err(e) = st.mutate_account_data(&acct, |data| {
-                data.autopilot_dismissed.insert(canon.clone());
-                if raw != canon {
-                    data.autopilot_dismissed.insert(raw);
+                if act.undo {
+                    data.autopilot_dismissed.remove(&canon);
+                    if raw != canon {
+                        data.autopilot_dismissed.remove(&raw);
+                    }
+                } else {
+                    data.autopilot_dismissed.insert(canon.clone());
+                    if raw != canon {
+                        data.autopilot_dismissed.insert(raw);
+                    }
                 }
             }) {
                 return respond_err(req, 500, &format!("Failed saving dismissal: {}", e));
@@ -3932,7 +3949,7 @@ fn handle_autopilot_request(
             &serde_json::json!({
                 "ok": true,
                 "word": canon,
-                "dismissed": true,
+                "dismissed": !act.undo,
             }),
         );
         return;
@@ -7450,6 +7467,37 @@ mod wave1_audit_regression_tests {
         let reloaded = SharedState::load_with_opts(&dir, true);
         let saved_exp = reloaded.get_profile_live("default").flex_cooldowns.get("動揺").copied();
         assert_eq!(saved_exp, Some(cd_until), "7d flex cooldown must persist on disk");
+
+        // Undo of flex rejection (clear_flex_cooldown + clear_override) must clear 7d cooldown cleanly while staying unknown!
+        let undo_body = serde_json::json!({ "word": "動揺", "prob": 0.15, "clear_flex_cooldown": true, "clear_override": true });
+        let (code_u, _) = http_raw_request(
+            port,
+            "POST",
+            "/api/autopilot/word",
+            &[("Content-Type", "application/json")],
+            &undo_body.to_string(),
+        );
+        assert_eq!(code_u, 200);
+        let reloaded_u = SharedState::load_with_opts(&dir, true);
+        let prof_u = reloaded_u.get_profile_live("default");
+        assert!(
+            !prof_u.flex_cooldowns.contains_key("動揺"),
+            "Ctrl+Z undo of flex reject must clear 7d flex cooldown"
+        );
+        assert!(
+            !prof_u.continuum_overrides.contains_key("動揺"),
+            "clear_override must remove manual continuum override on undo"
+        );
+
+        // Re-apply 7d cooldown, then verify marking the word Known also clears it!
+        let (code_re, _) = http_raw_request(
+            port,
+            "POST",
+            "/api/autopilot/word",
+            &[("Content-Type", "application/json")],
+            &reject_body.to_string(),
+        );
+        assert_eq!(code_re, 200);
 
         // Later marking the word Known must clear the cooldown!
         let claim_body = serde_json::json!({ "word": "動揺", "prob": 0.95 });

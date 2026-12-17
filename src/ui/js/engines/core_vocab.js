@@ -2079,6 +2079,7 @@ async function updateAutopilotConfig(patch) {
 async function dismissAutopilotWord(word) {
   const clean = String(word || '').trim();
   if (!clean) return { ok: false, word: '', dismissed: false };
+  const prevCand = (autopilotState.candidates || []).find(c => c && c.word === clean) || null;
   autopilotState.candidates = autopilotState.candidates.filter(c => c && c.word !== clean);
   autopilotWordProbCache.delete(clean);
   const res = await api('/api/autopilot/dismiss', {
@@ -2086,6 +2087,23 @@ async function dismissAutopilotWord(word) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ word: clean }),
   });
+  if (typeof sangoPushUndo === 'function') {
+    sangoPushUndo(`Dismiss 「${clean}」`, async () => {
+      await api('/api/autopilot/dismiss', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ word: clean, undo: true }),
+      });
+      if (prevCand && !autopilotState.candidates.some(c => c && c.word === clean)) {
+        autopilotState.candidates.unshift(prevCand);
+      }
+      autopilotWordProbCache.delete(clean);
+      await loadAutopilotQueue(true).catch(() => {});
+      if (typeof renderCardsStudio === 'function' && typeof curTab !== 'undefined' && curTab === 'cards') {
+        renderCardsStudio(false);
+      }
+    });
+  }
   return res;
 }
 
@@ -2228,6 +2246,12 @@ async function setWordContinuumProb(word, prob, opts = null) {
   if (opts && Number(opts.flexCooldownDays) > 0) {
     reqBody.flex_cooldown_days = Math.max(1, Math.min(365, Math.round(Number(opts.flexCooldownDays))));
   }
+  if (opts && opts.clearFlexCooldown) {
+    reqBody.clear_flex_cooldown = true;
+  }
+  if (opts && opts.clearOverride) {
+    reqBody.clear_override = true;
+  }
   const res = await api('/api/autopilot/word', {
     method: 'POST',
     acctGen: acctGenSnap,
@@ -2358,20 +2382,29 @@ async function sangoPerformUndo() {
 
 if (!window._sangoGlobalUndoBound) {
   window._sangoGlobalUndoBound = true;
-  document.addEventListener('keydown', e => {
+  window.addEventListener('keydown', e => {
     if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
-    if ((e.key || '').toLowerCase() !== 'z') return;
+    if ((e.key || '').toLowerCase() !== 'z' && e.code !== 'KeyZ') return;
     const ae = document.activeElement;
     if (ae) {
       const tag = (ae.tagName || '').toUpperCase();
       if ((tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') && !ae.readOnly && !ae.disabled) return;
       if (ae.isContentEditable) return;
     }
+    // If actively reviewing Anki cards (and no newer global undo entry), undo the last Anki review via guiUndo!
+    const ankiPane = document.getElementById('v-anki');
+    const ankiVisible = !!(ankiPane && !ankiPane.hidden && ankiPane.offsetParent !== null);
+    if (ankiVisible && typeof s2aState !== 'undefined' && s2aState && s2aState.mode === 'review' && !s2aState.busy && typeof s2aUndo === 'function' && !sangoUndoStack.length) {
+      e.preventDefault();
+      e.stopPropagation();
+      s2aUndo();
+      return;
+    }
     if (!sangoUndoStack.length) return;
     e.preventDefault();
     e.stopPropagation();
     sangoPerformUndo();
-  });
+  }, true);
 }
 
 

@@ -4765,6 +4765,7 @@ body.td-chip-grabbing * {
 }
 .td-poker-stage.is-3d-ready .td-coin {
   position: absolute;
+  border-radius: 50%;
   transform: translate(-50%, -50%) !important;
   background: transparent !important;
   border: 0 !important;
