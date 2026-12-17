@@ -1633,6 +1633,19 @@ export async function runUxAestheticSuite(ctx) {
       if (typeof viewingProfileId !== 'undefined') viewingProfileId = '';
       if (typeof renderMyProfilePane === 'function') renderMyProfilePane();
     }
+    // 3. Sangoland boot hydration ratchet: renderAll() while curTab==='anime' MUST still hydrate a visible Profile tile!
+    if (window.SangOS && typeof window.SangOS.isTabVisible === 'function' && window.SangOS.isTabVisible('profile') && typeof renderAll === 'function') {
+      const prevTab = typeof curTab !== 'undefined' ? curTab : 'profile';
+      const seedEl = document.getElementById('prof-seed-root');
+      if (seedEl) seedEl.innerHTML = '';
+      if (typeof curTab !== 'undefined') curTab = 'anime';
+      renderAll();
+      const rehydrated = !!document.querySelector('#prof-seed-root .prof-monolith-hero');
+      if (typeof curTab !== 'undefined') curTab = prevTab;
+      if (!rehydrated) {
+        issues.push('Sangoland visible Profile tile stayed blank when renderAll() ran while curTab==="anime"');
+      }
+    }
     return { issues, peerChecked, cardImgsChecked };
   })()`);
 

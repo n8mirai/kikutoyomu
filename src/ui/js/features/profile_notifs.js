@@ -1870,8 +1870,9 @@ function renderMyProfilePane() {
   const isDms = profFold === 'dms';
   const isNotifs = profFold === 'notifs';
   const isStats = !isArena && !isDms && !isNotifs;
-  const lockArena = isArena && curTab === 'profile';
-  const lockDms = isDms && curTab === 'profile';
+  const isProfileVis = curTab === 'profile' || (window.SangOS && typeof window.SangOS.isTabVisible === 'function' && window.SangOS.isTabVisible('profile'));
+  const lockArena = isArena && isProfileVis;
+  const lockDms = isDms && isProfileVis;
   document.body.classList.toggle('arena-locked', lockArena);
   document.documentElement.classList.toggle('arena-locked', lockArena);
   document.body.classList.toggle('dms-locked', lockDms);
@@ -1882,9 +1883,9 @@ function renderMyProfilePane() {
     $('#v-profile').classList.toggle('notifs-mode', isNotifs);
   }
   if ($('#b-notifs')) {
-    const onNotifs = curTab === 'profile' && isNotifs;
+    const onNotifs = isProfileVis && isNotifs;
     $('#b-notifs').setAttribute('aria-selected', String(onNotifs));
-    if ($('#b-acct') && curTab === 'profile') $('#b-acct').setAttribute('aria-selected', String(!onNotifs));
+    if ($('#b-acct') && isProfileVis) $('#b-acct').setAttribute('aria-selected', String(!onNotifs));
   }
   if ($('#prof-hero')) $('#prof-hero').hidden = true; // Superseded by compact Living Timeline Rank Spine!
   if ($('#arena-hero')) $('#arena-hero').hidden = !isArena;
@@ -1918,7 +1919,8 @@ function renderMyProfilePane() {
 
   if (isArena) {
     if (lockArena) ensureArenaScript().then(() => {
-      if (curTab === 'profile' && profFold === 'arena') return loadArenaData(false);
+      const stillVis = curTab === 'profile' || (window.SangOS && typeof window.SangOS.isTabVisible === 'function' && window.SangOS.isTabVisible('profile'));
+      if (stillVis && profFold === 'arena') return loadArenaData(false);
     }).catch(err => toast(err.message, true));
   } else if (isNotifs) {
     renderNotificationsPane();

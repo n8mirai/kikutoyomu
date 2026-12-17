@@ -310,24 +310,25 @@ function toggleSubsTab() {
   }
 }
 function renderAll() {
+  const isVis = (t) => curTab === t || (window.SangOS && typeof window.SangOS.isTabVisible === 'function' && window.SangOS.isTabVisible(t));
   if (typeof syncAppAmbientPalette === 'function') syncAppAmbientPalette(false);
   if (typeof renderFriendsRoster === 'function') renderFriendsRoster();
-  if (curTab === 'anime') renderAnimeView();
-  if (curTab === 'profile') {
+  if (isVis('anime')) renderAnimeView();
+  if (isVis('profile')) {
     if (typeof renderMyProfilePane === 'function') renderMyProfilePane();
     if (typeof profFold !== 'undefined' && profFold === 'stats' && typeof profDeepTab !== 'undefined' && profDeepTab === 'words' && typeof renderVocabPlayground === 'function') {
       renderVocabPlayground();
     }
   }
-  if (curTab === 'yt') {
+  if (isVis('yt')) {
     if (typeof syncProfileYtOAuthUi === 'function') syncProfileYtOAuthUi();
     renderYtGrid();
   }
-  if (curTab === 'anki' && typeof renderAnkiRepView === 'function') renderAnkiRepView();
-  if (curTab === 'books') renderBooksView();
-  if (curTab === 'seed') renderSeedView();
+  if (isVis('anki') && typeof renderAnkiRepView === 'function') renderAnkiRepView();
+  if (isVis('books')) renderBooksView();
+  if (isVis('seed')) renderSeedView();
   if (curTab === 'ai') renderAiApp();
-  if (curTab === 'cards') renderCardsStudio();
+  if (isVis('cards')) renderCardsStudio();
   if (curTab === 'compare') loadFriendsHub();
   if (curTab === 'settings') { syncSettingsUI(); renderHistoryView(); if (typeof loadSettingsDictionaries === 'function') loadSettingsDictionaries(); }
   if (curTab === 'playlists') renderPlaylistsView();
@@ -635,6 +636,9 @@ async function loadState() {
   engineUnlocked = !!state.engine_unlocked;
   if (state.active_account?.id && state.active_account.id !== activeClientAccountId) {
     setClientAccountId(state.active_account.id);
+  }
+  if (window.SangOS && typeof window.SangOS.syncAccountPrefs === 'function') {
+    window.SangOS.syncAccountPrefs();
   }
   if (typeof syncArenaDevNavIcon === 'function') syncArenaDevNavIcon();
   if (typeof syncCouchPartyUI === 'function') syncCouchPartyUI();

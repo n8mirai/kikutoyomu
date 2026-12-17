@@ -562,14 +562,16 @@
     return os.enabled && isDesktop();
   }
 
+  let loadedStorageKey = '';
   function storageKey() {
     const acct = (window.SangoAcct && typeof window.SangoAcct.id === 'function' && window.SangoAcct.id()) || 'default';
     return STORAGE_PREFIX + acct;
   }
 
   function loadPrefs() {
+    loadedStorageKey = storageKey();
     try {
-      const raw = localStorage.getItem(storageKey());
+      const raw = localStorage.getItem(loadedStorageKey);
       if (!raw) {
         // One-time lightweight migration of core dockOrder from v2 while defaulting dockEdge='bottom' & bare desktop
         const acct = (window.SangoAcct && typeof window.SangoAcct.id === 'function' && window.SangoAcct.id()) || 'default';
@@ -1262,6 +1264,9 @@
     }
     if (hasAtom(tree, atom)) {
       focusAtom(atom);
+      if (atom === 'profile' && !document.querySelector('#prof-seed-root .prof-monolith-hero')) {
+        activateAtomData('profile');
+      }
       return;
     }
     const allOpen = collectAtoms(tree);
@@ -3615,6 +3620,11 @@
     mountShortcuts();
 
     applyLayout();
+    if (isOn() && typeof state !== 'undefined' && state?.active_account) {
+      for (const a of collectAtoms(activeTree())) {
+        if (a !== 'waterfall' && !isVoidAtom(a)) activateAtomData(a);
+      }
+    }
 
     const navEl = document.getElementById('main-nav');
     if (navEl && typeof MutationObserver !== 'undefined') {
@@ -3639,11 +3649,22 @@
 
   window.SangOS = {
     isOn,
+    syncAccountPrefs: () => {
+      const key = storageKey();
+      if (key !== loadedStorageKey) {
+        loadPrefs();
+        applyLayout();
+      }
+    },
     isTabVisible: (tab) => {
       if (!isOn()) return false;
       const open = new Set(collectAtoms(activeTree()));
-      if (tab === 'subs' || tab === 'yt-play' || tab === 'anime' || tab === 'yt') return open.has('stage');
-      if (tab === 'anki' || tab === 'cards') return open.has('cards');
+      if (tab === 'subs') return open.has('stage') && os.watchViewMode === 'playing' && detectActiveMediaKind() === 'local';
+      if (tab === 'yt-play') return open.has('stage') && os.watchViewMode === 'playing' && detectActiveMediaKind() === 'yt';
+      if (tab === 'anime') return open.has('stage') && os.watchViewMode !== 'playing' && os.watchBrowseKind !== 'yt';
+      if (tab === 'yt') return open.has('stage') && os.watchViewMode !== 'playing' && os.watchBrowseKind === 'yt';
+      if (tab === 'anki') return open.has('cards') && os.cardsMode === 'anki';
+      if (tab === 'cards') return open.has('cards') && os.cardsMode !== 'anki';
       return open.has(tab);
     },
     onTabActivated,
