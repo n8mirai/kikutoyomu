@@ -780,14 +780,14 @@ function getWordStatus(word, autoIgnored) {
   return 'unknown';
 }
 
-// Sango Immersion Rank Ladder: N5 -> N4 -> N3 -> N2 -> N1 -> ぺらぺら (strictly from Known Words!)
+// Sango Immersion Rank Ladder: honest JLPT / Joyo / Nation anchors (fallback when server Rank v2 not yet hydrated)
 const SANGO_RANKS = [
-  [1, 'N5',     'N5',        '#94A3B8', 'Foundations — kana rhythm, particles & core daily words',    0,     250,   500,   800],
-  [2, 'N4',     'N4',        '#34D399', 'Everyday speech — slice-of-life & vlogs opening up',        800,  1050,  1300,  1600],
-  [3, 'N3',     'N3',        '#38BDF8', 'Immersion takeoff — plot-driven anime clicks',             1600,  2200,  2850,  3500],
-  [4, 'N2',     'N2',        '#A78BFA', 'Monolingual unlock — 国語辞典 & native drama flow',        3500,  4650,  5800,  7000],
-  [5, 'N1',     'N1',        '#FB7185', 'High fluency — novels, news & nuance effortless',          7000,  8800, 10600, 12500],
-  [6, 'ぺらぺら', 'Pera Pera', '#FACC15', 'Native-effortless flow — ペラペラ',                       12500, 16000, 20000, 25000],
+  [1, 'N5',     'N5',        '#94A3B8', 'Foundations — kana rhythm, particles & core daily words',    0,     265,   535,   800],
+  [2, 'N4',     'N4',        '#34D399', 'Everyday speech — slice-of-life & vlogs opening up',        800,  1200,  1600,  2000],
+  [3, 'N3',     'N3',        '#38BDF8', 'Immersion takeoff — plot-driven anime clicks',             2000,  2835,  3665,  4500],
+  [4, 'N2',     'N2',        '#A78BFA', 'Monolingual unlock — 国語辞典 & native drama flow',        4500,  5665,  6835,  8000],
+  [5, 'N1',     'N1',        '#FB7185', 'High fluency — novels, news & nuance effortless',          8000, 10000, 12000, 14000],
+  [6, 'ぺらぺら', 'Pera Pera', '#FACC15', 'Native-effortless flow — ペラペラ',                       14000, 17600, 21300, 25000],
 ];
 function computeImmersionRank(knownOrRank) {
   if (knownOrRank && typeof knownOrRank === 'object' && knownOrRank.full_title) {
@@ -1029,35 +1029,74 @@ function renderVocabRankCard() {
       return { ...a, known_count: kc, rk: getAccountRank(a, kc) };
     });
 
-  // Monolingual readiness data (国語辞典 Transition — harmonized with 初段 #A78BFA!)
+  // Monolingual readiness data (国語辞典 Transition — harmonized with N2 #A78BFA!)
   const md = typeof monoReadinessData !== 'undefined' ? monoReadinessData : null;
   const monoPct = md && md.loaded ? Number(md.comprehension_pct || 0) : null;
-  const monoUnlocked = myKnown >= 3500 || (monoPct !== null && monoPct >= 76);
+
+  // Helpers to convert any Rank v2 object or historical word count onto the unified 0.0..6.0 JLPT -> ぺらぺら Zone Scale!
+  const VOCAB_ZONE_KNOTS = [[0, 0], [800, 1], [2000, 2], [4500, 3], [8000, 4], [14000, 5], [25000, 6]];
+  const wordsToZoneLvl = w => {
+    const v = Math.max(0, Number(w) || 0);
+    for (let i = 1; i < VOCAB_ZONE_KNOTS.length; i++) {
+      const [v0, l0] = VOCAB_ZONE_KNOTS[i - 1], [v1, l1] = VOCAB_ZONE_KNOTS[i];
+      if (v <= v1 || i === VOCAB_ZONE_KNOTS.length - 1) {
+        return Math.min(6.0, l0 + ((v - v0) / Math.max(1e-6, v1 - v0)) * (l1 - l0));
+      }
+    }
+    return 6.0;
+  };
+  const zoneLvlOfRank = (rObj, fallbackKnown = 0) => {
+    if (rObj && typeof rObj.level_score === 'number' && Number.isFinite(rObj.level_score)) {
+      return Math.max(0, Math.min(6.0, rObj.level_score));
+    }
+    return wordsToZoneLvl(fallbackKnown);
+  };
+  const rankMetaFromLevel = lvl => {
+    const c = Math.max(0, Math.min(5.999, Number(lvl) || 0));
+    const ti = Math.min(5, Math.floor(c));
+    const [tier, jp, en, color] = SANGO_RANKS[ti];
+    if (ti === 5) return { tier, jp, en, color, full_title: jp };
+    const f = c - ti;
+    const sub = f < (1 / 3) ? 'Ⅲ' : (f < (2 / 3) ? 'Ⅱ' : 'Ⅰ');
+    return { tier, jp, en, color, full_title: `${jp} ${sub}` };
+  };
+  const histWordsToZoneLvl = (kAtDay, liveKnown, liveLevel) => {
+    const lk = Math.max(1, Number(liveKnown) || 0);
+    const ratio = Math.max(0, Math.min(1.5, (Number(kAtDay) || 0) / lk));
+    if (liveKnown <= 0 || liveLevel <= 0) return wordsToZoneLvl(kAtDay);
+    const liveRawLvl = Math.max(0.05, wordsToZoneLvl(liveKnown));
+    const dayRawLvl = wordsToZoneLvl(kAtDay);
+    // Anchor Today dead-on liveLevel while preserving the exact curved shape of historical growth!
+    if (Math.abs(ratio - 1) < 1e-6) return liveLevel;
+    return Math.max(0, Math.min(6.0, (dayRawLvl / liveRawLvl) * liveLevel));
+  };
+
+  const myLevel = zoneLvlOfRank(rk, myKnown);
+  const monoUnlocked = myLevel >= 3.0 || (monoPct !== null && monoPct >= 76);
   const monoPillHtml = monoPct !== null
     ? `<span class="rank-pill" style="--rk-c:#A78BFA;font-size:11px;padding:2px 8px" title="Strictly based on your Known Words across ${md.sample_size || 400} 国語辞典 definitions">国語 ${monoPct}%</span>`
     : '';
 
   const { pts, pacePerDay } = buildKnownWordTimeline(myKnown);
   const dates = pts.map(p => p.date);
-  const maxFriendKnown = Math.max(myKnown, ...otherFriends.map(a => a.known_count));
+  const maxFriendLevel = Math.max(myLevel, ...otherFriends.map(a => zoneLvlOfRank(a.rk, a.known_count)));
 
+  // Unified 0.0 -> 6.0 Zone Axis: every JLPT tier (N5, N4, N3, N2, N1, ぺらぺら) is an exact 1.0 band!
   const yCeiling = rankGraphScale === 'full'
-    ? 22000
-    : Math.max(5500, myKnown >= 3500 ? Math.min(22000, (rk.next_at || 0) * 1.35) : 4900, maxFriendKnown * 1.18);
+    ? 6.0
+    : Math.max(4.0, Math.min(6.0, Math.ceil(maxFriendLevel + 0.85)));
 
   const W = 940, H = 282;
-  const padL = 88, padR = 24, padT = 20, padB = 28;
+  const padL = 94, padR = 24, padT = 20, padB = 28;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
-  const yNorm = v => Math.sqrt(Math.max(0, Math.min(v, yCeiling)) / yCeiling);
-  const yOf = v => padT + plotH * (1 - yNorm(v));
-  const yPx = v => Math.round(yOf(v));
-  const yPct = v => (yPx(v) / H) * 100;
+  const yOf = lvl => padT + plotH * (1 - Math.max(0, Math.min(lvl, yCeiling)) / yCeiling);
+  const yPx = lvl => Math.round(yOf(lvl));
 
   const histW = plotW * 0.80;
   const xOf = i => padL + (pts.length > 1 ? (i / (pts.length - 1)) * histW : histW);
-  const yMono = yPx(3500);
-  const yNow = yOf(myKnown);
+  const yMono = yPx(3.0); // Exact N2 boundary (4,500 core words · 850 kanji · 国語辞典 unlock!)
+  const yNow = yOf(myLevel);
   const xNow = xOf(pts.length - 1);
 
   const buildSmoothPath = coordList => {
@@ -1071,8 +1110,8 @@ function renderVocabRankCard() {
     return d;
   };
 
-  // True SANGO_RANKS Color Scheme on Threshold Bands — exact integer y-seams + userSpaceOnUse fade gradients (zero shading seams!)
-  const visibleTiers = SANGO_RANKS.filter(r => r[5] < yCeiling);
+  // True SANGO_RANKS Zone Bands mapped 1:1 to level 0..6 (N5=0..1, N4=1..2, N3=2..3, N2=3..4, N1=4..5, ぺらぺら=5..6)
+  const visibleTiers = SANGO_RANKS.filter((_r, i) => i < yCeiling);
   const zoneDefsSvg = visibleTiers.map(row => {
     const [tier, _jp, _en, color] = row;
     const isCur = tier === rk.tier;
@@ -1101,64 +1140,72 @@ function renderVocabRankCard() {
       <stop offset="100%" stop-color="#A78BFA" stop-opacity="0"/>
     </linearGradient>`;
 
-  const zonesSvg = visibleTiers.map(row => {
-    const [tier, jp, _en, color, _sub, f3, _f2, _f1, nextT] = row;
-    const lo = f3;
-    const hi = Math.min(tier === 10 ? yCeiling : nextT, yCeiling);
-    const yTop = yPx(hi);
-    const yBot = yPx(lo);
+  const zonesSvg = visibleTiers.map((row, idx) => {
+    const [tier, jp, _en, color, _sub, f3] = row;
+    const loLvl = idx;
+    const hiLvl = Math.min(idx + 1, yCeiling);
+    const yTop = yPx(hiLvl);
+    const yBot = yPx(loLvl);
     const bandH = Math.max(0, yBot - yTop);
     const isCur = tier === rk.tier;
     const labelY = yTop + Math.min(bandH / 2 + 4, bandH - 4);
     const showLbl = bandH >= 15;
-    const isHorizon = tier === 6;
-    const showThresh = lo > 0 && (isHorizon || bandH >= 10);
+    const isN2Boundary = idx === 3;
+    const showThresh = idx > 0 && !isN2Boundary;
+    const anchorLbl = f3 >= 1000 ? `${(f3 / 1000).toFixed(f3 % 1000 ? 1 : 0)}k` : String(f3);
     return `
       <g>
         <rect x="${padL}" y="${yTop}" width="${plotW}" height="${bandH}" fill="url(#rkZoneGrad_${tier})" shape-rendering="crispEdges"/>
         ${isCur ? `<rect x="${padL}" y="${yTop}" width="3" height="${bandH}" fill="${color}" shape-rendering="crispEdges"/>` : ''}
-        ${showThresh && !isHorizon ? `<line x1="${padL}" y1="${yBot}" x2="${W - padR}" y2="${yBot}" stroke="url(#rkLineFade_${tier})" stroke-width="1"/>` : ''}
-        ${showLbl ? `<text x="${padL - 10}" y="${labelY.toFixed(1)}" text-anchor="end" fill="${color}" font-family="var(--font-jp)" font-size="${isCur ? '12.5' : '11'}" font-weight="${isCur ? '800' : '600'}" opacity="${isCur ? '1' : '0.82'}">${esc(jp)}</text>` : ''}
-        ${showLbl && bandH >= 24 ? `<text x="${padL - 48}" y="${labelY.toFixed(1)}" text-anchor="end" fill="var(--faint)" font-size="9.5" font-weight="600">${lo >= 1000 ? (lo / 1000).toFixed(lo % 1000 ? 1 : 0) + 'k' : lo}</text>` : ''}
+        ${showThresh ? `<line x1="${padL}" y1="${yBot}" x2="${W - padR}" y2="${yBot}" stroke="url(#rkLineFade_${tier})" stroke-width="1"/>` : ''}
+        ${showLbl ? `<text x="${padL - 10}" y="${labelY.toFixed(1)}" text-anchor="end" fill="${color}" font-family="var(--font-jp)" font-size="${tier === 6 ? '10.5' : (isCur ? '12.5' : '11')}" font-weight="${isCur ? '800' : '600'}" opacity="${isCur ? '1' : '0.84'}">${esc(jp)}</text>` : ''}
+        ${showLbl && bandH >= 24 && tier < 6 ? `<text x="${padL - 52}" y="${labelY.toFixed(1)}" text-anchor="end" fill="var(--faint)" font-size="9.5" font-weight="600">${anchorLbl}</text>` : ''}
       </g>`;
   }).join('');
 
-  // Crisp Dotted Horizon Threshold Line at 3,500語 (初段 · 国語辞典) with an elegant inline typographic label floating cleanly above the dots!
-  const horizonLabelTxt = `${monoUnlocked ? '✦ 国語辞典 Active' : '✦ 国語辞典 · 3,500語'}${monoPct !== null ? `  ${monoPct}%` : ''}`;
-  const horizonDotLineSvg = yCeiling > 3500
+  // Crisp Dotted Horizon Threshold Line at Level 3.0 (N2 · 国語辞典 — 4.5k core words + 850 kanji)
+  const horizonLabelTxt = `${monoUnlocked ? '✦ 国語辞典 Active' : '✦ 国語辞典 · N2 (4.5k core)'}${monoPct !== null ? `  ${monoPct}%` : ''}`;
+  const horizonDotLineSvg = yCeiling > 3.0
     ? `<g class="rk-horizon-group">
         <line x1="${padL}" y1="${yMono}" x2="${W - padR}" y2="${yMono}" stroke="url(#rkHorizonDotGrad)" stroke-width="2" stroke-dasharray="1.8 6.5" stroke-linecap="round"/>
         <text x="${padL + 8}" y="${Math.max(padT + 10, yMono - 7)}" fill="#DDD6FE" opacity="0.88" font-family="var(--font-jp),var(--font)" font-size="10.5" font-weight="600" letter-spacing="0.04em">${esc(horizonLabelTxt)}</text>
       </g>`
     : '';
 
-  // Foreground Curve of YOUR Known Words Over Time (leading into YOUR PFP at Today!)
-  const coords = pts.map((p, i) => [xOf(i), yOf(p.known)]);
+  // Foreground Curve of YOUR Honest Rank Trajectory Over Time (anchored dead-on myLevel at Today!)
+  const myLevels = pts.map((p, i) => (i === pts.length - 1 ? myLevel : histWordsToZoneLvl(p.known, myKnown, myLevel)));
+  const coords = myLevels.map((lvl, i) => [xOf(i), yOf(lvl)]);
   const lineD = buildSmoothPath(coords);
   const baseY = (padT + plotH).toFixed(1);
   const areaD = lineD ? `${lineD} L ${xNow.toFixed(1)} ${baseY} L ${coords[0][0].toFixed(1)} ${baseY} Z` : '';
 
-  // Forward Projected Pace Trajectory (harmonized with next rank color!)
+  // Forward Projected Pace Trajectory (converts effective-vocab pace cleanly into zone level gain!)
   const projDays = 21;
-  const projKnown = Math.min(yCeiling * 0.96, myKnown + pacePerDay * projDays);
+  const effRatio = myKnown > 0 && Number(rk.effective_vocab) > 0 ? Math.min(1.05, Number(rk.effective_vocab) / myKnown) : 0.85;
+  const effPacePerDay = Math.max(3, Math.round(pacePerDay * effRatio));
+  const curEffVocab = Number(rk.effective_vocab) || myKnown;
+  const projVocabLvlDelta = Math.max(0, wordsToZoneLvl(curEffVocab + effPacePerDay * projDays) - wordsToZoneLvl(curEffVocab));
+  const projLevel = Math.min(yCeiling * 0.96, myLevel + projVocabLvlDelta * 0.72);
   const xProjEnd = padL + plotW - 6;
-  const yProjEnd = yOf(projKnown);
+  const yProjEnd = yOf(projLevel);
   const xProjMid = (xNow + xProjEnd) / 2;
   const projD = `M ${xNow.toFixed(1)} ${yNow.toFixed(1)} C ${xProjMid.toFixed(1)} ${yNow.toFixed(1)}, ${xProjMid.toFixed(1)} ${yProjEnd.toFixed(1)}, ${xProjEnd.toFixed(1)} ${yProjEnd.toFixed(1)}`;
-  const daysToNext = rk.to_next > 0 && pacePerDay > 0 ? Math.max(1, Math.ceil(rk.to_next / pacePerDay)) : 0;
+  const daysToNext = rk.to_next > 0 && effPacePerDay > 0 ? Math.max(1, Math.ceil(rk.to_next / effPacePerDay)) : 0;
 
-  // TRUE 3D Vanishing-Point Friend Lines + Helm PFPs with Animated Slide-Out Liquid Glass Pills!
+  // TRUE 3D Vanishing-Point Friend Lines + Helm PFPs plotted at each friend's EXACT honest Rank v2 level_score!
   const vpX = padL + plotW * 0.44;
-  const sortedFriends = [...otherFriends].sort((a, b) => Math.abs(a.known_count - myKnown) - Math.abs(b.known_count - myKnown));
+  const sortedFriends = [...otherFriends].sort((a, b) => Math.abs(zoneLvlOfRank(a.rk, a.known_count) - myLevel) - Math.abs(zoneLvlOfRank(b.rk, b.known_count) - myLevel));
   const friendCurvesSvg = [];
   const friendNodesHtml = sortedFriends.map((f, idx) => {
     const z = Math.min(0.68, 0.22 + idx * 0.16);
     const shrink = z * 0.28;
     const fVals = buildFriendKnownSeries(f, dates);
+    const fLiveLvl = zoneLvlOfRank(f.rk, f.known_count);
     const fCoords = fVals.map((v, i) => {
       const rawX = xOf(i);
       const px = rawX * (1 - shrink) + vpX * shrink;
-      return [px, yOf(v)];
+      const lvl = i === fVals.length - 1 ? fLiveLvl : histWordsToZoneLvl(v, f.known_count, fLiveLvl);
+      return [px, yOf(lvl)];
     });
     const fPath = buildSmoothPath(fCoords);
     const [fxEnd, fyEnd] = fCoords[fCoords.length - 1];
@@ -1173,14 +1220,15 @@ function renderVocabRankCard() {
       ? `<span class="rk-3d-av" style="background:${esc(col)};--rk-c:${f.rk.color}"><img src="${esc(f.avatar_url)}" alt=""></span>`
       : `<span class="rk-3d-av" style="background:${esc(col)};--rk-c:${f.rk.color}">${esc(init)}</span>`;
     const slideDirCls = xPct < 36 ? ' slide-right' : '';
+    const fCov = f.rk?.coverage_pct ? `~${Math.round(Number(f.rk.coverage_pct))}% cov` : `${f.known_count.toLocaleString()}語`;
     friendCurvesSvg.push(
       `<path class="rk-friend-curve" data-rk-fcurve="${esc(f.id)}" d="${fPath}" fill="none" stroke="${f.rk.color}" stroke-width="${(2.1 - z * 0.65).toFixed(2)}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}" filter="url(#rkDepthBlur)"/>`
     );
     return `
-      <button type="button" class="rk-3d-friend" data-rk-friend="${esc(f.id)}" style="left:${xPct.toFixed(2)}%;top:${yp.toFixed(2)}%;--z-scale:${scale};--z-op:${op};--z-blur:${blur};--z-idx:${10 - idx}" aria-label="${esc(f.display_name || f.username)} · ${f.known_count.toLocaleString()}語 · ${esc(f.rk.full_title)}">
+      <button type="button" class="rk-3d-friend" data-rk-friend="${esc(f.id)}" style="left:${xPct.toFixed(2)}%;top:${yp.toFixed(2)}%;--z-scale:${scale};--z-op:${op};--z-blur:${blur};--z-idx:${10 - idx}" aria-label="${esc(f.display_name || f.username)} · ${esc(fCov)} · ${esc(f.rk.full_title)}">
         <span class="rk-slide-pill${slideDirCls}">
           <span class="rk-sp-name">${esc(f.display_name || f.username)}</span>
-          <span class="rk-sp-known">${f.known_count.toLocaleString()}語</span>
+          <span class="rk-sp-known">${esc(fCov)}</span>
           <span class="rank-pill" style="--rk-c:${f.rk.color};font-size:10px;padding:1px 6px">${esc(f.rk.full_title)}</span>
           <span class="rk-sp-go">Compare →</span>
         </span>
@@ -1193,11 +1241,12 @@ function renderVocabRankCard() {
   const meInit = (meAcct.display_name || meAcct.username || '?').slice(0, 1).toUpperCase();
   const meXPct = (xNow / W) * 100;
   const meYPct = (yNow / H) * 100;
+  const meCovLbl = rk.coverage_pct ? `~${Math.round(Number(rk.coverage_pct))}% cov` : `${myKnown.toLocaleString()}語`;
   const meHelmHtml = `
     <div class="rk-helm-me" style="left:${meXPct.toFixed(2)}%;top:${meYPct.toFixed(2)}%;--rk-c:${rk.color}">
       <span class="rk-slide-pill${meXPct < 36 ? ' slide-right' : ''}">
         <span class="rk-sp-name">${esc(meAcct.display_name || meAcct.username || 'You')}</span>
-        <span class="rk-sp-known">${myKnown.toLocaleString()}語</span>
+        <span class="rk-sp-known">${esc(meCovLbl)}</span>
         <span class="rank-pill" style="--rk-c:${rk.color};font-size:10px;padding:1px 6px">${esc(rk.full_title)}</span>
       </span>
       <span class="rk-helm-av" style="background:${esc(meCol)};--rk-c:${rk.color}">
@@ -1214,12 +1263,13 @@ function renderVocabRankCard() {
     return `<text x="${x}" y="${H - 8}" text-anchor="middle" fill="${isLast ? 'var(--text)' : 'var(--faint)'}" font-size="10" font-weight="${isLast ? '700' : '600'}">${isLast ? 'Today' : esc(p.label)}</text>`;
   }).join('') + `<text x="${(xProjEnd - 2).toFixed(1)}" y="${H - 8}" text-anchor="end" fill="#C4B5FD" opacity="0.82" font-size="9.5" font-weight="700">+${projDays}d pace</text>`;
 
-  // Interactive hover hit slices
+  // Interactive hover hit slices aligned to honest myLevels
   const sliceW = Math.max(14, histW / Math.max(1, pts.length - 1));
   const hitsSvg = pts.map((p, i) => {
     const x = xOf(i);
-    const y = yOf(p.known);
-    const prk = i === pts.length - 1 ? rk : computeImmersionRank(p.known);
+    const lvl = myLevels[i];
+    const y = yOf(lvl);
+    const prk = i === pts.length - 1 ? rk : rankMetaFromLevel(lvl);
     return `<rect class="rk-hit-slice" data-rk-idx="${i}" data-rk-x="${x.toFixed(1)}" data-rk-y="${y.toFixed(1)}" data-rk-date="${esc(p.label)}" data-rk-known="${p.known}" data-rk-delta="${p.delta}" data-rk-rank="${esc(prk.full_title)}" data-rk-col="${prk.color}" x="${(x - sliceW / 2).toFixed(1)}" y="${padT}" width="${sliceW.toFixed(1)}" height="${plotH}" fill="transparent" style="cursor:crosshair"/>`;
   }).join('');
 
@@ -1248,7 +1298,7 @@ function renderVocabRankCard() {
         ${rkMetaHtml}
         <div class="rk-scale-seg" role="group" aria-label="Graph scale">
           <button type="button" class="rk-scale-btn${rankGraphScale === 'horizon' ? ' on' : ''}" data-rk-scale="horizon">Horizon</button>
-          <button type="button" class="rk-scale-btn${rankGraphScale === 'full' ? ' on' : ''}" data-rk-scale="full">Full 20k</button>
+          <button type="button" class="rk-scale-btn${rankGraphScale === 'full' ? ' on' : ''}" data-rk-scale="full">Full</button>
         </div>
         <button type="button" class="vp-rank-toggle" id="vp-rank-map-btn">${rankMapExpanded ? 'Hide ▴' : 'Show ▾'}</button>
       </div>
@@ -1302,9 +1352,9 @@ function renderVocabRankCard() {
       </div>
       <div class="rk-legend-row">
         <div class="rk-legend-items">
-          <span class="rk-leg-dot"><i style="background:${rk.color}"></i>Your Known Words</span>
-          <span class="rk-leg-dot"><i style="background:repeating-linear-gradient(90deg,#C4B5FD 0 2px,transparent 2px 5px)"></i>N2 · 国語辞典 (3,500語)</span>
-          <span class="rk-leg-dot"><i style="background:repeating-linear-gradient(90deg,${rk.color} 0 4px,transparent 4px 8px)"></i>Pace (~+${pacePerDay}語/day${daysToNext > 0 ? ` · ${rk.next_label} in ~${daysToNext}d` : ''})</span>
+          <span class="rk-leg-dot"><i style="background:${rk.color}"></i>Your Fluency</span>
+          <span class="rk-leg-dot"><i style="background:repeating-linear-gradient(90deg,#C4B5FD 0 2px,transparent 2px 5px)"></i>N2 · 国語辞典 (4.5k core)</span>
+          <span class="rk-leg-dot"><i style="background:repeating-linear-gradient(90deg,${rk.color} 0 4px,transparent 4px 8px)"></i>Pace (~+${effPacePerDay} core/day${daysToNext > 0 ? ` · ${rk.next_label} in ~${daysToNext}d` : ''})</span>
         </div>
         <span style="font-size:10.5px;color:var(--muted)">Hover curve or icons to inspect</span>
       </div>

@@ -18,31 +18,31 @@ use crate::dict::FreqStore;
 
 pub const VOCAB_KNOTS: &[(f64, f64)] = &[
     (0.0, 0.0),
-    (750.0, 1.0),
-    (1550.0, 2.0),
-    (3400.0, 3.0),
-    (6800.0, 4.0),
-    (12000.0, 5.0),
-    (24000.0, 6.0),
+    (800.0, 1.0),
+    (2000.0, 2.0),
+    (4500.0, 3.0),
+    (8000.0, 4.0),
+    (14000.0, 5.0),
+    (25000.0, 6.0),
 ];
 
 pub const KANJI_KNOTS: &[(f64, f64)] = &[
     (0.0, 0.0),
-    (90.0, 1.0),
-    (260.0, 2.0),
-    (620.0, 3.0),
-    (1100.0, 4.0),
-    (1850.0, 5.0),
-    (2600.0, 6.0),
+    (100.0, 1.0),
+    (350.0, 2.0),
+    (850.0, 3.0),
+    (1500.0, 4.0),
+    (2136.0, 5.0),
+    (2800.0, 6.0),
 ];
 
 pub const GRAM_KNOTS: &[(f64, f64)] = &[
     (0.0, 0.0),
-    (60.0, 1.0),
-    (150.0, 2.0),
-    (280.0, 3.0),
-    (440.0, 4.0),
-    (600.0, 5.0),
+    (82.0, 1.0),
+    (215.0, 2.0),
+    (355.0, 3.0),
+    (497.0, 4.0),
+    (660.0, 5.0),
     (734.0, 6.0),
 ];
 
@@ -706,10 +706,10 @@ mod tests {
         assert!(!is_pure_katakana("abc"));
 
         assert!((piecewise_level(0.0, VOCAB_KNOTS) - 0.0).abs() < 1e-9);
-        assert!((piecewise_level(750.0, VOCAB_KNOTS) - 1.0).abs() < 1e-9);
-        assert!((piecewise_level(24_000.0, VOCAB_KNOTS) - 6.0).abs() < 1e-9);
+        assert!((piecewise_level(800.0, VOCAB_KNOTS) - 1.0).abs() < 1e-9);
+        assert!((piecewise_level(25_000.0, VOCAB_KNOTS) - 6.0).abs() < 1e-9);
         assert!((piecewise_level(99_999.0, VOCAB_KNOTS) - 6.0).abs() < 1e-9);
-        assert!((piecewise_inverse(3.0, VOCAB_KNOTS) - 3400.0).abs() < 1e-6);
+        assert!((piecewise_inverse(3.0, VOCAB_KNOTS) - 4500.0).abs() < 1e-6);
     }
 
     #[test]
@@ -768,13 +768,13 @@ mod tests {
         let r = compute_rank_json(&known, Some(&freq), 400, 0, DEFAULT_GRAMMAR_TOTAL);
         assert_eq!(r["kanji_raw"].as_u64(), Some(20));
         assert!(
-            r["pillars"]["vocab"]["level"].as_f64().unwrap() >= 3.0,
-            "vocab pillar should be N2+ (>= 3.0), got {}",
+            r["pillars"]["vocab"]["level"].as_f64().unwrap() >= 2.5,
+            "vocab pillar should be solid N3+ (>= 2.5), got {}",
             r["pillars"]["vocab"]["level"]
         );
         assert!(
-            r["tier"].as_u64().unwrap() < 4,
-            "3,500 kana words with 20 kanji must NEVER reach N2 (tier 4), got: {}",
+            r["tier"].as_u64().unwrap() < 3,
+            "3,500 kana words with 20 kanji must NEVER reach N3 (tier 3) or N2, got: {}",
             r
         );
         assert!(
@@ -784,6 +784,26 @@ mod tests {
         );
         assert_eq!(r["bottleneck"].as_str(), Some("kanji"));
         assert_eq!(r["bottleneck_label"].as_str(), Some("Kanji"));
+    }
+
+    #[test]
+    fn test_mid_n3_learner_is_not_almost_n2() {
+        // ~2,600 core words + ~900 kanji + low verified grammar must land solidly mid-N3 (NOT N2 or N3 I!)
+        let vocab = build_balanced_vocab(2_600, 900);
+        let ranked_owned: Vec<(String, u32)> = vocab
+            .iter()
+            .enumerate()
+            .map(|(i, w)| (w.clone(), (i as u32) + 1))
+            .collect();
+        let refs: Vec<(&str, u32)> = ranked_owned.iter().map(|(s, r)| (s.as_str(), *r)).collect();
+        let freq = temp_freq_store(&refs);
+        let r = compute_rank_json(&vocab, Some(&freq), 10, 25, DEFAULT_GRAMMAR_TOTAL);
+        assert_eq!(r["tier"].as_u64(), Some(3), "Expected N3, got: {}", r);
+        assert!(
+            r["level_score"].as_f64().unwrap() < 2.65,
+            "2,600 core words must NOT look 'almost N2' (>= 2.67), got {}",
+            r["level_score"]
+        );
     }
 
     #[test]
@@ -798,14 +818,14 @@ mod tests {
             .collect();
         let freq = temp_freq_store(&ranked_refs);
 
-        // Stages calibrated to span N5 -> N4 -> N3 -> N2 -> N1 -> ぺらぺら
+        // Stages calibrated to honest JLPT / Joyo / Nation milestones: N5 -> N4 -> N3 -> N2 -> N1 -> ぺらぺら
         let stages: &[(usize, usize, usize, u64, &str)] = &[
             (250, 50, 20, 1, "N5"),
-            (1_050, 200, 110, 2, "N4"),
-            (2_400, 500, 230, 3, "N3"),
-            (5_000, 950, 390, 4, "N2"),
-            (10_500, 1_650, 560, 5, "N1"),
-            (20_000, 2_500, 720, 6, "ぺらぺら"),
+            (1_250, 240, 130, 2, "N4"),
+            (2_900, 620, 260, 3, "N3"),
+            (6_200, 1_200, 420, 4, "N2"),
+            (11_500, 1_900, 590, 5, "N1"),
+            (22_000, 2_600, 720, 6, "ぺらぺら"),
         ];
 
         let mut prev_score = -1.0f64;
@@ -944,7 +964,7 @@ mod tests {
         assert_eq!(r_dup["kanji_raw"].as_u64(), Some(1));
         assert_eq!(r_dup["kanji_effective"].as_u64(), Some(1)); // 0.55 rounds to 1
         assert!(
-            (r_dup["pillars"]["kanji"]["level"].as_f64().unwrap() - round2(0.55 / 90.0)).abs() < 1e-6,
+            (r_dup["pillars"]["kanji"]["level"].as_f64().unwrap() - round2(0.55 / 100.0)).abs() < 1e-6,
             "Single repeated-kanji word '日々' must yield kanji_effective=0.55, got level={}",
             r_dup["pillars"]["kanji"]["level"]
         );
