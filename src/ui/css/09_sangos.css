@@ -3058,8 +3058,36 @@ body:not(.sangos-on) #v-profile:not(.arena-mode):not(.dms-mode) #home-profile-se
   font-size: 12px;
   color: var(--muted, rgba(248, 250, 252, .68));
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .prof-seed-rk-meta b { color: var(--text, #F8FAFC); font-weight: 700; }
+.prof-rk-bn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted, rgba(248, 250, 252, .60));
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color .14s ease;
+}
+.prof-rk-bn:hover { color: var(--text, #F8FAFC); }
+.prof-rk-bn i {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  display: inline-block;
+  background: var(--bn-c, #A78BFA);
+  box-shadow: 0 0 6px var(--bn-c, #A78BFA);
+}
+:root[data-theme="washi"] .prof-rk-bn { color: #64748B; }
+:root[data-theme="washi"] .prof-rk-bn:hover { color: #0F172A; }
 .prof-seed-rk-track {
   flex: 1 1 120px;
   max-width: 240px;
@@ -3464,6 +3492,129 @@ body:not(.sangos-on) #v-profile:not(.arena-mode):not(.dms-mode) #home-profile-se
 }
 .prof-gram-lvl { font-weight: 800; color: var(--text, #F8FAFC); }
 .prof-gram-num { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted, rgba(248, 250, 252, .68)); }
+
+/* 3b. Unboxed 3-Pillar Fluency Breakdown inside #prof-drawer-absorption */
+.prof-grammar-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.prof-pillars {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+}
+:root[data-theme="washi"] .prof-pillars {
+  border-bottom-color: rgba(15, 23, 42, .09);
+}
+.prof-pillars-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.prof-pillar-row {
+  appearance: none;
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  font-size: 11.5px;
+  display: grid;
+  grid-template-columns: 114px 52px minmax(44px, 1fr) 144px;
+  align-items: center;
+  gap: 10px;
+  transition: background .14s ease;
+}
+.prof-pillar-row.is-action { cursor: pointer; }
+.prof-pillar-row.is-action:hover { background: rgba(255, 255, 255, .055); }
+:root[data-theme="washi"] .prof-pillar-row.is-action:hover { background: rgba(15, 23, 42, .055); }
+.prof-pillar-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 650;
+  color: var(--muted, rgba(248, 250, 252, .72));
+  white-space: nowrap;
+}
+:root[data-theme="washi"] .prof-pillar-lbl { color: #475569; }
+.prof-pillar-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--pl-c, #38BDF8);
+  opacity: .45;
+}
+.prof-pillar-row.is-bottleneck .prof-pillar-lbl { color: var(--text, #F8FAFC); }
+:root[data-theme="washi"] .prof-pillar-row.is-bottleneck .prof-pillar-lbl { color: #0F172A; }
+.prof-pillar-row.is-bottleneck .prof-pillar-dot {
+  opacity: 1;
+  box-shadow: 0 0 7px var(--pl-c, #A78BFA);
+}
+.prof-pillar-next {
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--pl-c, #A78BFA);
+  opacity: .90;
+}
+:root[data-theme="washi"] .prof-pillar-next {
+  color: color-mix(in srgb, var(--pl-c, #7C3AED) 78%, #0F172A);
+}
+.prof-pillar-rk {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.01em;
+  color: var(--text, #F8FAFC);
+  white-space: nowrap;
+}
+:root[data-theme="washi"] .prof-pillar-rk { color: #0F172A; }
+.prof-pillar-row.is-bottleneck .prof-pillar-rk { color: var(--pl-c, #A78BFA); }
+:root[data-theme="washi"] .prof-pillar-row.is-bottleneck .prof-pillar-rk {
+  color: color-mix(in srgb, var(--pl-c, #7C3AED) 78%, #0F172A);
+}
+.prof-pillar-bar {
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .09);
+  overflow: hidden;
+}
+:root[data-theme="washi"] .prof-pillar-bar { background: rgba(15, 23, 42, .10); }
+.prof-pillar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width .42s cubic-bezier(.22, 1, .36, 1);
+}
+.prof-pillar-meta {
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted, rgba(248, 250, 252, .64));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-theme="washi"] .prof-pillar-meta { color: #475569; }
+.prof-pillar-arrow {
+  opacity: .55;
+  margin-left: 3px;
+  display: inline-block;
+  transition: opacity .14s ease, transform .14s ease;
+}
+.prof-pillar-row.is-action:hover .prof-pillar-arrow {
+  opacity: 1;
+  transform: translate(1px, -1px);
+}
 
 /* 4. Iconic Grouped Media & Study Ledger (Default: By Title | Toggle: By Day) */
 .prof-ledger-root {
@@ -3898,6 +4049,10 @@ body:not(.sangos-on) #prof-dm-v-splitter {
     padding-top: 14px;
   }
   .prof-lg-children { padding-left: 16px; }
+  .prof-pillar-row {
+    grid-template-columns: 102px 46px minmax(32px, 1fr) 128px;
+    gap: 8px;
+  }
 }
 @container sangos-tile (max-width: 600px) {
   body.sangos-on #v-profile.sangos-tile .prof-dms-shell #fr-chat-pane {
@@ -5435,6 +5590,10 @@ body.td-chip-grabbing * {
   }
   .ad-tel-sep {
     display: none;
+  }
+  .prof-pillar-row {
+    grid-template-columns: 98px 46px minmax(28px, 1fr) 122px;
+    gap: 8px;
   }
 }
 

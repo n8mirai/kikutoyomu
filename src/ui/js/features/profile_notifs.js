@@ -276,7 +276,7 @@ function renderFriendsRoster() {
     );
     const acctRec = acctById[p.id];
     const kc = Number(acctRec?.known_count ?? p.known_count ?? 0);
-    const rk = computeImmersionRank(kc);
+    const rk = resolveProfileRank(profPublicCache.get(p.id)?.data, acctRec || p, kc);
     const pCol = p.avatar_color || '#6366F1';
     const fallbackTodaySecs = Math.round((Number(acctRec?.recent_daily_mins?.[todayYmd]) || 0) * 60);
     const todaySecs = typeof p.today_secs === 'number' ? p.today_secs : fallbackTodaySecs;
@@ -325,7 +325,7 @@ function renderFriendsRoster() {
             const isSel = dmActivePeerId === p.id;
             const acctRec = acctById[p.id];
             const kc = Number(acctRec?.known_count ?? p.known_count ?? 0);
-            const rk = computeImmersionRank(kc);
+            const rk = resolveProfileRank(profPublicCache.get(p.id)?.data, acctRec || p, kc);
             const pCol = p.avatar_color || '#6366F1';
             const subTxt = st.dot === 'live' ? st.text : (st.dot === 'online' ? 'Online' : rk.full_title);
             return `
@@ -382,8 +382,35 @@ let profDeepTab = 'history';     // legacy compat
 let profDeepQuery = '';
 let viewingProfileId = '';       // '' = active logged-in user; else peer account id
 let profPeerWordSubTab = 'known';
-const profPublicCache = new Map(); // acctId -> { data, ts }
+const profPublicCache = new Map(); // acctId -> { data, ts, sig }
+const profPublicInFlight = new Map(); // acctId -> Promise
 let profCardAudio = null;
+
+function getMyProfileCacheSig() {
+  const vr = typeof vocabRev === 'number' ? vocabRev : 0;
+  const gs = typeof dgSettledCount === 'number' ? dgSettledCount : -1;
+  return `${vr}:${gs}`;
+}
+
+function fmtRankRoman(s) {
+  return String(s || '').replace(/Ⅲ/g, 'III').replace(/Ⅱ/g, 'II').replace(/Ⅰ/g, 'I');
+}
+
+function resolveProfileRank(pub, acctOrId, fallbackKnown) {
+  if (pub?.rank) return pub.rank;
+  if (typeof getAccountRank === 'function') return getAccountRank(acctOrId, fallbackKnown);
+  if (acctOrId && typeof acctOrId === 'object' && acctOrId.rank) return acctOrId.rank;
+  return computeImmersionRank(fallbackKnown);
+}
+
+function syncAccountRankMirror(acctId, rankObj) {
+  if (!acctId || !rankObj) return;
+  if (state?.active_account && state.active_account.id === acctId) {
+    state.active_account.rank = rankObj;
+  }
+  const rec = (state?.accounts || []).find(a => a.id === acctId);
+  if (rec) rec.rank = rankObj;
+}
 
 // Living Timeline Seed state (Seed 3 + By-Title Iconic Grouped Ledger!)
 let profTimelineRange = '7d';    // '7d' | '30d' | 'all'
@@ -473,16 +500,30 @@ function fmtHour12(hr) {
 
 async function fetchPublicProfileData(acctId, force = false) {
   if (!acctId) return null;
+  const myId = state?.active_account?.id || '';
+  const isMeTarget = !!myId && acctId === myId;
+  const liveSig = isMeTarget ? getMyProfileCacheSig() : '';
   const cached = profPublicCache.get(acctId);
-  if (!force && cached && (Date.now() - cached.ts) < 20000) return cached.data;
+  const sigStale = isMeTarget && !!cached && cached.sig !== liveSig;
+  if (!force && cached && !sigStale && (Date.now() - cached.ts) < 20000) return cached.data;
+  if (profPublicInFlight.has(acctId)) return profPublicInFlight.get(acctId);
+  const req = (async () => {
+    try {
+      const data = await api(`/api/profile/public?id=${encodeURIComponent(acctId)}`);
+      if (data && data.ok) {
+        profPublicCache.set(acctId, { data, ts: Date.now(), sig: liveSig });
+        if (data.rank) syncAccountRankMirror(acctId, data.rank);
+        return data;
+      }
+    } catch {}
+    return cached ? cached.data : null;
+  })();
+  profPublicInFlight.set(acctId, req);
   try {
-    const data = await api(`/api/profile/public?id=${encodeURIComponent(acctId)}`);
-    if (data && data.ok) {
-      profPublicCache.set(acctId, { data, ts: Date.now() });
-      return data;
-    }
-  } catch {}
-  return cached ? cached.data : null;
+    return await req;
+  } finally {
+    if (profPublicInFlight.get(acctId) === req) profPublicInFlight.delete(acctId);
+  }
 }
 
 function renderProfileHeroContent(acc, rk, gradeObj, stats, knownN, learningN, cardsTotal) {
@@ -535,7 +576,7 @@ function renderProfileHeroContent(acc, rk, gradeObj, stats, knownN, learningN, c
           <span class="rank-pill prof-hero-rank${isDan ? ' is-dan' : ''}" style="--rk-c:${esc(rk?.color || '#38BDF8')}">${esc(rkJp)}</span>
           ${grBadgeHtml}
         </div>
-        <div class="prof-hero-sub">${knownN.toLocaleString()}語${toNext > 0 ? ` · あと${toNext.toLocaleString()}語` : ''}${rk?.subtitle ? ` · ${esc(rk.subtitle)}` : (rk?.desc ? ` · ${esc(rk.desc)}` : '')}</div>
+        <div class="prof-hero-sub">${knownN.toLocaleString()}語${rk?.pillars ? `${Number(rk.coverage_pct) > 0 ? ` · ~${Math.round(Number(rk.coverage_pct))}% cov` : ''}${Number(rk.tier || 0) >= 6 && toNext === 0 ? ' · Summit' : ` · ${Number(rk.pct || 0)}% → ${esc(fmtRankRoman(rk.next_label || ''))}`}` : (toNext > 0 ? ` · あと${toNext.toLocaleString()}語` : '')}${rk?.subtitle ? ` · ${esc(rk.subtitle)}` : (rk?.desc ? ` · ${esc(rk.desc)}` : '')}</div>
         <div class="rank-bar-track prof-hero-bar"><div class="rank-bar-fill" style="width:${rk?.pct || 0}%;background:${esc(rk?.color || '#38BDF8')}"></div></div>
       </div>
       ${editOrbHtml}
@@ -808,7 +849,7 @@ function renderProfilePeerWords(pub) {
   }).join('') + (shown.length > lim ? `<div style="width:100%;font-size:11.5px;color:var(--faint);padding-top:8px">Showing ${lim} of ${shown.length.toLocaleString()} words — use the filter bar to narrow down.</div>` : '');
 }
 
-function syncProfileRingDrawers(pub) {
+function syncProfileRingDrawers(pub, rkArg = null) {
   const dIn = $('#prof-drawer-input');
   const dAb = $('#prof-drawer-absorption');
   const dRe = $('#prof-drawer-retention');
@@ -824,10 +865,71 @@ function syncProfileRingDrawers(pub) {
     }
     const gBox = $('#prof-grammar-drawer');
     const gs = pub?.grammar_summary;
+    const me = state.active_account;
+    const acc = isPeer ? (pub?.account || (state.accounts || []).find(a => a.id === viewingProfileId) || me) : (me || pub?.account);
+    const knownN = isPeer ? Number(pub?.stats?.known_count || 0) : (typeof vocab !== 'undefined' ? vocab.known.size : Number(pub?.stats?.known_count || 0));
+    const rk = rkArg || resolveProfileRank(pub, acc, knownN);
+    const st = pub?.stats || state.stats || {};
+
     if (gBox) {
+      let pillarsHtml = '';
+      if (rk && rk.pillars) {
+        const pV = rk.pillars.vocab || {};
+        const pK = rk.pillars.kanji || {};
+        const pG = rk.pillars.grammar || {};
+        const isSummit = Number(rk.tier || 0) >= 6 && Number(rk.to_next || 0) === 0;
+        const bnKey = !isSummit ? String(rk.bottleneck || '').toLowerCase() : '';
+        const rkTitle = fmtRankRoman(rk.full_title || rk.jp);
+        const rkNextLbl = fmtRankRoman(rk.next_label || '');
+        const vPct = Math.max(0, Math.min(100, Math.round(Number(pV.pct ?? 0))));
+        const kPct = Math.max(0, Math.min(100, Math.round(Number(pK.pct ?? 0))));
+        const gPct = Math.max(0, Math.min(100, Math.round(Number(pG.pct ?? 0))));
+        const vEff = Number(rk.effective_vocab ?? pV.value ?? knownN);
+        const vCov = Math.round(Number(rk.coverage_pct ?? pV.coverage_pct ?? 0));
+        const vNat = Number(rk.native_count ?? Math.max(0, Number(pV.raw ?? knownN) - Number(pV.katakana ?? 0)));
+        const vKata = Number(rk.katakana_count ?? pV.katakana ?? 0);
+        const kRaw = Number(rk.kanji_raw ?? pK.raw ?? st.kanji_known ?? 0);
+        const kEff = Number(rk.kanji_effective ?? pK.value ?? 0);
+        const gSet = Number(rk.grammar_settled ?? pG.settled ?? gs?.settled ?? 0);
+        const gTot = Number(rk.grammar_total ?? pG.total ?? gs?.total ?? 0);
+        const gRead = Number(rk.grammar_reading ?? pG.reading ?? gs?.reading ?? 0);
+        const vTip = `${vNat.toLocaleString()} native · ${vKata.toLocaleString()} katakana dampened`;
+        const kTip = `${kEff.toLocaleString()} reinforced in ≥2 words`;
+        const gTip = `${gSet}/${gTot} settled${gRead > 0 ? ` · ${gRead} active` : ''}${pG.inferred ? ' · immersion floor active' : ''} · Open Grammar Cinema`;
+        const vMeta = vCov > 0 ? `${vEff.toLocaleString()} core · ~${vCov}% cov` : `${vEff.toLocaleString()} core`;
+        pillarsHtml = `
+          <div class="prof-pillars">
+            <div class="prof-bento-hd">
+              <span class="prof-bento-title">Fluency Pillars</span>
+              <span class="prof-bento-sub">${esc(rkTitle)}${isSummit ? ' · Summit' : (rkNextLbl ? ` · ${Number(rk.pct || 0)}% → ${esc(rkNextLbl)}` : '')}</span>
+            </div>
+            <div class="prof-pillars-list">
+              <div class="prof-pillar-row${bnKey === 'vocab' ? ' is-bottleneck' : ''}" style="--pl-c:#38BDF8" title="${esc(vTip)}">
+                <span class="prof-pillar-lbl"><i class="prof-pillar-dot"></i>Core Vocab${bnKey === 'vocab' ? '<em class="prof-pillar-next">next</em>' : ''}</span>
+                <span class="prof-pillar-rk">${esc(fmtRankRoman(pV.rank || rkTitle))}</span>
+                <div class="prof-pillar-bar"><div class="prof-pillar-fill" style="width:${vPct}%;background:#38BDF8"></div></div>
+                <span class="prof-pillar-meta">${esc(vMeta)}</span>
+              </div>
+              <div class="prof-pillar-row${bnKey === 'kanji' ? ' is-bottleneck' : ''}" style="--pl-c:#F59E0B" title="${esc(kTip)}">
+                <span class="prof-pillar-lbl"><i class="prof-pillar-dot"></i>Kanji${bnKey === 'kanji' ? '<em class="prof-pillar-next">next</em>' : ''}</span>
+                <span class="prof-pillar-rk">${esc(fmtRankRoman(pK.rank || ''))}</span>
+                <div class="prof-pillar-bar"><div class="prof-pillar-fill" style="width:${kPct}%;background:#F59E0B"></div></div>
+                <span class="prof-pillar-meta">${kRaw.toLocaleString()}字</span>
+              </div>
+              <button type="button" class="prof-pillar-row is-action${bnKey === 'grammar' ? ' is-bottleneck' : ''}" style="--pl-c:#A78BFA" data-pillar-open="grammar" title="${esc(gTip)}">
+                <span class="prof-pillar-lbl"><i class="prof-pillar-dot"></i>Grammar${bnKey === 'grammar' ? '<em class="prof-pillar-next">next</em>' : ''}</span>
+                <span class="prof-pillar-rk">${esc(fmtRankRoman(pG.rank || ''))}</span>
+                <div class="prof-pillar-bar"><div class="prof-pillar-fill" style="width:${gPct}%;background:#A78BFA"></div></div>
+                <span class="prof-pillar-meta">${gSet}/${gTot}<span class="prof-pillar-arrow" aria-hidden="true">↗</span></span>
+              </button>
+            </div>
+          </div>`;
+      }
+
+      let gramHtml = '';
       if (gs && gs.total > 0) {
         const pct = Math.round((gs.settled * 100) / Math.max(1, gs.total));
-        gBox.innerHTML = `
+        gramHtml = `
           <div class="prof-bento-card prof-gram-card">
             <div class="prof-bento-hd">
               <span class="prof-bento-title">Bayesian Grammar Mastery</span>
@@ -845,9 +947,9 @@ function syncProfileRingDrawers(pub) {
               }).join('')}
             </div>
           </div>`;
-      } else {
-        gBox.innerHTML = '';
       }
+
+      gBox.innerHTML = pillarsHtml + gramHtml;
     }
   }
 }
@@ -869,7 +971,10 @@ function renderLivingTimelineSeed(pub) {
   if (!acc) return;
 
   const knownN = isPeer ? Number(pub?.stats?.known_count || 0) : (typeof vocab !== 'undefined' ? vocab.known.size : Number(pub?.stats?.known_count || 0));
-  const rk = (!isPeer || !pub?.rank) ? computeImmersionRank(knownN) : pub.rank;
+  if (!isPeer && pub?.rank && state?.active_account) {
+    syncAccountRankMirror(state.active_account.id, pub.rank);
+  }
+  const rk = resolveProfileRank(pub, acc, knownN);
   const st = pub?.stats || state.stats || {};
   const gr = pub?.grade || { score: 0, grade: 'C', color: '#F59E0B', label: '', breakdown: {} };
   const bd = gr.breakdown || {};
@@ -996,11 +1101,13 @@ function renderLivingTimelineSeed(pub) {
   const peers = (state.accounts || []).filter(a => a.id !== (me?.id || ''));
   const peerChipsHtml = !isPeer && peers.length ? `
     <div class="prof-seed-peers" title="Inspect friend profile & compare">
-      ${peers.slice(0, 5).map(p => `
-        <button type="button" class="prof-seed-peer-orb" data-seed-peer="${esc(p.id)}" title="${esc(p.display_name || p.username)} (${esc(computeImmersionRank(p.known_count || 0).full_title)})">
+      ${peers.slice(0, 5).map(p => {
+        const prk = resolveProfileRank(profPublicCache.get(p.id)?.data, p, p.known_count || 0);
+        return `
+        <button type="button" class="prof-seed-peer-orb" data-seed-peer="${esc(p.id)}" title="${esc(p.display_name || p.username)} (${esc(prk.full_title)})">
           ${renderCompareAvatarHtml(p, 'prof-seed-peer-av')}
-        </button>
-      `).join('')}
+        </button>`;
+      }).join('')}
     </div>` : '';
 
   const selBarObj = profSelectedDay ? bars.find(b => b.key === profSelectedDay) : null;
@@ -1008,9 +1115,43 @@ function renderLivingTimelineSeed(pub) {
     ? selBarObj.fullDate
     : (profTimelineRange === '7d' ? 'Last 7 days' : profTimelineRange === '30d' ? 'Last 30 days' : 'All time');
 
-  const fmtSunsetRank = s => String(s || '').replace(/Ⅱ/g, 'II').replace(/Ⅰ/g, 'I');
-  const rkSunset = fmtSunsetRank(rk.full_title || rk.jp);
-  const rkNext = fmtSunsetRank(rk.next_label || '');
+  const rkSunset = fmtRankRoman(rk.full_title || rk.jp);
+  const rkNext = fmtRankRoman(rk.next_label || '');
+  const hasPillars = !!rk.pillars;
+  const isSummit = hasPillars ? (Number(rk.tier || 0) >= 6 && Number(rk.to_next || 0) === 0) : (Number(rk.to_next || 0) <= 0);
+  const kanjiKnownN = Number(st.kanji_known || rk.kanji_raw || 0);
+  const gramTotalN = Number(gs.total || rk.grammar_total || 0);
+  const gramSettledN = Number(gs.total ? gs.settled : (rk.grammar_settled || 0));
+  const covRounded = Number(rk.coverage_pct) > 0 ? Math.round(Number(rk.coverage_pct)) : 0;
+
+  const sunsetTip = hasPillars
+    ? [
+        `${rkSunset}${isSummit ? ' (Summit)' : (rkNext ? ` (${Number(rk.pct || 0)}% → ${rkNext})` : '')}`,
+        covRounded > 0 ? `Core ~${covRounded}% cov` : '',
+        `${kanjiKnownN.toLocaleString()}字`,
+        gramTotalN > 0 ? `${gramSettledN}/${gramTotalN} grammar` : '',
+        `Weekly ${gr.grade || 'C'} (${gr.score || 0})`,
+      ].filter(Boolean).join(' · ')
+    : `Japanese Rank ${rkSunset} · Weekly Standing (${gr.score || 0} pts)`;
+
+  const bnColorMap = { vocab: '#38BDF8', kanji: '#F59E0B', grammar: '#A78BFA' };
+  const bnKey = hasPillars && !isSummit ? String(rk.bottleneck || '').toLowerCase() : '';
+  const bnCol = bnColorMap[bnKey] || '#A78BFA';
+  const bnInlineHtml = bnKey && rk.bottleneck_label
+    ? `<button type="button" class="prof-rk-bn" data-seed-ring="absorption" style="--bn-c:${bnCol}" title="Limiting pillar: ${esc(rk.bottleneck_label)} — click to inspect fluency pillars"><i></i>${esc(rk.bottleneck_label)}</button>`
+    : '';
+  const rkMetaHtml = hasPillars
+    ? (isSummit
+        ? `${covRounded > 0 ? `~${covRounded}% cov · ` : ''}Summit`
+        : `${covRounded > 0 ? `~${covRounded}% cov · ` : ''}${Number(rk.pct || 0)}% → <b>${esc(rkNext)}</b>`)
+    : (rk.to_next > 0 ? `あと${rk.to_next.toLocaleString()}語 → <b>${esc(rkNext)}</b>` : 'Summit');
+
+  const absorbMain = covRounded > 0 ? `~${covRounded}% cov` : `${knownN.toLocaleString()}語`;
+  const absorbSmallParts = [];
+  if (covRounded > 0) absorbSmallParts.push(`${knownN.toLocaleString()}語`);
+  absorbSmallParts.push(`${kanjiKnownN.toLocaleString()}字`);
+  if (gramTotalN > 0) absorbSmallParts.push(`${gramSettledN}/${gramTotalN}`);
+  const absorbTip = `${rkSunset}${covRounded > 0 ? ` · ~${covRounded}% cov` : ''} · ${knownN.toLocaleString()}語 · ${kanjiKnownN.toLocaleString()}字${gramTotalN > 0 ? ` · ${gramSettledN}/${gramTotalN} grammar` : ''}`;
 
   const personalHeroHtml = isPeer ? '' : `
     <header class="prof-orbital-hero" style="--rk-c:${esc(rk.color || '#38BDF8')};--gr-c:${esc(gr.color || '#F59E0B')}">
@@ -1025,7 +1166,7 @@ function renderLivingTimelineSeed(pub) {
         </button>
       </div>
       <div class="prof-orbital-stage">
-        <div class="prof-orbital-sunset" title="Japanese Rank · Weekly Standing (${gr.score || 0} pts)">
+        <div class="prof-orbital-sunset" title="${esc(sunsetTip)}">
           <span class="prof-sunset-rk">${esc(rkSunset)}</span>
           <span class="prof-sunset-dot">·</span>
           <span class="prof-sunset-gr">${esc(gr.grade || 'C')}<small>${gr.score != null ? gr.score : ''}</small></span>
@@ -1039,7 +1180,8 @@ function renderLivingTimelineSeed(pub) {
               </div>
               <div class="prof-seed-rank-line">
                 <button type="button" class="prof-orbital-known-link" data-seed-act="known" title="Explore all ${knownN.toLocaleString()} known words"><b>${knownN.toLocaleString()}語</b> ↗</button>
-                <span class="prof-seed-rk-meta">${rk.to_next > 0 ? `あと${rk.to_next.toLocaleString()}語 → <b>${esc(rkNext)}</b>` : 'Summit'}</span>
+                <span class="prof-seed-rk-meta">${rkMetaHtml}</span>
+                ${bnInlineHtml}
               </div>
               <div class="prof-seed-rk-track prof-orbital-track"><div class="prof-seed-rk-fill" style="width:${rk.pct || 0}%;background:${esc(rk.color || '#38BDF8')}"></div></div>
             </div>
@@ -1072,11 +1214,11 @@ function renderLivingTimelineSeed(pub) {
             </span>
             <span class="prof-axis-chev">▾</span>
           </button>
-          <button type="button" class="prof-axis-row${profActiveRing === 'absorption' ? ' on' : ''}" data-seed-ring="absorption">
+          <button type="button" class="prof-axis-row${profActiveRing === 'absorption' ? ' on' : ''}" data-seed-ring="absorption" title="${esc(absorbTip)}">
             <span class="prof-axis-dot" style="background:#38BDF8"></span>
             <span class="prof-axis-body">
               <span class="prof-axis-k">Absorption</span>
-              <span class="prof-axis-v">${knownN.toLocaleString()}語 <small>${Number(st.kanji_known || 0).toLocaleString()}字${gs.total ? ` · ${gs.settled}/${gs.total}` : ''}</small></span>
+              <span class="prof-axis-v">${absorbMain} <small>${absorbSmallParts.join(' · ')}</small></span>
             </span>
             <span class="prof-axis-chev">▾</span>
           </button>
@@ -1138,10 +1280,22 @@ function renderLivingTimelineSeed(pub) {
     </section>
   `;
 
-  syncProfileRingDrawers(pub);
+  syncProfileRingDrawers(pub, rk);
   renderIconicLedger(pub, sliceHist, sliceReviews);
   syncPeerLensVisibility();
   if (!isPeer && typeof startCompareOrbits === 'function') startCompareOrbits();
+  if (!isPeer && me?.id) {
+    const cEntry = profPublicCache.get(me.id);
+    if (cEntry && cEntry.sig !== getMyProfileCacheSig() && !profPublicInFlight.has(me.id)) {
+      fetchPublicProfileData(me.id, true).then(fresh => {
+        if (!fresh || fresh === cEntry.data || viewingProfileId || (state.active_account?.id || '') !== me.id) return;
+        if (curTab === 'profile' && profFold === 'stats') {
+          renderProfileBento(fresh);
+          syncProfileDeepPanes(fresh);
+        }
+      });
+    }
+  }
 }
 
 function renderIconicLedger(pub, sliceHist = null, sliceReviews = 0) {
@@ -1502,11 +1656,12 @@ function renderMyProfilePane() {
   // Immediate hero paint from cached public data or live local state so there is zero blank flash
   const cachedPub = profPublicCache.get(targetId)?.data || null;
   if (!isPeer) {
-    const rk = computeImmersionRank(vocab.known.size);
+    const rk = resolveProfileRank(cachedPub, me, vocab.known.size);
     const cardsTotal = cachedPub?.stats?.cards_count ?? Object.values(state.anki_card_counts || {}).reduce((a, b) => a + (Number(b) || 0), 0);
     renderProfileHeroContent(me, rk, cachedPub?.grade || null, state.stats || {}, vocab.known.size, vocab.learning.size, cardsTotal);
   } else if (cachedPub) {
-    renderProfileHeroContent(cachedPub.account, cachedPub.rank, cachedPub.grade, cachedPub.stats, cachedPub.stats?.known_count || 0, cachedPub.stats?.learning_count || 0, cachedPub.stats?.cards_count || 0);
+    const peerRk = resolveProfileRank(cachedPub, cachedPub.account, cachedPub.stats?.known_count || 0);
+    renderProfileHeroContent(cachedPub.account, peerRk, cachedPub.grade, cachedPub.stats, cachedPub.stats?.known_count || 0, cachedPub.stats?.learning_count || 0, cachedPub.stats?.cards_count || 0);
   }
 
   if (isArena) {
@@ -1542,10 +1697,12 @@ function renderMyProfilePane() {
       const curTarget = viewingProfileId || state.active_account?.id || '';
       if (curTarget !== targetId) return;
       if (pub.is_me) {
-        const rk = computeImmersionRank(vocab.known.size);
+        if (pub.rank && state?.active_account) syncAccountRankMirror(state.active_account.id, pub.rank);
+        const rk = resolveProfileRank(pub, state.active_account || pub.account, vocab.known.size);
         renderProfileHeroContent(state.active_account || pub.account, rk, pub.grade, pub.stats || state.stats || {}, vocab.known.size, vocab.learning.size, pub.stats?.cards_count || 0);
       } else {
-        renderProfileHeroContent(pub.account, pub.rank, pub.grade, pub.stats, pub.stats?.known_count || 0, pub.stats?.learning_count || 0, pub.stats?.cards_count || 0);
+        const peerRk = resolveProfileRank(pub, pub.account, pub.stats?.known_count || 0);
+        renderProfileHeroContent(pub.account, peerRk, pub.grade, pub.stats, pub.stats?.known_count || 0, pub.stats?.learning_count || 0, pub.stats?.cards_count || 0);
       }
       if (profFold === 'stats') {
         renderProfileBento(pub);
@@ -1782,6 +1939,15 @@ if ($('#prof-ledger-root')) {
       const nextInp = $('#prof-ledger-search');
       if (nextInp) { nextInp.focus(); nextInp.setSelectionRange(nextInp.value.length, nextInp.value.length); }
     }
+  });
+}
+
+if ($('#prof-grammar-drawer')) {
+  $('#prof-grammar-drawer').addEventListener('click', e => {
+    const gramBtn = e.target.closest('[data-pillar-open="grammar"]');
+    if (!gramBtn) return;
+    if (typeof setTab === 'function') setTab('books');
+    if (typeof setDictStudioMode === 'function') setDictStudioMode('grammar');
   });
 }
 

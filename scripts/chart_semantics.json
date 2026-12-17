@@ -83,7 +83,8 @@
         { "file": "src/vocab.rs", "role": "Atomic Disjoint Vocab Store" },
         { "file": "src/knowledge.rs", "role": "KnownWordEngine SSoT & Bayes Purple" },
         { "file": "src/grammar.rs", "role": "Exhaustive Grammar Engine, g+1 Ranker & Progress Store" },
-        { "file": "src/grammar_spans.rs", "role": "Layer 2 Non-Destructive Wholesale Grammar Spans & Verb-Bleed Detector" }
+        { "file": "src/grammar_spans.rs", "role": "Layer 2 Non-Destructive Wholesale Grammar Spans & Verb-Bleed Detector" },
+        { "file": "src/rank.rs", "role": "Japanese Rank Engine v2 (Zipf Coverage, Katakana Cap, Kanji & Grammar Pillars)" }
       ],
       "dbs": ["db_dicts", "db_user"]
     },

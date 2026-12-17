@@ -494,7 +494,7 @@ function renderSmartHomeShelves() {
   };
 
   // Build Smart Immersion Prompts (rotatable via Shuffle!)
-  const rk = computeImmersionRank(vocab.known.size);
+  const rk = getAccountRank(state.active_account, vocab.known.size);
   const subbedLib = [...lib].sort((a, b) => {
     const sa = (a.episodes || []).filter(e => e.has_subtitles).length;
     const sb = (b.episodes || []).filter(e => e.has_subtitles).length;
@@ -509,7 +509,7 @@ function renderSmartHomeShelves() {
   const promptDeck = [
     {
       title: 'Mining Sweet Spot · Full JP Subtitles',
-      sub: `Dialed for ${rk.jp} ${rk.sub} — dense, crisp Japanese dialogue ready to mine`,
+      sub: `Dialed for ${rk.full_title || rk.jp} — dense, crisp Japanese dialogue ready to mine`,
       cards: subbedLib.slice(0, 8).map(makeAnimeCard),
     },
     {

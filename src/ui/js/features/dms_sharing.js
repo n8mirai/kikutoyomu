@@ -36,7 +36,8 @@ function renderDmsView(preserveScroll = false) {
   }
   const st = formatPresenceStatus(peer.id);
   const peerAcct = (state.accounts || []).find(a => a.id === peer.id);
-  const peerRk = computeImmersionRank(Number(peerAcct?.known_count ?? peer.known_count ?? 0));
+  const peerRk = getAccountRank(peer, Number(peerAcct?.known_count ?? peer.known_count ?? 0));
+  const peerRkTip = formatRankPillarsTooltip(peerRk);
   if (hd) {
     const room = st.partyRoom;
     const targetHostId = room?.host_id || peer.id;
@@ -63,7 +64,7 @@ function renderDmsView(preserveScroll = false) {
       <div style="display:flex;flex-direction:column;gap:1px;min-width:0">
         <div style="display:flex;align-items:center;gap:7px">
           <span style="font-size:14.5px;font-weight:700;color:var(--text)">${esc(peer.display_name || peer.username)}</span>
-          <span class="rank-pill" style="--rk-c:${peerRk.color};font-size:10px;padding:1px 7px">${esc(peerRk.full_title)}</span>
+          <span class="rank-pill" style="--rk-c:${peerRk.color};font-size:10px;padding:1px 7px"${peerRkTip ? ` title="${esc(peerRkTip)}"` : ''}>${esc(peerRk.full_title)}</span>
         </div>
         <span class="fr-status ${st.cls}" style="font-size:11px">${esc(st.text)}</span>
       </div>

@@ -144,7 +144,8 @@ function renderCrProfilesGrid() {
     const ringStyle = a.avatar_url
       ? `background:#14121E;border-color:${esc(a.avatar_color || '#F59E0B')}`
       : `background:${esc(a.avatar_color || '#F59E0B')}`;
-    const rk = computeImmersionRank(a.known_count || 0);
+    const rk = getAccountRank(a, a.known_count || 0);
+    const rkTip = formatRankPillarsTooltip(rk);
     return `
       <button type="button" class="cr-prof" data-pick-acct="${esc(a.id)}" style="--stagger:${idx * 55}ms">
         <div class="cr-av-ring" style="${ringStyle}">
@@ -153,7 +154,7 @@ function renderCrProfilesGrid() {
           ${a.has_pin ? `<span class="cr-lock-dot" title="PIN protected">${lockSvg}</span>` : ''}
         </div>
         <span class="cr-prof-name">${esc(a.display_name)}</span>
-        <span class="rank-pill" style="--rk-c:${rk.color};margin-top:3px;font-size:10px;padding:1.5px 7px">${esc(rk.jp)} ${esc(rk.sub)} · ${rk.known_count.toLocaleString()}</span>
+        <span class="rank-pill" style="--rk-c:${rk.color};margin-top:3px;font-size:10px;padding:1.5px 7px"${rkTip ? ` title="${esc(rkTip)}"` : ''}>${esc(rk.full_title || rk.jp)} · ${Number(rk.known_count ?? a.known_count ?? 0).toLocaleString()}</span>
       </button>`;
   }).join('');
 

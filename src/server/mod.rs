@@ -79,6 +79,13 @@ use routes_watch_party::{PartySyncClock, WatchPartyMember, build_party_rooms_map
 use scoring::*;
 use telemetry::RouteTimer;
 
+#[derive(Debug, Clone, Serialize)]
+pub struct PublicAccountWithRank {
+    #[serde(flatten)]
+    pub account: PublicAccount,
+    pub rank: serde_json::Value,
+}
+
 pub struct UserSessionData {
     pub data: PersistedData,
     pub vocab: VocabStore,
@@ -980,7 +987,31 @@ impl SharedState {
         (p.vocab.known.len(), p.vocab.daily_known, build_mins(&p.history))
     }
 
-    pub fn public_account_for(&self, acct_id: &str) -> Option<PublicAccount> {
+    pub fn rank_for_account(&self, acct_id: &str) -> serde_json::Value {
+        let rev = self.vocab_rev(acct_id);
+        if let Some(sess) = self.loaded_users.get(acct_id) {
+            let fg = self.freq.lock().unwrap();
+            crate::rank::compute_rank_cached(
+                &self.app_root,
+                acct_id,
+                rev,
+                &sess.vocab.known,
+                fg.as_ref(),
+            )
+        } else {
+            let p = self.get_profile_live(acct_id);
+            let fg = self.freq.lock().unwrap();
+            crate::rank::compute_rank_cached(
+                &self.app_root,
+                acct_id,
+                rev,
+                &p.vocab.known,
+                fg.as_ref(),
+            )
+        }
+    }
+
+    pub fn public_account_for(&self, acct_id: &str) -> Option<PublicAccountWithRank> {
         self.accounts
             .accounts
             .iter()
@@ -991,11 +1022,12 @@ impl SharedState {
                 pa.known_count = kc;
                 pa.daily_known = dk;
                 pa.recent_daily_mins = rm;
-                pa
+                let rank = self.rank_for_account(&a.id);
+                PublicAccountWithRank { account: pa, rank }
             })
     }
 
-    pub fn public_accounts(&self) -> Vec<PublicAccount> {
+    pub fn public_accounts(&self) -> Vec<PublicAccountWithRank> {
         self.accounts
             .accounts
             .iter()
@@ -1005,7 +1037,8 @@ impl SharedState {
                 pa.known_count = kc;
                 pa.daily_known = dk;
                 pa.recent_daily_mins = rm;
-                pa
+                let rank = self.rank_for_account(&a.id);
+                PublicAccountWithRank { account: pa, rank }
             })
             .collect()
     }

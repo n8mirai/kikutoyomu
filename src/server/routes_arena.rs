@@ -27,7 +27,7 @@ pub(super) fn handle(
         static COMPARE_CACHE: OnceLock<RwLock<HashMap<(String, String, u64, u64, u64), CachedJsonPayload>>> =
             OnceLock::new();
         let cmp_cache = COMPARE_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
-        let (cmp_cache_key_opt, me_acct, them_acct_opt, other_accts, other_profiles, app_root, me_prof, them_prof_opt, lib_meta, mp_arc, jm_arc, fr_arc) = {
+        let (cmp_cache_key_opt, me_acct, them_acct_opt, other_accts, other_profiles, acct_vocab_revs, app_root, me_prof, them_prof_opt, lib_meta, mp_arc, jm_arc, fr_arc) = {
             let st = state_arc.lock().unwrap();
             let my_id = caller_acct_id.clone();
             let me_rec = st.accounts.accounts.iter().find(|a| a.id == my_id).cloned().unwrap_or_else(|| st.accounts.accounts[0].clone());
@@ -39,8 +39,8 @@ pub(super) fn handle(
             }.or_else(|| others.first().cloned());
 
             let ck_opt = them_rec.as_ref().map(|tr| {
-                // Include a compact live cooldown fingerprint + 5-min time bucket so 7d cooldown writes,
-                // cloud-sync cooldown merges, and natural cooldown expirations NEVER serve stale compare JSON!
+                // Include a compact live cooldown fingerprint + grammar progress signatures + 5-min time bucket
+                // so 7d cooldown writes, Grammar Cinema updates, and cooldown expirations NEVER serve stale compare JSON!
                 let now_bucket = (crate::timeutil::now_unix_secs().max(0) as u64) / 300;
                 let cd_fp = st.loaded_users.get(&me_rec.id).map(|u| {
                     let mut h: u64 = (u.data.flex_cooldowns.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -49,6 +49,17 @@ pub(super) fn handle(
                     }
                     h
                 }).unwrap_or(0);
+                let hash_str = |s: &str| -> u64 {
+                    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+                    for b in s.as_bytes() {
+                        h ^= *b as u64;
+                        h = h.wrapping_mul(0x100_0000_01b3);
+                    }
+                    h
+                };
+                let me_gs = crate::rank::grammar_progress_sig(&st.app_root, &me_rec.id);
+                let tr_gs = crate::rank::grammar_progress_sig(&st.app_root, &tr.id);
+                let gram_fp = hash_str(&me_gs).rotate_left(13) ^ hash_str(&tr_gs);
                 (
                     me_rec.id.clone(),
                     tr.id.clone(),
@@ -57,6 +68,7 @@ pub(super) fn handle(
                     cards_global_rev()
                         .wrapping_add(st.library_rev.wrapping_mul(31))
                         .wrapping_add(cd_fp.wrapping_mul(17))
+                        .wrapping_add(gram_fp.wrapping_mul(257))
                         .wrapping_add(now_bucket.wrapping_mul(131)),
                 )
             });
@@ -76,8 +88,12 @@ pub(super) fn handle(
                 .filter(|a| them_rec.as_ref().map(|t| t.id != a.id).unwrap_or(true))
                 .map(|a| (a.clone(), st.get_profile_live(&a.id)))
                 .collect();
+            let mut revs: HashMap<String, u64> = HashMap::with_capacity(st.accounts.accounts.len());
+            for a in &st.accounts.accounts {
+                revs.insert(a.id.clone(), st.vocab_rev(&a.id));
+            }
             let lmeta: HashMap<String, (String, bool)> = st.library.iter().map(|a| (a.id.clone(), (a.title.clone(), a.has_cover))).collect();
-            (ck_opt, me_rec, them_rec, others, other_profs, st.app_root.clone(), me_p, them_p, lmeta, Arc::clone(&st.morph), Arc::clone(&st.jmdict), Arc::clone(&st.freq))
+            (ck_opt, me_rec, them_rec, others, other_profs, revs, st.app_root.clone(), me_p, them_p, lmeta, Arc::clone(&st.morph), Arc::clone(&st.jmdict), Arc::clone(&st.freq))
         };
 
         let load_acct_cards = |aid: &str| -> Vec<MingoCard> {
@@ -239,54 +255,16 @@ pub(super) fn handle(
                 })
             }).collect();
 
-            // Sango Immersion Rank Ladder: N5 -> N4 -> N3 -> N2 -> N1 -> ぺらぺら (strictly from Known Words!)
+            // Sango Japanese Rank Engine v2 (Single Source of Truth: core freq-weighted vocab + kanji literacy + grammar mastery)
             let known_n = prof.vocab.known.len();
-            // (tier, jp, en, color, subtitle, floor_III, floor_II, floor_I, next_tier_floor)
-            const RANKS: &[(u8, &str, &str, &str, &str, usize, usize, usize, usize)] = &[
-                (1, "N5",     "N5",        "#94A3B8", "Foundations — kana rhythm, particles & core daily words",    0,      250,    500,    800),
-                (2, "N4",     "N4",        "#34D399", "Everyday speech — slice-of-life & vlogs opening up",        800,   1_050,  1_300,  1_600),
-                (3, "N3",     "N3",        "#38BDF8", "Immersion takeoff — plot-driven anime clicks",             1_600,  2_200,  2_850,  3_500),
-                (4, "N2",     "N2",        "#A78BFA", "Monolingual unlock — 国語辞典 & native drama flow",        3_500,  4_650,  5_800,  7_000),
-                (5, "N1",     "N1",        "#FB7185", "High fluency — novels, news & nuance effortless",          7_000,  8_800, 10_600, 12_500),
-                (6, "ぺらぺら", "Pera Pera", "#FACC15", "Native-effortless flow — ペラペラ",                       12_500, 16_000, 20_000, 25_000),
-            ];
-            let r_idx = RANKS
-                .iter()
-                .rposition(|r| known_n >= r.5)
-                .unwrap_or(0);
-            let &(tier, r_jp, r_en, r_col, r_sub, f3, f2, f1, next_t) = &RANKS[r_idx];
-            let is_top = r_idx + 1 >= RANKS.len();
-            let (sub_lbl, cur_floor, next_at, next_label) = if is_top {
-                ("", f3, next_t, "ぺらぺら".to_string())
-            } else if known_n < f2 {
-                ("Ⅲ", f3, f2, format!("{} Ⅱ", r_jp))
-            } else if known_n < f1 {
-                ("Ⅱ", f2, f1, format!("{} Ⅰ", r_jp))
-            } else {
-                let next_name = RANKS[r_idx + 1].1;
-                let nl = if r_idx + 2 >= RANKS.len() { next_name.to_string() } else { format!("{} Ⅲ", next_name) };
-                ("Ⅰ", f1, next_t, nl)
+            let acct_rev = *acct_vocab_revs.get(&acct.id).unwrap_or(&1);
+            let rank_obj = {
+                let fg = fr_arc.lock().ok();
+                let fr_ref = fg.as_deref().and_then(|o| o.as_ref());
+                crate::rank::compute_rank_for_account(&app_root, &acct.id, acct_rev, &prof.vocab.known, fr_ref)
             };
-            let span = next_at.saturating_sub(cur_floor).max(1);
-            let pct = if known_n >= next_at { 100 } else { (((known_n.saturating_sub(cur_floor)) * 100) / span).min(100) };
-            let to_next = next_at.saturating_sub(known_n);
-            let arch_title = if sub_lbl.is_empty() { r_jp.to_string() } else { format!("{} {}", r_jp, sub_lbl) };
-            let arch_sub = r_sub;
-            let rank_obj = serde_json::json!({
-                "tier": tier,
-                "jp": r_jp,
-                "en": r_en,
-                "sub": sub_lbl,
-                "full_title": arch_title,
-                "subtitle": arch_sub,
-                "color": r_col,
-                "known_count": known_n,
-                "cur_floor": cur_floor,
-                "next_at": next_at,
-                "next_label": next_label,
-                "to_next": to_next,
-                "pct": pct,
-            });
+            let arch_title = rank_obj["full_title"].as_str().unwrap_or("N5 Ⅲ").to_string();
+            let arch_sub = rank_obj["subtitle"].as_str().unwrap_or("").to_string();
 
             let mut recent_anime_vec: Vec<(String, String, u64)> = recent_anime_7d
                 .into_iter()
@@ -885,7 +863,7 @@ pub(super) fn handle(
             });
             let payload = CachedJsonPayload::from_value(&cmp_val);
             if let Some(ck) = cmp_cache_key_opt {
-                if jm_arc.lock().unwrap().is_some() {
+                if jm_arc.lock().unwrap().is_some() && fr_arc.lock().unwrap().is_some() {
                     let mut w = cmp_cache.write().unwrap();
                     if w.len() >= 16 {
                         w.clear();
@@ -931,50 +909,6 @@ pub(super) fn handle(
         let day_dates_182d: Vec<String> = (0..182).rev().map(|d| fmt_ymd(now_secs - d * 86400)).collect();
         let today_str = day_dates_7d.last().cloned().unwrap_or_default();
         let cutoff_7d_str = day_dates_7d.first().cloned().unwrap_or_default();
-
-        let compute_rank_obj = |known_n: usize| -> serde_json::Value {
-            const RANKS: &[(u8, &str, &str, &str, &str, usize, usize, usize, usize)] = &[
-                (1, "N5",     "N5",        "#94A3B8", "Foundations — kana rhythm, particles & core daily words",    0,      250,    500,    800),
-                (2, "N4",     "N4",        "#34D399", "Everyday speech — slice-of-life & vlogs opening up",        800,   1_050,  1_300,  1_600),
-                (3, "N3",     "N3",        "#38BDF8", "Immersion takeoff — plot-driven anime clicks",             1_600,  2_200,  2_850,  3_500),
-                (4, "N2",     "N2",        "#A78BFA", "Monolingual unlock — 国語辞典 & native drama flow",        3_500,  4_650,  5_800,  7_000),
-                (5, "N1",     "N1",        "#FB7185", "High fluency — novels, news & nuance effortless",          7_000,  8_800, 10_600, 12_500),
-                (6, "ぺらぺら", "Pera Pera", "#FACC15", "Native-effortless flow — ペラペラ",                       12_500, 16_000, 20_000, 25_000),
-            ];
-            let r_idx = RANKS.iter().rposition(|r| known_n >= r.5).unwrap_or(0);
-            let &(tier, r_jp, r_en, r_col, r_sub, f3, f2, f1, next_t) = &RANKS[r_idx];
-            let is_top = r_idx + 1 >= RANKS.len();
-            let (sub_lbl, cur_floor, next_at, next_label) = if is_top {
-                ("", f3, next_t, "ぺらぺら".to_string())
-            } else if known_n < f2 {
-                ("Ⅲ", f3, f2, format!("{} Ⅱ", r_jp))
-            } else if known_n < f1 {
-                ("Ⅱ", f2, f1, format!("{} Ⅰ", r_jp))
-            } else {
-                let next_name = RANKS[r_idx + 1].1;
-                let nl = if r_idx + 2 >= RANKS.len() { next_name.to_string() } else { format!("{} Ⅲ", next_name) };
-                ("Ⅰ", f1, next_t, nl)
-            };
-            let span = next_at.saturating_sub(cur_floor).max(1);
-            let pct = if known_n >= next_at { 100 } else { (((known_n.saturating_sub(cur_floor)) * 100) / span).min(100) };
-            let to_next = next_at.saturating_sub(known_n);
-            let full_title = if sub_lbl.is_empty() { r_jp.to_string() } else { format!("{} {}", r_jp, sub_lbl) };
-            serde_json::json!({
-                "tier": tier,
-                "jp": r_jp,
-                "en": r_en,
-                "sub": sub_lbl,
-                "full_title": full_title,
-                "subtitle": r_sub,
-                "color": r_col,
-                "known_count": known_n,
-                "cur_floor": cur_floor,
-                "next_at": next_at,
-                "next_label": next_label,
-                "to_next": to_next,
-                "pct": pct,
-            })
-        };
 
         let compute_weekly_grade = |week_secs: u64,
                                     streak_days: u32,
@@ -1105,11 +1039,13 @@ pub(super) fn handle(
             ks.len()
         };
 
-        let (app_root, all_accounts, all_profiles, presences_snap, lb_freq_arc, pub_lib_meta) = {
+        let (app_root, all_accounts, all_profiles, acct_vocab_revs, presences_snap, lb_freq_arc, pub_lib_meta) = {
             let st = state_arc.lock().unwrap();
             let accts = st.accounts.accounts.clone();
             let mut profs: Vec<(AccountRecord, UserProfile)> = Vec::new();
+            let mut revs: HashMap<String, u64> = HashMap::with_capacity(accts.len());
             for acc in &accts {
+                revs.insert(acc.id.clone(), st.vocab_rev(&acc.id));
                 profs.push((acc.clone(), st.get_profile_live(&acc.id)));
             }
             let lmeta: HashMap<String, (String, bool)> = st
@@ -1117,7 +1053,7 @@ pub(super) fn handle(
                 .iter()
                 .map(|a| (a.id.clone(), (a.title.clone(), a.has_cover)))
                 .collect();
-            (st.app_root.clone(), accts, profs, st.presences.clone(), Arc::clone(&st.freq), lmeta)
+            (st.app_root.clone(), accts, profs, revs, st.presences.clone(), Arc::clone(&st.freq), lmeta)
         };
 
         let load_cards_for = |acct_id: &str| -> Vec<MingoCard> {
@@ -1346,7 +1282,11 @@ pub(super) fn handle(
                     .collect()
             };
 
-            let rank = compute_rank_obj(known_n);
+            let acct_rev = *acct_vocab_revs.get(&acc.id).unwrap_or(&1);
+            let rank = {
+                let fg = lb_freq_arc.lock().unwrap();
+                crate::rank::compute_rank_for_account(&app_root, &acc.id, acct_rev, &prof.vocab.known, fg.as_ref())
+            };
             let rwkv_sum = crate::rwkv_pool::load_user_summary(&app_root, &acc.id);
             let daily_reviews = crate::rwkv_pool::load_user_daily_reviews(&app_root, &acc.id);
             let grammar_summary = {
@@ -1703,7 +1643,15 @@ pub(super) fn handle(
             let kanji_cnt = extract_kanji_cnt(&prof.vocab.known);
             let eps_completed: u32 = prof.progress.values().map(|p| p.completions).sum();
             let peak_hour = hour_buckets.iter().enumerate().max_by_key(|(_, v)| **v).map(|(i, _)| i).unwrap_or(20);
-            let rank = compute_rank_obj(known_n);
+            let acct_rev = *acct_vocab_revs.get(&acc.id).unwrap_or(&1);
+            let rank = {
+                let fg = lb_freq_arc.lock().unwrap();
+                if week_offset == 0 || known_n == known_n_live {
+                    crate::rank::compute_rank_for_account(&app_root, &acc.id, acct_rev, &prof.vocab.known, fg.as_ref())
+                } else {
+                    crate::rank::compute_rank_scaled_historical(&app_root, &acc.id, acct_rev, &prof.vocab.known, known_n, fg.as_ref())
+                }
+            };
             let rwkv_ref = if week_offset == 0 {
                 crate::rwkv_pool::load_user_summary(&app_root, &acc.id)
             } else {

@@ -789,8 +789,11 @@ const SANGO_RANKS = [
   [5, 'N1',     'N1',        '#FB7185', 'High fluency — novels, news & nuance effortless',          7000,  8800, 10600, 12500],
   [6, 'ぺらぺら', 'Pera Pera', '#FACC15', 'Native-effortless flow — ペラペラ',                       12500, 16000, 20000, 25000],
 ];
-function computeImmersionRank(knownCount) {
-  const n = Math.max(0, Number(knownCount) || 0);
+function computeImmersionRank(knownOrRank) {
+  if (knownOrRank && typeof knownOrRank === 'object' && knownOrRank.full_title) {
+    return knownOrRank;
+  }
+  const n = Math.max(0, Number(knownOrRank) || 0);
   let idx = 0;
   for (let i = SANGO_RANKS.length - 1; i >= 0; i--) {
     if (n >= SANGO_RANKS[i][5]) { idx = i; break; }
@@ -817,6 +820,64 @@ function computeImmersionRank(knownCount) {
     known_count: n, cur_floor: curFloor, next_at: nextAt,
     next_label: nextLabel, to_next: Math.max(0, nextAt - n), pct,
   };
+}
+function getAccountRank(acctOrId, fallbackKnownCount = null) {
+  if (acctOrId && typeof acctOrId === 'object') {
+    if (acctOrId.rank && typeof acctOrId.rank === 'object' && acctOrId.rank.full_title) {
+      return acctOrId.rank;
+    }
+    if (acctOrId.full_title && acctOrId.jp && acctOrId.tier != null) {
+      return acctOrId;
+    }
+  }
+  const active = (typeof state !== 'undefined' && state?.active_account) || null;
+  const accounts = (typeof state !== 'undefined' && Array.isArray(state?.accounts)) ? state.accounts : [];
+  let lookupId = '';
+  if (typeof acctOrId === 'string') {
+    lookupId = acctOrId.trim();
+  } else if (acctOrId && typeof acctOrId === 'object' && acctOrId.id) {
+    lookupId = String(acctOrId.id);
+  }
+  if (!lookupId && (acctOrId == null || acctOrId === '')) {
+    if (active?.rank && active.rank.full_title) return active.rank;
+    lookupId = active?.id || (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '') || '';
+  }
+  let matched = null;
+  if (lookupId) {
+    if (active && active.id === lookupId && active.rank && active.rank.full_title) {
+      return active.rank;
+    }
+    matched = accounts.find(a => a && a.id === lookupId) || null;
+    if (matched?.rank && matched.rank.full_title) {
+      return matched.rank;
+    }
+  }
+  const objKnown = (acctOrId && typeof acctOrId === 'object') ? acctOrId.known_count : null;
+  const fallback = fallbackKnownCount ?? objKnown ?? matched?.known_count ?? (acctOrId == null || acctOrId === '' ? active?.known_count : null) ?? 0;
+  return computeImmersionRank(fallback);
+}
+function syncActiveAccountRankLocal(rankObj, acctId = null) {
+  if (!rankObj || typeof rankObj !== 'object' || !rankObj.full_title) return;
+  const targetId = acctId || state.active_account?.id || (typeof activeClientAccountId !== 'undefined' ? activeClientAccountId : '');
+  if (state.active_account && (!targetId || state.active_account.id === targetId)) {
+    state.active_account.rank = rankObj;
+  }
+  if (targetId && Array.isArray(state.accounts)) {
+    const rec = state.accounts.find(a => a && a.id === targetId);
+    if (rec) rec.rank = rankObj;
+  }
+}
+function formatRankPillarsTooltip(rk) {
+  if (!rk || !rk.pillars) return rk?.subtitle || '';
+  const norm = s => String(s || '').trim().replace(/Ⅲ/g, 'III').replace(/Ⅱ/g, 'II').replace(/Ⅰ/g, 'I');
+  const v = rk.pillars.vocab || {};
+  const k = rk.pillars.kanji || {};
+  const g = rk.pillars.grammar || {};
+  const cov = Math.round(Number(v.coverage_pct ?? rk.coverage_pct ?? 0));
+  const kanjiRaw = Number(k.raw ?? rk.kanji_raw ?? 0);
+  const gSet = Number(g.settled ?? rk.grammar_settled ?? 0);
+  const gTot = Number(g.total ?? rk.grammar_total ?? 0);
+  return `Vocab ${norm(v.rank || rk.full_title)} (~${cov}% cov) · Kanji ${norm(k.rank)} (${kanjiRaw}字) · Grammar ${norm(g.rank)} (${gSet}/${gTot})`;
 }
 let rankMapExpanded = localStorage.getItem('sango_rank_map_open') !== '0';
 let rankGraphScale = localStorage.getItem('sango_rank_graph_scale') || 'horizon'; // 'horizon' | 'full'
@@ -958,14 +1019,14 @@ function renderVocabRankCard() {
   const el = $('#vp-rank-card');
   if (!el) return;
   const myKnown = vocab.known.size;
-  const rk = computeImmersionRank(myKnown);
+  const rk = getAccountRank(state.active_account, myKnown);
   const meId = state.active_account?.id || 'default';
   const meAcct = (state.accounts || []).find(a => a.id === meId) || state.active_account || {};
   const otherFriends = (state.accounts || [])
     .filter(a => a.id !== meId)
     .map(a => {
       const kc = Number(a.known_count) || 0;
-      return { ...a, known_count: kc, rk: computeImmersionRank(kc) };
+      return { ...a, known_count: kc, rk: getAccountRank(a, kc) };
     });
 
   // Monolingual readiness data (国語辞典 Transition — harmonized with 初段 #A78BFA!)
@@ -982,7 +1043,7 @@ function renderVocabRankCard() {
 
   const yCeiling = rankGraphScale === 'full'
     ? 22000
-    : Math.max(5500, myKnown >= 3500 ? Math.min(22000, rk.next_at * 1.35) : 4900, maxFriendKnown * 1.18);
+    : Math.max(5500, myKnown >= 3500 ? Math.min(22000, (rk.next_at || 0) * 1.35) : 4900, maxFriendKnown * 1.18);
 
   const W = 940, H = 282;
   const padL = 88, padR = 24, padT = 20, padB = 28;
@@ -1158,26 +1219,33 @@ function renderVocabRankCard() {
   const hitsSvg = pts.map((p, i) => {
     const x = xOf(i);
     const y = yOf(p.known);
-    const prk = computeImmersionRank(p.known);
+    const prk = i === pts.length - 1 ? rk : computeImmersionRank(p.known);
     return `<rect class="rk-hit-slice" data-rk-idx="${i}" data-rk-x="${x.toFixed(1)}" data-rk-y="${y.toFixed(1)}" data-rk-date="${esc(p.label)}" data-rk-known="${p.known}" data-rk-delta="${p.delta}" data-rk-rank="${esc(prk.full_title)}" data-rk-col="${prk.color}" x="${(x - sliceW / 2).toFixed(1)}" y="${padT}" width="${sliceW.toFixed(1)}" height="${plotH}" fill="transparent" style="cursor:crosshair"/>`;
   }).join('');
 
   const monoHorizonPillHtml = '';
+  const rkPillTip = formatRankPillarsTooltip(rk);
+  const rkMethodTip = rk.pillars
+    ? `Rank v2: Zipf-weighted core vocab + katakana discount (${Number(rk.katakana_pct) || 0}%) + Kanji + Grammar — ${rkPillTip}`
+    : '';
+  const rkMetaHtml = rk.pillars
+    ? `<span style="font-size:12px;color:var(--muted);font-family:var(--font-jp);font-variant-numeric:tabular-nums" title="${esc(rkMethodTip)}">~${Math.round(Number(rk.coverage_pct ?? rk.pillars.vocab?.coverage_pct ?? 0))}% cov · ${Number(rk.kanji_raw ?? rk.pillars.kanji?.raw ?? 0)}字</span>`
+    : (rk.to_next > 0 ? `<span style="font-size:12px;color:var(--muted);font-family:var(--font-jp);font-variant-numeric:tabular-nums">あと${rk.to_next.toLocaleString()}語</span>` : '');
 
   // Horizontal right-edge soft mask so areaD NEVER terminates in a harsh vertical wall at Today!
   const maskFadeStart = Math.max(padL, xNow - 96);
   el.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <span class="rank-pill" style="--rk-c:${rk.color};font-size:12.5px;padding:3px 10px">${esc(rk.full_title)}</span>
+        <span class="rank-pill" style="--rk-c:${rk.color};font-size:12.5px;padding:3px 10px"${rkPillTip ? ` title="${esc(rkPillTip)}"` : ''}>${esc(rk.full_title)}</span>
         ${monoPillHtml}
         <span style="font-size:12.5px;color:var(--muted)">${esc(rk.subtitle)}</span>
       </div>
       <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
         <button type="button" class="cmp-known-explore-btn" data-open-known-explorer="${esc(meId)}" title="Explore everyone's complete known word lists">
-          ${rk.known_count.toLocaleString()}語 ↗
+          ${myKnown.toLocaleString()}語 ↗
         </button>
-        ${rk.to_next > 0 ? `<span style="font-size:12px;color:var(--muted);font-family:var(--font-jp);font-variant-numeric:tabular-nums">あと${rk.to_next.toLocaleString()}語</span>` : ''}
+        ${rkMetaHtml}
         <div class="rk-scale-seg" role="group" aria-label="Graph scale">
           <button type="button" class="rk-scale-btn${rankGraphScale === 'horizon' ? ' on' : ''}" data-rk-scale="horizon">Horizon</button>
           <button type="button" class="rk-scale-btn${rankGraphScale === 'full' ? ' on' : ''}" data-rk-scale="full">Full 20k</button>
@@ -1381,11 +1449,19 @@ function migrateWordEverywhere(fromWord, toWord) {
 
 function syncActiveAccountKnownCountLocal() {
   const n = vocab.known.size;
-  if (state.active_account) state.active_account.known_count = n;
+  if (state.active_account) {
+    state.active_account.known_count = n;
+    if (state.active_account.rank && typeof state.active_account.rank === 'object') {
+      state.active_account.rank.known_count = n;
+    }
+  }
   const activeId = activeClientAccountId || state.active_account?.id;
   if (activeId && Array.isArray(state.accounts)) {
     const rec = state.accounts.find(a => a.id === activeId);
-    if (rec) rec.known_count = n;
+    if (rec) {
+      rec.known_count = n;
+      if (rec.rank && typeof rec.rank === 'object') rec.rank.known_count = n;
+    }
   }
   const el = $('#s-vocab-cnt');
   if (el) el.textContent = `${n} known`;
@@ -1526,6 +1602,9 @@ function setWordStatus(word, status, _unused = '', skipCompareRerender = false, 
       const curPending = pendingWordOps.get(reqWord);
       if (curPending && curPending.seq === myPutSeq) {
         pendingWordOps.delete(reqWord);
+      }
+      if (res && res.rank && res.rank.full_title) {
+        syncActiveAccountRankLocal(res.rank, acctSnapshot);
       }
       if (res && res.vocab) {
         const migrated = !!(canon && canon !== reqWord);

@@ -20,6 +20,7 @@ mod models;
 mod morph;
 mod oracle;
 mod pipeline;
+mod rank;
 mod rwkv_pool;
 mod seeder;
 mod server;

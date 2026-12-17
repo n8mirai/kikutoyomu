@@ -3813,9 +3813,21 @@ function renderCompareView(preserveScroll = false) {
   const kataForMe = flexStats.kataLeft;
   const flexRemHtml = formatFlexRemainingHtml(flexStats);
 
-  const meRk = me.rank || computeImmersionRank(me.known_count || 0);
-  const thRk = them.rank || computeImmersionRank(them.known_count || 0);
-  const fmtRankJp = rk => `${rk.jp || ''}${rk.sub ? ' ' + rk.sub : ''}`.trim().replace(/Ⅱ/g, 'II').replace(/Ⅰ/g, 'I');
+  const meRk = getAccountRank(me, me.known_count);
+  const thRk = getAccountRank(them, them.known_count);
+  const fmtRankJp = rk => `${rk.jp || ''}${rk.sub ? ' ' + rk.sub : ''}`.trim().replace(/Ⅲ/g, 'III').replace(/Ⅱ/g, 'II').replace(/Ⅰ/g, 'I');
+  const fmtCmpRankSub = rk => {
+    if (rk.pillars) {
+      const cov = Math.round(Number(rk.coverage_pct ?? rk.pillars.vocab?.coverage_pct ?? 0));
+      const nextLbl = rk.next_label ? fmtRankJp({ jp: rk.next_label }) : '';
+      const showNext = nextLbl && nextLbl !== fmtRankJp(rk);
+      const txt = showNext ? `~${cov}% cov · ${Math.round(Number(rk.pct) || 0)}% → ${nextLbl}` : `~${cov}% cov`;
+      return `<span>${esc(txt)}</span>`;
+    }
+    return rk.to_next > 0 ? `<span>あと${rk.to_next.toLocaleString()}語</span>` : '';
+  };
+  const meRkTip = formatRankPillarsTooltip(meRk);
+  const thRkTip = formatRankPillarsTooltip(thRk);
   const syncPct = Math.max(0, Math.min(100, Number(ov.pct ?? 0)));
   const syncCol = syncPct >= 80 ? '#34D399'
     : (syncPct >= 60 ? '#818CF8'
@@ -3856,11 +3868,11 @@ function renderCompareView(preserveScroll = false) {
         <div style="min-width:0;flex:1">
           <div class="cmp-name-row">
             <span class="cmp-fname">${esc(me.display_name)}</span>
-            <span class="rank-pill" style="--rk-c:${esc(meRk.color || '#38BDF8')}">${esc(fmtRankJp(meRk))}</span>
+            <span class="rank-pill" style="--rk-c:${esc(meRk.color || '#38BDF8')}"${meRkTip ? ` title="${esc(meRkTip)}"` : ''}>${esc(fmtRankJp(meRk))}</span>
           </div>
           <div class="cmp-arch-sub" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <button type="button" class="cmp-known-explore-btn" data-cmp-me-known-btn="1" data-open-known-explorer="${esc(me.id)}" title="Browse known words">${meRk.known_count.toLocaleString()}語 ↗</button>
-            ${meRk.to_next > 0 ? `<span>あと${meRk.to_next.toLocaleString()}語</span>` : ''}
+            <button type="button" class="cmp-known-explore-btn" data-cmp-me-known-btn="1" data-open-known-explorer="${esc(me.id)}" title="Browse known words">${Number(meRk.known_count ?? me.known_count ?? 0).toLocaleString()}語 ↗</button>
+            ${fmtCmpRankSub(meRk)}
           </div>
           <div class="rank-bar-track"><div class="rank-bar-fill" style="width:${meRk.pct || 0}%;background:${esc(meRk.color || '#38BDF8')}"></div></div>
         </div>
@@ -3880,11 +3892,11 @@ function renderCompareView(preserveScroll = false) {
         <div style="min-width:0;flex:1">
           <div class="cmp-name-row">
             <span class="cmp-fname">${esc(them.display_name)}</span>
-            <span class="rank-pill" style="--rk-c:${esc(thRk.color || '#38BDF8')}">${esc(fmtRankJp(thRk))}</span>
+            <span class="rank-pill" style="--rk-c:${esc(thRk.color || '#38BDF8')}"${thRkTip ? ` title="${esc(thRkTip)}"` : ''}>${esc(fmtRankJp(thRk))}</span>
           </div>
           <div class="cmp-arch-sub" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end">
-            ${thRk.to_next > 0 ? `<span>あと${thRk.to_next.toLocaleString()}語</span>` : ''}
-            <button type="button" class="cmp-known-explore-btn" data-open-known-explorer="${esc(them.id)}" title="Browse known words">${thRk.known_count.toLocaleString()}語 ↗</button>
+            ${fmtCmpRankSub(thRk)}
+            <button type="button" class="cmp-known-explore-btn" data-open-known-explorer="${esc(them.id)}" title="Browse known words">${Number(thRk.known_count ?? them.known_count ?? 0).toLocaleString()}語 ↗</button>
           </div>
           <div class="rank-bar-track"><div class="rank-bar-fill" style="width:${thRk.pct || 0}%;background:${esc(thRk.color || '#38BDF8')}"></div></div>
         </div>
