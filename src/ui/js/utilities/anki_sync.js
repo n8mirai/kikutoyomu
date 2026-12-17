@@ -390,7 +390,8 @@ function getAnkiConfig() {
     maturity_days: Math.max(1, Math.min(365, Number(c.maturity_days) || 21)),
     auto_sync_vocab: c.auto_sync_vocab !== false,
     tracked_decks: Array.isArray(c.tracked_decks) ? c.tracked_decks : [],
-    card_mode: c.card_mode === 'audio' ? 'audio' : 'reading',
+    card_mode: (c.card_mode === 'audio' || c.card_mode === 'random') ? c.card_mode : 'reading',
+    audio_card_ratio: Number.isFinite(Number(c.audio_card_ratio)) ? Math.max(0, Math.min(100, Math.round(Number(c.audio_card_ratio)))) : 50,
     card_scope: c.card_scope === 'vocab' ? 'vocab' : 'sentence',
     include_translation: !!c.include_translation,
     tags: Array.isArray(c.tags) && c.tags.length ? c.tags : ['sango'],
@@ -1137,7 +1138,8 @@ function collectAnkiConfigFromUI() {
     tracked_decks: $$('[data-anki-track-deck]').length
       ? $$('[data-anki-track-deck]:checked').map(el => el.dataset.ankiTrackDeck).filter(Boolean)
       : (base.tracked_decks || []),
-    card_mode: base.card_mode || 'reading',
+    card_mode: (base.card_mode === 'audio' || base.card_mode === 'random') ? base.card_mode : 'reading',
+    audio_card_ratio: Number.isFinite(Number(base.audio_card_ratio)) ? Math.max(0, Math.min(100, Math.round(Number(base.audio_card_ratio)))) : 50,
     card_scope: base.card_scope || 'sentence',
     include_translation: $('#s-anki-trans') ? $('#s-anki-trans').checked : !!base.include_translation,
     tags: ($('#s-anki-tags')?.value || (base.tags || ['sango']).join(', ')).split(',').map(s => s.trim()).filter(Boolean),
@@ -1451,9 +1453,13 @@ async function pushCardToAnki(card, silent = false) {
       }
     }
 
-    const cfgMode = getAnkiConfig().card_mode || 'reading';
-    const cfgScope = getAnkiConfig().card_scope || 'sentence';
-    const cMode = (card.card_mode === 'audio' || card.card_mode === 'reading') ? card.card_mode : cfgMode;
+    const ankiCfgNow = getAnkiConfig();
+    const cfgMode = ankiCfgNow.card_mode || 'reading';
+    const cfgScope = ankiCfgNow.card_scope || 'sentence';
+    const resolvedDefaultMode = cfgMode === 'random'
+      ? ((rich.audio && Math.random() * 100 < (ankiCfgNow.audio_card_ratio ?? 50)) ? 'audio' : 'reading')
+      : cfgMode;
+    const cMode = (card.card_mode === 'audio' || card.card_mode === 'reading') ? card.card_mode : resolvedDefaultMode;
     const cScope = (card.card_scope === 'vocab' || card.card_scope === 'sentence') ? card.card_scope : cfgScope;
     const rich = formatCardFieldsForAnki(card, imgName, audName);
     const fields = {};

@@ -630,12 +630,31 @@ function getSelectedCard() {
   return null;
 }
 
+function syncAudioRatioSliderUi(ratioVal) {
+  const pct = Math.max(0, Math.min(100, Math.round(Number(ratioVal) || 0)));
+  const slider = $('#cs-audio-ratio-slider');
+  if (slider) {
+    if (String(slider.value) !== String(pct)) slider.value = String(pct);
+    slider.style.setProperty('--ratio', `${pct}%`);
+  }
+  const aLbl = $('#cs-ratio-audio-lbl');
+  if (aLbl) aLbl.textContent = `Audio ${pct}%`;
+  const sLbl = $('#cs-ratio-sent-lbl');
+  if (sLbl) sLbl.textContent = `Sentence ${100 - pct}%`;
+}
+
 function syncCardTypeToggles(card) {
   const cfg = getAnkiConfig();
-  const mode = (card && (card.card_mode === 'audio' || card.card_mode === 'reading')) ? card.card_mode : (cfg.card_mode || 'reading');
+  const isRand = cfg.card_mode === 'random';
+  const mode = isRand
+    ? 'random'
+    : ((card && (card.card_mode === 'audio' || card.card_mode === 'reading')) ? card.card_mode : (cfg.card_mode || 'reading'));
   const scope = (card && (card.card_scope === 'vocab' || card.card_scope === 'sentence')) ? card.card_scope : (cfg.card_scope || 'sentence');
   $$('#cs-mode-toggle [data-cs-mode]').forEach(b => b.classList.toggle('on', b.dataset.csMode === mode));
   $$('#cs-scope-toggle [data-cs-scope]').forEach(b => b.classList.toggle('on', b.dataset.csScope === scope));
+  const ratioRow = $('#cs-ratio-row');
+  if (ratioRow) ratioRow.hidden = !isRand;
+  syncAudioRatioSliderUi(cfg.audio_card_ratio ?? 50);
 }
 
 function populateCardEditor(card) {
@@ -2307,12 +2326,34 @@ function toggleCardAudio(cardId, url, btn) {
       const btn = e.target.closest('[data-cs-mode]');
       if (!btn) return;
       const mode = btn.dataset.csMode;
-      $$('#cs-mode-toggle [data-cs-mode]').forEach(b => b.classList.toggle('on', b.dataset.csMode === mode));
-      const nextCfg = { ...getAnkiConfig(), card_mode: mode };
+      const curCfg = getAnkiConfig();
+      const nextCfg = { ...curCfg, card_mode: mode };
+      if (state.config) state.config.anki = nextCfg;
+      syncCardTypeToggles(mingoCards.find(c => c.id === selectedCardId) || null);
       api('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ anki: nextCfg }) })
         .then(r => { if (r.config) state.config = r.config; }).catch(() => {});
-      if (selectedCardId) await saveActiveCard(false, { card_mode: mode });
-      toast(mode === 'audio' ? 'Audio card (listening front)' : 'Reading card (text front)');
+      if (mode !== 'random' && selectedCardId) await saveActiveCard(false, { card_mode: mode });
+      if (mode === 'random') {
+        const pct = nextCfg.audio_card_ratio ?? 50;
+        toast(`Random front · ${pct}% Audio / ${100 - pct}% Sentence`);
+      } else {
+        toast(mode === 'audio' ? 'Audio card (listening front)' : 'Sentence card (reading front)');
+      }
+    });
+  }
+  if ($('#cs-audio-ratio-slider')) {
+    const sl = $('#cs-audio-ratio-slider');
+    sl.addEventListener('input', () => {
+      syncAudioRatioSliderUi(sl.value);
+    });
+    sl.addEventListener('change', () => {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(sl.value) || 0)));
+      syncAudioRatioSliderUi(pct);
+      const nextCfg = { ...getAnkiConfig(), card_mode: 'random', audio_card_ratio: pct };
+      if (state.config) state.config.anki = nextCfg;
+      api('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ anki: nextCfg }) })
+        .then(r => { if (r.config) state.config = r.config; }).catch(() => {});
+      toast(`${pct}% Audio / ${100 - pct}% Sentence`);
     });
   }
   if ($('#cs-scope-toggle')) {

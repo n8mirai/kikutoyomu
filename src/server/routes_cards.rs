@@ -1419,11 +1419,12 @@ pub(super) fn handle(
             }
             set_job_step(4, "Saving card…");
 
-            let (def_mode, def_scope, include_translation, app_root_t, media_root_t, gemini_key_t) = {
+            let (def_mode, audio_ratio, def_scope, include_translation, app_root_t, media_root_t, gemini_key_t) = {
                 let st = state_arc.lock().unwrap();
                 let a = &st.user_ref(&caller_acct_id).data.config.anki;
                 (
                     a.card_mode.clone(),
+                    a.audio_card_ratio.min(100),
                     a.card_scope.clone(),
                     a.include_translation,
                     st.app_root.clone(),
@@ -1431,7 +1432,15 @@ pub(super) fn handle(
                     st.gemini_api_key_for(&caller_acct_id),
                 )
             };
-            let card_mode_in = v["card_mode"].as_str().filter(|s| *s == "audio" || *s == "reading").unwrap_or(&def_mode).to_string();
+            let roll = random_percent_0_99();
+            let card_mode_in = resolve_new_card_mode(
+                v["card_mode"].as_str(),
+                &def_mode,
+                audio_ratio,
+                !audio_url.is_empty(),
+                roll,
+            )
+            .to_string();
             let card_scope_in = v["card_scope"].as_str().filter(|s| *s == "sentence" || *s == "vocab").unwrap_or(&def_scope).to_string();
             let primary = definitions.first();
             let target_word_final = primary.map(|d| d.word.clone()).unwrap_or(target_word_in);
@@ -1619,9 +1628,67 @@ pub(crate) fn extract_card_audio_clip(
         .unwrap_or(false)
 }
 
+fn random_percent_0_99() -> u8 {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u64(nanos ^ seq.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    (hasher.finish() % 100) as u8
+}
+
+fn resolve_new_card_mode(
+    explicit: Option<&str>,
+    def_mode: &str,
+    audio_ratio: u8,
+    has_audio: bool,
+    roll_0_99: u8,
+) -> &'static str {
+    if let Some(exp) = explicit {
+        if exp == "audio" {
+            return "audio";
+        }
+        if exp == "reading" {
+            return "reading";
+        }
+    }
+    match def_mode {
+        "audio" => "audio",
+        "random" => {
+            if !has_audio {
+                "reading"
+            } else if audio_ratio == 0 {
+                "reading"
+            } else if audio_ratio >= 100 || roll_0_99 < audio_ratio {
+                "audio"
+            } else {
+                "reading"
+            }
+        }
+        _ => "reading",
+    }
+}
+
 #[cfg(test)]
 mod deck_tests {
     use super::*;
+
+    #[test]
+    fn test_resolve_new_card_mode_random_ratios_and_no_audio_fallback() {
+        assert_eq!(resolve_new_card_mode(Some("audio"), "reading", 0, false, 99), "audio");
+        assert_eq!(resolve_new_card_mode(Some("reading"), "audio", 100, true, 0), "reading");
+        assert_eq!(resolve_new_card_mode(None, "random", 0, true, 0), "reading");
+        assert_eq!(resolve_new_card_mode(None, "random", 100, true, 99), "audio");
+        assert_eq!(resolve_new_card_mode(None, "random", 100, false, 0), "reading");
+        assert_eq!(resolve_new_card_mode(None, "random", 30, true, 29), "audio");
+        assert_eq!(resolve_new_card_mode(None, "random", 30, true, 30), "reading");
+    }
 
     fn temp_deck() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("sango-{}-{}", std::process::id(), new_card_id()));

@@ -118,9 +118,12 @@ pub struct AnkiConfig {
     /// Optional explicit list of Anki decks to track for Learning/Mature vocab sync (empty = auto-detect JP & Sango decks)
     #[serde(default)]
     pub tracked_decks: Vec<String>,
-    /// Default card front modality: "reading" (text front) or "audio" (listening audio front)
+    /// Default card front modality: "reading" (sentence/text front), "audio" (listening front), or "random"
     #[serde(default = "default_card_mode")]
     pub card_mode: String,
+    /// Percentage (0..=100) of newly created cards that roll as Audio cards when card_mode == "random"
+    #[serde(default = "default_audio_card_ratio")]
+    pub audio_card_ratio: u8,
     /// Default card scope: "sentence" (sentence front) or "vocab" (target word front)
     #[serde(default = "default_card_scope")]
     pub card_scope: String,
@@ -130,6 +133,7 @@ pub struct AnkiConfig {
 }
 
 fn default_card_mode() -> String { "reading".to_string() }
+fn default_audio_card_ratio() -> u8 { 50 }
 fn default_card_scope() -> String { "sentence".to_string() }
 
 impl Default for AnkiConfig {
@@ -147,6 +151,7 @@ impl Default for AnkiConfig {
             auto_sync_vocab: true,
             tracked_decks: Vec::new(),
             card_mode: default_card_mode(),
+            audio_card_ratio: default_audio_card_ratio(),
             card_scope: default_card_scope(),
             include_translation: false,
         }

@@ -1495,10 +1495,18 @@
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <span style="font-size:12px;font-weight:700;color:var(--text)">Front Style</span>
-            <div class="cs-seg-group" id="cs-mode-toggle" title="Reading card vs Audio card">
-              <button type="button" class="cs-seg-btn on" data-cs-mode="reading">Reading</button>
+            <div class="cs-seg-group" id="cs-mode-toggle" title="Sentence front, Audio front, or Random ratio">
+              <button type="button" class="cs-seg-btn on" data-cs-mode="reading">Sentence</button>
               <button type="button" class="cs-seg-btn" data-cs-mode="audio">Audio</button>
+              <button type="button" class="cs-seg-btn" data-cs-mode="random">Random</button>
             </div>
+          </div>
+          <div class="cs-ratio-row" id="cs-ratio-row" hidden>
+            <div class="cs-ratio-hd">
+              <span class="cs-ratio-lbl-a" id="cs-ratio-audio-lbl">Audio 50%</span>
+              <span class="cs-ratio-lbl-s" id="cs-ratio-sent-lbl">Sentence 50%</span>
+            </div>
+            <input type="range" class="cs-ratio-slider" id="cs-audio-ratio-slider" min="0" max="100" step="5" value="50" aria-label="Audio vs Sentence card ratio">
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <span style="font-size:12px;font-weight:700;color:var(--text)">Card Scope</span>

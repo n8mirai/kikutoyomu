@@ -1,7 +1,7 @@
 # Sango Feature Map (Machine-Generated)
 
 > Auto-generated via `node scripts/sango-cli.mjs map --write`. Do not add prose speculation — keep facts verified from code.
-> Codebase snapshot: **97,750 LOC Rust** + **93,819 LOC UI** (`src/ui/manifest.txt`).
+> Codebase snapshot: **97,826 LOC Rust** + **93,902 LOC UI** (`src/ui/manifest.txt`).
 
 ## 1. Fast Inner Loop (Zero-Rebuild UI Iteration)
 - **Instant UI Hot-Reload (~3ms, no Cargo build):** Run server with `SANGO_DEV_UI=1 ./kiku --no-open`. Verify header `X-Sango-Ui: dev-hot`.
@@ -45,7 +45,7 @@
 - `src/grammar.rs` (4,777 LOC)
 - `src/youtube.rs` (3,617 LOC)
 - `src/server/routes_social.rs` (3,598 LOC)
-- `src/server/routes_library_session.rs` (3,397 LOC)
+- `src/server/routes_library_session.rs` (3,401 LOC)
 - `src/server/pipeline_runner.rs` (3,201 LOC)
 - `src/kitsunekko.rs` (2,990 LOC)
 - `src/server/routes_dict_vocab.rs` (2,941 LOC)
@@ -53,5 +53,5 @@
 - `src/subs.rs` (2,734 LOC)
 
 ## 5. UI Bundle Manifest Order (`src/ui/manifest.txt`)
-- **CSS:** `01_tokens_glass.css` (2076), `02_subtitles_dict.css` (6032), `03_dock_yt_apps.css` (3710), `04_player_responsive.css` (4562), `05_arena.css` (629), `06_anki_rep.css` (779), `07_grammar_shizumu.css` (4467), `08_engine_forge.css` (1433), `09_sangos.css` (5435), `10_canonical_ui.css` (1405)
-- **JS:** `core_vocab.js` (2411), `subtitles_dict.js` (4358), `anime_media.js` (2648), `nav_engine.js` (4589), `engine_atlas.js` (1771), `engine_forge.js` (823), `youtube_player.js` (3909), `dict_studio.js` (2781), `grammar_book.js` (4685), `books_feedback.js` (1190), `accounts_onboarding.js` (1703), `fullscreen_cinema.js` (908), `cards_compare.js` (4522), `anki_sync.js` (1943), `profile_notifs.js` (1826), `dm_games.js` (2229), `dms_sharing.js` (1482), `watch_party.js` (2011), `arena3d.js` (7191), `poker_chips_3d.js` (1991), `anki_reviewer.js` (1443), `skip_boot.js` (738), `sangos_desk.js` (3690)
+- **CSS:** `01_tokens_glass.css` (2076), `02_subtitles_dict.css` (6060), `03_dock_yt_apps.css` (3710), `04_player_responsive.css` (4562), `05_arena.css` (629), `06_anki_rep.css` (779), `07_grammar_shizumu.css` (4467), `08_engine_forge.css` (1433), `09_sangos.css` (5435), `10_canonical_ui.css` (1405)
+- **JS:** `core_vocab.js` (2411), `subtitles_dict.js` (4358), `anime_media.js` (2648), `nav_engine.js` (4589), `engine_atlas.js` (1771), `engine_forge.js` (823), `youtube_player.js` (3909), `dict_studio.js` (2781), `grammar_book.js` (4685), `books_feedback.js` (1190), `accounts_onboarding.js` (1703), `fullscreen_cinema.js` (908), `cards_compare.js` (4563), `anki_sync.js` (1949), `profile_notifs.js` (1826), `dm_games.js` (2229), `dms_sharing.js` (1482), `watch_party.js` (2011), `arena3d.js` (7191), `poker_chips_3d.js` (1991), `anki_reviewer.js` (1443), `skip_boot.js` (738), `sangos_desk.js` (3690)

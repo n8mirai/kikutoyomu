@@ -3129,6 +3129,10 @@ pub(super) fn handle(
                 } else {
                     anki_cfg.maturity_days = anki_cfg.maturity_days.clamp(1, 365);
                 }
+                if !matches!(anki_cfg.card_mode.as_str(), "reading" | "audio" | "random") {
+                    anki_cfg.card_mode = "reading".to_string();
+                }
+                anki_cfg.audio_card_ratio = anki_cfg.audio_card_ratio.min(100);
                 st.user_mut(&caller_acct_id).data.config.anki = anki_cfg;
             }
             if let Err(e) = st.try_save_account(&caller_acct_id) {
