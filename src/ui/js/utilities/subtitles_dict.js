@@ -473,6 +473,66 @@ function scheduleEpCompRefreshAfterVocab() {
   }, 750);
 }
 
+const LEARNING_HL_COOLDOWN_SECS = 180; // Yellow learning words highlight at most once every 3 minutes
+const lrnHlLastLiveByWord = new Map(); // word -> { epKey, wallMs } for cross-episode cooldown carryover
+
+function getActiveSubEpKey(isYt = false) {
+  if (isYt) return ytCurrentVideo?.id ? `yt:${ytCurrentVideo.id}` : '';
+  return (currentTrack?.anime?.id && currentTrack?.ep?.id)
+    ? `anime:${currentTrack.anime.id}/${currentTrack.ep.id}`
+    : '';
+}
+
+function recordLiveLearningHighlight(curRow, epKey) {
+  if (!curRow || !epKey || userPrefs.show_learning_hl === false) return;
+  const now = Date.now();
+  curRow.querySelectorAll('.tok.st-learning:not(.lrn-cooled):not(.priority)').forEach(tok => {
+    const w = (tok.dataset.word || '').trim();
+    if (w) lrnHlLastLiveByWord.set(w, { epKey, wallMs: now });
+  });
+}
+
+function applyLearningHighlightCooldown(feedEl, cues, epKey = '') {
+  if (!feedEl || !feedEl.children.length) return;
+  const rows = feedEl.querySelectorAll('.sub-row');
+  if (!rows.length) return;
+  const lastShownSec = new Map();
+  const now = Date.now();
+  const cdMs = LEARNING_HL_COOLDOWN_SECS * 1000;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const idx = Number(row.dataset.subIdx);
+    const cue = Array.isArray(cues) && idx >= 0 && idx < cues.length ? cues[idx] : null;
+    const tSec = (cue && Number.isFinite(Number(cue.start))) ? Number(cue.start) : (i * 3);
+    row.querySelectorAll('.tok').forEach(tok => {
+      if (!tok.classList.contains('st-learning') || tok.classList.contains('priority')) {
+        tok.classList.remove('lrn-cooled');
+        return;
+      }
+      const w = (tok.dataset.word || '').trim();
+      if (!w) {
+        tok.classList.remove('lrn-cooled');
+        return;
+      }
+      let cooled = false;
+      if (lastShownSec.has(w)) {
+        if ((tSec - lastShownSec.get(w)) < LEARNING_HL_COOLDOWN_SECS) cooled = true;
+      } else if (epKey) {
+        const prevLive = lrnHlLastLiveByWord.get(w);
+        if (prevLive && prevLive.epKey !== epKey) {
+          const elapsedMs = now - prevLive.wallMs;
+          if (elapsedMs >= 0 && elapsedMs < cdMs) {
+            const remSecs = (cdMs - elapsedMs) / 1000;
+            if (tSec < remSecs) cooled = true;
+          }
+        }
+      }
+      tok.classList.toggle('lrn-cooled', cooled);
+      if (!cooled) lastShownSec.set(w, tSec);
+    });
+  }
+}
+
 function refreshVocabHighlights(changedWord = '') {
   const cw = String(changedWord || '').trim();
   const updateFeed = feedEl => {
@@ -492,6 +552,8 @@ function refreshVocabHighlights(changedWord = '') {
   };
   updateFeed($('#sub-feed'));
   updateFeed($('#yt-feed'));
+  applyLearningHighlightCooldown($('#sub-feed'), subCues, getActiveSubEpKey(false));
+  applyLearningHighlightCooldown($('#yt-feed'), typeof ytCues !== 'undefined' ? ytCues : [], getActiveSubEpKey(true));
   const pipLine = $('#pip-sub-line');
   if (pipLine && pipLine.children.length) computeRowTier(pipLine);
   if (typeof syncStageSubDock === 'function') {
@@ -1027,6 +1089,7 @@ function rebuildSubtitleFeed() {
   feed.classList.toggle('reveal-all', subRevealAll);
   feed.appendChild(frag);
   subRenderedCount = subCues.length;
+  applyLearningHighlightCooldown(feed, subCues, getActiveSubEpKey(false));
   applyCueStatesInPlace(false);
   requestAnimationFrame(() => {
     if (curTab === 'subs') {
@@ -1543,6 +1606,9 @@ function applyCueStatesInPlace(shouldSnap) {
     r.classList.toggle('cur', isCur);
     r.classList.toggle('past', !isCur && isPast);
     r.classList.toggle('future', !isCur && !isPast);
+    if (isCur && !wasCur && !audio.paused) {
+      recordLiveLearningHighlight(r, getActiveSubEpKey(false));
+    }
   }
   if (typeof syncStageSubDock === 'function') syncStageSubDock(false);
 

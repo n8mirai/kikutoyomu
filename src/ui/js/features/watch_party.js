@@ -1940,6 +1940,8 @@ function closeCouchPartyPop() {
   const pop = document.getElementById('couch-party-pop');
   if (pop) pop.hidden = true;
   couchPartyAnchorEl = null;
+  document.getElementById('local-vid-wrap')?.classList.remove('party-open');
+  document.getElementById('yt-stage-fs')?.classList.remove('party-open');
 }
 
 function openCouchPartyPop(anchorEl) {
@@ -1948,6 +1950,8 @@ function openCouchPartyPop(anchorEl) {
   couchPartyAnchorEl = anchorEl || null;
   renderCouchPartyPopInner(pop);
   pop.hidden = false;
+  if (anchorEl?.closest?.('#local-vid-wrap')) document.getElementById('local-vid-wrap')?.classList.add('party-open');
+  if (anchorEl?.closest?.('#yt-stage-fs')) document.getElementById('yt-stage-fs')?.classList.add('party-open');
   requestAnimationFrame(() => positionCouchPartyPop(pop, couchPartyAnchorEl));
 }
 
@@ -1960,19 +1964,22 @@ function toggleCouchPartyPop(anchorEl) {
   openCouchPartyPop(anchorEl);
 }
 
+// Capture phase so player cinema bars (#local-cinema-bar, #yt-cinema-bar, .fs-hud)
+// which call e.stopPropagation() can NEVER swallow clicks on the Party button!
 document.addEventListener('click', e => {
-  const btn = e.target.closest('[data-couch-party-btn]');
+  const pop = document.getElementById('couch-party-pop');
+  if (pop && !pop.hidden && pop.contains(e.target)) return;
+  const btn = e.target.closest?.('[data-couch-party-btn]');
   if (btn) {
     e.preventDefault();
     e.stopPropagation();
     toggleCouchPartyPop(btn);
     return;
   }
-  const pop = document.getElementById('couch-party-pop');
-  if (pop && !pop.hidden && !pop.contains(e.target)) {
+  if (pop && !pop.hidden) {
     closeCouchPartyPop();
   }
-});
+}, true);
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {

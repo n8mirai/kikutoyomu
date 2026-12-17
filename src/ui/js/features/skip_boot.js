@@ -612,7 +612,7 @@ if ($('#local-vid-wrap')) {
     clearTimeout(localCinemaWakeTimer);
     localCinemaWakeTimer = 0;
     clearTimeout(localCinemaIdleTimer);
-    if (!$('#local-vid-wrap').classList.contains('gear-open') && !$('#local-vid-wrap').classList.contains('eps-open')) {
+    if (!$('#local-vid-wrap').classList.contains('gear-open') && !$('#local-vid-wrap').classList.contains('eps-open') && !$('#local-vid-wrap').classList.contains('party-open')) {
       $('#local-vid-wrap').classList.remove('cinema-show');
     }
   });
@@ -633,12 +633,15 @@ if ($('#lc-mute')) $('#lc-mute').onclick = e => {
   audio.muted = nextMuted;
   saveVolumePrefs(audio.volume || getSavedVolume(), nextMuted);
 };
-if ($('#lc-vol')) $('#lc-vol').oninput = e => {
-  const v01 = Math.max(0, Math.min(1, Number(e.target.value) / 100));
-  audio.muted = v01 <= 0;
-  audio.volume = v01;
-  saveVolumePrefs(v01, v01 <= 0);
-};
+if ($('#lc-vol')) {
+  $('#lc-vol').oninput = e => {
+    const v01 = Math.max(0, Math.min(1, Number(e.target.value) / 100));
+    audio.muted = v01 <= 0;
+    audio.volume = v01;
+    saveVolumePrefs(v01, v01 <= 0);
+  };
+  $('#lc-vol').addEventListener('change', e => e.currentTarget?.blur?.());
+}
 const lcScrub = $('#lc-scrub');
 if (lcScrub) {
   let lcScrubbing = false;

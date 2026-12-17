@@ -163,6 +163,8 @@ impl Default for AnkiConfig {
 pub struct UserPrefs {
     pub t1_highlight: bool,
     pub purple_guess: bool,
+    #[serde(default = "default_true")]
+    pub show_learning_hl: bool,
     pub cue_sounds: bool,
     pub auto_pause_lookup: bool,
     pub auto_scroll: bool,
@@ -227,6 +229,7 @@ impl Default for UserPrefs {
         Self {
             t1_highlight: true,
             purple_guess: true,
+            show_learning_hl: true,
             cue_sounds: true,
             auto_pause_lookup: true,
             auto_scroll: true,

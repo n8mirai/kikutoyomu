@@ -296,7 +296,7 @@ if ($('#yt-stage-fs')) {
     clearTimeout(ytCinemaWakeTimer);
     ytCinemaWakeTimer = 0;
     clearTimeout(cinemaIdleTimer);
-    if (!$('#yt-stage-fs').classList.contains('gear-open')) {
+    if (!$('#yt-stage-fs').classList.contains('gear-open') && !$('#yt-stage-fs').classList.contains('party-open')) {
       $('#yt-stage-fs').classList.remove('cinema-show');
     }
   });
@@ -320,17 +320,20 @@ if ($('#yc-mute')) $('#yc-mute').onclick = e => {
     saveVolumePrefs(getSavedVolume(), nextMuted);
   } catch {}
 };
-if ($('#yc-vol')) $('#yc-vol').oninput = e => {
-  const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
-  const v01 = pct / 100;
-  try {
-    if (ytPlayer?.setVolume) {
-      if (v01 > 0) ytPlayer.unMute?.();
-      ytPlayer.setVolume(pct);
-    }
-  } catch {}
-  saveVolumePrefs(v01, v01 <= 0);
-};
+if ($('#yc-vol')) {
+  $('#yc-vol').oninput = e => {
+    const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+    const v01 = pct / 100;
+    try {
+      if (ytPlayer?.setVolume) {
+        if (v01 > 0) ytPlayer.unMute?.();
+        ytPlayer.setVolume(pct);
+      }
+    } catch {}
+    saveVolumePrefs(v01, v01 <= 0);
+  };
+  $('#yc-vol').addEventListener('change', e => e.currentTarget?.blur?.());
+}
 const ycScrub = $('#yc-scrub');
 if (ycScrub) {
   let ycScrubbing = false;
@@ -426,7 +429,7 @@ function syncStageSubDock(isYt = false, force = false) {
   const chainSet = (typeof subChainSel !== 'undefined' && subChainSel[srcKey]) ? subChainSel[srcKey] : null;
   const isChained = !!(chainSet && chainSet.has(idxNum));
   const hasChain = !!(chainSet && chainSet.size > 0);
-  const starSig = `${userPrefs.hl_star_1!==false?1:0}${userPrefs.hl_star_2!==false?1:0}${userPrefs.hl_star_3!==false?1:0}${userPrefs.hl_star_4!==false?1:0}${userPrefs.hl_star_5!==false?1:0}`;
+  const starSig = `${userPrefs.hl_star_1!==false?1:0}${userPrefs.hl_star_2!==false?1:0}${userPrefs.hl_star_3!==false?1:0}${userPrefs.hl_star_4!==false?1:0}${userPrefs.hl_star_5!==false?1:0}${userPrefs.show_learning_hl!==false?1:0}`;
   const vSig = `${vocab.known.size}|${vocab.learning.size}|${vocab.ignored.size}|${vocab.priority.size}|${starSig}|${isChained?1:0}|${hasChain?1:0}`;
   const t1v = curRow.style.getPropertyValue('--t1-v') || '';
   const key = `${idxNum}|${curRow.className}|${t1v}|${starId}|${vSig}`;
@@ -524,7 +527,7 @@ function syncFullscreenOverlay() {
     const fsChainSet = (typeof subChainSel !== 'undefined' && subChainSel[fsSrcKey]) ? subChainSel[fsSrcKey] : null;
     const fsIsChained = !!(fsChainSet && fsIdxNum >= 0 && fsChainSet.has(fsIdxNum));
     const fsHasChain = !!(fsChainSet && fsChainSet.size > 0);
-    const starSig = `${userPrefs.hl_star_1!==false?1:0}${userPrefs.hl_star_2!==false?1:0}${userPrefs.hl_star_3!==false?1:0}${userPrefs.hl_star_4!==false?1:0}${userPrefs.hl_star_5!==false?1:0}`;
+    const starSig = `${userPrefs.hl_star_1!==false?1:0}${userPrefs.hl_star_2!==false?1:0}${userPrefs.hl_star_3!==false?1:0}${userPrefs.hl_star_4!==false?1:0}${userPrefs.hl_star_5!==false?1:0}${userPrefs.show_learning_hl!==false?1:0}`;
     const vSig = `${vocab.known.size}|${vocab.learning.size}|${vocab.ignored.size}|${vocab.priority.size}|${starSig}|${fsIsChained?1:0}|${fsHasChain?1:0}`;
     const key = curRow ? (curRow.dataset.subIdx + '|' + curRow.className + '|' + fsStarId + '|' + vSig) : '';
     if (subEl.dataset.curKey !== key) {

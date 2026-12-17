@@ -1582,6 +1582,7 @@ function setWordStatus(word, status, _unused = '', skipCompareRerender = false, 
 let userPrefs = {
   t1_highlight: true,
   purple_guess: true,
+  show_learning_hl: true,
   cue_sounds: true,
   auto_pause_lookup: true,
   auto_scroll: true,
@@ -1637,6 +1638,7 @@ const SUB_MODE_PREF_KEYS = [
   'hl_star_4',
   'hl_star_5',
   'purple_guess',
+  'show_learning_hl',
   'show_unknown_underlines',
   'show_grammar_underlines',
   'cue_sounds',
@@ -1755,6 +1757,7 @@ function applyUserPrefs(rebuildFeeds = false) {
   applyRoundedEdges(!!userPrefs.rounded_edges);
   document.body.classList.toggle('no-t1-hl', !userPrefs.t1_highlight);
   document.body.classList.toggle('no-purple-hl', !userPrefs.purple_guess);
+  document.body.classList.toggle('no-learning-hl', userPrefs.show_learning_hl === false);
   document.body.classList.toggle('no-dim-past', !userPrefs.dim_past_lines);
   document.body.classList.toggle('no-unk-ul', !userPrefs.show_unknown_underlines);
   document.body.classList.toggle('no-gram-ul', userPrefs.show_grammar_underlines === false);
@@ -1858,7 +1861,7 @@ function applyUserPrefs(rebuildFeeds = false) {
   if ($('#sg-stroke-size-row')) $('#sg-stroke-size-row').hidden = !strokeOn;
   $$('.sw[data-pref]').forEach(b => {
     const v = userPrefs[b.dataset.pref];
-    b.classList.toggle('on', (b.dataset.pref === 'sub_satin_on' || b.dataset.pref === 'show_trace' || b.dataset.pref === 'show_grammar_underlines') ? v !== false : !!v);
+    b.classList.toggle('on', (b.dataset.pref === 'sub_satin_on' || b.dataset.pref === 'show_trace' || b.dataset.pref === 'show_grammar_underlines' || b.dataset.pref === 'show_learning_hl') ? v !== false : !!v);
   });
   $$('.sg-star-btn[data-star-pref]').forEach(b => {
     b.classList.toggle('on', userPrefs[b.dataset.starPref] !== false);

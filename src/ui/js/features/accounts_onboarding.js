@@ -1538,7 +1538,18 @@ document.addEventListener('keydown', e => {
     if (hoveredTokEl) openDictPop(hoveredTokEl);
     return;
   }
-  const typing = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA');
+  const isTextInputEl = el => {
+    if (!el) return false;
+    if (el.isContentEditable) return true;
+    const tag = el.tagName;
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (tag === 'INPUT') {
+      const tp = String(el.type || 'text').toLowerCase();
+      return !['range', 'checkbox', 'radio', 'button', 'submit', 'reset'].includes(tp);
+    }
+    return false;
+  };
+  const typing = isTextInputEl(e.target) || isTextInputEl(document.activeElement);
   if (e.altKey && e.key === '1') { e.preventDefault(); selectedAnimeId = null; setTab('anime'); return; }
   if (e.altKey && e.key === '2') { e.preventDefault(); setTab('yt'); return; }
   if (e.altKey && e.key === '3') { e.preventDefault(); setTab('books'); return; }
@@ -1601,30 +1612,35 @@ document.addEventListener('keydown', e => {
     if (e.key === '3' || e.key === '#') { tagAndRefresh('unknown'); return; }
     if (e.key === '4' || e.key === '$') { tagAndRefresh('ignore'); return; }
   }
-  // Ctrl + ArrowLeft / ArrowRight: snap previous or next subtitle directly to current playhead!
-  if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-    const hasSubPlayer = (curTab === 'subs' && subCues.length > 0)
-      || (curTab === 'yt-play' && ytCues.length > 0)
-      || (activeMediaSource === 'local' && subCues.length > 0)
-      || (activeMediaSource === 'yt' && ytCues.length > 0);
-    if (hasSubPlayer && typeof snapSubtitleToPlayhead === 'function') {
+  // Ctrl + ←/→ OR Shift + ←/→ (macOS-safe, since macOS Mission Control steals Ctrl+Arrows!):
+  // snap previous or next subtitle directly to the current playhead!
+  const isArrowL = e.key === 'ArrowLeft' || e.code === 'ArrowLeft';
+  const isArrowR = e.key === 'ArrowRight' || e.code === 'ArrowRight';
+  const hasSubCues = (curTab === 'subs' && subCues.length > 0)
+    || (curTab === 'yt-play' && ytCues.length > 0)
+    || (activeMediaSource === 'local' && subCues.length > 0)
+    || (activeMediaSource === 'yt' && ytCues.length > 0);
+  const hasAnyPlayer = hasSubCues
+    || (curTab === 'subs' && !!currentTrack)
+    || (curTab === 'yt-play' && !!ytCurrentVideo)
+    || (activeMediaSource === 'local' && !!currentTrack)
+    || (activeMediaSource === 'yt' && !!ytCurrentVideo);
+  if ((e.ctrlKey || e.shiftKey) && !e.metaKey && !e.altKey && (isArrowL || isArrowR)) {
+    if (hasSubCues && typeof snapSubtitleToPlayhead === 'function') {
       e.preventDefault();
-      snapSubtitleToPlayhead(e.key === 'ArrowLeft' ? -1 : 1);
+      e.stopPropagation();
+      snapSubtitleToPlayhead(isArrowL ? -1 : 1);
       return;
     }
   }
   // Subtitle package stepping (A / D and ArrowLeft / ArrowRight) & 1-key Card Mining (C)
-  if (!e.metaKey && !e.ctrlKey && !e.altKey) {
-    const hasSubPlayer = (curTab === 'subs' && subCues.length > 0)
-      || (curTab === 'yt-play' && ytCues.length > 0)
-      || (activeMediaSource === 'local' && subCues.length > 0)
-      || (activeMediaSource === 'yt' && ytCues.length > 0);
-    if (hasSubPlayer && (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft')) {
+  if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+    if (hasAnyPlayer && (e.key === 'a' || e.key === 'A' || isArrowL)) {
       e.preventDefault();
       stepSubtitleCue(-1);
       return;
     }
-    if (hasSubPlayer && (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight')) {
+    if (hasAnyPlayer && (e.key === 'd' || e.key === 'D' || isArrowR)) {
       e.preventDefault();
       stepSubtitleCue(1);
       return;
@@ -1635,7 +1651,7 @@ document.addEventListener('keydown', e => {
         mineDictLookup($('#dict-pop [data-pop-mine]') || $('#pip-dict-body [data-pop-mine]'));
         return;
       }
-      if (hasSubPlayer) {
+      if (hasSubCues) {
         e.preventDefault();
         const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
         const fsBtn = isFs ? (document.fullscreenElement || document.webkitFullscreenElement).querySelector('[data-fs-mine]') : null;

@@ -2579,6 +2579,9 @@ function rebuildYtFeed() {
     frag.appendChild(createSubRowEl(ytCues[i], i, submerged));
   }
   feed.appendChild(frag);
+  if (typeof applyLearningHighlightCooldown === 'function') {
+    applyLearningHighlightCooldown(feed, ytCues, typeof getActiveSubEpKey === 'function' ? getActiveSubEpKey(true) : '');
+  }
   applyYtCueStates(false);
 }
 
@@ -2608,6 +2611,9 @@ function applyYtCueStates(forceScroll = false) {
     }
     r.classList.toggle('cur', isCur);
     r.classList.toggle('past', !isCur && isPast);
+    if (isCur && !wasCur && ytAdapter.isPlaying() && typeof recordLiveLearningHighlight === 'function') {
+      recordLiveLearningHighlight(r, typeof getActiveSubEpKey === 'function' ? getActiveSubEpKey(true) : '');
+    }
     if (wasSub && !shouldSub && isCur) {
       if (r.classList.contains('has-priority')) playPriorityChime();
       else if (r.classList.contains('t1') && !r.classList.contains('star-hl-none')) playT1Ping(parseFloat(r.dataset.t1Score || '0.85'));
@@ -3560,7 +3566,7 @@ function handlePrefControlClick(e) {
   const sw = e.target.closest('.sw[data-pref]');
   if (!sw) return false;
   const k = sw.dataset.pref;
-  const curVal = (k === 'sub_satin_on' || k === 'show_trace' || k === 'show_grammar_underlines') ? (userPrefs[k] !== false) : !!userPrefs[k];
+  const curVal = (k === 'sub_satin_on' || k === 'show_trace' || k === 'show_grammar_underlines' || k === 'show_learning_hl') ? (userPrefs[k] !== false) : !!userPrefs[k];
   userPrefs[k] = !curVal;
   applyUserPrefs(k === 'reveal_all_lines');
   if (k === 'auto_scroll' && userPrefs.auto_scroll) {
@@ -3707,13 +3713,15 @@ function applyLiveSubOffsetDelta(delta) {
   if ($('#sg-off-val')) $('#sg-off-val').textContent = `${off > 0 ? '+' : ''}${off.toFixed(1)}s`;
 }
 
-// Ctrl + ArrowLeft / ArrowRight: snap previous (-1) or next (+1) subtitle directly to current playhead!
+// Ctrl + ←/→ or Shift + ←/→: snap previous (-1) or next (+1) subtitle directly to current playhead!
 function snapSubtitleToPlayhead(dir) {
-  const isYt = curTab === 'yt-play' || (curTab !== 'subs' && activeMediaSource === 'yt');
+  const isYt = activeMediaSource === 'yt'
+    ? (typeof ytCues !== 'undefined' && ytCues.length > 0)
+    : (curTab === 'yt-play' && typeof ytCues !== 'undefined' && ytCues.length > 0);
   const cues = isYt ? (typeof ytCues !== 'undefined' ? ytCues : []) : (typeof subCues !== 'undefined' ? subCues : []);
   if (!cues || !cues.length) return false;
   const playhead = isYt ? (Number(ytAdapter.getTime()) || 0) : (Number(audio.currentTime) || 0);
-  const curOff = isYt ? ytOffset : subOffset;
+  const curOff = Number(isYt ? ytOffset : subOffset) || 0;
   const tSub = playhead + curOff;
 
   let activeIdx = -1;
@@ -3756,6 +3764,7 @@ function snapSubtitleToPlayhead(dir) {
     }
     updateYtHeadUI();
     syncYtSubtitles(true);
+    if (typeof syncStageSubDock === 'function') syncStageSubDock(true, true);
     if (typeof updateSubChainUI === 'function') updateSubChainUI('youtube');
   } else {
     subOffset = nextOff;
@@ -3767,8 +3776,10 @@ function snapSubtitleToPlayhead(dir) {
     }
     updateSubHeadUI();
     syncSubtitleToAudio(true);
+    if (typeof syncStageSubDock === 'function') syncStageSubDock(false, true);
     if (typeof updateSubChainUI === 'function') updateSubChainUI('anime');
   }
+  if (typeof syncFullscreenOverlay === 'function') syncFullscreenOverlay();
   if ($('#sg-off-val')) $('#sg-off-val').textContent = `${nextOff > 0 ? '+' : ''}${nextOff.toFixed(1)}s`;
   const preview = String(targetCue.text || '').replace(/\s+/g, ' ').trim().slice(0, 26);
   toast(`⏱ Synced ${dir < 0 ? 'prev' : 'next'} sub (${nextOff > 0 ? '+' : ''}${nextOff.toFixed(1)}s)${preview ? ` · ${preview}` : ''}`);
