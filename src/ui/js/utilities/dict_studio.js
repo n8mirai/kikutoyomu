@@ -2247,16 +2247,16 @@ async function fetchWordContinuumCached(word, reading = '') {
 
 function apApplyMagneticDetent(rawRatio) {
   const r = Math.max(0, Math.min(1, Number(rawRatio) || 0));
-  if (r <= 0.015) return 0;
-  if (r >= 0.985) return 1;
-  // Soft magnetic resistance around regime thresholds (0.30 and 0.70)
-  if (Math.abs(r - 0.30) <= 0.025) {
-    return Math.round((0.30 + (r - 0.30) * 0.24) * 100) / 100;
+  if (r <= 0.012) return 0;
+  if (r >= 0.988) return 1;
+  // Subtle velvet magnetic resistance around regime thresholds (0.30 and 0.70) without staircase quantization
+  if (Math.abs(r - 0.30) <= 0.015) {
+    return 0.30 + (r - 0.30) * 0.55;
   }
-  if (Math.abs(r - 0.70) <= 0.025) {
-    return Math.round((0.70 + (r - 0.70) * 0.24) * 100) / 100;
+  if (Math.abs(r - 0.70) <= 0.015) {
+    return 0.70 + (r - 0.70) * 0.55;
   }
-  return Math.round(r * 100) / 100;
+  return r;
 }
 
 function apPlayContinuumDetentTick(band) {
@@ -2325,31 +2325,40 @@ function buildDictContinuumBarHtml(word, data, extraCls = '') {
 
 function updateContinuumBarLive(bar, prob, detentPulse = false) {
   if (!bar) return;
-  const p = Math.max(0, Math.min(1, Math.round(Number(prob) * 100) / 100));
-  const pct = Math.round(p * 100);
+  const raw = Math.max(0, Math.min(1, Number(prob) || 0));
+  const p = Math.round(raw * 100) / 100;
+  const pctStr = (raw * 100).toFixed(2);
   const band = apBandForProb(p);
   bar.dataset.contProb = p.toFixed(2);
-  bar.classList.remove('band-unknown', 'band-learning', 'band-known');
-  bar.classList.add(`band-${band}`);
-  bar.classList.toggle('is-full', p >= 0.99);
-  const valEl = bar.querySelector('.dict-cont-val');
-  if (valEl) valEl.textContent = p.toFixed(2);
-  const fillEl = bar.querySelector('.dict-cont-fill');
-  if (fillEl) fillEl.style.width = `${pct}%`;
-  const thumbEl = bar.querySelector('.dict-cont-thumb');
+  if (!bar.classList.contains(`band-${band}`)) {
+    bar.classList.remove('band-unknown', 'band-learning', 'band-known');
+    bar.classList.add(`band-${band}`);
+  }
+  bar.classList.toggle('is-full', raw >= 0.99);
+  const valEl = bar._cValEl || (bar._cValEl = bar.querySelector('.dict-cont-val'));
+  if (valEl) {
+    const txt = p.toFixed(2);
+    if (valEl.textContent !== txt) valEl.textContent = txt;
+  }
+  const fillEl = bar._cFillEl || (bar._cFillEl = bar.querySelector('.dict-cont-fill'));
+  if (fillEl) fillEl.style.width = `${pctStr}%`;
+  const thumbEl = bar._cThumbEl || (bar._cThumbEl = bar.querySelector('.dict-cont-thumb'));
   if (thumbEl) {
-    thumbEl.style.left = `${pct}%`;
-    thumbEl.classList.toggle('at-edge', p <= 0.02 || p >= 0.95);
+    thumbEl.style.left = `${pctStr}%`;
+    thumbEl.classList.toggle('at-edge', raw <= 0.015 || raw >= 0.96);
     if (detentPulse) {
       thumbEl.classList.remove('is-detent');
-      void thumbEl.offsetWidth;
-      thumbEl.classList.add('is-detent');
-      setTimeout(() => thumbEl.classList.remove('is-detent'), 230);
+      requestAnimationFrame(() => thumbEl.classList.add('is-detent'));
+      clearTimeout(thumbEl._detentT);
+      thumbEl._detentT = setTimeout(() => thumbEl.classList.remove('is-detent'), 190);
     }
   }
-  const bandEl = bar.querySelector('.dict-cont-band');
-  if (bandEl) bandEl.textContent = apBandLabel(band);
-  const trackEl = bar.querySelector('.dict-cont-track');
+  const bandEl = bar._cBandEl || (bar._cBandEl = bar.querySelector('.dict-cont-band'));
+  if (bandEl) {
+    const lbl = apBandLabel(band);
+    if (bandEl.textContent !== lbl) bandEl.textContent = lbl;
+  }
+  const trackEl = bar._cTrackEl || (bar._cTrackEl = bar.querySelector('.dict-cont-track'));
   if (trackEl) trackEl.setAttribute('aria-valuenow', p.toFixed(2));
 }
 
@@ -2441,11 +2450,15 @@ function bindContinuumDrag(rootEl) {
 
     e.preventDefault();
     const startX = e.clientX;
+    const trackRect = track.getBoundingClientRect();
     let moved = false;
     let committed = false;
+    let rafId = 0;
+    let latestClientX = startX;
     const word = bar.dataset.contWord || '';
     let lastBand = apBandForProb(Number(bar.dataset.contProb || 0));
     let curProb = Number(bar.dataset.contProb || 0);
+    bar.classList.add('is-pressing');
 
     // Warm AudioContext quietly on pointerdown so crossing ticks fire cleanly
     try {
@@ -2456,14 +2469,10 @@ function bindContinuumDrag(rootEl) {
       }
     } catch {}
 
-    const onMove = ev => {
-      if (!moved && Math.abs(ev.clientX - startX) < 5) return;
-      if (!moved) {
-        moved = true;
-        bar.classList.add('is-dragging');
-        try { track.setPointerCapture(ev.pointerId); } catch {}
-      }
-      curProb = probFromPointer(track, ev.clientX);
+    const applyFrame = () => {
+      rafId = 0;
+      if (committed || !trackRect.width) return;
+      curProb = apApplyMagneticDetent((latestClientX - trackRect.left) / trackRect.width);
       const curBand = apBandForProb(curProb);
       const crossed = curBand !== lastBand;
       updateContinuumBarLive(bar, curProb, crossed);
@@ -2474,21 +2483,37 @@ function bindContinuumDrag(rootEl) {
       }
     };
 
+    const onMove = ev => {
+      latestClientX = ev.clientX;
+      if (!moved && Math.abs(latestClientX - startX) < 3) return;
+      if (!moved) {
+        moved = true;
+        bar.classList.add('is-dragging');
+        try { track.setPointerCapture(ev.pointerId); } catch {}
+      }
+      if (!rafId) rafId = requestAnimationFrame(applyFrame);
+    };
+
     const onEnd = ev => {
       if (committed) return;
       committed = true;
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onEnd);
       window.removeEventListener('pointercancel', onEnd);
       track.removeEventListener('lostpointercapture', onEnd);
+      bar.classList.remove('is-pressing', 'is-dragging');
       if (!moved) return;
-      bar.classList.remove('is-dragging');
+      if (ev && typeof ev.clientX === 'number' && trackRect.width) {
+        curProb = apApplyMagneticDetent((ev.clientX - trackRect.left) / trackRect.width);
+      }
+      const finalRounded = Math.round(curProb * 100) / 100;
       try { if (ev && typeof ev.pointerId === 'number' && track.hasPointerCapture(ev.pointerId)) track.releasePointerCapture(ev.pointerId); } catch {}
       // Suppress trailing synthetic click on underlying status button after a drag scrub
       const swallowClick = ce => { ce.preventDefault(); ce.stopImmediatePropagation(); };
       bar.addEventListener('click', swallowClick, { capture: true, once: true });
       setTimeout(() => bar.removeEventListener('click', swallowClick, { capture: true }), 90);
-      commitContinuumBarValue(bar, word, curProb);
+      commitContinuumBarValue(bar, word, finalRounded);
     };
 
     window.addEventListener('pointermove', onMove);
@@ -2536,15 +2561,35 @@ function dsBindRailRowDrag(listEl) {
 
     const startX = e.clientX;
     const startY = e.clientY;
+    const rowRect = row.getBoundingClientRect();
     let scrubbing = false;
     let aborted = false;
     let committed = false;
+    let rafId = 0;
+    let latestClientX = startX;
     let curProb = Number(row.dataset.contProb || 0);
     let lastBand = apBandForProb(curProb);
 
+    const applyRowFrame = () => {
+      rafId = 0;
+      if (committed || aborted || !rowRect.width) return;
+      curProb = apApplyMagneticDetent((latestClientX - rowRect.left) / rowRect.width);
+      const curBand = apBandForProb(curProb);
+      const crossed = curBand !== lastBand;
+      dsSyncRailRowLive(canon, curProb, curBand);
+      document.querySelectorAll(`.dict-cont-bar[data-cont-word="${CSS.escape(canon)}"]`).forEach(bar => {
+        updateContinuumBarLive(bar, curProb, crossed);
+      });
+      if (crossed) {
+        apPlayContinuumDetentTick(curBand);
+        lastBand = curBand;
+      }
+    };
+
     const onMove = ev => {
       if (aborted) return;
-      const dx = ev.clientX - startX;
+      latestClientX = ev.clientX;
+      const dx = latestClientX - startX;
       const dy = ev.clientY - startY;
       if (!scrubbing) {
         if (Math.abs(dy) >= 8 && Math.abs(dy) >= Math.abs(dx)) {
@@ -2564,22 +2609,11 @@ function dsBindRailRowDrag(listEl) {
           }
         } catch {}
       }
-      const r = row.getBoundingClientRect();
-      if (!r.width) return;
-      curProb = apApplyMagneticDetent((ev.clientX - r.left) / r.width);
-      const curBand = apBandForProb(curProb);
-      const crossed = curBand !== lastBand;
-      dsSyncRailRowLive(canon, curProb, curBand);
-      document.querySelectorAll(`.dict-cont-bar[data-cont-word="${CSS.escape(canon)}"]`).forEach(bar => {
-        updateContinuumBarLive(bar, curProb, crossed);
-      });
-      if (crossed) {
-        apPlayContinuumDetentTick(curBand);
-        lastBand = curBand;
-      }
+      if (!rafId) rafId = requestAnimationFrame(applyRowFrame);
     };
 
     const cleanup = () => {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
@@ -2592,12 +2626,16 @@ function dsBindRailRowDrag(listEl) {
       cleanup();
       if (!scrubbing) return;
       row.classList.remove('is-scrubbing');
+      if (ev && typeof ev.clientX === 'number' && rowRect.width) {
+        curProb = apApplyMagneticDetent((ev.clientX - rowRect.left) / rowRect.width);
+      }
+      const finalRounded = Math.round(curProb * 100) / 100;
       try { if (ev && typeof ev.pointerId === 'number' && row.hasPointerCapture(ev.pointerId)) row.releasePointerCapture(ev.pointerId); } catch {}
       const swallowClick = ce => { ce.preventDefault(); ce.stopImmediatePropagation(); };
       row.addEventListener('click', swallowClick, { capture: true, once: true });
       setTimeout(() => row.removeEventListener('click', swallowClick, { capture: true }), 100);
       const cap = document.querySelector(`.dict-cont-bar[data-cont-word="${CSS.escape(canon)}"]`);
-      commitContinuumBarValue(cap, canon, curProb);
+      commitContinuumBarValue(cap, canon, finalRounded);
     };
 
     window.addEventListener('pointermove', onMove);

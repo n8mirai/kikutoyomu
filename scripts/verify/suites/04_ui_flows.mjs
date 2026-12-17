@@ -537,27 +537,105 @@ export async function runUiFlowsSuite(ctx) {
     `pills=[${pillBefore.btns.join(',')}], drift=${pillDrift}px, connected=${ankiHub.connected}, decks=${ankiHub.deckRows}, overflow=${ankiHub.overflow}px`,
   );
 
-  // 8b. Platform-wide adjustable fault-line splitters (/sweep pane-splitters ratchet)
-  const faultSweep = await cdp.eval(`(() => {
+  // 8b. Platform-wide adjustable fault-line splitters (/sweep pane-splitters + /fix compact-viewport ratchet)
+  const faultSweep = await cdp.eval(`(async () => {
     const ids = ['local-v-splitter', 'local-h-splitter', 'yt-v-splitter', 'yt-h-splitter', 'books-v-splitter', 'cards-v-splitter', 'forge-v-splitter'];
     const present = ids.filter(id => !!document.getElementById(id));
     const appBound = ['books-v-splitter', 'cards-v-splitter', 'forge-v-splitter']
       .filter(id => !!document.getElementById(id)?.dataset?.flBound);
-    // Exercise live resize + reset on books-rail fault line
+    // Exercise live rendered width on Grammar Dict rail inside a compact 720px tile (561..960px container query!)
     let resizedOk = false;
-    if (typeof syncAppFaultLineState === 'function') {
-      syncAppFaultLineState('books-rail', { size: 340, locked: null }, false);
+    let renderedW = 0;
+    const vBooks = document.getElementById('v-books');
+    const rail = document.querySelector('#v-books .books-left-rail');
+    if (typeof setTab === 'function') setTab('books');
+    if (typeof setDictStudioMode === 'function') setDictStudioMode('grammar');
+    await new Promise(r => setTimeout(r, 250));
+    const prevWStyle = vBooks ? vBooks.style.width : '';
+    if (vBooks && vBooks.classList.contains('sangos-tile')) vBooks.style.width = '720px';
+    if (typeof syncAppFaultLineState === 'function' && rail) {
+      syncAppFaultLineState('books-rail', { size: 312, locked: null }, false);
+      await new Promise(r => requestAnimationFrame(r));
       const w1 = document.getElementById('books-unified-shell')?.style.getPropertyValue('--books-rail-w');
+      renderedW = Math.round(rail.getBoundingClientRect().width);
       syncAppFaultLineState('books-rail', { size: null, locked: null }, false);
       const w2 = document.getElementById('books-unified-shell')?.style.getPropertyValue('--books-rail-w');
-      resizedOk = (w1 === '340px' && !w2);
+      resizedOk = (w1 === '312px' && !w2 && Math.abs(renderedW - 312) <= 4);
     }
-    return { presentCount: present.length, expected: ids.length, appBoundCount: appBound.length, resizedOk };
+    if (vBooks && vBooks.classList.contains('sangos-tile')) vBooks.style.width = prevWStyle;
+    return { presentCount: present.length, expected: ids.length, appBoundCount: appBound.length, resizedOk, renderedW };
   })()`);
   reporter.check(
-    'Platform-wide adjustable fault-line splitters bound across Media, Dict/Grammar, Cards & Forge',
+    'Platform-wide adjustable fault-line splitters bound & actually resize rendered Grammar Dict rail in compact tiles',
     faultSweep.presentCount === faultSweep.expected && faultSweep.appBoundCount === 3 && faultSweep.resizedOk,
-    `splitters=${faultSweep.presentCount}/${faultSweep.expected}, appBound=${faultSweep.appBoundCount}/3, liveResize=${faultSweep.resizedOk}`,
+    `splitters=${faultSweep.presentCount}/${faultSweep.expected}, appBound=${faultSweep.appBoundCount}/3, renderedW=${faultSweep.renderedW}px, liveResize=${faultSweep.resizedOk}`,
+  );
+
+  // 8c. Grammar Dict zero-jitter instant click & Known spine relocation ratchet (/fix)
+  const grammarRatchet = await cdp.eval(`(async () => {
+    if (typeof setTab === 'function') setTab('books');
+    if (typeof setDictStudioMode === 'function') setDictStudioMode('grammar');
+    if (typeof dgSetViewMode === 'function') dgSetViewMode('notes');
+    for (let i = 0; i < 20; i++) {
+      if (document.querySelectorAll('#dg-spine-list .dg-spine-row').length >= 6) break;
+      await new Promise(r => setTimeout(r, 150));
+    }
+    const listEl = document.getElementById('dg-spine-list');
+    const rows = [...document.querySelectorAll('#dg-spine-list .dg-spine-row')];
+    if (!listEl || rows.length < 4) return { ready: false, count: rows.length };
+
+    // 1. Click a visible row inside #dg-spine-list -> instant focus lock (zero smooth-scroll hijack, zero spine scroll jitter!)
+    const listRect = listEl.getBoundingClientRect();
+    const visibleRows = rows.filter(r => {
+      const rr = r.getBoundingClientRect();
+      return rr.top >= listRect.top + 8 && rr.bottom <= listRect.bottom - 8 && !r.classList.contains('is-focus');
+    });
+    const targetRow = visibleRows[1] || visibleRows[0] || rows[1];
+    const clickId = targetRow.dataset.dgSpineRow;
+    const scrollBefore = listEl.scrollTop;
+    targetRow.querySelector('.dg-spine-item')?.click();
+    await new Promise(r => setTimeout(r, 380));
+    const focusLocked = (typeof dgFocusedId !== 'undefined' && dgFocusedId === clickId);
+    const scrollJitter = Math.abs(listEl.scrollTop - scrollBefore);
+
+    // 2. Verify "Up next" rows are sorted descending by closeness to Known (continuum_prob)!
+    const divBefore = listEl.querySelector('.dg-spine-divider:not(.is-ign)');
+    const upRows = rows.filter(r => !r.classList.contains('is-settled') && !r.classList.contains('is-ignored'));
+    let upNextSortedByCloseness = true;
+    for (let i = 1; i < upRows.length; i++) {
+      const prevP = Number(upRows[i - 1].dataset.contProb || '0');
+      const curP = Number(upRows[i].dataset.contProb || '0');
+      const prevPri = (typeof dgSpine !== 'undefined' && dgSpine.find(s => s.id === upRows[i - 1].dataset.dgSpineRow)?.priority) ? 1 : 0;
+      const curPri = (typeof dgSpine !== 'undefined' && dgSpine.find(s => s.id === upRows[i].dataset.dgSpineRow)?.priority) ? 1 : 0;
+      if (prevPri === curPri && curP > prevP + 0.005) { upNextSortedByCloseness = false; break; }
+    }
+
+    // 3. Mark an unsettled token Known -> immediately moves ABOVE .dg-spine-divider ('Up next'), then restore!
+    const upRow = upRows[0];
+    let movedAbove = false;
+    let movedBackBelow = false;
+    if (upRow && typeof dgPersistGrammarState === 'function') {
+      const gid = upRow.dataset.dgSpineRow;
+      const origState = (typeof dgSpine !== 'undefined' && dgSpine.find(s => s.id === gid)?.state) || 'unseen';
+      const origProb = Number(upRow.dataset.contProb || '0.08');
+      await dgPersistGrammarState(gid, 'settled', false, 1.0);
+      await new Promise(r => setTimeout(r, 120));
+      const rowKnown = listEl.querySelector('.dg-spine-row[data-dg-spine-row="' + CSS.escape(gid) + '"]');
+      const divNow = listEl.querySelector('.dg-spine-divider:not(.is-ign)');
+      movedAbove = !!(rowKnown && rowKnown.classList.contains('is-settled') && (!divNow || !!(rowKnown.compareDocumentPosition(divNow) & Node.DOCUMENT_POSITION_FOLLOWING)));
+      // Restore cleanly so live user state is untouched!
+      await dgPersistGrammarState(gid, origState, false, origProb);
+      await new Promise(r => setTimeout(r, 120));
+      const rowRestored = listEl.querySelector('.dg-spine-row[data-dg-spine-row="' + CSS.escape(gid) + '"]');
+      const divAfter = listEl.querySelector('.dg-spine-divider:not(.is-ign)');
+      movedBackBelow = !!(rowRestored && !rowRestored.classList.contains('is-settled') && (!divAfter || !!(divAfter.compareDocumentPosition(rowRestored) & Node.DOCUMENT_POSITION_FOLLOWING)));
+    }
+    return { ready: true, clickId, focusLocked, scrollJitter, hadDivider: !!divBefore, upNextSortedByCloseness, movedAbove, movedBackBelow };
+  })()`);
+  reporter.check(
+    'Grammar Dict: instant zero-jitter click, Up next sorted by closeness & Known relocates above Up next',
+    grammarRatchet.ready && grammarRatchet.focusLocked && grammarRatchet.scrollJitter <= 2 && grammarRatchet.upNextSortedByCloseness && grammarRatchet.movedAbove && grammarRatchet.movedBackBelow,
+    `focusLocked=${grammarRatchet.focusLocked}, jitter=${grammarRatchet.scrollJitter}px, closenessSorted=${grammarRatchet.upNextSortedByCloseness}, movedAbove=${grammarRatchet.movedAbove}, restoredBelow=${grammarRatchet.movedBackBelow}`,
   );
 
   // 9. Zero runtime JS exceptions, console errors, or unexpected 4xx/5xx API failures across all flows!

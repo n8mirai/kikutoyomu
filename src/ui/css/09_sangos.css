@@ -2165,8 +2165,13 @@
     }
   }
   @container sangos-tile (min-width: 561px) and (max-width: 960px) {
-    #v-books .books-left-rail { --books-rail-w: 224px; }
-    #v-cards .cs-shell { --cs-rail-w: 236px; }
+    body.sangos-on #v-books > .books-unified-shell:not(.is-rail-collapsed) > .books-left-rail {
+      width: var(--books-rail-w, 224px) !important;
+      flex: 0 0 var(--books-rail-w, 224px) !important;
+    }
+    body.sangos-on #v-cards > .cs-shell:not(.is-rail-collapsed) {
+      grid-template-columns: minmax(0, 1fr) 10px var(--cs-rail-w, 236px);
+    }
   }
 
   /* =========================================================================

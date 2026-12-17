@@ -1171,9 +1171,19 @@ function registerAppFaultLine(id, cfg) {
   const unlockPullPx = cfg.unlockPullPx ?? 24;
   let drag = null;
 
+  const canDragFaultLine = () => {
+    if (!splitter || !splitter.isConnected) return false;
+    if (getComputedStyle(splitter).display === 'none') return false;
+    const cont = typeof cfg.container === 'function' ? cfg.container() : cfg.container;
+    if (!cont) return window.innerWidth >= minVp;
+    const rect = cont.getBoundingClientRect();
+    const span = axis === 'v' ? rect.width : rect.height;
+    return span >= 280;
+  };
+
   splitter.addEventListener('pointerdown', e => {
     if (e.button !== 0 && e.pointerType !== 'touch') return;
-    if (window.innerWidth < minVp) return;
+    if (!canDragFaultLine()) return;
     e.preventDefault();
     e.stopPropagation();
     const st = getAppFaultLineState(id);
@@ -1195,7 +1205,7 @@ function registerAppFaultLine(id, cfg) {
   splitter.addEventListener('dblclick', e => {
     e.preventDefault();
     e.stopPropagation();
-    if (window.innerWidth < minVp) return;
+    if (!canDragFaultLine()) return;
     const st = getAppFaultLineState(id);
     const curLocked = typeof cfg.getLocked === 'function' ? cfg.getLocked(st) : st.locked;
     if (curLocked) {
@@ -1218,7 +1228,10 @@ function registerAppFaultLine(id, cfg) {
     const usableStart = (axis === 'v' ? rect.left : rect.top) + startInset;
     const usableEnd = axis === 'v' ? rect.right : rect.bottom;
     const usableLen = usableEnd - usableStart;
-    if (usableLen < minPrimary + 120) return;
+    // Adapt minPrimary/minSecondary cleanly on compact Sangoland tiles so fault lines ALWAYS drag smoothly!
+    const effMinPrimary = Math.min(minPrimary, Math.max(140, Math.round(usableLen * 0.26)));
+    const effMinSecondary = Math.min(minSecondary, Math.max(160, Math.round(usableLen * 0.36)));
+    if (usableLen < effMinPrimary + 80) return;
 
     const pos = axis === 'v' ? e.clientX : e.clientY;
     const startPos = axis === 'v' ? drag.startX : drag.startY;
@@ -1246,15 +1259,17 @@ function registerAppFaultLine(id, cfg) {
       if (typeof cfg.onUnlock === 'function') cfg.onUnlock(st);
     }
 
-    const maxPrimary = Math.max(minPrimary, Math.round(usableLen - minSecondary));
-    if (snapStartPx !== null && distFromStart < snapStartPx) {
+    const effSnapStart = snapStartPx !== null ? Math.min(snapStartPx, Math.round(effMinPrimary * 0.72)) : null;
+    const effSnapEnd = snapEndPx !== null ? Math.min(snapEndPx, Math.round(effMinSecondary * 0.72)) : null;
+    const maxPrimary = Math.max(effMinPrimary, Math.round(usableLen - effMinSecondary));
+    if (effSnapStart !== null && distFromStart < effSnapStart) {
       drag.willSnap = 'start';
       splitter.classList.add('will-snap', 'tip-right');
       if (tip) tip.textContent = `← Hide ${cfg.labels?.primary || 'Left'}`;
       st.locked = null;
-      st.size = minPrimary;
+      st.size = effMinPrimary;
       applyAppFaultLine(id, true);
-    } else if (snapEndPx !== null && distFromEnd < snapEndPx) {
+    } else if (effSnapEnd !== null && distFromEnd < effSnapEnd) {
       drag.willSnap = 'end';
       splitter.classList.add('will-snap');
       splitter.classList.remove('tip-right');
@@ -1267,7 +1282,7 @@ function registerAppFaultLine(id, cfg) {
       splitter.classList.remove('will-snap', 'tip-right');
       if (tip) tip.textContent = '';
       st.locked = null;
-      st.size = Math.max(minPrimary, Math.min(maxPrimary, Math.round(distFromStart)));
+      st.size = Math.max(effMinPrimary, Math.min(maxPrimary, Math.round(distFromStart)));
       applyAppFaultLine(id, true);
     }
   });
@@ -1596,7 +1611,7 @@ function loadPlayerPaneStates() {
         onApply: ({ size, locked }) => {
           const collapsed = locked === 'start';
           booksShell.classList.toggle('is-rail-collapsed', collapsed);
-          if (!collapsed && typeof size === 'number' && isFinite(size) && size >= 210) {
+          if (!collapsed && typeof size === 'number' && isFinite(size) && size >= 140) {
             booksShell.style.setProperty('--books-rail-w', `${Math.round(size)}px`);
           } else {
             booksShell.style.removeProperty('--books-rail-w');
@@ -1605,7 +1620,7 @@ function loadPlayerPaneStates() {
       });
       const toggleBooksRail = () => {
         const vBooks = $('#v-books');
-        const isNarrowTile = !!(vBooks && vBooks.classList.contains('sangos-tile') && vBooks.getBoundingClientRect().width <= 680);
+        const isNarrowTile = !!(vBooks && vBooks.classList.contains('sangos-tile') && vBooks.getBoundingClientRect().width <= 560);
         if (isNarrowTile) {
           vBooks.classList.toggle('sangos-show-rail');
           return;
@@ -1638,7 +1653,7 @@ function loadPlayerPaneStates() {
           cardsShell.classList.toggle('is-rail-collapsed', collapsed);
           if (!collapsed && typeof size === 'number' && isFinite(size)) {
             const totalW = cardsShell.getBoundingClientRect().width;
-            const railW = totalW > 0 ? Math.max(250, Math.min(580, Math.round(totalW - size))) : null;
+            const railW = totalW > 0 ? Math.max(160, Math.min(580, Math.round(totalW - size))) : null;
             if (railW) cardsShell.style.setProperty('--cs-rail-w', `${railW}px`);
           } else {
             cardsShell.style.removeProperty('--cs-rail-w');
@@ -1665,7 +1680,7 @@ function loadPlayerPaneStates() {
           forgeWs.classList.toggle('is-rail-collapsed', collapsed);
           if (!collapsed && typeof size === 'number' && isFinite(size)) {
             const totalW = forgeWs.getBoundingClientRect().width;
-            const railW = totalW > 0 ? Math.max(260, Math.min(580, Math.round(totalW - size))) : null;
+            const railW = totalW > 0 ? Math.max(160, Math.min(580, Math.round(totalW - size))) : null;
             if (railW) forgeWs.style.setProperty('--ef-triage-w', `${railW}px`);
           } else {
             forgeWs.style.removeProperty('--ef-triage-w');
@@ -1690,7 +1705,7 @@ function loadPlayerPaneStates() {
         onApply: ({ size, locked }) => {
           const collapsed = locked === 'start';
           dmPane.classList.toggle('is-dm-rail-collapsed', collapsed);
-          if (!collapsed && typeof size === 'number' && isFinite(size) && size >= 196) {
+          if (!collapsed && typeof size === 'number' && isFinite(size) && size >= 140) {
             dmPane.style.setProperty('--dm-rail-w', `${Math.round(size)}px`);
           } else {
             dmPane.style.removeProperty('--dm-rail-w');

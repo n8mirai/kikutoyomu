@@ -1533,18 +1533,249 @@
   border-bottom-color:var(--acc);
 }
 
-/* Editorial Intuition Prose */
+/* Editorial Intuition Prose — Tufte/Butterick attention-guided Japanese grammar typography */
+.dg-notes-core-tile{
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+}
+.dg-reg-chip{
+  display:inline-flex;
+  align-items:center;
+  padding:2px 8px;
+  border-radius:999px;
+  font-size:10px;
+  font-weight:700;
+  letter-spacing:.10em;
+  text-transform:uppercase;
+  color:var(--muted);
+  background:rgba(255,255,255,.055);
+  border:1px solid rgba(255,255,255,.10);
+}
+.dg-reg-chip.is-spoken{
+  color:#FDBA74;
+  background:rgba(251,146,60,.11);
+  border-color:rgba(251,146,60,.26);
+}
+.dg-reg-chip.is-formal{
+  color:#C4B5FD;
+  background:rgba(167,139,250,.11);
+  border-color:rgba(167,139,250,.26);
+}
+:root[data-theme="washi"] .dg-reg-chip{
+  background:rgba(15,23,42,.045);
+  border-color:rgba(15,23,42,.10);
+}
+:root[data-theme="washi"] .dg-reg-chip.is-spoken{
+  color:#C2410C;
+  background:rgba(234,88,12,.09);
+  border-color:rgba(234,88,12,.22);
+}
+:root[data-theme="washi"] .dg-reg-chip.is-formal{
+  color:#5B21B6;
+  background:rgba(109,40,217,.08);
+  border-color:rgba(109,40,217,.20);
+}
+
+/* Morphological Attachment Formula Rail (Slot + Conjugation Tag + Fixed Japanese Anchor) */
+.dg-formula-rail{
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:8px 12px;
+  padding:9px 13px;
+  border-radius:12px;
+  background:linear-gradient(135deg, rgba(255,255,255,.045) 0%, rgba(255,255,255,.018) 100%);
+  border:1px solid rgba(255,255,255,.08);
+}
+:root[data-theme="washi"] .dg-formula-rail{
+  background:rgba(15,23,42,.03);
+  border-color:rgba(15,23,42,.08);
+}
+.dg-formula-k{
+  font-size:10px;
+  font-weight:700;
+  text-transform:uppercase;
+  letter-spacing:.12em;
+  color:var(--faint);
+  flex:none;
+}
+.dg-formula-eq{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px 8px;
+  min-width:0;
+}
+.dg-f-seg{
+  display:inline-flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:5px;
+}
+.dg-f-slot-grp{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+}
+.dg-f-slot{
+  display:inline-flex;
+  align-items:center;
+  padding:2px 8px;
+  border-radius:6px;
+  font-size:11.5px;
+  font-weight:700;
+  letter-spacing:.03em;
+  font-variant-caps:all-small-caps;
+  color:#C7D2FE;
+  background:rgba(99,102,241,.14);
+  border:1px solid rgba(129,140,248,.24);
+}
+:root[data-theme="washi"] .dg-f-slot{
+  color:#3730A3;
+  background:rgba(79,70,229,.08);
+  border-color:rgba(79,70,229,.18);
+}
+.dg-f-conj{
+  display:inline-flex;
+  align-items:center;
+  padding:2px 7px;
+  border-radius:6px;
+  font-size:11.5px;
+  font-weight:650;
+  color:#FDE68A;
+  background:rgba(245,158,11,.13);
+  border:1px solid rgba(251,191,36,.24);
+}
+:root[data-theme="washi"] .dg-f-conj{
+  color:#92400E;
+  background:rgba(217,119,6,.09);
+  border-color:rgba(217,119,6,.20);
+}
+.dg-f-jp{
+  font-family:var(--font-jp);
+  font-size:15px;
+  font-weight:700;
+  color:var(--text);
+  padding:0 2px 1px;
+  border-bottom:1.5px solid color-mix(in srgb, var(--acc) 68%, transparent);
+}
+.dg-f-plus{
+  font-size:12.5px;
+  font-weight:700;
+  color:var(--faint);
+  opacity:.72;
+  user-select:none;
+}
+.dg-f-slash{
+  font-size:12px;
+  color:var(--faint);
+  opacity:.5;
+  margin:0 1px;
+  user-select:none;
+}
+
+/* Tier 1 Primary Gloss Lead (replaces redundant numbered ① circle) */
+.dg-gloss-lead{
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:4px 10px;
+  max-width:62ch;
+}
+.dg-gloss-primary{
+  font-size:18px;
+  font-weight:680;
+  line-height:1.42;
+  letter-spacing:-.01em;
+  color:var(--text);
+}
+.dg-gloss-alts{
+  display:inline-flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:4px 8px;
+  font-size:15px;
+  font-weight:500;
+  color:var(--muted);
+}
+.dg-gloss-dot{
+  color:var(--faint);
+  opacity:.55;
+}
+.dg-gloss-tilde{
+  font-family:var(--font-jp);
+  color:var(--acc);
+  opacity:.85;
+  font-weight:500;
+}
+
 .dg-intuition{
   margin:0;
   font-size:15px;
-  line-height:1.76;
+  line-height:1.72;
   color:var(--muted);
-  max-width:78ch;
+  max-width:62ch;
   overflow-wrap:anywhere;
+}
+.dg-intuition.is-lead{
+  color:color-mix(in srgb, var(--text) 86%, var(--muted));
+}
+.dg-intuition.is-nuance{
+  font-size:13.5px;
+  line-height:1.66;
+  color:var(--muted);
+  padding-top:2px;
+}
+.dg-nuance-cue{
+  color:var(--acc);
+  margin-right:7px;
+  font-size:11px;
+  opacity:.82;
 }
 .dg-intuition em{
   font-style:italic;
   color:var(--text);
+}
+
+/* DoJG-style Compare Near Footer */
+.dg-near-footer{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px 10px;
+  padding-top:6px;
+  border-top:1px solid rgba(255,255,255,.06);
+}
+:root[data-theme="washi"] .dg-near-footer{
+  border-top-color:rgba(15,23,42,.08);
+}
+.dg-near-pills{
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+}
+.dg-near-pill{
+  appearance:none;
+  padding:3px 10px;
+  border-radius:999px;
+  font-family:var(--font-jp);
+  font-size:12.5px;
+  font-weight:600;
+  color:var(--muted);
+  background:rgba(255,255,255,.045);
+  border:1px solid rgba(255,255,255,.10);
+  cursor:pointer;
+  transition:color .16s ease, border-color .16s ease, background .16s ease;
+}
+.dg-near-pill:hover{
+  color:var(--text);
+  border-color:color-mix(in srgb, var(--acc) 55%, transparent);
+  background:color-mix(in srgb, var(--acc) 12%, transparent);
+}
+:root[data-theme="washi"] .dg-near-pill{
+  background:rgba(15,23,42,.04);
+  border-color:rgba(15,23,42,.10);
 }
 
 /* Single Quiet Structure + Near Twins Line */
@@ -3169,25 +3400,46 @@
 .dg-intuition-stack{
   display:flex;
   flex-direction:column;
-  gap:8px;
-  max-width:74ch;
+  gap:12px;
+  max-width:64ch;
+}
+.dg-notes-voice-grid{
+  display:grid;
+  grid-template-columns:minmax(0, 1fr);
+  gap:10px 18px;
+  margin:2px 0;
+}
+.dg-notes-voice-grid.is-multi{
+  grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));
 }
 .dg-notes-voice{
-  margin:2px 0;
-  padding:4px 0 4px 12px;
-  border-left:1.5px solid var(--line2);
-  font-size:15px;
-  font-style:italic;
-  line-height:1.62;
-  color:var(--text);
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  margin:0;
+  padding:6px 0 6px 13px;
+  border-left:2px solid color-mix(in srgb, var(--acc) 48%, var(--line2));
 }
 .dg-notes-voice-jp{
   display:block;
-  margin-top:2px;
   font-family:var(--font-jp);
   font-style:normal;
+  font-size:16.5px;
+  font-weight:620;
+  line-height:1.52;
+  letter-spacing:.015em;
+  color:var(--text);
+}
+.dg-notes-voice-en{
+  display:block;
   font-size:13.5px;
+  font-style:italic;
+  line-height:1.52;
   color:var(--muted);
+}
+.dg-notes-voice-en.is-solo{
+  font-size:14.5px;
+  color:color-mix(in srgb, var(--text) 82%, var(--muted));
 }
 
 /* ================= CANONICAL GOLDEN ORACLE RICH FORMATTING (SANGO_ORACLE_FORMAT_V1) ================= */
@@ -3262,6 +3514,9 @@
 .dg-notes-oracle .dg-fmt-jp,
 .dg-notes-oracle .dg-fmt-jp-q{
   color:var(--text);
+  font-weight:640;
+  padding:0 2px;
+  border-bottom:1px solid color-mix(in srgb, var(--acc) 45%, transparent);
 }
 .dg-intuition .dg-fmt-target,
 .dg-notes-oracle .dg-fmt-target{

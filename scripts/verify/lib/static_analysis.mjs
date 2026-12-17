@@ -430,6 +430,20 @@ export function checkArchitectureRules(root) {
     failures.push('canonical-ui: hardcoded white empty star in dict_studio.js breaks Washi (use var(--sg-star-empty))');
   }
 
+  // Rule K: Fault-Line Custom Property Single-Source Ratchet — CSS must NEVER shadow --books-rail-w / --cs-rail-w /
+  // --ef-triage-w / --dm-rail-w (use var(--..., fallback) so nav_engine.js drag updates always apply in every viewport!)
+  for (const cf of listFilesByExt(path.join(uiDir, 'css'), '.css')) {
+    const css = stripCssCommentsAndStrings(fs.readFileSync(cf, 'utf8'));
+    for (const v of ['--books-rail-w', '--cs-rail-w', '--ef-triage-w', '--dm-rail-w']) {
+      if (new RegExp(`${v}\\s*:`).test(css)) {
+        failures.push(`fault-line-ratchet: ${path.relative(root, cf)} declares "${v}:" which shadows nav_engine.js inline resize width (use var(${v}, fallback) instead)`);
+      }
+    }
+  }
+  if (/@media\s*\(max-width:\s*980px\)\s*\{\s*\.app-v-splitter\s*\{\s*display:\s*none/i.test(subDictCss)) {
+    failures.push('fault-line-ratchet: 02_subtitles_dict.css globally hides .app-v-splitter at <=980px (breaks Sangoland viewports)');
+  }
+
   return { ok: failures.length === 0, failures };
 }
 
