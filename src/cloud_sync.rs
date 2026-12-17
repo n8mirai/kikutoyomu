@@ -1002,6 +1002,16 @@ pub fn merge_profiles(local: &mut UserProfile, mut remote: UserProfile) {
                 .or_insert_with(|| p.clamp(0.0, 1.0));
         }
     }
+    let now_unix = crate::timeutil::now_unix_secs();
+    for (w, exp) in remote.flex_cooldowns {
+        if exp > now_unix {
+            let entry = local.flex_cooldowns.entry(w).or_insert(0);
+            if exp > *entry {
+                *entry = exp;
+            }
+        }
+    }
+    local.flex_cooldowns.retain(|_, exp| *exp > now_unix);
 
     // 8. Track latest observed remote revision metadata
     if remote.cloud_revision > local.cloud_revision {

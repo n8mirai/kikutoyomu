@@ -1065,65 +1065,32 @@ body.sangos-on #v-seed.sangos-tile #forge-cmd-dock.ef-cmd-dock {
 }
 
 /* ============================================================================
- * 10. COUCH PARTY (LOCAL CO-IMMERSION) — Canonical Liquid Glass Orb & Popover
+ * 10. COUCH PARTY (LOCAL CO-IMMERSION) — Profile PFP Right-Click & Popover
  * ============================================================================ */
-.sangos-dock-party-btn {
-  position: relative;
-  appearance: none;
-  flex: 0 0 auto;
-  width: var(--sg-orb-md);
-  height: var(--sg-orb-md);
-  padding: 0;
+#sangos-dock-pfp.has-couch-party::after {
+  content: '';
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 9px;
+  height: 9px;
   border-radius: var(--sg-r-pill);
-  border: 1px solid var(--sg-orb-border);
-  background: var(--sg-orb-bg);
-  color: rgba(248, 250, 252, .78);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0;
-  cursor: pointer;
-  transition: transform .18s cubic-bezier(.22, 1, .36, 1), background .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease;
+  background: #34D399;
+  border: 2px solid rgba(10, 12, 22, .92);
+  box-shadow: 0 0 8px rgba(52, 211, 153, .85);
+  pointer-events: none;
+  z-index: 4;
 }
-.sangos-dock-party-btn:hover {
-  transform: scale(var(--sg-hover-orb));
-  background: var(--sg-orb-bg-hover);
-  border-color: var(--sg-orb-border-hover);
-  color: #FFFFFF;
+:root[data-theme="washi"] #sangos-dock-pfp.has-couch-party::after {
+  border-color: rgba(248, 250, 252, .96);
+  background: #059669;
+  box-shadow: 0 0 6px rgba(5, 150, 105, .45);
 }
-.sangos-dock-party-btn:hover .sangos-dock-tip {
-  opacity: 1;
-  transform: translate3d(0, -50%, 0);
+.sangos-pm-item.is-party-live {
+  color: #6EE7B7 !important;
 }
-#sangos-dock-zone[data-edge="bottom"] .sangos-dock-party-btn:hover .sangos-dock-tip {
-  transform: translate3d(-50%, 0, 0);
-}
-.sangos-dock-party-btn.has-party {
-  width: auto;
-  min-width: var(--sg-orb-md);
-  padding: 0 8px 0 5px;
-  gap: 5px;
-  background: linear-gradient(155deg, rgba(16, 185, 129, .24), rgba(15, 23, 42, .48));
-  border-color: rgba(52, 211, 153, .46);
-  box-shadow: 0 0 0 1px rgba(52, 211, 153, .14), 0 4px 14px rgba(0, 0, 0, .28);
-  color: #ECFDF5;
-}
-.sangos-dock-party-btn.has-party:hover {
-  transform: scale(var(--sg-hover-btn));
-  border-color: rgba(110, 231, 183, .72);
-}
-#sangos-dock-zone[data-edge="left"] .sangos-dock-party-btn.has-party {
-  width: var(--sg-orb-md);
-  height: auto;
-  padding: 5px 0 7px;
-  flex-direction: column;
-}
-#sangos-dock-zone[data-edge="left"] .sangos-dock-party-btn.has-party .cp-av-stack {
-  flex-direction: column;
-}
-#sangos-dock-zone[data-edge="left"] .sangos-dock-party-btn.has-party .cp-av.is-mini + .cp-av.is-mini {
-  margin-left: 0;
-  margin-top: -6px;
+:root[data-theme="washi"] .sangos-pm-item.is-party-live {
+  color: #047857 !important;
 }
 
 .yc-party-btn.has-party,
@@ -1368,18 +1335,6 @@ body.sangos-on #v-seed.sangos-tile #forge-cmd-dock.ef-cmd-dock {
 }
 
 /* Cool Washi Porcelain Parity for Couch Party (ZERO warm beige!) */
-:root[data-theme="washi"] .sangos-dock-party-btn {
-  color: rgba(15, 23, 42, .72);
-}
-:root[data-theme="washi"] .sangos-dock-party-btn:hover {
-  color: #0F172A;
-}
-:root[data-theme="washi"] .sangos-dock-party-btn.has-party {
-  background: rgba(16, 185, 129, .14);
-  border-color: rgba(5, 150, 105, .42);
-  color: #065F46;
-  box-shadow: 0 2px 10px rgba(15, 23, 42, .08);
-}
 :root[data-theme="washi"] .cp-av.is-mini {
   border-color: rgba(248, 250, 252, .94);
 }

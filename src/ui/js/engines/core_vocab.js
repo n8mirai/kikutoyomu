@@ -2186,7 +2186,7 @@ function syncContinuumForVocabStatus(word, status, rawWord = '') {
   }
 }
 
-async function setWordContinuumProb(word, prob) {
+async function setWordContinuumProb(word, prob, opts = null) {
   const rawWord = String(word || '').trim();
   const numProb = Number(prob);
   if (!rawWord || !Number.isFinite(numProb)) return null;
@@ -2221,12 +2221,16 @@ async function setWordContinuumProb(word, prob) {
   if (typeof syncDictStudioStatusInPlace === 'function') syncDictStudioStatusInPlace(reqWord, targetStatus);
   if (typeof syncKnownExplorerWordInPlace === 'function') syncKnownExplorerWordInPlace(reqWord, targetStatus);
 
+  const reqBody = { word: reqWord, prob: clamped, account_id: acctSnap };
+  if (opts && Number(opts.flexCooldownDays) > 0) {
+    reqBody.flex_cooldown_days = Math.max(1, Math.min(365, Math.round(Number(opts.flexCooldownDays))));
+  }
   const res = await api('/api/autopilot/word', {
     method: 'POST',
     acctGen: acctGenSnap,
     accountId: acctSnap,
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ word: reqWord, prob: clamped, account_id: acctSnap }),
+    body: JSON.stringify(reqBody),
   });
   if (!SangoAcct.isCurrent(acctGenSnap, acctSnap)) return null;
 

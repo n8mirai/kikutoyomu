@@ -409,6 +409,8 @@ pub(super) fn handle(
                                 .then_with(|| a.2.cmp(&b.2))
                                 .then_with(|| a.3.cmp(&b.3))
                         });
+                        let me_cd = &me_prof.flex_cooldowns;
+                        let now_unix = crate::timeutil::now_unix_secs();
                         return scored
                             .into_iter()
                             .map(|(_, p, rk_raw, w, reading, meaning)| {
@@ -416,6 +418,7 @@ pub(super) fn handle(
                                 let likely = p >= crate::knowledge::LIKELY_KNOWN_THRESHOLD;
                                 let larp_pct = ((1.0 - p).clamp(0.02, 0.99) * 100.0).round() as u8;
                                 let is_kata = is_katakana_token(&w);
+                                let cd_until = me_cd.get(&w).copied().filter(|&exp| exp > now_unix);
                                 serde_json::json!({
                                     "word": w,
                                     "reading": reading,
@@ -425,6 +428,7 @@ pub(super) fn handle(
                                     "likely_prob": (p * 100.0).round() as u8,
                                     "larp_pct": larp_pct,
                                     "is_katakana": is_kata,
+                                    "cooldown_until": cd_until,
                                 })
                             })
                             .collect();
@@ -671,7 +675,11 @@ pub(super) fn handle(
                 let (me_scored, for_them_i1, for_them_novel) = score_cards_for_receiver(
                     &my_cards, &me_rwkv, &them_engine, &them_rwkv, &their_card_words, &them_kanji_set, &them_shows, &them_eps,
                 );
-                let kata_for_me = t_rich.iter().filter(|x| x["is_katakana"].as_bool().unwrap_or(false)).count();
+                let now_unix_cd = crate::timeutil::now_unix_secs();
+                let kata_for_me = t_rich.iter().filter(|x| {
+                    x["is_katakana"].as_bool().unwrap_or(false)
+                        && x["cooldown_until"].as_i64().unwrap_or(0) <= now_unix_cd
+                }).count();
                 let kata_for_them = m_rich.iter().filter(|x| x["is_katakana"].as_bool().unwrap_or(false)).count();
                 let t_sum = serde_json::json!({
                     "for_me_i1": for_me_i1,

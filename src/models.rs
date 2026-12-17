@@ -1045,6 +1045,9 @@ pub struct PersistedData {
     pub autopilot_accepted_today: (String, u32),
     #[serde(default)]
     pub continuum_overrides: HashMap<String, f64>,
+    /// Per-word 7-day cooldown expiry timestamps (Unix secs) when thrown back to a peer's Flex pile.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub flex_cooldowns: BTreeMap<String, i64>,
     /// Per-playlist last-edit timestamp in Unix ms (SG-013).
     #[serde(default)]
     pub playlist_updated_at: BTreeMap<String, u64>,
@@ -1086,6 +1089,8 @@ pub struct UserProfile {
     pub autopilot_accepted_today: (String, u32),
     #[serde(default)]
     pub continuum_overrides: HashMap<String, f64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub flex_cooldowns: BTreeMap<String, i64>,
     #[serde(default)]
     pub playlist_updated_at: BTreeMap<String, u64>,
     #[serde(default)]

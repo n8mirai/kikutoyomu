@@ -439,6 +439,7 @@ impl SharedState {
                     autopilot_dismissed: prof.autopilot_dismissed,
                     autopilot_accepted_today: prof.autopilot_accepted_today,
                     continuum_overrides: prof.continuum_overrides,
+                    flex_cooldowns: prof.flex_cooldowns,
                     playlist_updated_at: prof.playlist_updated_at,
                     deleted_playlist_ids: prof.deleted_playlist_ids,
                     cloud_revision: prof.cloud_revision,
@@ -935,6 +936,7 @@ impl SharedState {
                 autopilot_dismissed: sess.data.autopilot_dismissed.clone(),
                 autopilot_accepted_today: sess.data.autopilot_accepted_today.clone(),
                 continuum_overrides: sess.data.continuum_overrides.clone(),
+                flex_cooldowns: sess.data.flex_cooldowns.clone(),
                 playlist_updated_at: sess.data.playlist_updated_at.clone(),
                 deleted_playlist_ids: sess.data.deleted_playlist_ids.clone(),
                 cloud_revision: sess.data.cloud_revision,
@@ -1059,6 +1061,7 @@ impl SharedState {
                     autopilot_dismissed: prof.autopilot_dismissed,
                     autopilot_accepted_today: prof.autopilot_accepted_today,
                     continuum_overrides: prof.continuum_overrides,
+                    flex_cooldowns: prof.flex_cooldowns,
                     playlist_updated_at: prof.playlist_updated_at,
                     deleted_playlist_ids: prof.deleted_playlist_ids,
                     cloud_revision: prof.cloud_revision,
@@ -1179,6 +1182,16 @@ impl SharedState {
                     u.data.continuum_overrides.insert(k, v.clamp(0.0, 1.0));
                 }
             }
+            let now_unix = timeutil::now_unix_secs();
+            for (k, exp) in prof.flex_cooldowns {
+                if exp > now_unix {
+                    let e = u.data.flex_cooldowns.entry(k).or_insert(0);
+                    if exp > *e {
+                        *e = exp;
+                    }
+                }
+            }
+            u.data.flex_cooldowns.retain(|_, exp| *exp > now_unix);
             if prof.autopilot_accepted_today.0 > u.data.autopilot_accepted_today.0 {
                 u.data.autopilot_accepted_today = prof.autopilot_accepted_today;
             } else if prof.autopilot_accepted_today.0 == u.data.autopilot_accepted_today.0 {
@@ -1238,6 +1251,7 @@ impl SharedState {
         // (`known` -> 0.95, `learning` -> 0.50, `unknown` -> 0.05, `ignored` -> cleared).
         for w in user.vocab.known.difference(&previous.0.known) {
             user.data.continuum_overrides.insert(w.clone(), 0.95);
+            user.data.flex_cooldowns.remove(w);
         }
         for w in user.vocab.learning.difference(&previous.0.learning) {
             user.data.continuum_overrides.insert(w.clone(), 0.50);
@@ -3073,6 +3087,8 @@ struct AutopilotWordActionReq {
 struct AutopilotSetWordProbReq {
     word: String,
     prob: f64,
+    #[serde(default)]
+    flex_cooldown_days: Option<u32>,
 }
 
 fn handle_autopilot_request(
@@ -3768,18 +3784,31 @@ fn handle_autopilot_request(
             if c.is_empty() { raw.clone() } else { c }
         };
 
-        let (vocab_rev, vocab_snap) = {
+        let (vocab_rev, vocab_snap, cooldown_until) = {
             let mut st = state_arc.lock().unwrap();
             let _ = st.ensure_loaded_account(&acct);
             let prev_vocab = st.user_ref(&acct).vocab.clone();
             let prev_ov = st.user_ref(&acct).data.continuum_overrides.clone();
+            let prev_cd = st.user_ref(&acct).data.flex_cooldowns.clone();
+            let now_unix = timeutil::now_unix_secs();
+            let mut cd_exp: Option<i64> = None;
             {
                 let u = st.user_mut(&acct);
                 if raw != canon {
                     u.data.continuum_overrides.remove(&raw);
+                    u.data.flex_cooldowns.remove(&raw);
                 }
                 u.data.continuum_overrides.insert(canon.clone(), prob);
                 u.vocab.set_status(&canon, status);
+                u.data.flex_cooldowns.retain(|_, exp| *exp > now_unix);
+                if status == "known" {
+                    u.data.flex_cooldowns.remove(&canon);
+                } else if let Some(days) = payload.flex_cooldown_days {
+                    let clamped_days = days.clamp(1, 365) as i64;
+                    let exp = now_unix + clamped_days * 86_400;
+                    u.data.flex_cooldowns.insert(canon.clone(), exp);
+                    cd_exp = Some(exp);
+                }
             }
             let rev = match st.try_save_vocab(&acct) {
                 Ok(r) => r,
@@ -3787,11 +3816,12 @@ fn handle_autopilot_request(
                     let u = st.user_mut(&acct);
                     u.vocab = prev_vocab;
                     u.data.continuum_overrides = prev_ov;
+                    u.data.flex_cooldowns = prev_cd;
                     return respond_err(req, 500, &format!("Failed saving word state: {}", e));
                 }
             };
             let snap = st.user_ref(&acct).vocab.clone();
-            (rev, snap)
+            (rev, snap, cd_exp)
         };
         trigger_cloud_sync_async(&state_arc, &acct);
 
@@ -3804,6 +3834,7 @@ fn handle_autopilot_request(
                 "prob": prob,
                 "band": band,
                 "status": status,
+                "cooldown_until": cooldown_until,
                 "vocab_rev": vocab_rev,
                 "vocab": vocab_snap,
             }),
@@ -7381,6 +7412,60 @@ mod wave1_audit_regression_tests {
         let alana_raw = fs::read_to_string(dir.join("profile").join("attention_u-alana.json")).unwrap();
         assert!(alana_raw.contains("魔法"), "Alana should receive passive exposure word");
         assert!(!alana_raw.contains("秘密"), "Host's personal lookup must NEVER leak to Alana!");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_flex_token_7d_cooldown_persists_and_clears_on_known() {
+        let dir = fresh_temp_dir("sango_flex_cd7d");
+        let state_arc = Arc::new(Mutex::new(SharedState::load_with_opts(&dir, true)));
+        let (port, server) = run_server(0, Arc::clone(&state_arc)).expect("bind test server");
+        let st_srv = Arc::clone(&state_arc);
+        thread::spawn(move || {
+            for req in server.incoming_requests() {
+                handle_request(req, Arc::clone(&st_srv));
+            }
+        });
+
+        let before = timeutil::now_unix_secs();
+        let reject_body = serde_json::json!({
+            "word": "動揺",
+            "prob": 0.08,
+            "flex_cooldown_days": 7
+        });
+        let (code, body) = http_raw_request(
+            port,
+            "POST",
+            "/api/autopilot/word",
+            &[("Content-Type", "application/json")],
+            &reject_body.to_string(),
+        );
+        assert_eq!(code, 200, "reject failed: {}", body);
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let cd_until = v["cooldown_until"].as_i64().expect("cooldown_until present");
+        assert!(cd_until >= before + 7 * 86_400 - 5 && cd_until <= before + 7 * 86_400 + 30);
+
+        // Reload fresh SharedState from disk -> 7d cooldown must survive restart!
+        let reloaded = SharedState::load_with_opts(&dir, true);
+        let saved_exp = reloaded.get_profile_live("default").flex_cooldowns.get("動揺").copied();
+        assert_eq!(saved_exp, Some(cd_until), "7d flex cooldown must persist on disk");
+
+        // Later marking the word Known must clear the cooldown!
+        let claim_body = serde_json::json!({ "word": "動揺", "prob": 0.95 });
+        let (code2, _) = http_raw_request(
+            port,
+            "POST",
+            "/api/autopilot/word",
+            &[("Content-Type", "application/json")],
+            &claim_body.to_string(),
+        );
+        assert_eq!(code2, 200);
+        let reloaded2 = SharedState::load_with_opts(&dir, true);
+        assert!(
+            !reloaded2.get_profile_live("default").flex_cooldowns.contains_key("動揺"),
+            "claiming word Known must clear flex cooldown"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

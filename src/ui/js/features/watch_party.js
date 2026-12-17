@@ -1809,16 +1809,23 @@ function syncCouchPartyUI() {
     : COUCH_PARTY_ICON_SVG;
 
   document.querySelectorAll('[data-couch-party-btn]').forEach(btn => {
-    const isDock = btn.id === 'sangos-dock-party';
     btn.classList.toggle('has-party', active);
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     btn.title = tipText;
-    if (isDock) {
-      btn.innerHTML = `${stackHtml}<span class="sangos-dock-tip">${esc(active ? `Party · ${recs.map(r => r.display_name || r.username).join(', ')}` : 'Couch Party')}</span>`;
-    } else {
-      btn.innerHTML = stackHtml;
-    }
+    btn.innerHTML = stackHtml;
   });
+
+  // Zero dock bloat: reflect active Couch Party subtly on the existing Profile PFP button (right-click -> Couch Party)
+  const pfpBtn = document.getElementById('sangos-dock-pfp');
+  if (pfpBtn) {
+    pfpBtn.classList.toggle('has-couch-party', active);
+    const tipEl = pfpBtn.querySelector('.sangos-dock-tip');
+    if (tipEl) {
+      tipEl.textContent = active
+        ? `Profile · Party (${recs.map(r => r.display_name || r.username).join(', ')})`
+        : 'Profile · Right-click for Party';
+    }
+  }
 }
 
 function syncCouchPartyMount() {
@@ -1848,7 +1855,7 @@ function positionCouchPartyPop(pop, anchorEl) {
   let top = rect.top - popH - 12;
 
   // If anchored near the left vertical dock, pop out smoothly to the right of the dock!
-  if (anchorEl.id === 'sangos-dock-party' && rect.left < 96 && rect.top > 80 && rect.bottom < vh - 80) {
+  if ((anchorEl.id === 'sangos-dock-pfp' || anchorEl.id === 'sangos-dock-party') && rect.left < 96 && rect.top > 80 && rect.bottom < vh - 80) {
     left = rect.right + 14;
     top = rect.top + rect.height / 2 - popH / 2;
   } else if (top < 14) {
@@ -1998,6 +2005,7 @@ window.toggleCouchPartyMember = toggleCouchPartyMember;
 window.clearCouchParty = clearCouchParty;
 window.syncCouchPartyUI = syncCouchPartyUI;
 window.syncCouchPartyMount = syncCouchPartyMount;
+window.openCouchPartyPop = openCouchPartyPop;
 window.toggleCouchPartyPop = toggleCouchPartyPop;
 window.closeCouchPartyPop = closeCouchPartyPop;
 

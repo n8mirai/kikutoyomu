@@ -2392,7 +2392,78 @@ let cmpThemCardsLimit = 4;
 let cmpMeDeckIdx = 0;
 let cmpThemDeckIdx = 0;
 const CMP_COIN_LANE_SIZE = 10;
+const CMP_FLEX_COOLDOWN_DAYS = 7;
+const CMP_FLEX_COOLDOWN_MS = CMP_FLEX_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
+const CMP_FLEX_COOLDOWN_PREFIX = 'sango_flex_cooldown_v1:';
 let _tdComboTimer = 0;
+
+function flexCooldownAcctKey() {
+  const aid = (typeof SangoAcct !== 'undefined' && typeof SangoAcct.id === 'function')
+    ? SangoAcct.id()
+    : (typeof activeClientAccountId !== 'undefined' && activeClientAccountId ? activeClientAccountId : (state?.active_account?.id || 'default'));
+  return CMP_FLEX_COOLDOWN_PREFIX + String(aid || 'default');
+}
+
+function readFlexCooldownMap() {
+  try {
+    const raw = localStorage.getItem(flexCooldownAcctKey());
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const now = Date.now();
+    let pruned = false;
+    const out = {};
+    for (const [k, exp] of Object.entries(parsed)) {
+      const n = Number(exp) || 0;
+      if (n > now) out[k] = n;
+      else pruned = true;
+    }
+    if (pruned) {
+      if (Object.keys(out).length) localStorage.setItem(flexCooldownAcctKey(), JSON.stringify(out));
+      else localStorage.removeItem(flexCooldownAcctKey());
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function setFlexTokenCooldown(word, days = CMP_FLEX_COOLDOWN_DAYS) {
+  const w = String(word || '').trim();
+  if (!w) return 0;
+  const expMs = Date.now() + Math.max(1, Number(days) || CMP_FLEX_COOLDOWN_DAYS) * 24 * 60 * 60 * 1000;
+  try {
+    const map = readFlexCooldownMap();
+    map[w] = expMs;
+    localStorage.setItem(flexCooldownAcctKey(), JSON.stringify(map));
+  } catch {}
+  return Math.floor(expMs / 1000);
+}
+
+function clearFlexTokenCooldown(word) {
+  const w = String(word || '').trim();
+  if (!w) return;
+  try {
+    const map = readFlexCooldownMap();
+    if (w in map) {
+      delete map[w];
+      if (Object.keys(map).length) localStorage.setItem(flexCooldownAcctKey(), JSON.stringify(map));
+      else localStorage.removeItem(flexCooldownAcctKey());
+    }
+  } catch {}
+}
+
+function isFlexTokenOnCooldown(itemOrWord, localMap = null) {
+  const nowMs = Date.now();
+  if (itemOrWord && typeof itemOrWord === 'object') {
+    const srvExp = Number(itemOrWord.cooldown_until) || 0;
+    if (srvExp * 1000 > nowMs) return true;
+  }
+  const w = typeof itemOrWord === 'string' ? itemOrWord : (itemOrWord?.word || '');
+  if (!w) return false;
+  const map = localMap || readFlexCooldownMap();
+  return (Number(map[w]) || 0) > nowMs;
+}
 let cmpFlexCursor = 0;            // Next index into wordList for ukabu replacement
 let cmpFlexShown = new Set();     // Currently surfaced words in counterpart Flex stage
 let cmpFlexDismissed = new Set(); // Dismissed (×) or already-sorted words in this session (never re-surface!)
@@ -2441,10 +2512,12 @@ function filterCmpFlexItems(list, q) {
 
 function getCmpFlexEligibleList(tab = 'only_them') {
   const raw = compareData?.overlap?.[tab] || [];
+  const cdMap = tab === 'only_them' ? readFlexCooldownMap() : null;
   const filtered = raw.filter(it => {
     const w = typeof it === 'string' ? it : (it.word || '');
     if (!w || cmpFlexDismissed.has(w)) return false;
     if (tab === 'only_them') {
+      if (isFlexTokenOnCooldown(it, cdMap)) return false;
       if (vocab.known?.has(w) || vocab.ignored?.has(w)) return false;
       if (typeof getWordStatus === 'function') {
         const st = getWordStatus(w, false);
@@ -3375,6 +3448,7 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
   if (isClaim) {
     const streak = playTradeHaptic('token-claim');
     spawnTradeSpark(coinEl, streak > 1 ? `+1 ×${streak}` : '+1', '#34D399');
+    clearFlexTokenCooldown(w);
     if (!fromDictSync) {
       updateCmpOverlapCountsInPlace(w, 'known');
       setWordStatus(w, 'known', '', true);
@@ -3395,10 +3469,11 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
   } else {
     playTradeHaptic('token-skip');
     coinEl.classList.add('is-shot-skip');
-    // Lower this rejected token's likelihood persistently so it sinks to the bottom of Likely
-    // and stays honestly marked Unknown across refreshes!
+    // Put rejected / returned token on a 7-day cooldown & lower its likelihood persistently
+    // so it stays off the table for 7d across refreshes and remains marked Unknown!
+    const cdUnix = setFlexTokenCooldown(w, CMP_FLEX_COOLDOWN_DAYS);
     if (!fromDictSync && typeof setWordContinuumProb === 'function') {
-      setWordContinuumProb(w, 0.08).catch(() => {});
+      setWordContinuumProb(w, 0.08, { flexCooldownDays: CMP_FLEX_COOLDOWN_DAYS }).catch(() => {});
     }
     const ovList = compareData?.overlap?.only_them;
     if (Array.isArray(ovList)) {
@@ -3406,6 +3481,7 @@ function shootTradeCoinEl(coinEl, modeOrClaim, fromDictSync = false) {
       if (hit && typeof hit === 'object') {
         hit.likely = false;
         hit.likely_prob = 8;
+        hit.cooldown_until = cdUnix;
       }
     }
     updateLiveKataPillCount();

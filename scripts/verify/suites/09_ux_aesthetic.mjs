@@ -1697,26 +1697,36 @@ export async function runUxAestheticSuite(ctx) {
   const canonIssues = [...(canonDark.issues || []), ...(canonWashi.issues || [])];
 
   // ==========================================================================
-  // UX-12: Couch Party (Local Co-Immersion) Orb, Liquid Glass Popover & Toggle
+  // UX-12: Couch Party (Profile PFP Right-Click, Zero Dock Bloat & Toggle)
   // ==========================================================================
   const couchPartyAudit = await cdp.eval(`(async () => {
     ${BROWSER_HELPERS}
     const issues = [];
-    const dockBtn = document.getElementById('sangos-dock-party');
-    if (!dockBtn) {
-      issues.push('missing #sangos-dock-party orb in Sangoland dock');
+    if (document.getElementById('sangos-dock-party')) {
+      issues.push('dock bloat: #sangos-dock-party must not be added to dock');
+    }
+    const pfpBtn = document.getElementById('sangos-dock-pfp');
+    if (!pfpBtn) {
+      issues.push('missing #sangos-dock-pfp on Sangoland dock');
       return { issues, peersFound: 0 };
     }
-    if (typeof toggleCouchPartyPop !== 'function' || typeof getCouchPartyMembers !== 'function') {
+    if (typeof openCouchPartyPop !== 'function' || typeof getCouchPartyMembers !== 'function') {
       issues.push('Couch Party globals not mounted');
       return { issues, peersFound: 0 };
     }
-    // Open popover in Washi first and check Cool Porcelain compliance
-    toggleCouchPartyPop(dockBtn);
+    // Right-click Profile PFP -> open dock context menu -> click Couch Party item!
+    pfpBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
     await new Promise(r => setTimeout(r, 120));
+    const cpCtxItem = document.querySelector('#sangos-dock-ctx [data-ctx-act="couch-party"]');
+    if (!cpCtxItem || !isVisible(cpCtxItem)) {
+      issues.push('Profile PFP right-click menu missing Couch Party item');
+      return { issues, peersFound: 0 };
+    }
+    cpCtxItem.click();
+    await new Promise(r => setTimeout(r, 140));
     const pop = document.getElementById('couch-party-pop');
     if (!pop || pop.hidden || !isVisible(pop)) {
-      issues.push('#couch-party-pop did not open cleanly');
+      issues.push('#couch-party-pop did not open from Profile PFP right-click');
       return { issues, peersFound: 0 };
     }
     const bgW = parseRgba(getComputedStyle(pop).backgroundColor);
@@ -1734,14 +1744,14 @@ export async function runUxAestheticSuite(ctx) {
         issues.push('clicking friend row did not add member to Couch Party');
         toggledOk = false;
       }
-      if (!dockBtn.classList.contains('has-party') || !dockBtn.querySelector('.cp-av-stack')) {
-        issues.push('dock party button missing .has-party / .cp-av-stack when active');
+      if (!pfpBtn.classList.contains('has-couch-party')) {
+        issues.push('Profile PFP missing .has-couch-party indicator when party active');
         toggledOk = false;
       }
       // Clear back to pristine solo state
       await clearCouchParty(true);
       await new Promise(r => setTimeout(r, 80));
-      if (getCouchPartyMembers({ silent: true }).length !== 0 || dockBtn.classList.contains('has-party')) {
+      if (getCouchPartyMembers({ silent: true }).length !== 0 || pfpBtn.classList.contains('has-couch-party')) {
         issues.push('clearCouchParty did not restore solo state');
       }
     }
@@ -1807,11 +1817,11 @@ export async function runUxAestheticSuite(ctx) {
       : `orbs=${canonDark.orbsChecked}, rails=${canonWashi.railsChecked}, porcelain=${canonWashi.porcelainChecked} verified`,
   );
   reporter.check(
-    'UX-12: Couch Party (Local Co-Immersion) Dock Orb, Liquid Glass Popover & Multi-Account Toggle',
+    'UX-12: Couch Party via Profile PFP Right-Click (Zero Dock Bloat, Liquid Glass Popover & Toggle)',
     (couchPartyAudit.issues || []).length === 0,
     (couchPartyAudit.issues || []).length
       ? couchPartyAudit.issues.slice(0, 4).join(' | ')
-      : `peers=${couchPartyAudit.peersFound}, cool-porcelain popover + live avatar stack verified`,
+      : `peers=${couchPartyAudit.peersFound}, zero dock bloat + PFP right-click menu + cool-porcelain popover verified`,
   );
   reporter.check(
     'UX-6b: Zero JS exceptions across all UX aesthetic, viewport, Shift+Hover & theme checks',
