@@ -1642,18 +1642,23 @@ function renderVocabRankCard() {
     };
   });
   // Wire 3D Fluency <-> Weekly Rank Trajectory Flip Card (button OR clicking anywhere on the graph!)
-  // Uses .is-flipping ONLY during the 540ms 3D animation so Chromium keeps text/SVG 100% razor-sharp at rest!
+  // Two-phase (.is-flip-prep -> .is-flipping) guarantees exact 0deg->180deg AND 180deg->0deg animation
+  // while dropping back to 100% razor-sharp native non-3D rendering at rest!
   const triggerRankFlip = nextFlip => {
     rankGraphFlipped = !!nextFlip;
     const stage = el.querySelector('#rk-flip-stage');
     const inner = el.querySelector('#rk-flip-inner');
     if (stage && inner) {
       clearTimeout(stage._flipTimer);
-      stage.classList.add('is-flipping');
-      void stage.offsetWidth;
+      if (!stage.classList.contains('is-flip-prep')) {
+        stage.classList.add('is-flip-prep');
+        void inner.offsetWidth;
+        stage.classList.add('is-flipping');
+        void inner.offsetWidth;
+      }
       inner.classList.toggle('flipped', rankGraphFlipped);
       stage._flipTimer = setTimeout(() => {
-        stage.classList.remove('is-flipping');
+        stage.classList.remove('is-flipping', 'is-flip-prep');
       }, 580);
     }
     if (rankGraphFlipped) {

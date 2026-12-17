@@ -6240,32 +6240,37 @@ body:not(.sangos-on) .sangos-wf-tear-btn {
 .rk-flip-inner.flipped > .rk-flip-face.front {
   display: none;
 }
-/* Active 3D flip phase only (~560ms) */
-.rk-flip-stage.is-flipping {
+/* Active 3D flip phase only (~560ms):
+ * .is-flip-prep snaps to exact 0deg or 180deg with transition:none first,
+ * then .is-flipping enables the smooth 3D rotateX transition in BOTH directions! */
+.rk-flip-stage.is-flip-prep {
   perspective: 1400px;
 }
-.rk-flip-stage.is-flipping .rk-flip-inner {
+.rk-flip-stage.is-flip-prep .rk-flip-inner {
   transform-style: preserve-3d;
+  transition: none;
+}
+.rk-flip-stage.is-flip-prep.is-flipping .rk-flip-inner {
   transition: transform .54s cubic-bezier(.22, 1, .36, 1);
 }
-.rk-flip-stage.is-flipping .rk-flip-inner.flipped {
+.rk-flip-stage.is-flip-prep .rk-flip-inner.flipped {
   transform: rotateX(180deg);
 }
-.rk-flip-stage.is-flipping .rk-flip-face {
+.rk-flip-stage.is-flip-prep .rk-flip-face {
   display: flex;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
-.rk-flip-stage.is-flipping .rk-flip-inner:not(.flipped) > .rk-flip-face.back,
-.rk-flip-stage.is-flipping .rk-flip-inner.flipped > .rk-flip-face.front {
+.rk-flip-stage.is-flip-prep .rk-flip-inner:not(.flipped) > .rk-flip-face.back,
+.rk-flip-stage.is-flip-prep .rk-flip-inner.flipped > .rk-flip-face.front {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
-.rk-flip-stage.is-flipping .rk-flip-face.front {
+.rk-flip-stage.is-flip-prep .rk-flip-face.front {
   transform: rotateX(0deg);
 }
-.rk-flip-stage.is-flipping .rk-flip-face.back {
+.rk-flip-stage.is-flip-prep .rk-flip-face.back {
   transform: rotateX(180deg);
 }
 .rk-flip-btn {
