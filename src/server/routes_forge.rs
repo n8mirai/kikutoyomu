@@ -2544,6 +2544,170 @@ fn kill_managed_worker(name: &str) -> bool {
     true
 }
 
+fn execute_forge_worker_req(
+    app_root: PathBuf,
+    parsed: &ForgeWorkerReq,
+    caller_acct_id: String,
+) -> Result<serde_json::Value, String> {
+    let action = parsed.action.trim().to_ascii_lowercase();
+    let act = if action.is_empty() { "spawn" } else { action.as_str() };
+    match act {
+        "spawn" => {
+            let prompt = parsed.prompt.trim();
+            if prompt.is_empty() {
+                return Err("Worker prompt is required".to_string());
+            }
+            let providers = check_providers_status();
+            let model_opt = if parsed.model.trim().is_empty() {
+                None
+            } else {
+                Some(parsed.model.trim().to_string())
+            };
+            let effort_opt = if parsed.effort.trim().is_empty() {
+                None
+            } else {
+                Some(parsed.effort.trim().to_string())
+            };
+            let chosen = decide_auto_provider(&parsed.provider, prompt, None, providers.gpt.logged_in);
+            let res = if chosen == "gpt" {
+                let wname = next_worker_name("gpt", if parsed.name.is_empty() { None } else { Some(&parsed.name) });
+                spawn_codex_worker(
+                    app_root,
+                    wname,
+                    truncate_chars(prompt, 4000),
+                    None,
+                    parsed.worktree,
+                    None,
+                    model_opt,
+                    effort_opt,
+                    parsed.fast_mode,
+                    caller_acct_id,
+                )
+            } else {
+                let wname = next_worker_name("agy", if parsed.name.is_empty() { None } else { Some(&parsed.name) });
+                spawn_agy_managed_worker(app_root, wname, truncate_chars(prompt, 4000), None)
+            };
+            res.map(|name| {
+                serde_json::json!({
+                    "ok": true,
+                    "name": name,
+                    "provider": chosen,
+                })
+            })
+        }
+        "steer" => {
+            let name = parsed.name.trim();
+            let prompt = parsed.prompt.trim();
+            if name.is_empty() || prompt.is_empty() {
+                return Err("Worker name and steer prompt are required".to_string());
+            }
+            let (provider, thread_id) = {
+                let store = forge_workers_store().lock().unwrap_or_else(|e| e.into_inner());
+                match store.get(name) {
+                    Some(w) => (w.provider.clone(), w.thread_id.clone()),
+                    None => return Err("Managed worker not found".to_string()),
+                }
+            };
+            let model_opt = if parsed.model.trim().is_empty() {
+                None
+            } else {
+                Some(parsed.model.trim().to_string())
+            };
+            let effort_opt = if parsed.effort.trim().is_empty() {
+                None
+            } else {
+                Some(parsed.effort.trim().to_string())
+            };
+            let res = if provider == "gpt" {
+                spawn_codex_worker(
+                    app_root,
+                    name.to_string(),
+                    truncate_chars(prompt, 4000),
+                    if thread_id.is_empty() { None } else { Some(thread_id) },
+                    false,
+                    None,
+                    model_opt,
+                    effort_opt,
+                    parsed.fast_mode,
+                    caller_acct_id,
+                )
+            } else {
+                spawn_agy_managed_worker(app_root, name.to_string(), truncate_chars(prompt, 4000), None)
+            };
+            res.map(|nm| serde_json::json!({ "ok": true, "name": nm, "provider": provider }))
+        }
+        "kill" => {
+            let name = parsed.name.trim();
+            if name.is_empty() {
+                return Err("Worker name is required".to_string());
+            }
+            if !kill_managed_worker(name) {
+                return Err("Managed worker not found".to_string());
+            }
+            Ok(serde_json::json!({ "ok": true, "name": name, "state": "killed" }))
+        }
+        "clear" => {
+            let mut store = forge_workers_store().lock().unwrap_or_else(|e| e.into_inner());
+            store.retain(|_, w| w.state == "working");
+            drop(store);
+            notify_forge_change();
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        _ => Err("Unknown worker action (expected spawn, steer, kill, clear)".to_string()),
+    }
+}
+
+/// Zero-network filesystem queue watcher (`data/forge_spawn_queue/*.req.json`) so sandboxed
+/// Antigravity or Codex agents can spawn/steer/kill Forge swarm workers without localhost HTTP.
+pub fn start_forge_spawn_queue_watcher(app_root: PathBuf) {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    if STARTED.set(()).is_err() {
+        return;
+    }
+    thread::spawn(move || {
+        let queue_dir = app_root.join("data").join("forge_spawn_queue");
+        let _ = fs::create_dir_all(&queue_dir);
+        loop {
+            if let Ok(entries) = fs::read_dir(&queue_dir) {
+                let mut req_files: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.file_name()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.ends_with(".req.json"))
+                            .unwrap_or(false)
+                    })
+                    .collect();
+                req_files.sort();
+                for req_path in req_files {
+                    let Some(fname) = req_path.file_name().and_then(|s| s.to_str()) else {
+                        continue;
+                    };
+                    let stem = fname.trim_end_matches(".req.json");
+                    let res_path = queue_dir.join(format!("{}.res.json", stem));
+                    let raw = fs::read_to_string(&req_path).unwrap_or_default();
+                    let _ = fs::remove_file(&req_path);
+                    let resp_val = match serde_json::from_str::<ForgeWorkerReq>(&raw) {
+                        Ok(parsed) => match execute_forge_worker_req(app_root.clone(), &parsed, "default".to_string()) {
+                            Ok(v) => v,
+                            Err(e) => serde_json::json!({ "ok": false, "error": e }),
+                        },
+                        Err(e) => serde_json::json!({ "ok": false, "error": format!("Invalid request JSON: {}", e) }),
+                    };
+                    if let Ok(s) = serde_json::to_string_pretty(&resp_val) {
+                        let tmp = queue_dir.join(format!("{}.res.tmp", stem));
+                        if fs::write(&tmp, s).is_ok() {
+                            let _ = fs::rename(&tmp, &res_path);
+                        }
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(350));
+        }
+    });
+}
+
 // ================= LIVE GIT HEAT & SMART DIFF PREVIEWS =================
 
 #[derive(Clone, Default)]
@@ -3743,6 +3907,40 @@ fn forge_sessions_registry_path(app_root: &Path) -> PathBuf {
     app_root.join("data").join("forge_sessions.json")
 }
 
+fn forge_deleted_sessions_path(app_root: &Path) -> PathBuf {
+    app_root.join("data").join("forge_deleted_sessions.json")
+}
+
+fn load_deleted_session_ids(app_root: &Path) -> HashSet<String> {
+    let p = forge_deleted_sessions_path(app_root);
+    let Ok(raw) = fs::read_to_string(&p) else {
+        return HashSet::new();
+    };
+    serde_json::from_str::<Vec<String>>(&raw)
+        .map(|v| v.into_iter().collect())
+        .unwrap_or_default()
+}
+
+fn record_deleted_session_id(app_root: &Path, sid: &str) {
+    let clean = sid.trim();
+    if clean.is_empty() {
+        return;
+    }
+    let mut set = load_deleted_session_ids(app_root);
+    if !set.insert(clean.to_string()) {
+        return;
+    }
+    let mut list: Vec<String> = set.into_iter().collect();
+    list.sort();
+    let p = forge_deleted_sessions_path(app_root);
+    if let Some(parent) = p.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(s) = serde_json::to_string_pretty(&list) {
+        let _ = fs::write(&p, s);
+    }
+}
+
 fn load_sango_session_ids(app_root: &Path) -> HashSet<String> {
     let p = forge_sessions_registry_path(app_root);
     let Ok(raw) = fs::read_to_string(&p) else {
@@ -3771,6 +3969,255 @@ fn record_sango_session_id(app_root: &Path, sid: &str) {
     if let Ok(s) = serde_json::to_string_pretty(&list) {
         let _ = fs::write(&p, s);
     }
+}
+
+fn remove_sango_session_id(app_root: &Path, sid: &str) {
+    let clean = sid.trim();
+    if clean.is_empty() {
+        return;
+    }
+    let mut set = load_sango_session_ids(app_root);
+    if !set.remove(clean) {
+        return;
+    }
+    let mut list: Vec<String> = set.into_iter().collect();
+    list.sort();
+    let p = forge_sessions_registry_path(app_root);
+    if let Ok(s) = serde_json::to_string_pretty(&list) {
+        let _ = fs::write(&p, s);
+    }
+}
+
+fn forge_session_meta_path(app_root: &Path) -> PathBuf {
+    app_root.join("data").join("forge_session_meta.json")
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct ForgeSessionMeta {
+    #[serde(default)]
+    titles: HashMap<String, String>,
+    #[serde(default)]
+    folders: Vec<String>,
+    #[serde(default)]
+    session_folders: HashMap<String, String>,
+}
+
+fn load_forge_session_meta(app_root: &Path) -> ForgeSessionMeta {
+    let p = forge_session_meta_path(app_root);
+    let Ok(raw) = fs::read_to_string(&p) else {
+        return ForgeSessionMeta::default();
+    };
+    serde_json::from_str::<ForgeSessionMeta>(&raw).unwrap_or_default()
+}
+
+fn save_forge_session_meta(app_root: &Path, meta: &ForgeSessionMeta) {
+    let p = forge_session_meta_path(app_root);
+    if let Some(parent) = p.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(s) = serde_json::to_string_pretty(meta) {
+        let tmp = p.with_extension("json.tmp");
+        if fs::write(&tmp, s).is_ok() {
+            let _ = fs::rename(&tmp, &p);
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ForgeSessionMetaReq {
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    folder: String,
+    #[serde(default)]
+    new_folder: String,
+}
+
+fn update_forge_session_meta(app_root: &Path, req: &ForgeSessionMetaReq) -> Result<serde_json::Value, String> {
+    let mut meta = load_forge_session_meta(app_root);
+    let act = req.action.trim().to_ascii_lowercase();
+    match act.as_str() {
+        "rename" => {
+            let cid = sanitize_session_id(&req.id).ok_or_else(|| "Invalid session ID".to_string())?;
+            let title = truncate_chars(req.title.trim(), 72);
+            if title.is_empty() {
+                return Err("Title cannot be empty".to_string());
+            }
+            let resolved = resolve_forge_session_alias(&cid);
+            meta.titles.insert(cid.clone(), title.clone());
+            if resolved != cid {
+                meta.titles.insert(resolved.clone(), title.clone());
+            }
+            save_forge_session_meta(app_root, &meta);
+            // Also update local thread mirror file + Antigravity Desktop title best-effort
+            for cand in [&cid, &resolved] {
+                if let Some(mp) = forge_thread_mirror_path(app_root, cand) {
+                    if let Ok(raw) = fs::read_to_string(&mp) {
+                        if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                            v["title"] = serde_json::Value::String(title.clone());
+                            if let Ok(out) = serde_json::to_string_pretty(&v) {
+                                let _ = fs::write(&mp, out);
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = call_conversation_service(
+                "UpdateConversation",
+                &serde_json::json!({
+                    "conversation": { "id": resolved, "annotations": { "title": title } },
+                    "updateMask": "annotations.title"
+                }),
+            );
+            notify_forge_change();
+            Ok(serde_json::json!({ "ok": true, "id": cid, "title": title }))
+        }
+        "create_folder" => {
+            let fname = truncate_chars(req.folder.trim(), 40);
+            if fname.is_empty() {
+                return Err("Folder name is required".to_string());
+            }
+            if !meta.folders.iter().any(|f| f.eq_ignore_ascii_case(&fname)) {
+                meta.folders.push(fname.clone());
+                save_forge_session_meta(app_root, &meta);
+                notify_forge_change();
+            }
+            Ok(serde_json::json!({ "ok": true, "folder": fname, "folders": meta.folders }))
+        }
+        "rename_folder" => {
+            let old_f = req.folder.trim();
+            let new_f = truncate_chars(req.new_folder.trim(), 40);
+            if old_f.is_empty() || new_f.is_empty() {
+                return Err("Both current and new folder names are required".to_string());
+            }
+            let mut found = false;
+            for f in &mut meta.folders {
+                if f == old_f {
+                    *f = new_f.clone();
+                    found = true;
+                }
+            }
+            if !found {
+                return Err("Folder not found".to_string());
+            }
+            // Deduplicate case-insensitively while preserving order
+            let mut dedup: Vec<String> = Vec::new();
+            for f in meta.folders.drain(..) {
+                if !dedup.iter().any(|x| x.eq_ignore_ascii_case(&f)) {
+                    dedup.push(f);
+                }
+            }
+            meta.folders = dedup;
+            for val in meta.session_folders.values_mut() {
+                if val == old_f {
+                    *val = new_f.clone();
+                }
+            }
+            save_forge_session_meta(app_root, &meta);
+            notify_forge_change();
+            Ok(serde_json::json!({ "ok": true, "folder": new_f, "folders": meta.folders }))
+        }
+        "delete_folder" => {
+            let fname = req.folder.trim();
+            if fname.is_empty() {
+                return Err("Folder name is required".to_string());
+            }
+            meta.folders.retain(|f| f != fname);
+            meta.session_folders.retain(|_, v| v != fname);
+            save_forge_session_meta(app_root, &meta);
+            notify_forge_change();
+            Ok(serde_json::json!({ "ok": true, "folders": meta.folders }))
+        }
+        "move" => {
+            let cid = sanitize_session_id(&req.id).ok_or_else(|| "Invalid session ID".to_string())?;
+            let fname = truncate_chars(req.folder.trim(), 40);
+            let resolved = resolve_forge_session_alias(&cid);
+            if fname.is_empty() {
+                meta.session_folders.remove(&cid);
+                meta.session_folders.remove(&resolved);
+            } else {
+                if !meta.folders.iter().any(|f| f == &fname) {
+                    meta.folders.push(fname.clone());
+                }
+                meta.session_folders.insert(cid.clone(), fname.clone());
+                if resolved != cid {
+                    meta.session_folders.insert(resolved, fname.clone());
+                }
+            }
+            save_forge_session_meta(app_root, &meta);
+            notify_forge_change();
+            Ok(serde_json::json!({ "ok": true, "id": cid, "folder": fname, "folders": meta.folders }))
+        }
+        _ => Err("Unknown session meta action".to_string()),
+    }
+}
+
+fn delete_forge_session(app_root: &Path, raw_id: &str) -> Result<String, String> {
+    let clean_id = sanitize_session_id(raw_id)
+        .ok_or_else(|| "Invalid session ID".to_string())?;
+    let current_conv_id = std::env::var("ANTIGRAVITY_CONVERSATION_ID").unwrap_or_default();
+    if !current_conv_id.is_empty() && clean_id == current_conv_id {
+        return Err("Cannot delete the live Master desktop mirror".to_string());
+    }
+    let resolved = resolve_forge_session_alias(&clean_id);
+    remove_sango_session_id(app_root, &clean_id);
+    record_deleted_session_id(app_root, &clean_id);
+    if resolved != clean_id {
+        remove_sango_session_id(app_root, &resolved);
+        record_deleted_session_id(app_root, &resolved);
+    }
+    for cand in [&clean_id, &resolved] {
+        if let Some(mp) = forge_thread_mirror_path(app_root, cand) {
+            let _ = fs::remove_file(mp);
+        }
+    }
+    {
+        let mut meta = load_forge_session_meta(app_root);
+        let mut dirty = false;
+        for cand in [&clean_id, &resolved] {
+            if meta.titles.remove(cand).is_some() {
+                dirty = true;
+            }
+            if meta.session_folders.remove(cand).is_some() {
+                dirty = true;
+            }
+        }
+        if dirty {
+            save_forge_session_meta(app_root, &meta);
+        }
+    }
+    {
+        let mut live = forge_live_turns_store().lock().unwrap_or_else(|e| e.into_inner());
+        live.retain(|k, lt| {
+            k != &clean_id && k != &resolved && lt.conv_id != clean_id && lt.conv_id != resolved
+        });
+    }
+    {
+        let matching_workers: Vec<String> = {
+            let store = forge_workers_store().lock().unwrap_or_else(|e| e.into_inner());
+            store
+                .values()
+                .filter(|w| {
+                    w.name == clean_id
+                        || w.thread_id == clean_id
+                        || w.name == resolved
+                        || w.thread_id == resolved
+                })
+                .map(|w| w.name.clone())
+                .collect()
+        };
+        for wname in matching_workers {
+            let _ = kill_managed_worker(&wname);
+            let mut store = forge_workers_store().lock().unwrap_or_else(|e| e.into_inner());
+            store.remove(&wname);
+        }
+    }
+    notify_forge_change();
+    Ok(clean_id)
 }
 
 fn is_sango_related_text(s: &str) -> bool {
@@ -3803,6 +4250,7 @@ fn list_all_sessions(app_root: &Path) -> serde_json::Value {
     let brain_root = antigravity_brain_root();
     let current_conv_id = std::env::var("ANTIGRAVITY_CONVERSATION_ID").unwrap_or_default();
     let sango_ids = load_sango_session_ids(app_root);
+    let deleted_ids = load_deleted_session_ids(app_root);
 
     // 1. Live Antigravity ConversationService/ListConversations (ONLY Master + `sango-forge` tagged!)
     if let Ok(v) = call_conversation_service(
@@ -3835,7 +4283,7 @@ fn list_all_sessions(app_root: &Path) -> serde_json::Value {
                     .unwrap_or(false);
                 let is_master = id == current_conv_id || title.eq_ignore_ascii_case("Master");
                 let is_tracked = sango_ids.contains(id);
-                if !is_master && !has_sango_tag && !is_tracked {
+                if !is_master && (deleted_ids.contains(id) || (!has_sango_tag && !is_tracked)) {
                     continue;
                 }
                 if !seen.insert(format!("agy:{}", id)) {
@@ -3890,6 +4338,9 @@ fn list_all_sessions(app_root: &Path) -> serde_json::Value {
         let live = forge_live_turns_store().lock().unwrap_or_else(|e| e.into_inner());
         for lt in live.values() {
             let sid = if !lt.conv_id.is_empty() { lt.conv_id.clone() } else { lt.session_key.clone() };
+            if deleted_ids.contains(&sid) {
+                continue;
+            }
             if seen.insert(format!("agy:{}", sid)) {
                 sessions.push(serde_json::json!({
                     "id": sid,
@@ -3918,7 +4369,7 @@ fn list_all_sessions(app_root: &Path) -> serde_json::Value {
                     let sid = v.get("id").and_then(|x| x.as_str()).unwrap_or("").trim();
                     let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("Forge Session");
                     let upd = v.get("updated_ms").and_then(|x| x.as_u64()).unwrap_or(0);
-                    if !sid.is_empty() && seen.insert(format!("agy:{}", sid)) {
+                    if !sid.is_empty() && !deleted_ids.contains(sid) && seen.insert(format!("agy:{}", sid)) {
                         sessions.push(serde_json::json!({
                             "id": sid,
                             "provider": "agy",
@@ -3940,6 +4391,9 @@ fn list_all_sessions(app_root: &Path) -> serde_json::Value {
         let store = forge_workers_store().lock().unwrap_or_else(|e| e.into_inner());
         for w in store.values() {
             let sid = if !w.thread_id.is_empty() { w.thread_id.clone() } else { w.name.clone() };
+            if deleted_ids.contains(&sid) || deleted_ids.contains(&w.name) {
+                continue;
+            }
             if !seen.insert(format!("gpt:{}", sid)) {
                 continue;
             }
@@ -3974,7 +4428,7 @@ fn list_all_sessions(app_root: &Path) -> serde_json::Value {
             };
             let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").trim();
             let title = v.get("thread_name").and_then(|x| x.as_str()).unwrap_or("Codex Thread").trim();
-            if id.is_empty() || title.eq_ignore_ascii_case("Guardian review") {
+            if id.is_empty() || title.eq_ignore_ascii_case("Guardian review") || deleted_ids.contains(id) {
                 continue;
             }
             let keep = sango_ids.contains(id)
@@ -3999,6 +4453,19 @@ fn list_all_sessions(app_root: &Path) -> serde_json::Value {
         }
     }
 
+    let meta = load_forge_session_meta(app_root);
+    for s in &mut sessions {
+        let sid = s.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        if sid.is_empty() {
+            continue;
+        }
+        if let Some(custom_title) = meta.titles.get(&sid) {
+            s["title"] = serde_json::Value::String(custom_title.clone());
+        }
+        let folder = meta.session_folders.get(&sid).cloned().unwrap_or_default();
+        s["folder"] = serde_json::Value::String(folder);
+    }
+
     let default_id = if !current_conv_id.is_empty() {
         current_conv_id
     } else {
@@ -4012,6 +4479,7 @@ fn list_all_sessions(app_root: &Path) -> serde_json::Value {
     serde_json::json!({
         "ok": true,
         "active_conv_id": default_id,
+        "folders": meta.folders,
         "sessions": sessions,
     })
 }
@@ -4218,6 +4686,35 @@ fn load_forge_catalog(app_root: &Path) -> serde_json::Value {
                     "mention": format!("@[plugin:{}]", pname),
                     "skill_count": p_skill_cnt,
                 }));
+            }
+        }
+        // Also discover active MCP servers from `~/.gemini/antigravity/mcp_config.json` (e.g. `spotify-dj`)
+        let mcp_cfg = PathBuf::from(home.trim()).join(".gemini/antigravity/mcp_config.json");
+        if let Ok(raw) = fs::read_to_string(&mcp_cfg) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(servers) = v.get("mcpServers").and_then(|x| x.as_object()) {
+                    let mut keys: Vec<&String> = servers.keys().collect();
+                    keys.sort();
+                    for k in keys {
+                        let base = k.split('_').next().unwrap_or(k.as_str()).trim();
+                        if base.is_empty() {
+                            continue;
+                        }
+                        let already = plugins.iter().any(|p| {
+                            p.get("id")
+                                .and_then(|x| x.as_str())
+                                .map(|id| id.eq_ignore_ascii_case(base) || id.eq_ignore_ascii_case(k))
+                                .unwrap_or(false)
+                        });
+                        if !already {
+                            plugins.push(serde_json::json!({
+                                "id": k,
+                                "mention": format!("@[plugin:{}]", k),
+                                "skill_count": 1,
+                            }));
+                        }
+                    }
+                }
             }
         }
     }
@@ -4579,9 +5076,42 @@ fn read_agy_transcript(app_root: &Path, conv_id: &str, max_turns: usize) -> serd
                     "text": text,
                     "thinking": truncate_chars(thinking, 1200),
                     "tool_calls": tools,
+                    "errors": Vec::<String>::new(),
                     "input_tokens": in_tok,
                     "cache_read_tokens": cache_tok,
                     "output_tokens": out_tok,
+                }));
+            }
+        } else if step_type == "GENERIC" {
+            let status = v.get("status").and_then(|x| x.as_str()).unwrap_or("");
+            let err_field = v.get("error").and_then(|x| x.as_str()).unwrap_or("").trim();
+            if status.eq_ignore_ascii_case("ERROR") || !err_field.is_empty() {
+                let raw_err = if !err_field.is_empty() {
+                    err_field
+                } else {
+                    v.get("content").and_then(|x| x.as_str()).unwrap_or("Tool execution failed").trim()
+                };
+                let clean_err = truncate_chars(raw_err, 320);
+                if let Some(last) = turns.last_mut() {
+                    if last.get("role").and_then(|x| x.as_str()) == Some("assistant") {
+                        if let Some(arr) = last.get_mut("errors").and_then(|x| x.as_array_mut()) {
+                            arr.push(serde_json::Value::String(clean_err));
+                        } else {
+                            last["errors"] = serde_json::json!([clean_err]);
+                        }
+                        continue;
+                    }
+                }
+                turns.push(serde_json::json!({
+                    "step": step_idx,
+                    "role": "assistant",
+                    "created_at": created_at,
+                    "model": latest_model,
+                    "model_label": latest_model_label,
+                    "text": "",
+                    "thinking": "",
+                    "tool_calls": Vec::<serde_json::Value>::new(),
+                    "errors": [clean_err],
                 }));
             }
         }
@@ -5615,6 +6145,33 @@ pub(super) fn handle(
     if method == Method::Get && path_only == "/api/forge/sessions" {
         let val = list_all_sessions(&app_root);
         respond_json(req, 200, &val);
+        return;
+    }
+
+    // 1d-del. DELETE /api/forge/sessions/:id (Delete/hide a Forge thread)
+    if method == Method::Delete && path_only.starts_with("/api/forge/sessions/") {
+        let raw_id = path_only.trim_start_matches("/api/forge/sessions/");
+        match delete_forge_session(&app_root, raw_id) {
+            Ok(id) => respond_json(req, 200, &serde_json::json!({ "ok": true, "id": id })),
+            Err(e) => respond_err(req, 400, &e),
+        }
+        return;
+    }
+
+    // 1d-meta. POST /api/forge/sessions/meta (Rename threads, create/rename/delete folders, move thread to folder)
+    if method == Method::Post && path_only == "/api/forge/sessions/meta" {
+        let body = match read_body_string(&mut req) {
+            Ok(b) => b,
+            Err(e) => return respond_err(req, 400, &e),
+        };
+        let parsed: ForgeSessionMetaReq = match serde_json::from_str(&body) {
+            Ok(p) => p,
+            Err(_) => return respond_err(req, 400, "Invalid JSON payload"),
+        };
+        match update_forge_session_meta(&app_root, &parsed) {
+            Ok(v) => respond_json(req, 200, &v),
+            Err(e) => respond_err(req, 400, &e),
+        }
         return;
     }
 

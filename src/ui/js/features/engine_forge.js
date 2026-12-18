@@ -209,6 +209,83 @@ function forgeModelHumanLabel(modelId) {
   return id;
 }
 
+/* ================= PLUGIN BRAND LOGOS & INLINE `@plugin` TRANSFORMATION ================= */
+const FORGE_KNOWN_BRAND_PLUGINS = new Set([
+  'cloudflare', 'figma', 'firebase', 'gmail', 'spotify', 'spotify-dj',
+  'github', 'supabase', 'vercel', 'stripe', 'notion', 'linear', 'slack', 'discord', 'docker',
+]);
+
+function forgeNormalizePluginId(raw) {
+  let id = String(raw || '').trim().toLowerCase();
+  const m = id.match(/^@?\[plugin:([a-z0-9_-]+)\]$/i);
+  if (m) id = m[1].toLowerCase();
+  else if (id.startsWith('@')) id = id.slice(1);
+  if (id.includes('_') && !id.startsWith('spotify')) {
+    const first = id.split('_')[0];
+    if (FORGE_KNOWN_BRAND_PLUGINS.has(first)) return first;
+  }
+  return id;
+}
+
+function forgeIsKnownPluginId(raw) {
+  const id = forgeNormalizePluginId(raw);
+  if (!id) return false;
+  if (FORGE_KNOWN_BRAND_PLUGINS.has(id)) return true;
+  const installed = Array.isArray(forgeCatalogData?.plugins) ? forgeCatalogData.plugins : [];
+  return installed.some(p => forgeNormalizePluginId(p.id) === id);
+}
+
+function forgePluginLogoSvg(rawId, size = 16) {
+  const id = forgeNormalizePluginId(rawId);
+  if (id === 'cloudflare' || id.startsWith('cloudflare')) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path fill="#F38020" d="M16.5 17.5h-11A3.5 3.5 0 0 1 5.2 10.55a4.8 4.8 0 0 1 9.24-1.35A3.8 3.8 0 0 1 16.5 17.5z"/><path fill="#FAAD3F" d="M19.2 17.5h-2.1a3.6 3.6 0 0 0 .3-1.45 3.8 3.8 0 0 0-2.6-3.6 2.8 2.8 0 0 1 4.95 1.55A2.1 2.1 0 0 1 19.2 17.5z"/></svg>`;
+  }
+  if (id === 'figma' || id.startsWith('figma')) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path fill="#F24E1E" d="M8.5 2h3.5v7H8.5a3.5 3.5 0 1 1 0-7z"/><path fill="#FF7262" d="M12 2h3.5a3.5 3.5 0 1 1 0 7H12V2z"/><path fill="#1ABCFE" d="M15.5 9a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7z"/><path fill="#A259FF" d="M8.5 9H12v7H8.5a3.5 3.5 0 1 1 0-7z"/><path fill="#0ACF83" d="M8.5 16H12v3.5a3.5 3.5 0 1 1-3.5-3.5z"/></svg>`;
+  }
+  if (id === 'firebase' || id.startsWith('firebase')) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path fill="#FFA000" d="M5 18.6L7.6 3.2c.1-.6.9-.7 1.2-.2l2.6 4.9-6.4 10.7z"/><path fill="#F57C00" d="M5 18.6l6.4-10.7 2.2 4.2-8.6 6.5z"/><path fill="#FFCA28" d="M5 18.6L16.2 7.5c.4-.4 1.1-.2 1.2.4L19 18.6l-6.3 3.6c-.4.2-1 .2-1.4 0L5 18.6z"/></svg>`;
+  }
+  if (id === 'gmail' || id.startsWith('gmail')) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M3 7.2V18a1.8 1.8 0 0 0 1.8 1.8H7V11L3 7.2z"/><path fill="#34A853" d="M17 11v8.8h2.2A1.8 1.8 0 0 0 21 18V7.2L17 11z"/><path fill="#EA4335" d="M7 11V5.6l5 3.8 5-3.8V11l-5 3.8L7 11z"/><path fill="#C5221F" d="M3 6.8v.4L7 11V5.6L5.7 4.6A1.8 1.8 0 0 0 3 6.1v.7z"/><path fill="#FBBC04" d="M21 6.8v-.7a1.8 1.8 0 0 0-2.7-1.5L17 5.6V11l4-3.8v-.4z"/></svg>`;
+  }
+  if (id === 'spotify' || id.startsWith('spotify')) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#1ED760"/><path d="M7.2 9.8c3.3-1 6.9-.8 9.8.9M7.9 12.9c2.7-.8 5.6-.6 8 .8M8.6 15.8c2.1-.6 4.4-.4 6.2.6" fill="none" stroke="#080A0E" stroke-width="1.75" stroke-linecap="round"/></svg>`;
+  }
+  if (id === 'github') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.58 9.58 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>`;
+  }
+  if (id === 'supabase') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path fill="#3ECF8E" d="M13.5 21.4c-.5.6-1.5.3-1.5-.5V13h7.6c.9 0 1.4 1 .8 1.7l-6.9 6.7z"/><path fill="#249361" d="M10.5 2.6c.5-.6 1.5-.3 1.5.5V11H4.4c-.9 0-1.4-1-.8-1.7l6.9-6.7z"/></svg>`;
+  }
+  if (id === 'vercel') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="12 4 22 20 2 20"/></svg>`;
+  }
+  if (id === 'stripe') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="4.5" fill="#635BFF"/><path fill="#FFF" d="M11.3 9.4c0-.6.5-.9 1.4-.9 1.2 0 2.7.4 3.9 1V6.3c-1.3-.5-2.6-.7-3.9-.7-3.2 0-5.3 1.6-5.3 4.2 0 4.1 5.7 3.4 5.7 5.2 0 .7-.6 1-1.6 1-1.4 0-3.1-.6-4.4-1.3v3.3c1.5.6 3 .9 4.4.9 3.3 0 5.5-1.6 5.5-4.2 0-4.4-5.7-3.6-5.7-5.3z"/></svg>`;
+  }
+  if (id === 'linear') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="#5E6AD2"/><path d="M5.5 14.5l4 4M4.8 11l8.2 8.2M6.2 7.8l10 10" stroke="#FFF" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+  }
+  if (id === 'notion') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="2.5"/><path d="M8.5 16.5v-9l7 9v-9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8Z"/></svg>`;
+}
+
+function forgeReplacePluginMentionsHtml(escapedHtml) {
+  let out = escapedHtml.replace(/@\[plugin:([a-zA-Z0-9_-]+)\]/g, (_, pid) => {
+    const clean = forgeNormalizePluginId(pid);
+    return `<span class="ef-inline-plug" title="@${esc(clean)}">${forgePluginLogoSvg(clean, 16)}</span>`;
+  });
+  out = out.replace(/(^|[\s(])@([a-zA-Z0-9_-]+)(?=$|[\s.,!?;:)])/g, (full, pre, pid) => {
+    if (!forgeIsKnownPluginId(pid)) return full;
+    const clean = forgeNormalizePluginId(pid);
+    return `${pre}<span class="ef-inline-plug" title="@${esc(clean)}">${forgePluginLogoSvg(clean, 16)}</span>`;
+  });
+  return out;
+}
+
 /* ================= SAFE MARKDOWN + GFM PIPE TABLE RENDERER ================= */
 function forgeInlineMd(raw) {
   let s = esc(raw);
@@ -225,7 +302,7 @@ function forgeInlineMd(raw) {
   });
   s = s.replace(/`([^`\n]+)`/g, '<code class="ef-md-ic">$1</code>');
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-  return s;
+  return forgeReplacePluginMentionsHtml(s);
 }
 
 function forgeRenderMarkdown(rawText) {
@@ -650,6 +727,22 @@ function forgeSyncEffortSliderForModel(modelEntry) {
   }
 }
 
+function forgeModelRoleHint(m) {
+  const id = String(m?.id || '').toLowerCase();
+  const lbl = String(m?.label || '').toLowerCase();
+  const fam = String(m?.family || '').toLowerCase();
+  if (id.includes('orchestrator') || lbl.includes('orchestrator')) return 'Multi-agent planning & swarms';
+  if (id.includes('carbon') || lbl.includes('carbon')) return 'Hardest, long-horizon tasks';
+  if (id.includes('neon') || lbl.includes('neon')) return 'Fast everyday coding & UI';
+  if (id.includes('helium') || lbl.includes('helium')) return 'Speed-tuned reasoning';
+  if (id.includes('hydrogen') || lbl.includes('hydrogen')) return 'Lightweight & quick edits';
+  if (id.includes('opus') || lbl.includes('opus')) return 'Deep architecture & prose';
+  if (id.includes('sonnet') || lbl.includes('sonnet')) return 'Balanced code & review';
+  if (id.includes('mini') || id.includes('spark') || lbl.includes('mini')) return 'Fast targeted coding';
+  if (fam === 'openai' || id.includes('astra') || id.includes('gpt') || id.includes('codex')) return 'Autonomous repo engineering';
+  return 'General engineering';
+}
+
 function renderForgeModelPicker() {
   const icoEl = $('#forge-model-ico');
   const lblEl = $('#forge-model-lbl');
@@ -676,10 +769,14 @@ function renderForgeModelPicker() {
           <div class="ef-mpop-grp-lbl">${esc(g.label)}</div>
           ${g.models.map(m => {
             const on = m.id === forgeSelectedModel;
+            const hint = forgeModelRoleHint(m);
             return `
               <button type="button" class="ef-mpop-item${on ? ' is-on' : ''}" data-pick-model="${esc(m.id)}" role="menuitemradio" aria-checked="${on}">
                 <span class="ef-mpop-ico">${forgeBrandLogoSvg(m.family, 15)}</span>
-                <span class="ef-mpop-name">${esc(m.label)}</span>
+                <span class="ef-mpop-copy">
+                  <span class="ef-mpop-name">${esc(m.label)}</span>
+                  <span class="ef-mpop-hint">${esc(hint)}</span>
+                </span>
                 ${on ? `<span class="ef-mpop-chk">✓</span>` : ''}
               </button>`;
           }).join('')}
@@ -884,20 +981,170 @@ async function forgeUploadFiles(fileList) {
   }
 }
 
-/* ================= SKILLS & PLUGINS BROWSER + `/` & `@` AUTOCOMPLETE ================= */
-function forgeInsertAtCursor(tokenText) {
+/* ================= SKILLS & PLUGINS BROWSER + `/` & `@` AUTOCOMPLETE + RICH INLINE PLUGIN LOGOS ================= */
+function forgeMakeInlinePluginSpan(pluginId) {
+  const clean = forgeNormalizePluginId(pluginId);
+  const span = document.createElement('span');
+  span.className = 'ef-inline-plug is-composer-plug';
+  span.contentEditable = 'false';
+  span.dataset.plugin = clean;
+  span.title = `@${clean}`;
+  span.innerHTML = forgePluginLogoSvg(clean, 16);
+  return span;
+}
+
+function forgeGetComposerText() {
+  const inp = $('#forge-cmd-inp');
+  if (!inp) return '';
+  if ('value' in inp && inp.tagName === 'TEXTAREA') return String(inp.value || '');
+  let out = '';
+  const walk = (node, isBlockStart = false) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      out += String(node.nodeValue || '').replace(/\u200B/g, '').replace(/\u00A0/g, ' ');
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node;
+    if (el.dataset && el.dataset.plugin) {
+      out += `@[plugin:${el.dataset.plugin}]`;
+      return;
+    }
+    if (el.tagName === 'BR') {
+      out += '\n';
+      return;
+    }
+    const isBlk = el !== inp && (el.tagName === 'DIV' || el.tagName === 'P');
+    if (isBlk && out && !out.endsWith('\n')) out += '\n';
+    Array.from(el.childNodes).forEach((ch, i) => walk(ch, i === 0));
+  };
+  walk(inp);
+  return out;
+}
+
+function forgeNormalizeComposerEmpty() {
+  const inp = $('#forge-cmd-inp');
+  if (!inp || inp.tagName === 'TEXTAREA') return;
+  const hasPlug = !!inp.querySelector('[data-plugin]');
+  if (!hasPlug && !forgeGetComposerText().trim()) {
+    if (inp.innerHTML !== '') inp.innerHTML = '';
+  }
+}
+
+function forgeSetComposerText(raw) {
   const inp = $('#forge-cmd-inp');
   if (!inp) return;
-  const val = inp.value || '';
-  const pos = typeof inp.selectionStart === 'number' ? inp.selectionStart : val.length;
-  const before = val.slice(0, pos);
-  const after = val.slice(pos);
-  const pad = before && !/\s$/.test(before) ? ' ' : '';
-  inp.value = `${before}${pad}${tokenText} ${after}`;
-  const newPos = (before + pad + tokenText + ' ').length;
-  inp.focus();
-  try { inp.setSelectionRange(newPos, newPos); } catch (_) {}
+  const str = String(raw || '');
+  if ('value' in inp && inp.tagName === 'TEXTAREA') {
+    inp.value = str;
+    forgeAutoGrowComposer();
+    return;
+  }
+  inp.innerHTML = '';
+  if (!str) {
+    forgeAutoGrowComposer();
+    return;
+  }
+  // Parse @[plugin:id] and @knownPlugin tokens into live inline logo nodes
+  const re = /@\[plugin:([a-zA-Z0-9_-]+)\]|(?<=^|\s)@([a-zA-Z0-9_-]+)(?=$|\s)/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(str)) !== null) {
+    const pid = m[1] || (forgeIsKnownPluginId(m[2]) ? m[2] : '');
+    if (!pid) continue;
+    if (m.index > last) inp.appendChild(document.createTextNode(str.slice(last, m.index)));
+    inp.appendChild(forgeMakeInlinePluginSpan(pid));
+    last = re.lastIndex;
+  }
+  if (last < str.length) inp.appendChild(document.createTextNode(str.slice(last)));
+  forgeNormalizeComposerEmpty();
   forgeAutoGrowComposer();
+}
+
+function forgePlaceCaretAfter(node) {
+  const inp = $('#forge-cmd-inp');
+  if (!inp) return;
+  inp.focus();
+  try {
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    range.setStartAfter(node);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  } catch (_) {}
+}
+
+function forgeInsertNodeOrTextAtCaret(tokenText) {
+  const inp = $('#forge-cmd-inp');
+  if (!inp) return;
+  inp.focus();
+  const isPlug = /^@\[plugin:[a-z0-9_-]+\]$/i.test(tokenText) || (tokenText.startsWith('@') && forgeIsKnownPluginId(tokenText));
+  let sel = window.getSelection();
+  let range = (sel && sel.rangeCount && inp.contains(sel.anchorNode)) ? sel.getRangeAt(0) : null;
+  if (!range) {
+    range = document.createRange();
+    range.selectNodeContents(inp);
+    range.collapse(false);
+  } else {
+    range.deleteContents();
+  }
+  const frag = document.createDocumentFragment();
+  let lastNode;
+  if (isPlug) {
+    const plugSpan = forgeMakeInlinePluginSpan(tokenText);
+    const sp = document.createTextNode(' ');
+    frag.appendChild(plugSpan);
+    frag.appendChild(sp);
+    lastNode = sp;
+  } else {
+    const pad = (inp.textContent && !/\s$/.test(inp.textContent)) ? ' ' : '';
+    const tn = document.createTextNode(`${pad}${tokenText} `);
+    frag.appendChild(tn);
+    lastNode = tn;
+  }
+  range.insertNode(frag);
+  if (lastNode) forgePlaceCaretAfter(lastNode);
+  forgeAutoGrowComposer();
+}
+
+function forgeInsertAtCursor(tokenText) {
+  forgeInsertNodeOrTextAtCaret(tokenText);
+}
+
+function forgeTryAutoUpgradeTypedPlugin() {
+  const inp = $('#forge-cmd-inp');
+  if (!inp || inp.tagName === 'TEXTAREA') return false;
+  const sel = window.getSelection();
+  if (!sel || !sel.isCollapsed || !sel.anchorNode || sel.anchorNode.nodeType !== Node.TEXT_NODE) return false;
+  if (!inp.contains(sel.anchorNode)) return false;
+  const tnode = sel.anchorNode;
+  const before = (tnode.nodeValue || '').slice(0, sel.anchorOffset);
+  const m = before.match(/(?:^|[\s\u00A0])(?:@\[plugin:([a-zA-Z0-9_-]+)\]|@([a-zA-Z0-9_-]+))([\s\u00A0])$/);
+  if (!m) return false;
+  const rawPid = m[1] || m[2] || '';
+  if (!m[1] && !forgeIsKnownPluginId(rawPid)) return false;
+  const tokenLen = (m[1] ? `@[plugin:${m[1]}]`.length : `@${m[2]}`.length) + 1;
+  const startIdx = sel.anchorOffset - tokenLen;
+  const after = (tnode.nodeValue || '').slice(sel.anchorOffset);
+  const prefix = (tnode.nodeValue || '').slice(0, startIdx);
+  const parent = tnode.parentNode;
+  if (!parent) return false;
+  const plugSpan = forgeMakeInlinePluginSpan(rawPid);
+  const spaceAfter = document.createTextNode(' ' + after);
+  if (prefix) parent.insertBefore(document.createTextNode(prefix), tnode);
+  parent.insertBefore(plugSpan, tnode);
+  parent.insertBefore(spaceAfter, tnode);
+  parent.removeChild(tnode);
+  try {
+    const r = document.createRange();
+    r.setStart(spaceAfter, 1);
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  } catch (_) {}
+  forgeCloseAc();
+  return true;
 }
 
 function renderForgeSkillsDrawer() {
@@ -921,6 +1168,18 @@ function renderForgeSkillsDrawer() {
   const fPSkills = q ? pSkills.filter(s => match(s.id, `${s.plugin} ${s.description}`)).slice(0, 12) : [];
 
   let html = '';
+  if (fPlugins.length) {
+    html += `<div class="ef-sess-grp-lbl">Installed Plugins (${fPlugins.length})</div>`;
+    html += fPlugins.map(p => {
+      const cleanId = forgeNormalizePluginId(p.id);
+      return `
+      <button type="button" class="ef-sk-row" data-insert-tok="${esc(p.mention)}" title="Insert @${esc(cleanId)}">
+        <span class="ef-sk-logo">${forgePluginLogoSvg(cleanId, 15)}</span>
+        <span class="ef-sk-tok is-plug">@${esc(cleanId)}</span>
+        <span class="ef-sk-desc">${p.skill_count} skill${p.skill_count === 1 ? '' : 's'}</span>
+      </button>`;
+    }).join('');
+  }
   if (fSkills.length) {
     html += `<div class="ef-sess-grp-lbl">Sango Skills (${fSkills.length})</div>`;
     html += fSkills.map(s => `
@@ -929,18 +1188,11 @@ function renderForgeSkillsDrawer() {
         <span class="ef-sk-desc">${esc(s.description || 'Skill')}</span>
       </button>`).join('');
   }
-  if (fPlugins.length) {
-    html += `<div class="ef-sess-grp-lbl">Installed Plugins (${fPlugins.length})</div>`;
-    html += fPlugins.map(p => `
-      <button type="button" class="ef-sk-row" data-insert-tok="${esc(p.mention)}" title="Mention ${esc(p.id)} plugin">
-        <span class="ef-sk-tok is-plug">${esc(p.mention)}</span>
-        <span class="ef-sk-desc">${p.skill_count} skill${p.skill_count === 1 ? '' : 's'}</span>
-      </button>`).join('');
-  }
   if (fPSkills.length) {
     html += `<div class="ef-sess-grp-lbl">Plugin Skills</div>`;
     html += fPSkills.map(s => `
-      <button type="button" class="ef-sk-row" data-insert-tok="${esc('@' + s.id)}" title="${esc(s.description)}">
+      <button type="button" class="ef-sk-row" data-insert-tok="${esc('/' + s.id)}" title="${esc(s.description)}">
+        <span class="ef-sk-logo">${forgePluginLogoSvg(s.plugin, 13)}</span>
         <span class="ef-sk-tok is-ps">${esc(s.id)}</span>
         <span class="ef-sk-desc">${esc(s.plugin)}</span>
       </button>`).join('');
@@ -955,14 +1207,26 @@ function forgeCloseAc() {
   if (pop) pop.hidden = true;
 }
 
+function forgeAcIconHtml(it) {
+  if (it.kind === 'plugin') return `<span class="ef-ac-ico">${forgePluginLogoSvg(it.pluginId || it.title, 15)}</span>`;
+  if (it.kind === 'skill') return `<span class="ef-ac-ico is-mono">/</span>`;
+  return `<span class="ef-ac-ico"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span>`;
+}
+
 function forgeUpdateAcFromComposer() {
   const inp = $('#forge-cmd-inp');
   const pop = $('#forge-ac-pop');
   if (!inp || !pop || !forgeCatalogData) { forgeCloseAc(); return; }
-  const val = inp.value || '';
-  const pos = typeof inp.selectionStart === 'number' ? inp.selectionStart : val.length;
-  const before = val.slice(0, pos);
-  const m = before.match(/(?:^|\s)([/@])([^\s]*)$/);
+
+  const sel = window.getSelection();
+  if (!sel || !sel.isCollapsed || !sel.anchorNode || sel.anchorNode.nodeType !== Node.TEXT_NODE || !inp.contains(sel.anchorNode)) {
+    forgeCloseAc();
+    return;
+  }
+  const tnode = sel.anchorNode;
+  const pos = sel.anchorOffset;
+  const before = (tnode.nodeValue || '').slice(0, pos);
+  const m = before.match(/(?:^|[\s\u00A0])([/@])([^\s\u00A0]*)$/);
   if (!m) { forgeCloseAc(); return; }
 
   const trigger = m[1];
@@ -978,13 +1242,14 @@ function forgeUpdateAcFromComposer() {
     }
   } else {
     for (const p of (forgeCatalogData.plugins || [])) {
-      if (!query || p.id.toLowerCase().includes(query)) {
-        items.push({ kind: 'plugin', insert: p.mention, title: p.mention, sub: `Plugin · ${p.skill_count} skills` });
+      const cleanId = forgeNormalizePluginId(p.id);
+      if (!query || cleanId.includes(query) || p.id.toLowerCase().includes(query)) {
+        items.push({ kind: 'plugin', pluginId: cleanId, insert: p.mention, title: `@${cleanId}`, sub: `${p.skill_count} skill${p.skill_count === 1 ? '' : 's'}` });
       }
     }
     for (const s of (forgeCatalogData.skills || [])) {
       if (!query || s.id.toLowerCase().includes(query)) {
-        items.push({ kind: 'skill', insert: s.slash, title: `@${s.id}`, sub: s.description || 'Skill' });
+        items.push({ kind: 'skill', insert: s.slash, title: `/${s.id}`, sub: s.description || 'Skill' });
       }
     }
     for (const f of (forgeCatalogData.files || [])) {
@@ -998,7 +1263,7 @@ function forgeUpdateAcFromComposer() {
   if (!sliced.length) { forgeCloseAc(); return; }
   forgeSetModelMenuOpen(false);
   forgeSetUsagePopOpen(false);
-  forgeAcState = { open: true, trigger, start, items: sliced, activeIdx: 0 };
+  forgeAcState = { open: true, trigger, tnode, start, end: pos, items: sliced, activeIdx: 0 };
   renderForgeAcPop();
 }
 
@@ -1008,7 +1273,7 @@ function renderForgeAcPop() {
   pop.hidden = false;
   pop.innerHTML = forgeAcState.items.map((it, idx) => `
     <button type="button" class="ef-ac-row${idx === forgeAcState.activeIdx ? ' is-on' : ''}" data-ac-idx="${idx}" role="option">
-      <span class="ef-ac-tag is-${esc(it.kind)}">${esc(it.kind)}</span>
+      ${forgeAcIconHtml(it)}
       <span class="ef-ac-title">${esc(it.title)}</span>
       <span class="ef-ac-sub">${esc(forgeTrunc(it.sub, 68))}</span>
     </button>`).join('');
@@ -1017,55 +1282,259 @@ function renderForgeAcPop() {
 function forgeApplyAcItem(idx) {
   const inp = $('#forge-cmd-inp');
   const it = forgeAcState.items[idx];
+  const tnode = forgeAcState.tnode;
   if (!inp || !it) return;
-  const val = inp.value || '';
-  const pos = typeof inp.selectionStart === 'number' ? inp.selectionStart : val.length;
-  const nextVal = `${val.slice(0, forgeAcState.start)}${it.insert} ${val.slice(pos)}`;
-  inp.value = nextVal;
-  const nextPos = forgeAcState.start + it.insert.length + 1;
-  inp.focus();
-  try { inp.setSelectionRange(nextPos, nextPos); } catch (_) {}
+  if (!tnode || !inp.contains(tnode)) {
+    forgeCloseAc();
+    forgeInsertNodeOrTextAtCaret(it.insert);
+    return;
+  }
+  const full = tnode.nodeValue || '';
+  const prefix = full.slice(0, forgeAcState.start);
+  const suffix = full.slice(forgeAcState.end);
+  const parent = tnode.parentNode;
+  if (!parent) return;
+
+  if (it.kind === 'plugin') {
+    const plugSpan = forgeMakeInlinePluginSpan(it.pluginId || it.insert);
+    const afterNode = document.createTextNode(' ' + suffix);
+    if (prefix) parent.insertBefore(document.createTextNode(prefix), tnode);
+    parent.insertBefore(plugSpan, tnode);
+    parent.insertBefore(afterNode, tnode);
+    parent.removeChild(tnode);
+    inp.focus();
+    try {
+      const sel = window.getSelection();
+      const r = document.createRange();
+      r.setStart(afterNode, 1);
+      r.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(r);
+    } catch (_) {}
+  } else {
+    const nextText = `${prefix}${it.insert} ${suffix}`;
+    tnode.nodeValue = nextText;
+    const nextPos = prefix.length + it.insert.length + 1;
+    inp.focus();
+    try {
+      const sel = window.getSelection();
+      const r = document.createRange();
+      r.setStart(tnode, nextPos);
+      r.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(r);
+    } catch (_) {}
+  }
   forgeCloseAc();
   forgeAutoGrowComposer();
 }
 
-/* ================= LEFT SIDEBAR: SANGO-ONLY LIVE SESSIONS ================= */
+/* ================= LEFT SIDEBAR: SANGO-ONLY LIVE SESSIONS + FOLDERS + INLINE RENAME + DELETE ================= */
+let forgeCollapsedFolders = (() => {
+  try { return new Set(JSON.parse(localStorage.getItem('sango_forge_collapsed_folders') || '[]')); }
+  catch (_) { return new Set(); }
+})();
+let forgeCreatingFolder = false;
+let forgeRenamingSessionId = '';
+let forgeRenamingFolder = '';
+let forgeFolderPickerForId = '';
+
+function forgeSaveCollapsedFolders() {
+  try { localStorage.setItem('sango_forge_collapsed_folders', JSON.stringify(Array.from(forgeCollapsedFolders))); } catch (_) {}
+}
+
 function renderForgeSessionsList() {
   const listEl = $('#forge-sessions-list');
   if (!listEl) return;
   const sessions = Array.isArray(forgeSessionsData?.sessions) ? forgeSessionsData.sessions : [];
-  const sig = `${forgeActiveSession.id}|${forgeActiveSession.isNew}|${sessions.map(s => `${s.provider}:${s.id}:${s.running ? 1 : 0}:${s.title}`).join(',')}`;
+  const folders = Array.isArray(forgeSessionsData?.folders) ? forgeSessionsData.folders : [];
+  const sig = [
+    forgeActiveSession.id,
+    forgeActiveSession.isNew,
+    forgeCreatingFolder ? 'cf1' : 'cf0',
+    forgeRenamingSessionId,
+    forgeRenamingFolder,
+    forgeFolderPickerForId,
+    Array.from(forgeCollapsedFolders).sort().join(';'),
+    folders.join('|'),
+    sessions.map(s => `${s.provider}:${s.id}:${s.running ? 1 : 0}:${s.folder || ''}:${s.title}`).join(','),
+  ].join('||');
   if (sig === forgeLastSessSig) return;
   forgeLastSessSig = sig;
 
-  if (!sessions.length) {
-    listEl.innerHTML = `<div class="ef-empty-inline">No Sango sessions yet. Click <b>+ New Session</b> to start.</div>`;
+  if (!sessions.length && !folders.length && !forgeCreatingFolder) {
+    listEl.innerHTML = `<div class="ef-empty-inline">No Sango sessions yet.</div>`;
     return;
   }
 
-  const agySess = sessions.filter(s => (s.provider || 'agy') !== 'gpt');
-  const gptSess = sessions.filter(s => s.provider === 'gpt');
+  const renderSessionItem = s => {
+    const active = !forgeActiveSession.isNew && forgeActiveSession.id === s.id;
+    const prov = s.provider === 'gpt' ? 'gpt' : 'agy';
+    const age = forgeRelTime(s.updated_at);
+    const canDel = !s.is_current;
+    const isRenaming = forgeRenamingSessionId === s.id;
+    const showMoveMenu = forgeFolderPickerForId === s.id;
+    if (isRenaming) {
+      return `
+        <div class="ef-sess-wrap is-renaming">
+          <input type="text" class="ef-sess-rename-inp" data-rename-sess-inp="${esc(s.id)}" value="${esc(s.title || '')}" maxlength="72" aria-label="Rename thread">
+        </div>`;
+    }
+    return `
+      <div class="ef-sess-wrap${active ? ' is-active' : ''}" draggable="${s.is_current ? 'false' : 'true'}" data-drag-sess="${esc(s.id)}">
+        <button type="button" class="ef-sess-row${active ? ' is-active' : ''}${s.running ? ' is-running' : ''}" data-sess-id="${esc(s.id)}" data-sess-prov="${esc(prov)}" title="${esc(s.title || s.id)}">
+          <span class="ef-sess-dot prov-${prov}${s.running ? ' is-live' : ''}"></span>
+          <span class="ef-sess-name">${esc(s.title || 'Untitled')}</span>
+          ${age ? `<span class="ef-sess-age">${esc(age)}</span>` : ''}
+        </button>
+        <div class="ef-sess-acts">
+          ${(!s.is_current && folders.length) ? `<button type="button" class="ef-sess-act" data-move-sess="${esc(s.id)}" title="Move to folder" aria-label="Move to folder"><svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>` : ''}
+          ${!s.is_current ? `<button type="button" class="ef-sess-act" data-edit-sess="${esc(s.id)}" title="Rename thread" aria-label="Rename thread"><svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>` : ''}
+          ${canDel ? `<button type="button" class="ef-sess-act is-danger" data-del-sess="${esc(s.id)}" title="Delete thread" aria-label="Delete thread"><svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>` : ''}
+        </div>
+        ${showMoveMenu ? `
+          <div class="ef-sess-fpop" role="menu">
+            ${s.folder ? `<button type="button" class="ef-fpop-opt" data-pick-folder="" data-for-sess="${esc(s.id)}">Remove from folder</button>` : ''}
+            ${folders.map(f => `<button type="button" class="ef-fpop-opt${s.folder === f ? ' is-on' : ''}" data-pick-folder="${esc(f)}" data-for-sess="${esc(s.id)}">${esc(f)}${s.folder === f ? ' ✓' : ''}</button>`).join('')}
+          </div>` : ''}
+      </div>`;
+  };
+
+  let html = '';
+  if (forgeCreatingFolder) {
+    html += `
+      <div class="ef-folder-create-row">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        <input type="text" class="ef-sess-rename-inp" id="forge-new-folder-inp" placeholder="Folder name…" maxlength="40" aria-label="New folder name">
+      </div>`;
+  }
+
+  for (const fname of folders) {
+    const inFolder = sessions.filter(s => (s.folder || '') === fname);
+    const collapsed = forgeCollapsedFolders.has(fname);
+    const isRenF = forgeRenamingFolder === fname;
+    html += `
+      <div class="ef-folder-grp${collapsed ? ' is-collapsed' : ''}" data-drop-folder="${esc(fname)}">
+        <div class="ef-folder-hd">
+          ${isRenF
+            ? `<input type="text" class="ef-sess-rename-inp" data-rename-folder-inp="${esc(fname)}" value="${esc(fname)}" maxlength="40" aria-label="Rename folder">`
+            : `<button type="button" class="ef-folder-tog" data-tog-folder="${esc(fname)}">
+                <span class="ef-folder-chev">${collapsed ? '▸' : '▾'}</span>
+                <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                <span class="ef-folder-name">${esc(fname)}</span>
+                <span class="ef-folder-cnt">${inFolder.length}</span>
+              </button>
+              <div class="ef-folder-acts">
+                <button type="button" class="ef-sess-act" data-edit-folder="${esc(fname)}" title="Rename folder" aria-label="Rename folder"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
+                <button type="button" class="ef-sess-act is-danger" data-del-folder="${esc(fname)}" title="Remove folder (keeps threads)" aria-label="Remove folder">×</button>
+              </div>`}
+        </div>
+        ${!collapsed ? `<div class="ef-folder-body">${inFolder.length ? inFolder.map(renderSessionItem).join('') : `<div class="ef-folder-empty">Drag thread here</div>`}</div>` : ''}
+      </div>`;
+  }
+
+  const ungrouped = sessions.filter(s => !(s.folder && folders.includes(s.folder)));
+  const agySess = ungrouped.filter(s => (s.provider || 'agy') !== 'gpt');
+  const gptSess = ungrouped.filter(s => s.provider === 'gpt');
 
   const renderGroup = (label, items) => {
     if (!items.length) return '';
     return `
-      <div class="ef-sess-grp">
+      <div class="ef-sess-grp" data-drop-folder="">
         <div class="ef-sess-grp-lbl">${esc(label)}</div>
-        ${items.map(s => {
-          const active = !forgeActiveSession.isNew && forgeActiveSession.id === s.id;
-          const prov = s.provider === 'gpt' ? 'gpt' : 'agy';
-          const age = forgeRelTime(s.updated_at);
-          return `
-            <button type="button" class="ef-sess-row${active ? ' is-active' : ''}${s.running ? ' is-running' : ''}" data-sess-id="${esc(s.id)}" data-sess-prov="${esc(prov)}" title="${esc(s.title || s.id)}">
-              <span class="ef-sess-dot prov-${prov}${s.running ? ' is-live' : ''}"></span>
-              <span class="ef-sess-name">${esc(s.title || 'Untitled')}</span>
-              ${age ? `<span class="ef-sess-age">${esc(age)}</span>` : ''}
-            </button>`;
-        }).join('')}
+        ${items.map(renderSessionItem).join('')}
       </div>`;
   };
 
-  listEl.innerHTML = renderGroup('Antigravity · Sango', agySess) + renderGroup('Codex · Sango', gptSess);
+  html += renderGroup('Antigravity · Sango', agySess) + renderGroup('Codex · Sango', gptSess);
+  listEl.innerHTML = html;
+
+  const focusInp = listEl.querySelector('#forge-new-folder-inp, [data-rename-sess-inp], [data-rename-folder-inp]');
+  if (focusInp) {
+    requestAnimationFrame(() => { focusInp.focus(); focusInp.select?.(); });
+  }
+}
+
+async function forgePostSessionMeta(payload) {
+  const res = await forgeApi('/api/forge/sessions/meta', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res;
+}
+
+async function forgeCommitSessionRename(sid, newTitle) {
+  const clean = String(newTitle || '').trim();
+  forgeRenamingSessionId = '';
+  forgeLastSessSig = '';
+  if (!sid || !clean) { renderForgeSessionsList(); return; }
+  const hit = (forgeSessionsData?.sessions || []).find(s => s.id === sid);
+  if (hit) hit.title = clean;
+  if (!forgeActiveSession.isNew && forgeActiveSession.id === sid) {
+    forgeActiveSession.title = clean;
+    renderForgeHeaderAndBadges();
+  }
+  renderForgeSessionsList();
+  try {
+    await forgePostSessionMeta({ action: 'rename', id: sid, title: clean });
+    refreshForgeSessions(false);
+  } catch (_) {}
+}
+
+async function forgeCommitCreateFolder(name) {
+  const clean = String(name || '').trim();
+  forgeCreatingFolder = false;
+  forgeLastSessSig = '';
+  if (!clean) { renderForgeSessionsList(); return; }
+  if (forgeSessionsData) {
+    const cur = Array.isArray(forgeSessionsData.folders) ? forgeSessionsData.folders : [];
+    if (!cur.some(f => f.toLowerCase() === clean.toLowerCase())) cur.push(clean);
+    forgeSessionsData.folders = cur;
+  }
+  renderForgeSessionsList();
+  try {
+    await forgePostSessionMeta({ action: 'create_folder', folder: clean });
+    refreshForgeSessions(false);
+  } catch (_) {}
+}
+
+async function forgeCommitRenameFolder(oldName, newName) {
+  const clean = String(newName || '').trim();
+  forgeRenamingFolder = '';
+  forgeLastSessSig = '';
+  if (!oldName || !clean || oldName === clean) { renderForgeSessionsList(); return; }
+  try {
+    await forgePostSessionMeta({ action: 'rename_folder', folder: oldName, new_folder: clean });
+    if (forgeCollapsedFolders.has(oldName)) {
+      forgeCollapsedFolders.delete(oldName);
+      forgeCollapsedFolders.add(clean);
+      forgeSaveCollapsedFolders();
+    }
+    await refreshForgeSessions(false);
+  } catch (_) { renderForgeSessionsList(); }
+}
+
+async function forgeDeleteFolder(fname) {
+  if (!fname) return;
+  try {
+    await forgePostSessionMeta({ action: 'delete_folder', folder: fname });
+    forgeCollapsedFolders.delete(fname);
+    forgeSaveCollapsedFolders();
+    await refreshForgeSessions(false);
+  } catch (_) {}
+}
+
+async function forgeMoveSessionToFolder(sid, folderName) {
+  forgeFolderPickerForId = '';
+  forgeLastSessSig = '';
+  const hit = (forgeSessionsData?.sessions || []).find(s => s.id === sid);
+  if (hit) hit.folder = folderName || '';
+  renderForgeSessionsList();
+  try {
+    await forgePostSessionMeta({ action: 'move', id: sid, folder: folderName || '' });
+    refreshForgeSessions(false);
+  } catch (_) {}
 }
 
 function forgeSelectSession(id, provider, title) {
@@ -1106,6 +1575,31 @@ function forgeStartNewSession() {
   $('#forge-cmd-inp')?.focus();
 }
 
+async function forgeDeleteSession(id) {
+  const sid = String(id || '').trim();
+  if (!sid) return;
+  try {
+    const res = await forgeApi(`/api/forge/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE' });
+    if (!res || !res.ok) return;
+    if (forgeSessionsData && Array.isArray(forgeSessionsData.sessions)) {
+      forgeSessionsData.sessions = forgeSessionsData.sessions.filter(s => s.id !== sid);
+    }
+    forgeLastSessSig = '';
+    if (!forgeActiveSession.isNew && forgeActiveSession.id === sid) {
+      const remaining = Array.isArray(forgeSessionsData?.sessions) ? forgeSessionsData.sessions : [];
+      const next = remaining.find(s => s.is_current) || remaining[0];
+      if (next) {
+        forgeSelectSession(next.id, next.provider, next.title);
+      } else {
+        forgeStartNewSession();
+      }
+    } else {
+      renderForgeSessionsList();
+    }
+    refreshForgeSessions(false);
+  } catch (_) {}
+}
+
 /* ================= CENTER STAGE: 1:1 CONVERSATION STREAM ================= */
 function forgeGroupTranscriptTurns(rawTurns) {
   const grouped = [];
@@ -1117,12 +1611,13 @@ function forgeGroupTranscriptTurns(rawTurns) {
       grouped.push(t);
     } else {
       if (!curAsst) {
-        curAsst = { role: 'assistant', step: t.step, created_at: t.created_at, model: t.model || '', model_label: t.model_label || '', thinkings: [], tool_calls: [], texts: [] };
+        curAsst = { role: 'assistant', step: t.step, created_at: t.created_at, model: t.model || '', model_label: t.model_label || '', thinkings: [], tool_calls: [], texts: [], errors: [] };
       }
       if (t.created_at) curAsst.created_at = t.created_at;
       if (t.model) { curAsst.model = t.model; curAsst.model_label = t.model_label || forgeModelHumanLabel(t.model); }
       if (t.thinking) curAsst.thinkings.push(t.thinking);
       if (Array.isArray(t.tool_calls) && t.tool_calls.length) curAsst.tool_calls.push(...t.tool_calls);
+      if (Array.isArray(t.errors) && t.errors.length) curAsst.errors.push(...t.errors);
       if (t.text) curAsst.texts.push(t.text);
     }
   }
@@ -1209,16 +1704,17 @@ function renderForgeThread(forceScrollBottom = false) {
   if (!stream) return;
 
   if (forgeActiveSession.isNew) {
+    stream.classList.add('is-new-stage');
     if (forgeLastTrSig !== '__new__') {
       forgeLastTrSig = '__new__';
       stream.innerHTML = `
         <div class="ef-new-stage">
-          <div class="ef-new-title">New Sango Session</div>
-          <div class="ef-new-sub">Tagged automatically for Sango Forge. Type <code>/</code> for skills, <code>@</code> for plugins or files, or paste screenshots with <code>⌘V</code>.</div>
+          <img src="/favicon.svg?v=coral2" class="ef-new-logo" alt="Sango" aria-hidden="true">
         </div>`;
     }
     return;
   }
+  stream.classList.remove('is-new-stage');
 
   const tr = forgeTranscriptData;
   const rawTurns = Array.isArray(tr?.turns) ? tr.turns : [];
@@ -1269,7 +1765,7 @@ function renderForgeThread(forceScrollBottom = false) {
         <div class="ef-user-row">
           <div class="ef-user-col">
             ${cubesHtml}
-            ${text ? `<div class="ef-user-bubble"><div class="ef-user-text">${esc(text)}</div></div>` : ''}
+            ${text ? `<div class="ef-user-bubble"><div class="ef-user-text">${forgeReplacePluginMentionsHtml(esc(text))}</div></div>` : ''}
           </div>
           ${forgeUserAvatarHtml(authorId)}
         </div>
@@ -1284,10 +1780,13 @@ function renderForgeThread(forceScrollBottom = false) {
 
     const toolCount = turn.tool_calls.length;
     const thoughtCount = turn.thinkings.length;
-    const hasSteps = toolCount > 0 || thoughtCount > 0;
-    const summaryLbl = toolCount > 0 ? `Worked · ${toolCount} tool${toolCount === 1 ? '' : 's'}` : 'Thought';
+    const errList = Array.isArray(turn.errors) ? turn.errors.filter(Boolean) : [];
+    const hasSteps = toolCount > 0 || thoughtCount > 0 || errList.length > 0;
+    const summaryLbl = toolCount > 0
+      ? `Worked · ${toolCount} tool${toolCount === 1 ? '' : 's'}${errList.length ? ` · ${errList.length} failed` : ''}`
+      : (errList.length ? `Stopped · ${errList.length} error${errList.length === 1 ? '' : 's'}` : 'Thought');
     const stepsHtml = hasSteps ? `
-      <details class="ef-thought-box">
+      <details class="ef-thought-box${errList.length ? ' has-err' : ''}">
         <summary class="ef-thought-sum"><span class="ef-thought-chev">▸</span><span>${esc(summaryLbl)}</span></summary>
         <div class="ef-thought-body">
           ${turn.thinkings.length ? `<div class="ef-thought-prose">${esc(turn.thinkings[turn.thinkings.length - 1])}</div>` : ''}
@@ -1298,17 +1797,26 @@ function renderForgeThread(forceScrollBottom = false) {
                 ? `<button type="button" class="ef-tool-path" data-attach-file="${esc(tc.path)}" title="${esc(tc.path)}">${esc(tc.path)}</button>`
                 : `<span class="ef-tool-sum">${esc(tc.summary || '')}</span>`}
             </div>`).join('')}</div>` : ''}
+          ${errList.length ? `<div class="ef-tool-errs">${errList.map(e => `<div class="ef-tool-err-row">${esc(e)}</div>`).join('')}</div>` : ''}
         </div>
       </details>` : '';
 
     const finalBody = turn.texts.join('\n\n').trim();
+    const isLastTurn = idx === grouped.length - 1;
+    const isRunningNow = !!(lt?.running || tr?.running || forgePendingTurn);
+    const errBannerHtml = errList.length
+      ? `<div class="ef-turn-err">${esc(errList[errList.length - 1])}</div>`
+      : (!finalBody && toolCount > 0 && !(isLastTurn && isRunningNow)
+          ? `<div class="ef-turn-err is-muted">Turn ended without a reply — expand trace above.</div>`
+          : '');
     const age = forgeRelTime(turn.created_at);
-    const showMeta = idx === grouped.length - 1 || (turn.model_label && finalBody);
+    const showMeta = isLastTurn || (turn.model_label && (finalBody || errList.length));
 
     return `
       <article class="ef-turn is-assistant" data-step="${esc(turn.step || idx)}">
         ${stepsHtml}
         ${finalBody ? `<div class="ef-asst-prose">${forgeRenderMarkdown(finalBody)}</div>` : ''}
+        ${errBannerHtml}
         ${showMeta ? `<div class="ef-turn-meta">${turn.model_label ? `<span>${esc(turn.model_label)}</span>` : ''}${age ? `<span>${esc(age)}</span>` : ''}</div>` : ''}
       </article>`;
   });
@@ -1798,9 +2306,11 @@ function forgeSyncDesktopReadonlyUi() {
   if (banner) banner.hidden = !ro;
   if (pill) pill.classList.toggle('is-readonly', ro);
   if (inp && !forgeAttachedCtx) {
-    inp.placeholder = ro
+    const ph = ro
       ? 'Desktop mirror (read-only) — click New Forge thread or pick a Forge/Codex session…'
       : 'Message session… (/ skills · @ plugins & files · ⌘V paste)';
+    inp.dataset.placeholder = ph;
+    if ('placeholder' in inp) inp.placeholder = ph;
   }
 }
 
@@ -2166,8 +2676,10 @@ function renderForgeTriage() {
 function forgeAutoGrowComposer() {
   const inp = $('#forge-cmd-inp');
   if (!inp) return;
-  inp.style.height = 'auto';
-  inp.style.height = Math.min(168, Math.max(24, inp.scrollHeight)) + 'px';
+  if (inp.tagName === 'TEXTAREA') {
+    inp.style.height = 'auto';
+    inp.style.height = Math.min(168, Math.max(24, inp.scrollHeight)) + 'px';
+  }
 }
 
 function forgeRenderContextChip() {
@@ -2178,13 +2690,21 @@ function forgeRenderContextChip() {
   if (!forgeAttachedCtx) {
     chip.hidden = true;
     lbl.textContent = '';
-    if (inp) inp.placeholder = 'Message session… (/ skills · @ plugins & files · ⌘V paste)';
+    if (inp) {
+      const ph = 'Message session… (/ skills · @ plugins & files · ⌘V paste)';
+      inp.dataset.placeholder = ph;
+      if ('placeholder' in inp) inp.placeholder = ph;
+    }
     return;
   }
   chip.hidden = false;
   lbl.textContent = forgeAttachedCtx.title || forgeAttachedCtx.kind || 'Context';
   chip.title = forgeAttachedCtx.detail || forgeAttachedCtx.title || '';
-  if (inp) inp.placeholder = `Instructions for ${forgeAttachedCtx.title || 'attached item'}…`;
+  if (inp) {
+    const ph = `Instructions for ${forgeAttachedCtx.title || 'attached item'}…`;
+    inp.dataset.placeholder = ph;
+    if ('placeholder' in inp) inp.placeholder = ph;
+  }
 }
 
 function forgeAttachContext(ctx) {
@@ -2205,7 +2725,7 @@ async function submitForgePrompt(e) {
 
   const inp = $('#forge-cmd-inp');
   const sendBtn = $('#forge-send-btn');
-  const rawText = (inp ? inp.value : '').trim();
+  const rawText = forgeGetComposerText().trim();
   const text = rawText || (forgeAttachedCtx ? `Inspect ${forgeAttachedCtx.title}` : (forgePendingAttachments.length ? 'Inspect the attached files' : ''));
   if (!text) { inp?.focus(); return; }
 
@@ -2224,7 +2744,7 @@ async function submitForgePrompt(e) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'steer', name: targetName, prompt: text, model: modelId, effort, fast_mode: isCodex ? !!forgeFastMode : undefined }),
       });
-      if (inp) { inp.value = ''; forgeAutoGrowComposer(); }
+      if (inp) forgeSetComposerText('');
       forgeAttachedCtx = null; forgeRenderContextChip();
       toast(`Steered @${targetName} ✓`);
       refreshForgeState();
@@ -2255,7 +2775,7 @@ async function submitForgePrompt(e) {
     if (forgeAttachedCtx) payload.context = forgeAttachedCtx;
 
     forgePendingTurn = { sessionId: forgeActiveSession.id, author: senderAuthor, text, media: pendingMedia, files: pendingFiles, model: modelId, ts: Date.now() };
-    if (inp) { inp.value = ''; forgeAutoGrowComposer(); }
+    if (inp) forgeSetComposerText('');
     forgeAttachedCtx = null;
     forgePendingAttachments = [];
     forgeRenderContextChip();
@@ -2266,7 +2786,7 @@ async function submitForgePrompt(e) {
     const res = await forgeApi('/api/forge/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     if (res && res.desktop_readonly) {
       forgePendingTurn = null;
-      if (inp && !inp.value) { inp.value = rawText; forgeAutoGrowComposer(); }
+      if (inp && !forgeGetComposerText().trim()) forgeSetComposerText(rawText);
       toast(res.error || 'Desktop mirror is read-only — click New Forge thread for live follow-ups', true);
       forgeSyncDesktopReadonlyUi();
       renderForgeThread(false);
@@ -2357,11 +2877,151 @@ $('#forge-skills-list')?.addEventListener('click', e => {
   if (!row) return;
   forgeInsertAtCursor(row.dataset.insertTok || '');
 });
+$('#forge-new-folder-btn')?.addEventListener('click', () => {
+  forgeCreatingFolder = true;
+  forgeRenamingSessionId = '';
+  forgeRenamingFolder = '';
+  forgeFolderPickerForId = '';
+  forgeLastSessSig = '';
+  renderForgeSessionsList();
+});
+
+$('#forge-session-title')?.addEventListener('dblclick', () => {
+  if (forgeActiveSession.isNew || !forgeActiveSession.id) return;
+  const sess = (forgeSessionsData?.sessions || []).find(s => s.id === forgeActiveSession.id);
+  if (sess?.is_current) return;
+  forgeRenamingSessionId = forgeActiveSession.id;
+  forgeLastSessSig = '';
+  renderForgeSessionsList();
+});
+
 $('#forge-sessions-list')?.addEventListener('click', e => {
+  const pickFolderOpt = e.target.closest('.ef-fpop-opt[data-for-sess]');
+  if (pickFolderOpt) {
+    e.stopPropagation();
+    forgeMoveSessionToFolder(pickFolderOpt.dataset.forSess, pickFolderOpt.dataset.pickFolder || '');
+    return;
+  }
+  const moveBtn = e.target.closest('[data-move-sess]');
+  if (moveBtn) {
+    e.stopPropagation();
+    const sid = moveBtn.dataset.moveSess;
+    forgeFolderPickerForId = forgeFolderPickerForId === sid ? '' : sid;
+    forgeLastSessSig = '';
+    renderForgeSessionsList();
+    return;
+  }
+  const editBtn = e.target.closest('[data-edit-sess]');
+  if (editBtn) {
+    e.stopPropagation();
+    forgeRenamingSessionId = editBtn.dataset.editSess;
+    forgeFolderPickerForId = '';
+    forgeLastSessSig = '';
+    renderForgeSessionsList();
+    return;
+  }
+  const delBtn = e.target.closest('[data-del-sess]');
+  if (delBtn) {
+    e.stopPropagation();
+    forgeDeleteSession(delBtn.dataset.delSess);
+    return;
+  }
+  const togFolder = e.target.closest('[data-tog-folder]');
+  if (togFolder) {
+    e.stopPropagation();
+    const f = togFolder.dataset.togFolder;
+    if (forgeCollapsedFolders.has(f)) forgeCollapsedFolders.delete(f);
+    else forgeCollapsedFolders.add(f);
+    forgeSaveCollapsedFolders();
+    forgeLastSessSig = '';
+    renderForgeSessionsList();
+    return;
+  }
+  const editFolder = e.target.closest('[data-edit-folder]');
+  if (editFolder) {
+    e.stopPropagation();
+    forgeRenamingFolder = editFolder.dataset.editFolder;
+    forgeLastSessSig = '';
+    renderForgeSessionsList();
+    return;
+  }
+  const delFolder = e.target.closest('[data-del-folder]');
+  if (delFolder) {
+    e.stopPropagation();
+    forgeDeleteFolder(delFolder.dataset.delFolder);
+    return;
+  }
+  if (e.target.closest('.ef-sess-rename-inp')) return;
   const row = e.target.closest('.ef-sess-row[data-sess-id]');
   if (!row) return;
+  forgeFolderPickerForId = '';
   const title = row.querySelector('.ef-sess-name')?.textContent || row.dataset.sessId;
   forgeSelectSession(row.dataset.sessId, row.dataset.sessProv, title);
+});
+
+$('#forge-sessions-list')?.addEventListener('dblclick', e => {
+  const row = e.target.closest('.ef-sess-row[data-sess-id]');
+  if (!row) return;
+  const sid = row.dataset.sessId;
+  const sess = (forgeSessionsData?.sessions || []).find(s => s.id === sid);
+  if (sess?.is_current) return;
+  forgeRenamingSessionId = sid;
+  forgeLastSessSig = '';
+  renderForgeSessionsList();
+});
+
+$('#forge-sessions-list')?.addEventListener('keydown', e => {
+  const nfInp = e.target.closest('#forge-new-folder-inp');
+  if (nfInp) {
+    if (e.key === 'Enter') { e.preventDefault(); forgeCommitCreateFolder(nfInp.value); }
+    else if (e.key === 'Escape') { e.preventDefault(); forgeCreatingFolder = false; forgeLastSessSig = ''; renderForgeSessionsList(); }
+    return;
+  }
+  const rsInp = e.target.closest('[data-rename-sess-inp]');
+  if (rsInp) {
+    if (e.key === 'Enter') { e.preventDefault(); forgeCommitSessionRename(rsInp.dataset.renameSessInp, rsInp.value); }
+    else if (e.key === 'Escape') { e.preventDefault(); forgeRenamingSessionId = ''; forgeLastSessSig = ''; renderForgeSessionsList(); }
+    return;
+  }
+  const rfInp = e.target.closest('[data-rename-folder-inp]');
+  if (rfInp) {
+    if (e.key === 'Enter') { e.preventDefault(); forgeCommitRenameFolder(rfInp.dataset.renameFolderInp, rfInp.value); }
+    else if (e.key === 'Escape') { e.preventDefault(); forgeRenamingFolder = ''; forgeLastSessSig = ''; renderForgeSessionsList(); }
+  }
+});
+
+$('#forge-sessions-list')?.addEventListener('focusout', e => {
+  const nfInp = e.target.closest('#forge-new-folder-inp');
+  if (nfInp && forgeCreatingFolder) { forgeCommitCreateFolder(nfInp.value); return; }
+  const rsInp = e.target.closest('[data-rename-sess-inp]');
+  if (rsInp && forgeRenamingSessionId) { forgeCommitSessionRename(rsInp.dataset.renameSessInp, rsInp.value); return; }
+  const rfInp = e.target.closest('[data-rename-folder-inp]');
+  if (rfInp && forgeRenamingFolder) { forgeCommitRenameFolder(rfInp.dataset.renameFolderInp, rfInp.value); }
+});
+
+$('#forge-sessions-list')?.addEventListener('dragstart', e => {
+  const wrap = e.target.closest('[data-drag-sess]');
+  if (!wrap || wrap.getAttribute('draggable') !== 'true') return;
+  e.dataTransfer?.setData('text/sango-sess', wrap.dataset.dragSess || '');
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+});
+$('#forge-sessions-list')?.addEventListener('dragover', e => {
+  const dropZone = e.target.closest('[data-drop-folder]');
+  if (!dropZone) return;
+  e.preventDefault();
+  dropZone.classList.add('is-drop-over');
+});
+$('#forge-sessions-list')?.addEventListener('dragleave', e => {
+  const dropZone = e.target.closest('[data-drop-folder]');
+  if (dropZone && !dropZone.contains(e.relatedTarget)) dropZone.classList.remove('is-drop-over');
+});
+$('#forge-sessions-list')?.addEventListener('drop', e => {
+  const dropZone = e.target.closest('[data-drop-folder]');
+  if (!dropZone) return;
+  e.preventDefault();
+  dropZone.classList.remove('is-drop-over');
+  const sid = e.dataTransfer?.getData('text/sango-sess') || '';
+  if (sid) forgeMoveSessionToFolder(sid, dropZone.dataset.dropFolder || '');
 });
 $('#forge-wb-tabs')?.addEventListener('click', e => {
   const btn = e.target.closest('.ef-wb-tab[data-wb-tab]');
@@ -2550,22 +3210,66 @@ if (forgeComposerEl) {
 const forgeCmdInp = $('#forge-cmd-inp');
 if (forgeCmdInp) {
   forgeCmdInp.addEventListener('input', () => {
+    forgeNormalizeComposerEmpty();
     forgeAutoGrowComposer();
-    forgeUpdateAcFromComposer();
+    if (!forgeTryAutoUpgradeTypedPlugin()) {
+      forgeUpdateAcFromComposer();
+    }
   });
   forgeCmdInp.addEventListener('paste', e => {
     const items = e.clipboardData?.items;
-    if (!items) return;
-    const files = [];
-    for (const it of items) {
-      if (it.kind === 'file') {
-        const f = it.getAsFile();
-        if (f) files.push(f);
+    if (items) {
+      const files = [];
+      for (const it of items) {
+        if (it.kind === 'file') {
+          const f = it.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (files.length) {
+        e.preventDefault();
+        forgeUploadFiles(files);
+        return;
       }
     }
-    if (files.length) {
+    if (forgeCmdInp.tagName !== 'TEXTAREA') {
       e.preventDefault();
-      forgeUploadFiles(files);
+      const plain = e.clipboardData?.getData('text/plain') || '';
+      if (plain) {
+        // Insert plain text and auto-convert any plugin mentions to logos!
+        const re = /@\[plugin:([a-zA-Z0-9_-]+)\]|(?<=^|\s)@([a-zA-Z0-9_-]+)(?=$|\s)/g;
+        let sel = window.getSelection();
+        let range = (sel && sel.rangeCount && forgeCmdInp.contains(sel.anchorNode)) ? sel.getRangeAt(0) : null;
+        if (range) range.deleteContents();
+        else {
+          range = document.createRange();
+          range.selectNodeContents(forgeCmdInp);
+          range.collapse(false);
+        }
+        const frag = document.createDocumentFragment();
+        let last = 0;
+        let lastNode = null;
+        let m;
+        while ((m = re.exec(plain)) !== null) {
+          const pid = m[1] || (forgeIsKnownPluginId(m[2]) ? m[2] : '');
+          if (!pid) continue;
+          if (m.index > last) {
+            lastNode = document.createTextNode(plain.slice(last, m.index));
+            frag.appendChild(lastNode);
+          }
+          lastNode = forgeMakeInlinePluginSpan(pid);
+          frag.appendChild(lastNode);
+          last = re.lastIndex;
+        }
+        if (last < plain.length) {
+          lastNode = document.createTextNode(plain.slice(last));
+          frag.appendChild(lastNode);
+        }
+        range.insertNode(frag);
+        if (lastNode) forgePlaceCaretAfter(lastNode);
+        forgeNormalizeComposerEmpty();
+        forgeAutoGrowComposer();
+      }
     }
   });
   forgeCmdInp.addEventListener('keydown', e => {
@@ -2578,6 +3282,18 @@ if (forgeCmdInp) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       submitForgePrompt(e);
+      return;
+    }
+    if (e.key === 'Enter' && e.shiftKey && forgeCmdInp.tagName !== 'TEXTAREA') {
+      e.preventDefault();
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount && forgeCmdInp.contains(sel.anchorNode)) {
+        const r = sel.getRangeAt(0);
+        r.deleteContents();
+        const br = document.createElement('br');
+        r.insertNode(br);
+        forgePlaceCaretAfter(br);
+      }
     }
   });
 }
@@ -2586,6 +3302,11 @@ document.addEventListener('click', e => {
   if (forgeModelMenuOpen && !e.target.closest('#forge-model-pop') && !e.target.closest('#forge-model-sel')) forgeSetModelMenuOpen(false);
   if (forgeUsagePopOpen && !e.target.closest('#forge-usage-pop') && !e.target.closest('#forge-usage-btn')) forgeSetUsagePopOpen(false);
   if (forgeAcState.open && !e.target.closest('#forge-ac-pop') && !e.target.closest('#forge-cmd-inp')) forgeCloseAc();
+  if (forgeFolderPickerForId && !e.target.closest('.ef-sess-fpop') && !e.target.closest('[data-move-sess]')) {
+    forgeFolderPickerForId = '';
+    forgeLastSessSig = '';
+    renderForgeSessionsList();
+  }
 });
 
 $('#forge-ctx-clr')?.addEventListener('click', () => { forgeAttachedCtx = null; forgeRenderContextChip(); $('#forge-cmd-inp')?.focus(); });

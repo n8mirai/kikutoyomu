@@ -4693,6 +4693,8 @@ pub fn run_server(port: u16, state: Arc<Mutex<SharedState>>) -> Result<(u16, Ser
         (st.sandbox_mode, st.app_root.clone())
     };
     if !sandbox_mode {
+        // Start zero-network Forge worker spawn queue watcher (`data/forge_spawn_queue/*.req.json`)
+        routes_forge::start_forge_spawn_queue_watcher(app_root_boot.clone());
         // Reclaim stale temporary playback caches (`hls_cache`, `remux_cache`, `m4a_cache`) above 2.5 GB LRU on boot
         thread::spawn(move || {
             let _ = routes_media_stream::enforce_playback_cache_budget(&app_root_boot, "", 2_500_000_000);
