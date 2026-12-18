@@ -260,9 +260,19 @@ impl LocalJmDict {
                             }
                         }
                     } else if pfx_hits < max_out && n_chars >= 2 {
-                        for (idx, w) in self.words.iter().enumerate() {
+                        // All prefixes were scored (the scan cap is above max_out).
+                        // For any remaining infix hit, every query character except
+                        // its last must be an interior character of the kanji form.
+                        let mut chars = needle_raw.chars();
+                        chars.next_back();
+                        let ids = chars
+                            .map(|ch| self.jp_interior.get(&ch).map_or(&[][..], Vec::as_slice))
+                            .min_by_key(|ids| ids.len())
+                            .unwrap_or_default();
+                        for &id in ids {
+                            let w = &self.words[id as usize];
                             if w.kanji.iter().any(|(k, _, _)| k.contains(needle_raw)) {
-                                score_jp_candidate(idx as u32, &mut bump);
+                                score_jp_candidate(id, &mut bump);
                             }
                         }
                     }
@@ -351,25 +361,42 @@ impl LocalJmDict {
                         }
                     }
                     used_en_index = true;
-                } else if terms.len() == 1 && q_lower.len() >= 3 {
-                    // Partial English prefix query (e.g. "mount" matching "mountain"): scan matching index keys only!
-                    let mut cand_ids: Vec<u32> = Vec::with_capacity(256);
-                    for (k, ids) in &self.en_word_index {
-                        if k.starts_with(terms[0]) {
-                            cand_ids.extend_from_slice(ids);
-                            if cand_ids.len() >= 3000 {
-                                break;
+                } else {
+                    // Every match (full phrase or all terms) must contain every
+                    // ASCII pair of these terms inside a gloss token. Use the
+                    // smallest posting, then verify with the existing scorer.
+                    let longest = *terms.iter().max_by_key(|t| t.len()).unwrap();
+                    let term_ids = longest.as_bytes().windows(2)
+                        .map(|pair| self.en_pairs.get(pair).map_or(&[][..], Vec::as_slice))
+                        .min_by_key(|ids| ids.len())
+                        .unwrap_or_default();
+                    let mut cand_ids = Vec::new();
+                    if terms.len() == 1 && q_lower.len() >= 3 {
+                        for &i in term_ids {
+                            let k = &self.en_terms[i as usize];
+                            if k.starts_with(terms[0]) {
+                                cand_ids.extend_from_slice(&self.en_word_index[k]);
+                                if cand_ids.len() >= 3000 {
+                                    break;
+                                }
                             }
                         }
                     }
-                    if !cand_ids.is_empty() {
-                        cand_ids.sort_unstable();
-                        cand_ids.dedup();
-                        for id in cand_ids {
-                            score_en_candidate(id, &mut bump);
+                    // Preserve the substring fallback only for missing prefixes.
+                    if cand_ids.is_empty() {
+                        for &i in term_ids {
+                            let k = &self.en_terms[i as usize];
+                            if k.contains(longest) {
+                                cand_ids.extend_from_slice(&self.en_word_index[k]);
+                            }
                         }
-                        used_en_index = true;
                     }
+                    cand_ids.sort_unstable();
+                    cand_ids.dedup();
+                    for id in cand_ids {
+                        score_en_candidate(id, &mut bump);
+                    }
+                    used_en_index = true;
                 }
             }
             if !used_en_index {

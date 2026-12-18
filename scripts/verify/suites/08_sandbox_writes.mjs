@@ -144,6 +144,15 @@ async function checkCardDurability(base, tmpRoot, reporter) {
     mines.every(r => r.status === 200) && ids.size === 8 && !ids.has(undefined) &&
     persisted.length === 8 && [...ids].every(id => persisted.some(card => card.id === id)),
     'unique=' + ids.size + ', on disk=' + persisted.length);
+  const fetchDeck = encoding => httpRaw(base + '/api/cards', {
+    headers: { 'X-Mingo-Account': 'default', 'Accept-Encoding': encoding },
+  });
+  const compressed = await fetchDeck('gzip');
+  const [repeat, identity] = await Promise.all([fetchDeck('gzip'), fetchDeck('identity')]);
+  reporter.check('Cached card responses agree across gzip and identity',
+    [compressed, repeat, identity].every(r => r.status === 200 && r.rawBuf.equals(compressed.rawBuf)) &&
+      compressed.enc === 'gzip' && repeat.enc === 'gzip' && identity.enc === 'none' &&
+      compressed.json?.total === 8 && compressed.json.cards.every(c => ids.has(c.id)));
   const saved = fs.readFileSync(deckFile);
   const temp = deckFile + '.tmp';
   fs.mkdirSync(temp);
@@ -168,6 +177,11 @@ async function checkCardDurability(base, tmpRoot, reporter) {
   const backup = JSON.parse(fs.readFileSync(deckFile + '.bak'));
   const recovered = await mine(10);
   const restored = JSON.parse(fs.readFileSync(deckFile));
+  const fresh = await fetchDeck('gzip');
+  reporter.check('A recovered deck replaces previously cached cards',
+    fresh.status === 200 && fresh.json?.cards?.length === restored.length &&
+      fresh.json.cards.every((card, i) => card.id === restored[i].id) &&
+      !fresh.rawBuf.equals(compressed.rawBuf));
   reporter.check('Recovery preserves every card in the last valid backup',
     recovered.status === 200 && backup.length === 7 && restored.length === 8 &&
     backup.every(card => restored.some(c => c.id === card.id)));
@@ -335,6 +349,18 @@ export async function runSandboxWritesSuite(ctx) {
         `default_known=${defKnown.size}, bot_known=${botKnown.size}`,
       );
 
+      const [pubBot, pubDefault, pubMissing] = await Promise.all(
+        [botId, 'default', 'no-such-user'].map(id => httpRaw(
+          `${base}/api/profile/public?id=${encodeURIComponent(id)}`, { headers: defHeaders })),
+      );
+      reporter.check(
+        'Public profile snapshots retain per-account vocabulary and sorted word order',
+        pubBot.status === 200 && pubBot.json?.account?.id === botId &&
+        pubDefault.status === 200 && pubDefault.json?.account?.id === 'default' &&
+        JSON.stringify(pubBot.json.known_words) === JSON.stringify([...botKnown].sort()) &&
+        JSON.stringify(pubDefault.json.known_words) === JSON.stringify([...defKnown].sort()) &&
+        pubMissing.status === 404,
+      );
       const cmpRes = await httpRaw(`${base}/api/compare?target=${encodeURIComponent(botId)}`, {
         headers: defHeaders,
       });

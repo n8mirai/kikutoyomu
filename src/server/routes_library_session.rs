@@ -766,6 +766,56 @@ pub(super) fn matches(path_only: &str) -> bool {
         || path_only == "/api/config"
 }
 
+// Serialize the large collections straight into the response buffer while the
+// state is consistent. Do not build a second tree of JSON objects under the
+// shared lock, or cache a user response across changes to live sessions.
+fn state_bytes(st: &SharedState, id: &str, engine_unlocked: bool) -> Vec<u8> {
+    #[derive(Serialize)]
+    struct StateResponse<'a> {
+        accounts: &'a [PublicAccountWithRank],
+        active_account: Option<&'a PublicAccountWithRank>,
+        active_session: &'a Option<ActiveSession>,
+        anki_card_counts: &'a BTreeMap<String, u32>,
+        config: serde_json::Value,
+        engine_unlocked: bool,
+        history: &'a [HistoryEntry],
+        ingest_jobs: &'a HashMap<String, IngestJobStatus>,
+        library: &'a [AnimeSeries],
+        library_rev: u64,
+        media_root: &'a str,
+        playlists: &'a [Playlist],
+        progress: &'a BTreeMap<String, EpisodeProgress>,
+        stats: ImmersionStats,
+        vocab: &'a VocabStore,
+        vocab_rev: u64,
+        whisper_ready: bool,
+        youtube: &'a [youtube::YoutubeVideo],
+    }
+    let user = st.user_ref(id);
+    let accounts = st.public_accounts();
+    serde_json::to_vec(&StateResponse {
+        accounts: &accounts,
+        active_account: accounts.iter().find(|a| a.account.id == id),
+        active_session: &user.active_session,
+        anki_card_counts: &user.data.anki_card_counts,
+        // Retain the previous f32-to-JSON conversion for player preferences.
+        config: serde_json::json!(st.public_config_for(id)),
+        engine_unlocked,
+        history: &user.data.history,
+        ingest_jobs: &st.ingest_jobs,
+        library: &st.library,
+        library_rev: st.library_rev,
+        media_root: &st.media_root.to_string_lossy(),
+        playlists: &user.data.playlists,
+        progress: &user.data.progress,
+        stats: st.compute_stats_for(id),
+        vocab: &user.vocab,
+        vocab_rev: st.vocab_rev(id),
+        whisper_ready: false,
+        youtube: &st.youtube.videos,
+    }).unwrap_or_else(|_| b"{}".to_vec())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn handle(
     mut req: Request,
@@ -1143,19 +1193,23 @@ pub(super) fn handle(
                     ep_oracle.as_ref(),
                     Some(&g_ctx),
                 );
-                let timing_markers = ep_oracle
-                    .as_ref()
-                    .map(|o| o.timing_markers.clone())
-                    .unwrap_or_default();
                 let off_key = format!("{}/{}", anime_id, episode_id);
                 let platform_off = get_platform_sub_offset(&app_root, &off_key);
-                let payload = CachedJsonPayload::from_value(&serde_json::json!({
-                    "cues": rich_cues,
-                    "oracle_overrides": oracle_applied,
-                    "oracle_timing_markers": timing_markers,
-                    "offset_secs": platform_off.unwrap_or(0.0),
-                    "has_platform_offset": platform_off.is_some(),
-                }));
+                #[derive(Serialize)]
+                struct SubtitleResponse<'a> {
+                    cues: &'a [serde_json::Value],
+                    has_platform_offset: bool,
+                    offset_secs: f64,
+                    oracle_overrides: usize,
+                    oracle_timing_markers: &'a [crate::oracle::OracleTimingMarker],
+                }
+                let payload = CachedJsonPayload::from_value(&SubtitleResponse {
+                    cues: &rich_cues,
+                    has_platform_offset: platform_off.is_some(),
+                    offset_secs: platform_off.unwrap_or(0.0),
+                    oracle_overrides: oracle_applied,
+                    oracle_timing_markers: ep_oracle.as_ref().map_or(&[], |o| o.timing_markers.as_slice()),
+                });
                 if !rich_cues.is_empty() && morph_arc.lock().unwrap().is_some() {
                     let mut w = sub_cache.write().unwrap();
                     if w.len() >= 48 {
@@ -1241,29 +1295,9 @@ pub(super) fn handle(
         let payload = {
             let mut st = state_arc.lock().unwrap();
             let _ = st.ensure_loaded_account(&caller_acct_id);
-            let rev = st.vocab_rev(&caller_acct_id);
-            serde_json::json!({
-                "config": st.public_config_for(&caller_acct_id),
-                "library": st.library,
-                "playlists": st.user_ref(&caller_acct_id).data.playlists,
-                "history": st.user_ref(&caller_acct_id).data.history,
-                "active_session": st.user_ref(&caller_acct_id).active_session,
-                "stats": st.compute_stats_for(&caller_acct_id),
-                "media_root": st.media_root.to_string_lossy(),
-                "whisper_ready": false,
-                "vocab": st.user_ref(&caller_acct_id).vocab,
-                "vocab_rev": rev,
-                "library_rev": st.library_rev,
-                "progress": st.user_ref(&caller_acct_id).data.progress,
-                "anki_card_counts": st.user_ref(&caller_acct_id).data.anki_card_counts,
-                "ingest_jobs": st.ingest_jobs,
-                "youtube": st.youtube.videos,
-                "active_account": st.public_account_for(&caller_acct_id),
-                "accounts": st.public_accounts(),
-                "engine_unlocked": engine_unlocked,
-            })
+            state_bytes(&st, &caller_acct_id, engine_unlocked)
         };
-        respond_json(req, 200, &payload);
+        respond_json_bytes(req, 200, payload, None);
         return;
     }
 
@@ -3166,6 +3200,44 @@ mod tests {
             zw.write_all(data).unwrap();
         }
         zw.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn state_payload_matches_public_contract_after_edits() {
+        let root = std::env::temp_dir().join(format!("sango-state-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let mut st = SharedState::load_with_opts(&root, true);
+        let id = "default";
+        for unlocked in [false, true] {
+            let actual: serde_json::Value = serde_json::from_slice(&state_bytes(&st, id, unlocked)).unwrap();
+            let expected = serde_json::json!({
+                "config": st.public_config_for(id),
+                "library": st.library,
+                "playlists": st.user_ref(id).data.playlists,
+                "history": st.user_ref(id).data.history,
+                "active_session": st.user_ref(id).active_session,
+                "stats": st.compute_stats_for(id),
+                "media_root": st.media_root.to_string_lossy(),
+                "whisper_ready": false,
+                "vocab": st.user_ref(id).vocab,
+                "vocab_rev": st.vocab_rev(id),
+                "library_rev": st.library_rev,
+                "progress": st.user_ref(id).data.progress,
+                "anki_card_counts": st.user_ref(id).data.anki_card_counts,
+                "ingest_jobs": st.ingest_jobs,
+                "youtube": st.youtube.videos,
+                "active_account": st.public_account_for(id),
+                "accounts": st.public_accounts(),
+                "engine_unlocked": unlocked,
+            });
+            assert_eq!(actual, expected);
+            let u = st.user_mut(id);
+            u.vocab.set_status("食べる", "known");
+            u.data.progress.insert("show/ep".into(), EpisodeProgress::default());
+            u.data.anki_card_counts.insert("show".into(), 5);
+            u.data.config.gemini_api_key = "never on wire".into();
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

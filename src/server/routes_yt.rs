@@ -1758,11 +1758,9 @@ pub(super) fn handle(
         } else {
             Vec::new()
         };
-        respond_json(
-            req,
-            200,
-            &serde_json::json!({ "video": video, "videos": videos, "cues": rich_cues }),
-        );
+        let mut response = serde_json::json!({ "video": video, "videos": videos });
+        response["cues"] = serde_json::Value::Array(rich_cues);
+        respond_json(req, 200, &response);
         return;
     }
 
@@ -1960,15 +1958,12 @@ pub(super) fn handle(
         };
         let yt_off_key = format!("yt/{}", video_id);
         let yt_platform_off = routes_library_session::get_platform_sub_offset(&app_root, &yt_off_key);
-        respond_json(
-            req,
-            200,
-            &serde_json::json!({
-                "cues": rich_cues,
-                "offset_secs": yt_platform_off.unwrap_or(0.0),
-                "has_platform_offset": yt_platform_off.is_some(),
-            }),
-        );
+        let mut response = serde_json::json!({
+            "offset_secs": yt_platform_off.unwrap_or(0.0),
+            "has_platform_offset": yt_platform_off.is_some(),
+        });
+        response["cues"] = serde_json::Value::Array(rich_cues);
+        respond_json(req, 200, &response);
         return;
     }
 

@@ -98,7 +98,7 @@ pub(super) fn handle(
 
         let load_acct_cards = |aid: &str| -> Vec<MingoCard> {
             // Card Exchange only shows official cards that have been sent to Anki (served from in-memory cards cache!)
-            load_cards_cached(&app_root, aid).into_iter().filter(|c| c.anki_synced).collect()
+            load_cards_cached(&app_root, aid).iter().filter(|c| c.anki_synced).cloned().collect()
         };
 
         let is_kanji = |ch: char| -> bool { ('\u{4E00}'..='\u{9FFF}').contains(&ch) || ('\u{3400}'..='\u{4DBF}').contains(&ch) };
@@ -361,7 +361,7 @@ pub(super) fn handle(
                 let cmp = crate::knowledge::KnownWordEngine::compare_known_spaces(&me_engine, &them_engine);
                 let rank_of = |w: &str, reading: &str| -> u32 {
                     fr_ref
-                        .and_then(|f| f.jpdb_rank_with_reading(w, reading).or_else(|| f.jpdb_rank(w)))
+                        .and_then(|f| f.jpdb_rank_with_reading(w, reading))
                         .unwrap_or(u32::MAX)
                 };
                 let me_pri = &me_prof.vocab.priority;
@@ -371,9 +371,9 @@ pub(super) fn handle(
                         w,
                         "てくれない" | "んだけど" | "んですが" | "じゃねえ" | "んじゃねえ"
                             | "わけではない" | "わけじゃない" | "かもしれない" | "かもしれないけど"
-                    ) || (jm_ref.is_some_and(|jm| jm.quick_gloss(w).is_none())
+                    ) || ((w.starts_with("てく") || w.starts_with("んだ") || w.starts_with("んで"))
                         && w.chars().all(|c| ('\u{3040}'..='\u{309F}').contains(&c))
-                        && (w.starts_with("てく") || w.starts_with("んだ") || w.starts_with("んで")))
+                        && jm_ref.is_some_and(|jm| jm.quick_gloss(w).is_none()))
                 };
                 let enrich_bucket = |words: &[String], sort_by_likely: bool| -> Vec<serde_json::Value> {
                     if sort_by_likely {
@@ -1039,24 +1039,43 @@ pub(super) fn handle(
             ks.len()
         };
 
-        let (app_root, all_accounts, all_profiles, acct_vocab_revs, presences_snap, lb_freq_arc, pub_lib_meta) = {
+        // A public profile needs just the selected account. Preserve the same first
+        // matching ID or username as the old all-accounts lookup.
+        let public_target = if path_only == "/api/profile/public" {
+            let mut req_id = String::new();
+            for kv in query.split('&') {
+                if let Some(("id", val)) = kv.split_once('=') {
+                    if let Ok(dec) = percent_decode_str(val).decode_utf8() {
+                        req_id = dec.trim().to_string();
+                    }
+                }
+            }
+            let target_id = if req_id.trim().is_empty() { caller_acct_id.clone() } else { req_id.trim().to_string() };
+            Some(target_id)
+        } else {
+            None
+        };
+        let (app_root, all_profiles, acct_vocab_revs, presences_snap, lb_freq_arc, pub_lib_meta) = {
             let st = state_arc.lock().unwrap();
-            let accts = st.accounts.accounts.clone();
             let mut profs: Vec<(AccountRecord, UserProfile)> = Vec::new();
-            let mut revs: HashMap<String, u64> = HashMap::with_capacity(accts.len());
-            for acc in &accts {
+            let mut revs: HashMap<String, u64> = HashMap::with_capacity(st.accounts.accounts.len());
+            for acc in &st.accounts.accounts {
+                if let Some(id) = &public_target {
+                    if acc.id != *id && !acc.username.eq_ignore_ascii_case(id) { continue; }
+                }
                 revs.insert(acc.id.clone(), st.vocab_rev(&acc.id));
                 profs.push((acc.clone(), st.get_profile_live(&acc.id)));
+                if public_target.is_some() { break; }
             }
             let lmeta: HashMap<String, (String, bool)> = st
                 .library
                 .iter()
                 .map(|a| (a.id.clone(), (a.title.clone(), a.has_cover)))
                 .collect();
-            (st.app_root.clone(), accts, profs, revs, st.presences.clone(), Arc::clone(&st.freq), lmeta)
+            (st.app_root.clone(), profs, revs, st.presences.clone(), Arc::clone(&st.freq), lmeta)
         };
 
-        let load_cards_for = |acct_id: &str| -> Vec<MingoCard> {
+        let load_cards_for = |acct_id: &str| {
             load_cards_cached(&app_root, acct_id)
         };
 
@@ -1071,7 +1090,7 @@ pub(super) fn handle(
         {
             let msgs = load_dms_cached(&dms_path);
             if !msgs.is_empty() {
-                for m in msgs {
+                for m in msgs.iter() {
                     let msg_day = if m.created_at.len() >= 10 { m.created_at[..10].to_string() } else { today_str.clone() };
                     if let Some(ref g) = m.game {
                         if g.phase == "finished" {
@@ -1123,18 +1142,7 @@ pub(super) fn handle(
 
         // Branch A: GET /api/profile/public?id=<account_id>
         if path_only == "/api/profile/public" {
-            let mut req_id = String::new();
-            for kv in query.split('&') {
-                if let Some(("id", val)) = kv.split_once('=') {
-                    if let Ok(dec) = percent_decode_str(val).decode_utf8() {
-                        req_id = dec.trim().to_string();
-                    }
-                }
-            }
-            let target_id = if req_id.trim().is_empty() { caller_acct_id.clone() } else { req_id.trim().to_string() };
-            let found = all_profiles
-                .iter()
-                .find(|(a, _)| a.id == target_id || a.username.eq_ignore_ascii_case(&target_id));
+            let found = all_profiles.first();
             let Some((acc, prof)) = found else {
                 return respond_err(req, 404, "Profile not found");
             };
@@ -1218,14 +1226,8 @@ pub(super) fn handle(
                 serde_json::json!({ "date": d, "secs": secs, "sessions": sessions, "level": level })
             }).collect();
 
-            let mut known_words: Vec<String> = prof.vocab.known.iter().cloned().collect();
-            known_words.sort();
-            let mut learning_words: Vec<String> = prof.vocab.learning.iter().cloned().collect();
-            learning_words.sort();
-            let mut priority_words: Vec<String> = prof.vocab.priority.iter().cloned().collect();
-            priority_words.sort();
-
-            let mut hist_sorted = prof.history.clone();
+            // Sort references so unreturned history entries never need a second deep copy.
+            let mut hist_sorted: Vec<_> = prof.history.iter().collect();
             hist_sorted.sort_by(|a, b| b.started_at.cmp(&a.started_at));
             hist_sorted.truncate(300);
 
@@ -1387,10 +1389,10 @@ pub(super) fn handle(
                 "anki_card_counts": prof.anki_card_counts,
                 "top_anime": top_anime,
                 "history": hist_sorted,
-                "cards": cards.into_iter().take(80).collect::<Vec<_>>(),
-                "known_words": known_words,
-                "learning_words": learning_words,
-                "priority_words": priority_words,
+                "cards": &cards[..cards.len().min(80)],
+                "known_words": prof.vocab.known,
+                "learning_words": prof.vocab.learning,
+                "priority_words": prof.vocab.priority,
             }));
             return;
         }
@@ -1437,7 +1439,7 @@ pub(super) fn handle(
                     consider_ymd(&h.started_at[..10]);
                 }
             }
-            for c in &cards {
+            for c in cards.iter() {
                 if c.created_at.len() >= 10 {
                     consider_ymd(&c.created_at[..10]);
                 }
@@ -1498,7 +1500,7 @@ pub(super) fn handle(
         };
         let week_label = format!("{} - {}", fmt_mmdd(&week_start_str), fmt_mmdd(&week_end_str));
 
-        let mut users_out: Vec<serde_json::Value> = Vec::with_capacity(all_accounts.len());
+        let mut users_out: Vec<serde_json::Value> = Vec::with_capacity(all_profiles.len());
         for (acc, prof) in &all_profiles {
             let cards = cards_by_acct.remove(&acc.id).unwrap_or_default();
             let mut total_secs_all: u64 = 0;
@@ -1590,7 +1592,7 @@ pub(super) fn handle(
                 best.max(streak)
             };
             let mut cards_by_day: HashMap<String, usize> = HashMap::new();
-            for c in &cards {
+            for c in cards.iter() {
                 let d = if c.created_at.len() >= 10 { c.created_at[..10].to_string() } else { today_str.clone() };
                 *cards_by_day.entry(d).or_insert(0) += 1;
             }

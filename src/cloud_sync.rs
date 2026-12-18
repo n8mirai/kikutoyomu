@@ -849,14 +849,14 @@ pub fn merge_profiles(local: &mut UserProfile, mut remote: UserProfile) {
         local.vocab.apply_merged_word_state(&w, win_st, win_unig, win_ts);
     }
 
-    for (day, cnt) in remote.vocab.daily_known {
-        let entry = local.vocab.daily_known.entry(day).or_insert(0);
+    for (day, &cnt) in &remote.vocab.daily_known {
+        let entry = local.vocab.daily_known.entry(day.clone()).or_insert(0);
         if cnt > *entry {
             *entry = cnt;
         }
     }
     if remote.vocab.updated_at > local.vocab.updated_at {
-        local.vocab.updated_at = remote.vocab.updated_at;
+        local.vocab.updated_at.clone_from(&remote.vocab.updated_at);
     }
 
     // 2. History: union deletion tombstones first so deleted sessions NEVER resurrect from cloud sync,
@@ -1701,11 +1701,11 @@ mod tests {
             // 4. Idempotency: merging a profile with itself preserves all vocab sets identically
             let snap = local.clone();
             merge_profiles(&mut local, snap.clone());
-            prop_assert_eq!(local.vocab.known, snap.vocab.known);
-            prop_assert_eq!(local.vocab.priority, snap.vocab.priority);
-            prop_assert_eq!(local.vocab.learning, snap.vocab.learning);
-            prop_assert_eq!(local.vocab.ignored, snap.vocab.ignored);
-            prop_assert_eq!(local.vocab.unignored, snap.vocab.unignored);
+            prop_assert_eq!(&local.vocab.known, &snap.vocab.known);
+            prop_assert_eq!(&local.vocab.priority, &snap.vocab.priority);
+            prop_assert_eq!(&local.vocab.learning, &snap.vocab.learning);
+            prop_assert_eq!(&local.vocab.ignored, &snap.vocab.ignored);
+            prop_assert_eq!(&local.vocab.unignored, &snap.vocab.unignored);
         }
     }
 

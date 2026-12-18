@@ -14,7 +14,6 @@
 //!   earn a whisper-quiet underglow.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -514,9 +513,48 @@ fn compile_rules(corpus: &GrammarCorpus) -> Vec<CompiledGrammarRule> {
     rules
 }
 
-fn compiled_rules_for(corpus: &GrammarCorpus) -> &'static [CompiledGrammarRule] {
-    static RULES: OnceLock<Vec<CompiledGrammarRule>> = OnceLock::new();
-    RULES.get_or_init(|| compile_rules(corpus)).as_slice()
+// All compiled variants have at least two characters. Exact selections also
+// accept cleaned pattern clauses, which are *not* valid in the subtitle scan.
+#[derive(Debug, Clone)]
+pub(crate) struct SpanIndex {
+    rules: Vec<CompiledGrammarRule>,
+    by_ending: HashMap<(char, char), Vec<(usize, usize)>>,
+    exact: HashMap<String, Vec<usize>>,
+}
+
+fn ending(text: &str) -> Option<(char, char)> {
+    let mut chars = text.chars().rev();
+    Some((chars.next()?, chars.next()?))
+}
+
+impl SpanIndex {
+    fn for_corpus(corpus: &GrammarCorpus) -> &Self {
+        corpus.span_index.get_or_init(|| {
+            let rules = compile_rules(corpus);
+            let mut by_ending = HashMap::<_, Vec<_>>::new();
+            let mut exact = HashMap::<_, Vec<_>>::new();
+            for (ri, rule) in rules.iter().enumerate() {
+                for (vi, var) in rule.variants.iter().enumerate() {
+                    let key = ending(&var.text).expect("compiled variants have at least two characters");
+                    by_ending.entry(key).or_default().push((ri, vi));
+                    exact.entry(var.text.clone()).or_default().push(ri);
+                }
+                for clause in rule.pattern.split(['/', '・', '／']) {
+                    let ids = exact.entry(clean_variant_str(clause)).or_default();
+                    if ids.last() != Some(&ri) {
+                        ids.push(ri);
+                    }
+                }
+            }
+            Self { rules, by_ending, exact }
+        })
+    }
+
+    fn suffix_candidates(&self, text: &str) -> &[(usize, usize)] {
+        ending(text)
+            .and_then(|key| self.by_ending.get(&key))
+            .map_or(&[], Vec::as_slice)
+    }
 }
 
 fn is_sentence_break_tok(tk: &MorphToken) -> bool {
@@ -753,6 +791,7 @@ struct SpanCandidate<'a> {
     bleed_start_tok: Option<usize>,
     bleed_char_offset: Option<usize>,
     matched_chars: usize,
+    source_order: (usize, usize),
 }
 
 /// Detect non-overlapping wholesale grammar spans directly over Track 1 `MorphToken`s.
@@ -761,114 +800,53 @@ pub fn detect_grammar_spans(tokens: &[MorphToken], corpus: &GrammarCorpus) -> Ve
     if tokens.is_empty() || corpus.is_empty() {
         return Vec::new();
     }
-    let rules = compiled_rules_for(corpus);
-    if rules.is_empty() {
+    let index = SpanIndex::for_corpus(corpus);
+    if index.rules.is_empty() {
         return Vec::new();
     }
 
-    // Build exact byte-offset index for every Track 1 token in the concatenated cue surface
     let mut line_text = String::with_capacity(tokens.len() * 6);
-    let mut tok_byte_starts: Vec<usize> = Vec::with_capacity(tokens.len());
-    let mut tok_byte_ends: Vec<usize> = Vec::with_capacity(tokens.len());
-    let mut start_by_byte: HashMap<usize, usize> = HashMap::with_capacity(tokens.len());
-    let mut end_by_byte: HashMap<usize, usize> = HashMap::with_capacity(tokens.len());
-
-    for (i, tk) in tokens.iter().enumerate() {
-        let bs = line_text.len();
+    let mut ends = Vec::with_capacity(tokens.len());
+    for tk in tokens {
         line_text.push_str(&tk.surface);
-        let be = line_text.len();
-        tok_byte_starts.push(bs);
-        tok_byte_ends.push(be);
-        if be > bs {
-            start_by_byte.entry(bs).or_insert(i);
-            end_by_byte.insert(be, i + 1);
+        ends.push(line_text.len());
+    }
+
+    // A match can end only at a nonempty token boundary. Inspect just the
+    // variants sharing that boundary's last two characters, including overlaps.
+    let mut candidates = Vec::new();
+    for (i, &m_end) in ends.iter().enumerate() {
+        if tokens[i].surface.is_empty() {
+            continue;
         }
-    }
-    if line_text.is_empty() {
-        return Vec::new();
-    }
+        let end_tok = i + 1;
+        let prefix = &line_text[..m_end];
+        for &(ri, vi) in index.suffix_candidates(prefix) {
+            let rule = &index.rules[ri];
+            let var = &rule.variants[vi];
+            let Some(before) = prefix.strip_suffix(&var.text) else { continue };
+            let m_start = before.len();
 
-    let mut candidates: Vec<SpanCandidate<'_>> = Vec::new();
-
-    for rule in rules {
-        for var in &rule.variants {
-            let pat = var.text.as_str();
-            if pat.len() > line_text.len() {
-                continue;
-            }
-            let mut search_from = 0usize;
-            while search_from < line_text.len() {
-                let Some(rel) = line_text[search_from..].find(pat) else {
-                    break;
-                };
-                let m_start = search_from + rel;
-                let m_end = m_start + pat.len();
-                // Advance past the first char of this occurrence for subsequent matches
-                let step = line_text[m_start..]
-                    .chars()
-                    .next()
-                    .map(|c| c.len_utf8())
-                    .unwrap_or(1);
-                search_from = m_start + step;
-
-                // STRICT RIGHT BOUNDARY LOCK: match MUST end on an exact token end boundary!
-                let Some(&end_tok) = end_by_byte.get(&m_end) else {
-                    continue;
-                };
-
-                // LEFT BOUNDARY: Exact token start (Case A) OR Verb-Bleed Seam inside a verb/adj token (Case B)!
-                let (start_tok, bleed_start_tok, bleed_char_offset) =
-                    if let Some(&st) = start_by_byte.get(&m_start) {
-                        if st >= end_tok {
-                            continue;
-                        }
-                        (st, None, None)
-                    } else if var.bleed_ok {
-                        // Find token `t0` strictly containing `m_start` (`tok_byte_starts[t0] < m_start < tok_byte_ends[t0]`)
-                        let t0_idx = tok_byte_starts
-                            .partition_point(|&bs| bs <= m_start)
-                            .saturating_sub(1);
-                        if t0_idx >= tokens.len()
-                            || !(tok_byte_starts[t0_idx] < m_start && m_start < tok_byte_ends[t0_idx])
-                        {
-                            continue;
-                        }
-                        let t0 = &tokens[t0_idx];
-                        if !is_verb_or_adj_tok(t0) || t0.annotation {
-                            continue;
-                        }
-                        // Compute exact char offset inside `tokens[t0_idx].surface` where the grammar seam starts
-                        let seam_byte_in_tok = m_start - tok_byte_starts[t0_idx];
-                        if !t0.surface.is_char_boundary(seam_byte_in_tok) {
-                            continue;
-                        }
-                        let char_off = t0.surface[..seam_byte_in_tok].chars().count();
-                        if t0_idx + 1 < end_tok {
-                            // Classic verb-bleed seam: `見過ごしてれば` (bleed_start_tok=0) + `いい` + `のに` (start_tok=1..3)!
-                            (t0_idx + 1, Some(t0_idx), Some(char_off))
-                        } else {
-                            // Whole conjugated suffix merged inside one verb token (e.g. `食べちゃった` or `食べっぱなし`)
-                            // Highlight the merged verb token itself as a verb-bleed span!
-                            (t0_idx, Some(t0_idx), Some(char_off))
-                        }
-                    } else {
-                        continue;
-                    };
-
-                if !passes_precision_guard(
-                    rule,
-                    var,
-                    tokens,
-                    start_tok,
-                    end_tok,
-                    bleed_start_tok,
-                    &line_text,
-                    m_start,
-                    m_end,
-                ) {
+            // First token ending *after* the match start skips empty tokens
+            // exactly like the former map of nonempty token starts.
+            let first = ends[..end_tok].partition_point(|&end| end <= m_start);
+            let byte_start = if first == 0 { 0 } else { ends[first - 1] };
+            let (start_tok, bleed_start_tok, bleed_char_offset) = if m_start == byte_start {
+                (first, None, None)
+            } else {
+                let tk = &tokens[first];
+                if !var.bleed_ok || !is_verb_or_adj_tok(tk) || tk.annotation {
                     continue;
                 }
+                // Keep the entire verb if it alone contains the conjugated
+                // suffix. Otherwise the following tokens are the span's core.
+                let offset = tk.surface[..m_start - byte_start].chars().count();
+                ((first + 1).min(i), Some(first), Some(offset))
+            };
 
+            if passes_precision_guard(
+                rule, var, tokens, start_tok, end_tok, bleed_start_tok, &line_text, m_start, m_end,
+            ) {
                 candidates.push(SpanCandidate {
                     rule,
                     start_tok,
@@ -876,6 +854,7 @@ pub fn detect_grammar_spans(tokens: &[MorphToken], corpus: &GrammarCorpus) -> Ve
                     bleed_start_tok,
                     bleed_char_offset,
                     matched_chars: var.char_len,
+                    source_order: (ri, vi),
                 });
             }
         }
@@ -893,6 +872,8 @@ pub fn detect_grammar_spans(tokens: &[MorphToken], corpus: &GrammarCorpus) -> Ve
             .then_with(|| b.rule.specificity.cmp(&a.rule.specificity))
             .then_with(|| a.start_tok.cmp(&b.start_tok))
             .then_with(|| a.rule.grammar_id.cmp(&b.rule.grammar_id))
+            // Preserve the stable rule/variant tie-break of the old rule-first scan.
+            .then_with(|| a.source_order.cmp(&b.source_order))
     });
 
     let mut occupied = vec![false; tokens.len()];
@@ -991,7 +972,7 @@ pub fn match_selection_grammar(
     if clen < 2 || clen > 32 || corpus.is_empty() {
         return None;
     }
-    let rules = compiled_rules_for(corpus);
+    let index = SpanIndex::for_corpus(corpus);
     let ctx_haystack = if sentence_ctx.trim().is_empty() {
         cleaned.as_str()
     } else {
@@ -1005,41 +986,16 @@ pub fn match_selection_grammar(
     };
 
     // Pass 1: Direct exact match against compiled variants or stripped pattern clauses (`〜わけじゃない / 〜わけではない`)
-    let mut best_exact: Option<(&CompiledGrammarRule, usize)> = None;
-    for rule in rules {
-        if guard_blocked(rule) {
-            continue;
-        }
-        let mut hit_len: Option<usize> = None;
-        for var in &rule.variants {
-            if var.text == cleaned {
-                hit_len = Some(var.char_len);
-                break;
-            }
-        }
-        if hit_len.is_none() {
-            for clause in rule.pattern.split(['/', '・', '／']) {
-                let c = clean_variant_str(clause);
-                if !c.is_empty() && c == cleaned {
-                    hit_len = Some(clen);
-                    break;
-                }
-            }
-        }
-        if let Some(hl) = hit_len {
-            let better = match best_exact {
-                None => true,
-                Some((prev_r, prev_l)) => {
-                    (hl, rule.non_compositional, rule.specificity)
-                        > (prev_l, prev_r.non_compositional, prev_r.specificity)
-                }
-            };
-            if better {
-                best_exact = Some((rule, hl));
-            }
+    let mut best_exact: Option<&CompiledGrammarRule> = None;
+    for &ri in index.exact.get(&cleaned).into_iter().flatten() {
+        let rule = &index.rules[ri];
+        if !guard_blocked(rule) && best_exact.is_none_or(|prev| {
+            (rule.non_compositional, rule.specificity) > (prev.non_compositional, prev.specificity)
+        }) {
+            best_exact = Some(rule);
         }
     }
-    if let Some((rule, _)) = best_exact {
+    if let Some(rule) = best_exact {
         let mut out = vec![GrammarSpan {
             grammar_id: rule.grammar_id.clone(),
             pattern: rule.pattern.clone(),
@@ -1078,22 +1034,16 @@ pub fn match_selection_grammar(
 
     // Pass 3: Clean suffix fallback for conjugated verb + grammar tail (>= 3 chars) when morph isn't provided
     let mut best_suffix: Option<(&CompiledGrammarRule, usize)> = None;
-    for rule in rules {
-        if guard_blocked(rule) {
-            continue;
-        }
-        for var in &rule.variants {
-            if var.char_len >= 3 && cleaned.ends_with(&var.text) {
-                let better = match best_suffix {
-                    None => true,
-                    Some((prev_r, prev_l)) => {
-                        (var.char_len, rule.non_compositional, rule.specificity)
-                            > (prev_l, prev_r.non_compositional, prev_r.specificity)
-                    }
-                };
-                if better {
-                    best_suffix = Some((rule, var.char_len));
-                }
+    for &(ri, vi) in index.suffix_candidates(&cleaned) {
+        let rule = &index.rules[ri];
+        let var = &rule.variants[vi];
+        if var.char_len >= 3 && cleaned.ends_with(&var.text) && !guard_blocked(rule) {
+            let better = best_suffix.is_none_or(|(prev, len)| {
+                (var.char_len, rule.non_compositional, rule.specificity)
+                    > (len, prev.non_compositional, prev.specificity)
+            });
+            if better {
+                best_suffix = Some((rule, var.char_len));
             }
         }
     }
@@ -1130,7 +1080,31 @@ pub fn load_or_prime_grammar_progress(
     if let Some(cached) = grammar::lookup_all_cached_probs(acct_id) {
         return (progress, cached);
     }
-    // Lightweight fast prediction pass when the user hasn't opened Grammar Book yet this process
+    let map = predict_for_entries(&corpus.entries, &progress, vocab, freq);
+    (progress, map)
+}
+
+/// The dictionary needs just one probability before the Grammar Book has
+/// populated its account cache. Use the same inputs and rounding as subtitles.
+pub fn stamp_uncached_selection(
+    span: &mut GrammarSpan,
+    corpus: &GrammarCorpus,
+    progress: &GrammarProgress,
+    vocab: &crate::vocab::VocabStore,
+    freq: Option<&crate::dict::FreqStore>,
+) {
+    let entries = corpus.get(&span.grammar_id)
+        .map_or(corpus.entries.as_slice(), std::slice::from_ref);
+    let probs = predict_for_entries(entries, progress, vocab, freq);
+    stamp_spans_for_user(std::slice::from_mut(span), progress, Some(&probs));
+}
+
+fn predict_for_entries(
+    entries: &[grammar::GrammarEntry],
+    progress: &GrammarProgress,
+    vocab: &crate::vocab::VocabStore,
+    freq: Option<&crate::dict::FreqStore>,
+) -> HashMap<String, f64> {
     let km = crate::knowledge::KnowledgeModel::build_with_freq(vocab, freq);
     let empty_ev = HashMap::new();
     let ctx = grammar::UserGrammarContext {
@@ -1151,12 +1125,12 @@ pub fn load_or_prime_grammar_progress(
         show_titles: HashMap::new(),
         ep_labels: HashMap::new(),
     };
-    let mut map = HashMap::with_capacity(corpus.entries.len());
-    for e in &corpus.entries {
-        let p = grammar::predict_grammar_prob(e, &progress, &ctx);
+    let mut map = HashMap::with_capacity(entries.len());
+    for e in entries {
+        let p = grammar::predict_grammar_prob(e, progress, &ctx);
         map.insert(e.id.clone(), p);
     }
-    (progress, map)
+    map
 }
 
 #[cfg(test)]
@@ -1174,6 +1148,74 @@ mod tests {
         forbid_ids: Vec<String>,
         #[serde(default)]
         expect_bleed: bool,
+    }
+
+    #[test]
+    fn indexed_variants_respect_boundaries_guards_and_corpus_reloads() {
+        let custom = |id: &str| GrammarCorpus::from_file_struct(grammar::GrammarCorpusFile {
+            entries: vec![grammar::GrammarEntry {
+                id: id.into(),
+                pattern: "〜てみせる / 〜てみせます".into(),
+                matchers: grammar::GrammarMatchers {
+                    patterns: vec!["てみせる".into(), "てみせたい。".into()],
+                    negative_guards: vec!["除外".into()],
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let word = |text: &str| MorphToken {
+            surface: text.into(),
+            pos: "動詞".into(),
+            ..Default::default()
+        };
+        let corpus = custom("first");
+        let progress = GrammarProgress::default();
+        let select = |s, context| match_selection_grammar(
+            s, context, &corpus, &progress, None, None, None, None,
+        );
+        assert_eq!(select("てみせます", "").unwrap().grammar_id, "first"); // clause only
+        assert_eq!(select("やってみせる", "").unwrap().grammar_id, "first"); // suffix
+        assert!(select("てみせる", "除外").is_none());
+        assert!(select("やってみせる", "除外").is_none());
+        for rejected in [
+            vec![word("てみせます")], // clause-only matches belong to selections
+            vec![word("てみせるよ")], // not at a right boundary
+            vec![word("てみせたい"), word("彼")], // clause end required
+            vec![word("て"), MorphToken { annotation: true, ..word("みせる") }],
+        ] {
+            assert!(detect_grammar_spans(&rejected, &corpus).is_empty());
+        }
+        let tokens = [word(""), word("𠮷って"), word("みせる"), word(""), word("てみせたい")];
+        for id in ["first", "replacement"] {
+            let spans = detect_grammar_spans(&tokens, &custom(id));
+            assert_eq!(spans.len(), 2);
+            assert_eq!(spans[0].grammar_id, id);
+            assert_eq!((spans[0].start_tok, spans[0].end_tok), (2, 3));
+            assert_eq!((spans[0].bleed_start_tok, spans[0].bleed_char_offset), (Some(1), Some(2)));
+            assert_eq!((spans[1].start_tok, spans[1].end_tok), (4, 5));
+        }
+    }
+
+    #[test]
+    fn single_selection_prediction_matches_full_subtitle_pass() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let corpus = grammar::load_corpus(&root);
+        let mut vocab = crate::vocab::VocabStore::default();
+        vocab.set_status("決まる", "known");
+        let mut progress = GrammarProgress::default();
+        progress.continuum_overrides.insert("g_de_sae".into(), 0.678);
+        progress.ignored_ids.insert("g_de_sae".into());
+        progress.states.insert("g_te_miseru".into(), "settled".into());
+        let all = predict_for_entries(&corpus.entries, &progress, &vocab, None);
+        for text in ["でさえ", "わけじゃない", "に決まっている", "なってみせます"] {
+            let select = |probs| match_selection_grammar(
+                text, "", &corpus, &progress, probs, None, None, None,
+            ).unwrap();
+            let mut picked = select(None);
+            stamp_uncached_selection(&mut picked, &corpus, &progress, &vocab, None);
+            assert_eq!(picked, select(Some(&all)));
+        }
     }
 
     #[test]

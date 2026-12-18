@@ -120,6 +120,17 @@ export async function runApiContractsSuite(ctx) {
     `JP=${(sJp.json?.results || sJp.json?.entries || []).length} EN=${(sEn.json?.results || sEn.json?.entries || []).length} exHit=${(exHit.json?.examples || []).length}`,
   );
 
+  const [selection, infix] = await Promise.all([
+    httpRaw(`${baseUrl}/api/dict?q=${encodeURIComponent('わけじゃない')}&exact_sel=1`),
+    httpRaw(`${baseUrl}/api/dict/search?q=${encodeURIComponent('書館')}`),
+  ]);
+  reporter.check(
+    'Exact grammar selection and sparse kanji infix search',
+    selection.status === 200 && selection.json?.grammar_match?.grammar_id === 'g_wake_ja_nai' &&
+    infix.status === 200 && infix.json?.results?.some(e => e.word === '図書館'),
+    `grammar=${selection.json?.grammar_match?.grammar_id}, results=${infix.json?.results?.length}`,
+  );
+
   // Known Words Pagination Contract (infinite scroll must reach beyond first 50 words)
   const [knP1, knP2] = await Promise.all([
     httpRaw(`${baseUrl}/api/dict/search?filter=known&limit=40&offset=0`),

@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
 
@@ -377,7 +378,9 @@ pub struct CalibrationCandidate {
 ///
 /// Automatically scales from 200-word beginners to 20,000-word advanced learners without
 /// falsely blasting rare rank-15,000+ compounds purple just because their kanji are known.
+#[derive(Debug)]
 pub struct KnowledgeModel {
+    freq_identity: Option<Arc<()>>,
     kanji_known: HashMap<char, u32>,
     known_size: usize,
     band_priors: Option<[f64; 8]>,
@@ -388,7 +391,21 @@ fn is_kanji(c: char) -> bool {
 }
 
 impl KnowledgeModel {
-    pub fn build_with_freq(vocab: &VocabStore, freq: Option<&FreqStore>) -> Self {
+    /// Reuse only within one immutable vocabulary snapshot and one frequency dataset.
+    /// Any edit detaches from readers and clears both slots before touching vocabulary.
+    pub fn build_with_freq(vocab: &VocabStore, freq: Option<&FreqStore>) -> Arc<Self> {
+        let build = || Arc::new(Self::compute(vocab, freq));
+        let cached = vocab.model_slot(freq.is_some()).get_or_init(build);
+        if let (Some(fr), Some(id)) = (freq, &cached.freq_identity) {
+            if !Arc::ptr_eq(id, fr.identity()) {
+                // A different JPDB was supplied for this snapshot. Never reuse its predecessor.
+                return build();
+            }
+        }
+        Arc::clone(cached)
+    }
+
+    fn compute(vocab: &VocabStore, freq: Option<&FreqStore>) -> Self {
         let mut kanji_known: HashMap<char, u32> = HashMap::new();
         let mut band_known = [0u32; 8];
         for w in &vocab.known {
@@ -430,6 +447,7 @@ impl KnowledgeModel {
         });
 
         Self {
+            freq_identity: freq.map(|fr| Arc::clone(fr.identity())),
             kanji_known,
             known_size: vocab.known.len(),
             band_priors,
@@ -1039,7 +1057,7 @@ pub struct KnownWordEngine<'a> {
     vocab: &'a VocabStore,
     dict: Option<&'a LocalJmDict>,
     freq: Option<&'a FreqStore>,
-    model: KnowledgeModel,
+    model: OnceLock<Arc<KnowledgeModel>>,
 }
 
 impl<'a> KnownWordEngine<'a> {
@@ -1048,12 +1066,12 @@ impl<'a> KnownWordEngine<'a> {
         dict: Option<&'a LocalJmDict>,
         freq: Option<&'a FreqStore>,
     ) -> Self {
-        let model = KnowledgeModel::build_with_freq(vocab, freq);
         Self {
             vocab,
             dict,
             freq,
-            model,
+            // Status-only lookups never need to scan a new vocabulary for priors.
+            model: OnceLock::new(),
         }
     }
 
@@ -1074,7 +1092,9 @@ impl<'a> KnownWordEngine<'a> {
 
     /// Empirical-Bayes probability `P(knows | user's known word space, JPDB frontier, kanji)`.
     pub fn predict_known_prob(&self, word: &str, reading: &str) -> f64 {
-        self.model.predict_prob_full(word, reading, self.dict, self.freq)
+        self.model
+            .get_or_init(|| KnowledgeModel::build_with_freq(self.vocab, self.freq))
+            .predict_prob_full(word, reading, self.dict, self.freq)
     }
 
     /// True when an untagged word crosses Sango's canonical Purple Highlighting frontier (`>= 0.66`).
@@ -1101,9 +1121,8 @@ impl<'a> KnownWordEngine<'a> {
                 continue;
             }
             if self.vocab.ignored.contains(&c)
-                || self.vocab.ignored.contains(w)
                 || is_universal_ignored_word(&c, self.dict)
-                || is_universal_ignored_word(w, self.dict)
+                || (w != &c && (self.vocab.ignored.contains(w) || is_universal_ignored_word(w, self.dict)))
             {
                 continue;
             }
@@ -1232,6 +1251,40 @@ impl<'a> KnownWordEngine<'a> {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn knowledge_model_is_shared_only_within_one_snapshot_and_frequency_store() {
+        let mut vocab = VocabStore::default();
+        for i in 0..80 {
+            vocab.known.insert(format!("漢字{i}"));
+        }
+        let original = vocab.clone();
+        let cold = KnowledgeModel::build_with_freq(&vocab, None);
+        let freq = FreqStore::default();
+        let warm = KnowledgeModel::build_with_freq(&vocab, Some(&freq));
+        assert!(!Arc::ptr_eq(&cold, &warm));
+        assert!(Arc::ptr_eq(&warm, &KnowledgeModel::build_with_freq(&original, Some(&freq))));
+        let other = FreqStore::default();
+        let replaced = KnowledgeModel::build_with_freq(&vocab, Some(&other));
+        assert!(!Arc::ptr_eq(&warm, &replaced));
+        assert!(Arc::ptr_eq(replaced.freq_identity.as_ref().unwrap(), other.identity()));
+
+        // A direct mutation and a normal edit must each invalidate both slots.
+        vocab.known.remove("漢字0");
+        let detached = KnowledgeModel::build_with_freq(&vocab, Some(&freq));
+        assert_eq!(detached.known_size, 79);
+        assert_eq!(KnowledgeModel::build_with_freq(&vocab, None).known_size, 79);
+        vocab.set_status("漢字1", "learning");
+        for dataset in [None, Some(&freq)] {
+            let fresh = KnowledgeModel::compute(&vocab, dataset);
+            let cached = KnowledgeModel::build_with_freq(&vocab, dataset);
+            assert_eq!(cached.known_size, 78);
+            assert_eq!(cached.kanji_known, fresh.kanji_known);
+            assert_eq!(cached.band_priors, fresh.band_priors);
+        }
+        assert_eq!(warm.known_size, 80);
+        assert!(Arc::ptr_eq(&cold, &KnowledgeModel::build_with_freq(&original, None)));
+    }
 
     #[test]
     fn test_known_word_engine_single_source_of_truth_disjoint_and_aliases() {

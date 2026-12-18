@@ -159,28 +159,28 @@ fn read_dms_checked(dms_file: &Path) -> std::io::Result<Vec<DmMessage>> {
     Ok(crate::vocab::load_json_checked::<Vec<DmMessage>>(dms_file)?.unwrap_or_default())
 }
 
-fn load_dms_cached_checked(dms_file: &Path) -> std::io::Result<Vec<DmMessage>> {
+fn load_dms_cached_checked(dms_file: &Path) -> std::io::Result<Arc<Vec<DmMessage>>> {
     let sig = dms_file_sig(dms_file);
     let cache = dms_mem_cache();
     if let Ok(r) = cache.read() {
         if let Some((csig, arc, _)) = r.get(dms_file) {
             if *csig == sig {
-                return Ok((**arc).clone());
+                return Ok(Arc::clone(arc));
             }
         }
     }
     // Fail-closed on corrupt disk: NEVER cache `[]` in DMS_MEM on parse/IO error!
-    let loaded = read_dms_checked(dms_file)?;
+    let loaded = Arc::new(read_dms_checked(dms_file)?);
     let has_timed = has_active_timed_dm_game(&loaded);
     if let Ok(mut w) = cache.write() {
         if dms_file_sig(dms_file) == sig {
-            w.insert(dms_file.to_path_buf(), (sig, Arc::new(loaded.clone()), has_timed));
+            w.insert(dms_file.to_path_buf(), (sig, Arc::clone(&loaded), has_timed));
         }
     }
     Ok(loaded)
 }
 
-pub(super) fn load_dms_cached(dms_file: &Path) -> Vec<DmMessage> {
+pub(super) fn load_dms_cached(dms_file: &Path) -> Arc<Vec<DmMessage>> {
     // Only read-only callers (e.g. Arena) use an empty fallback. Never cache a failed read.
     match load_dms_cached_checked(dms_file) {
         Ok(dms) => dms,
@@ -190,7 +190,7 @@ pub(super) fn load_dms_cached(dms_file: &Path) -> Vec<DmMessage> {
                 dms_file.display(),
                 e
             );
-            Vec::new()
+            Arc::default()
         }
     }
 }
@@ -443,11 +443,11 @@ pub(super) fn handle(
             if idx >= pg.cards.len() { return; }
             if !pg.cards[idx].outcome.is_empty() { return; } // Already resolved!
 
-            let (known_a_set, known_b_set) = {
+            let (vocab_a, vocab_b) = {
                 let st = state_arc.lock().unwrap();
                 (
-                    st.get_profile_live(from_a).vocab.known,
-                    st.get_profile_live(to_a).vocab.known,
+                    st.vocab_snapshot(from_a),
+                    st.vocab_snapshot(to_a),
                 )
             };
 
@@ -471,8 +471,8 @@ pub(super) fn handle(
                 card.demoted_accounts.clear();
                 card.stolen_by.clear();
 
-                a_claimed = known_a_set.contains(&card.word) || card.claim_scope == "shared" || card.claim_scope == from_a;
-                b_claimed = known_b_set.contains(&card.word) || card.claim_scope == "shared" || card.claim_scope == to_a;
+                a_claimed = vocab_a.known.contains(&card.word) || card.claim_scope == "shared" || card.claim_scope == from_a;
+                b_claimed = vocab_b.known.contains(&card.word) || card.claim_scope == "shared" || card.claim_scope == to_a;
 
                 if a_ok && !b_ok {
                     card.outcome = "steal".to_string();
@@ -954,22 +954,10 @@ pub(super) fn handle(
             }
 
             // Load BOTH players' live known/ignored sets from single in-memory source of truth!
-            let (my_known, peer_known, jm_arc, nm_arc, pt_arc) = {
+            let (my_vocab, peer_vocab, jm_arc, nm_arc, pt_arc) = {
                 let st = state_arc.lock().unwrap();
-                let my_v = st.get_profile_live(&cur_acct).vocab;
-                let mut mk = my_v.known;
-                for w in my_v.ignored {
-                    mk.insert(w);
-                }
-                let peer_v = st.get_profile_live(&to_account).vocab;
-                let mut pk: HashSet<String> = HashSet::new();
-                for w in peer_v.known {
-                    pk.insert(w);
-                }
-                for w in peer_v.ignored {
-                    pk.insert(w);
-                }
-                (mk, pk, Arc::clone(&st.jmdict), Arc::clone(&st.jmnedict), Arc::clone(&st.pitch))
+                (st.vocab_snapshot(&cur_acct), st.vocab_snapshot(&to_account),
+                    Arc::clone(&st.jmdict), Arc::clone(&st.jmnedict), Arc::clone(&st.pitch))
             };
 
             // Large candidate pool so even after 20+ rounds we still have brand-new frontier words!
@@ -988,13 +976,13 @@ pub(super) fn handle(
                     if items.len() >= count {
                         break;
                     }
-                    if seen_w.contains(&c.word) || my_known.contains(&c.word) {
+                    if seen_w.contains(&c.word) || my_vocab.known.contains(&c.word) || my_vocab.ignored.contains(&c.word) {
                         continue;
                     }
                     if pass < 2 && recent_words.contains(&c.word) {
                         continue;
                     }
-                    if pass == 0 && peer_known.contains(&c.word) {
+                    if pass == 0 && (peer_vocab.known.contains(&c.word) || peer_vocab.ignored.contains(&c.word)) {
                         continue;
                     }
                     seen_w.insert(c.word.clone());
@@ -1463,31 +1451,33 @@ pub(super) fn handle(
 
         // ================= 🎨 DRAW & GUESS (SHARED KNOWN WORDS PICTIONARY) =================
         let pick_shared_drawable_word = |acct_a: &str, acct_b: &str, used: &[String]| -> Option<(String, String, String)> {
-            let (set_a, set_b, jm_arc) = {
+            let (vocab_a, vocab_b, jm_arc) = {
                 let st = state_arc.lock().unwrap();
                 (
-                    st.get_profile_live(acct_a).vocab.known,
-                    st.get_profile_live(acct_b).vocab.known,
+                    st.vocab_snapshot(acct_a),
+                    st.vocab_snapshot(acct_b),
                     Arc::clone(&st.jmdict),
                 )
             };
+            let set_a = &vocab_a.known;
+            let set_b = &vocab_b.known;
             let used_set: HashSet<&str> = used.iter().map(|s| s.as_str()).collect();
             let jm_g = jm_arc.lock().unwrap();
             let jm_ref = jm_g.as_ref();
             let mut pool: Vec<String> = set_a
-                .intersection(&set_b)
+                .intersection(set_b)
                 .filter(|w| !used_set.contains(w.as_str()))
                 .cloned()
                 .collect();
             if pool.len() < 4 {
                 pool = set_a
-                    .union(&set_b)
+                    .union(set_b)
                     .filter(|w| !used_set.contains(w.as_str()))
                     .cloned()
                     .collect();
             }
             if pool.is_empty() {
-                pool = set_a.intersection(&set_b).cloned().collect();
+                pool = set_a.intersection(set_b).cloned().collect();
             }
             if pool.is_empty() {
                 return None;
@@ -2071,8 +2061,8 @@ pub(super) fn handle(
             let (vocab_a, vocab_b, jm_arc, fr_arc, app_root) = {
                 let st = state_arc.lock().unwrap();
                 (
-                    st.get_profile_live(acct_a).vocab,
-                    st.get_profile_live(acct_b).vocab,
+                    st.vocab_snapshot(acct_a),
+                    st.vocab_snapshot(acct_b),
                     Arc::clone(&st.jmdict),
                     Arc::clone(&st.freq),
                     st.app_root.clone(),
@@ -3267,7 +3257,7 @@ pub(super) fn handle(
 
             // 2. Live pending Anki Japanese-audio repair banner (e.g. Schoenin's 38 upgraded cards!)
             let cards_file = app_root.join("data").join("cards").join(&caller_acct_id).join("cards.json");
-            if let Ok(Some(cards)) = crate::vocab::load_json_checked::<Vec<MingoCard>>(&cards_file) {
+            if let Ok(cards) = routes_cards::cached_deck(&cards_file) {
                     let patch_cnt = cards.iter().filter(|c| c.anki_audio_needs_patch).count();
                     if patch_cnt > 0 {
                         let nid = format!("anki-audio-patch-{}", patch_cnt);
@@ -3515,6 +3505,7 @@ mod tests {
             w.commit().unwrap();
         }
         let reloaded = load_dms_cached_checked(&dms_path).unwrap();
+        assert!(Arc::ptr_eq(&reloaded, &load_dms_cached_checked(&dms_path).unwrap()));
         assert_eq!(reloaded.len(), 2);
         assert_eq!(reloaded[0].id, "dm-1");
         assert_eq!(reloaded[1].id, "dm-3");

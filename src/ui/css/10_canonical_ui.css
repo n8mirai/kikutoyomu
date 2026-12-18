@@ -1000,22 +1000,13 @@ body.sangos-on #v-settings.sangos-float-window .set-glass-card:last-child {
   border-radius: var(--sg-r-lg);
 }
 
-/* Fix ISS-07: IDE Fixed Top/Bottom Bars stay centered inside Sangoland BSP tiles */
-body.sangos-on #v-seed.sangos-tile #engine-ide-strip.ef-ide-strip {
-  position: sticky !important;
-  top: 8px !important;
-  left: auto !important;
-  right: auto !important;
-  width: 100%;
-  z-index: 20;
+/* IDE top-left dock bar sits natively inside #ide-left-dock (zero floating overlay!) */
+body.sangos-on #v-seed.sangos-tile {
+  padding: 0 !important;
 }
-body.sangos-on #v-seed.sangos-tile #forge-cmd-dock.ef-cmd-dock {
-  position: sticky !important;
-  bottom: 12px !important;
-  left: auto !important;
-  transform: none !important;
-  margin: 0 auto;
-  width: min(620px, calc(100% - 24px));
+body.sangos-on #v-seed.sangos-tile .seed-shell {
+  padding: 0 !important;
+  height: 100% !important;
 }
 
 /* Fix Arena Week Nav Washi & Hover Specificity (05_arena.css:562) */

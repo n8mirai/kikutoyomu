@@ -2207,9 +2207,10 @@ function applyRoundedEdges(on) {
   }
 }
 
-function applyVideoSubFilterToNodes(shadowStr) {
+function applyVideoSubFilterToNodes(shadowStr, newRow = null) {
   const sh = shadowStr || window._lastVidSubShadow || '0 1px 3px rgba(0,0,0,0.76), 0 2px 10px rgba(0,0,0,0.52)';
-  const nodes = $$('#sg-backdrop-preview-txt, .fs-sub-dock .sub-text, .stage-sub-dock .sub-text');
+  // A cue change only adds a clone. Preference changes still refresh every dock.
+  const nodes = newRow ? $$('.sub-text', newRow) : $$('#sg-backdrop-preview-txt, .fs-sub-dock .sub-text, .stage-sub-dock .sub-text');
   nodes.forEach(el => {
     el.style.setProperty('-webkit-filter', 'none', 'important');
     el.style.setProperty('filter', 'none', 'important');

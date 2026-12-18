@@ -1193,67 +1193,36 @@
     </div>
   </section>
 
-  <!-- APP: UNIFIED SANGO IDE (ENGINE | ATLAS | FORGE) BEHIND PADLOCK -->
+  <!-- APP: UNIFIED SANGO IDE (ANTIGRAVITY-INSPIRED SEAMLESS LEFT DOCK ⇄ ENGINE / FORGE RIGHT STAGE) -->
   <section id="v-seed" class="view-pane" hidden>
-    <div class="ef-ide-strip" id="engine-ide-strip">
-      <div class="ef-ide-spacer" aria-hidden="true"></div>
-      <div class="cs-seg-group ef-ide-seg" id="engine-ide-bar" role="tablist" aria-label="Sango IDE view">
-        <button type="button" class="cs-seg-btn ef-ide-btn on" id="engine-ide-engine" data-ide-view="engine" role="tab" aria-selected="true">Engine</button>
-        <button type="button" class="cs-seg-btn ef-ide-btn" id="seed-atlas-btn" data-ide-view="atlas" role="tab" aria-selected="false">Atlas</button>
-        <button type="button" class="cs-seg-btn ef-ide-btn" id="engine-ide-forge" data-ide-view="forge" role="tab" aria-selected="false">Forge<span class="ef-nav-cnt" id="forge-nav-cnt" hidden>0</span></button>
-      </div>
-      <div class="ef-ide-actions">
-        <button type="button" class="ef-lock-btn" id="seed-lock-btn" title="Lock Sango IDE (PIN required to re-enter)">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <span>Lock</span>
-        </button>
-      </div>
-    </div>
-
-    <div class="seed-shell">
-      <div class="seed-head" id="seed-head">
-        <span class="seed-dot" id="seed-dot"></span>
-        <span class="cli-prompt">sango://engine</span>
-        <span class="seed-metric" id="seed-engine-lbl">Checking engine…</span>
-        <span class="sp"></span>
-        <span class="seed-metric">Cores <b id="engine-core-cnt">0</b></span>
-        <span class="seed-metric">Active <b id="seed-act-cnt">0</b></span>
-        <span class="seed-metric">↑ <b id="seed-up-spd">0 B/s</b></span>
-        <span class="seed-metric">↓ <b id="seed-dn-spd">0 B/s</b></span>
-        <span class="seed-metric" id="seed-r2-stat" hidden></span>
-        <button class="seed-btn sec sm" id="seed-start-btn" hidden>start aria2</button>
-        <button class="seed-btn sec sm" id="lg-clear-done-btn" hidden>clear done</button>
-        <button class="icon-btn" id="seed-refresh-btn" title="Refresh Engine" style="width:26px;height:26px">↻</button>
-      </div>
-
+    <div class="seed-shell ef-unified-shell" id="ide-unified-shell">
       <input type="file" id="engine-sub-file-inp" accept=".srt,.ass,.ssa,.vtt,.zip" hidden>
 
-      <div class="engine-workbench" id="engine-workbench">
-        <!-- LEFT PANE: CPU-CORE MATRIX GUI -->
-        <div class="engine-gui-pane" id="engine-gui-pane">
-          <div class="engine-die-bar">
-            <div class="engine-filter-pills" id="engine-core-filters">
-              <button type="button" class="lg-tab on" data-core-filter="all">All <span class="lg-tab-cnt" id="ec-cnt-all">0</span></button>
-              <button type="button" class="lg-tab" data-core-filter="active">Active <span class="lg-tab-cnt act" id="lg-cnt-active">0</span></button>
-              <button type="button" class="lg-tab" data-core-filter="attention">Attention <span class="lg-tab-cnt warn" id="lg-cnt-attention">0</span></button>
-            </div>
-            <div class="engine-filter-ctl" id="engine-core-ctl">
-              <select class="seed-input engine-modality-sel" id="engine-modality-filter" aria-label="Filter modality">
-                <option value="all">All types</option>
-                <option value="anime">Anime</option>
-                <option value="live_action">Live Action</option>
-                <option value="movie">Movies</option>
-              </select>
-              <input class="seed-input engine-core-search" id="engine-core-q" type="text" placeholder="Filter…" autocomplete="off">
-            </div>
+      <!-- SEAMLESS FLUSH LEFT DOCK (0px radius · Actual Top-Left Icon Bar · Engine CLI ⇄ Forge Architect Chat) -->
+      <aside class="ef-left-dock" id="ide-left-dock" aria-label="Engine &amp; Forge dock">
+        <div class="ef-dock-topbar" id="engine-ide-strip">
+          <div class="ef-ide-seg" id="engine-ide-bar" role="tablist" aria-label="Sango IDE view">
+            <button type="button" class="ef-ide-btn on" id="engine-ide-forge" data-ide-view="forge" role="tab" aria-selected="true" title="Forge · Live Agent IDE, Diffs &amp; Codebase Graph" aria-label="Forge">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 7.5c0-.6.4-1 1-1h5V5c0-.6.4-1 1-1h11.5c.7 0 1.2.7.9 1.4l-1.7 3.8c-.4.9-1.3 1.5-2.3 1.5H16l1.3 4.3h2.2c.6 0 1 .4 1 1v1.5c0 .6-.4 1-1 1H6.5c-.6 0-1-.4-1-1V16c0-.6.4-1 1-1h2.2l1.2-4.3H6.4C4 10.7 2 9.4 2 7.5z"/></svg>
+              <span class="ef-nav-cnt" id="forge-nav-cnt" hidden>0</span>
+            </button>
+            <button type="button" class="ef-ide-btn" id="engine-ide-engine" data-ide-view="engine" role="tab" aria-selected="false" title="Engine · Pipeline Cores &amp; CLI" aria-label="Engine">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            </button>
           </div>
-          <div class="cpu-die-grid" id="engine-core-grid">
-            <div class="seed-empty" style="grid-column:1/-1">Connecting to pipeline daemon…</div>
+
+          <div class="ef-providers-inline" id="forge-providers-pill" title="Connected Architect &amp; Worker Brains">
+            <span class="ef-prov-ind" id="forge-prov-agy"><span class="ef-prov-dot"></span>AGY</span>
+            <span class="ef-prov-ind" id="forge-prov-gpt"><span class="ef-prov-dot"></span>GPT</span>
           </div>
+
+          <button type="button" class="ef-lock-icon-btn" id="seed-lock-btn" title="Lock Sango IDE (PIN required to re-enter)" aria-label="Lock IDE">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          </button>
         </div>
 
-        <!-- RIGHT PANE: LIVE CLI & CORE DIAGNOSTICS TERMINAL -->
-        <div class="engine-cli-pane" id="engine-cli-pane">
+        <!-- ENGINE LEFT FACE: SEAMLESS LIVE CLI & DIAGNOSTICS -->
+        <div class="engine-cli-pane ef-dock-face" id="engine-cli-pane" hidden>
           <div class="engine-cli-hd">
             <div class="engine-cli-prompt-row">
               <span class="cli-prompt" id="engine-cli-title">sango@engine:~/all$</span>
@@ -1277,145 +1246,333 @@
             <button type="submit" class="seed-btn glass-accent xs">run</button>
           </form>
         </div>
-      </div>
 
-      <!-- FULL-WIDTH ARCHITECTURE ATLAS (Toggled from top header Atlas button, zero CLI pane) -->
-      <div class="engine-atlas-view" id="engine-atlas-view" hidden>
-        <div class="ea-topbar">
-          <div class="ea-nav-left">
-            <button type="button" class="seed-btn sec xs" id="engine-atlas-back" hidden>← Back</button>
-            <div class="ea-crumb" id="engine-atlas-crumb" role="navigation" aria-label="Atlas path"></div>
+        <!-- FORGE LEFT FACE: SANGO-SCOPED SESSIONS + SKILLS & PLUGINS BROWSER -->
+        <div class="ef-sessions-col ef-dock-face" id="forge-chat-col" aria-label="Agent sessions">
+          <div class="ef-sess-hd">
+            <button type="button" class="ef-new-sess-btn" id="forge-new-session-btn" title="Start a new Sango-tagged Antigravity or ChatGPT/Codex session">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>New Session</span>
+            </button>
+            <button type="button" class="ef-skills-nav-btn" id="forge-skills-btn" aria-expanded="false" title="Browse available Sango skills &amp; installed plugins (/ and @)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              <span>Skills &amp; Plugins</span>
+              <span class="ef-skills-cnt" id="forge-skills-cnt" hidden>0</span>
+            </button>
           </div>
-          <div class="ea-nav-right">
-            <span class="ea-kpi-inline" id="engine-atlas-kpi">Scanning…</span>
-            <button type="button" class="seed-btn sec xs" id="engine-atlas-bp" title="Toggle proposed Blueprint overlays">✦ Blueprints: On</button>
-            <button type="button" class="seed-btn sec xs" id="engine-atlas-rot" title="Highlight structural rot hotspots">Rot X-Ray: Off</button>
-            <button type="button" class="seed-btn sec xs" id="engine-atlas-refresh" title="Re-scan live codebase">↻ Scan</button>
-            <button type="button" class="seed-btn sec xs" id="engine-atlas-close" title="Return to Engine Cores (Esc)">✕ Close Atlas</button>
-          </div>
-        </div>
-        <div class="ea-canvas-wrap" id="engine-atlas-l1">
-          <svg id="engine-atlas-svg" viewBox="0 0 1840 1200" preserveAspectRatio="xMidYMid meet"></svg>
-          <div class="ea-bp-hud" id="engine-atlas-bp-hud" hidden></div>
-          <div class="ea-code-lens" id="engine-atlas-code-lens" hidden>
-            <div class="ea-code-hd">
-              <div class="ea-code-meta">
-                <span class="ea-code-path" id="engine-atlas-code-path"></span>
-                <span class="ea-code-stats" id="engine-atlas-code-stats"></span>
-              </div>
-              <div class="ea-code-actions">
-                <input type="text" class="ea-code-find" id="engine-atlas-code-find" placeholder="Filter lines…" autocomplete="off" spellcheck="false">
-                <button type="button" class="seed-btn sec xs" id="engine-atlas-code-ask" title="Attach this file to Swarmandeer">→ Swarmandeer</button>
-                <button type="button" class="seed-btn sec xs" id="engine-atlas-code-more" hidden>+ More lines</button>
-                <button type="button" class="seed-btn sec xs" id="engine-atlas-code-close" title="Zoom back out (Esc)">← Back</button>
-              </div>
+          <div class="ef-skills-drawer" id="forge-skills-drawer" hidden>
+            <div class="ef-skills-search-wrap">
+              <input type="text" class="ef-skills-search" id="forge-skills-search" placeholder="Filter skills &amp; plugins…" autocomplete="off" spellcheck="false">
             </div>
-            <div class="ea-code-body" id="engine-atlas-code-body"></div>
+            <div class="ef-skills-list" id="forge-skills-list">
+              <div class="ef-empty-inline">Loading skills &amp; plugins…</div>
+            </div>
           </div>
-          <div class="ea-zoom-hud" aria-label="Atlas zoom controls">
-            <span class="ea-lod-badge" id="engine-atlas-lod">MACHINE</span>
-            <button type="button" class="ea-zoom-btn" id="engine-atlas-zoom-out" title="Zoom out (-)">−</button>
-            <button type="button" class="ea-zoom-pct" id="engine-atlas-zoom-reset" title="Reset zoom &amp; pan (0)">100%</button>
-            <button type="button" class="ea-zoom-btn" id="engine-atlas-zoom-in" title="Zoom in (+)">+</button>
+          <div class="ef-sessions-list" id="forge-sessions-list">
+            <div class="ef-empty-inline">Loading Sango sessions…</div>
           </div>
         </div>
-        <div class="ea-l2-wrap" id="engine-atlas-l2" hidden></div>
-        <div class="ea-readout" id="engine-atlas-readout">
-          <span>Hover any node or feature for details · Click to inspect files</span>
-          <span class="ea-readout-hint">Esc steps back</span>
-        </div>
-      </div>
+      </aside>
 
-      <!-- FORGE VIEW: LIVE SUBAGENT SILICON CUBES + INTER-AGENT SIGNALS + HUMAN FEEDBACK TRIAGE -->
-      <div class="engine-forge-view" id="engine-forge-view" hidden>
-        <div class="ef-workspace">
-          <!-- LEFT / MAIN CANVAS: AGENT CUBES & INTER-AGENT SIGNAL ARCS -->
-          <div class="ef-swarm-col" id="forge-swarm-col">
-            <div class="ef-col-hd">
-              <div class="ef-title-grp">
-                <span class="ef-live-dot" id="forge-live-dot"></span>
-                <h2 class="ef-title" id="forge-swarm-title">Sango Forge</h2>
-                <span class="ef-meta" id="forge-swarm-meta">Connecting to swarm…</span>
-              </div>
-              <div class="ef-hd-ctrls">
-                <button type="button" class="ef-chip-btn" id="forge-show-killed-btn" aria-pressed="false" title="Show finished / killed swarm workers">Show finished</button>
-                <button type="button" class="ef-icon-btn" id="forge-refresh-btn" title="Refresh Forge state" aria-label="Refresh Forge state">↻</button>
-              </div>
+      <div class="pane-splitter pane-splitter-v app-v-splitter" id="engine-v-splitter" role="separator" aria-orientation="vertical" title="Drag to resize sidebar · Drag left to collapse · Double-click to reset"><span class="pane-grip"></span><span class="pane-snap-tip"></span></div>
+
+      <!-- RIGHT WORKSPACE STAGE (FLUSH TOP:0 · ENGINE CORES ⇄ FORGE 3-COLUMN FRONTIER IDE) -->
+      <div class="ef-right-stage" id="ide-right-stage">
+        <!-- ENGINE RIGHT FACE: CPU-CORE PIPELINE TILES -->
+        <div class="engine-workbench" id="engine-workbench" hidden>
+          <div class="engine-gui-pane" id="engine-gui-pane">
+            <div class="seed-head" id="seed-head">
+              <span class="seed-dot" id="seed-dot"></span>
+              <span class="cli-prompt">sango://engine</span>
+              <span class="seed-metric" id="seed-engine-lbl">Checking engine…</span>
+              <span class="sp"></span>
+              <span class="seed-metric">Cores <b id="engine-core-cnt">0</b></span>
+              <span class="seed-metric">Active <b id="seed-act-cnt">0</b></span>
+              <span class="seed-metric">↑ <b id="seed-up-spd">0 B/s</b></span>
+              <span class="seed-metric">↓ <b id="seed-dn-spd">0 B/s</b></span>
+              <span class="seed-metric" id="seed-r2-stat" hidden></span>
+              <button class="seed-btn sec sm" id="seed-start-btn" hidden>start aria2</button>
+              <button class="seed-btn sec sm" id="lg-clear-done-btn" hidden>clear done</button>
+              <button class="icon-btn" id="seed-refresh-btn" title="Refresh Engine" style="width:26px;height:26px">↻</button>
             </div>
-
-            <div class="ef-goal-bar" id="forge-goal-bar" hidden></div>
-
-            <div class="ef-cubes-stage" id="forge-cubes-stage">
-              <svg class="ef-arcs-svg" id="forge-arcs-svg" aria-hidden="true"></svg>
-              <div class="ef-cubes-grid" id="forge-cubes-grid">
-                <div class="ef-empty">Inspecting active swarm…</div>
+            <div class="engine-die-bar">
+              <div class="engine-filter-pills" id="engine-core-filters">
+                <button type="button" class="lg-tab on" data-core-filter="all">All <span class="lg-tab-cnt" id="ec-cnt-all">0</span></button>
+                <button type="button" class="lg-tab" data-core-filter="active">Active <span class="lg-tab-cnt act" id="lg-cnt-active">0</span></button>
+                <button type="button" class="lg-tab" data-core-filter="attention">Attention <span class="lg-tab-cnt warn" id="lg-cnt-attention">0</span></button>
               </div>
-            </div>
-
-            <div class="ef-xray" id="forge-xray" hidden></div>
-
-            <div class="ef-signals-wrap">
-              <div class="ef-sub-hd">
-                <span>Inter-Agent Signals</span>
-                <span class="ef-sub-cnt" id="forge-signals-cnt">0</span>
-              </div>
-              <div class="ef-signals-list" id="forge-signals-list">
-                <div class="ef-empty-inline">Waiting for @mention signals…</div>
+              <div class="engine-filter-ctl" id="engine-core-ctl">
+                <select class="seed-input engine-modality-sel" id="engine-modality-filter" aria-label="Filter modality">
+                  <option value="all">All types</option>
+                  <option value="anime">Anime</option>
+                  <option value="live_action">Live Action</option>
+                  <option value="movie">Movies</option>
+                </select>
+                <input class="seed-input engine-core-search" id="engine-core-q" type="text" placeholder="Filter…" autocomplete="off">
               </div>
             </div>
-          </div>
-          <div class="pane-splitter pane-splitter-v app-v-splitter" id="forge-v-splitter" role="separator" aria-orientation="vertical" title="Drag to resize Human Triage · Drag right to hide · Double-click to reset"><span class="pane-grip"></span><span class="pane-snap-tip"></span></div>
-
-          <!-- RIGHT RAIL: HIGH-EMPHASIS HUMAN FEEDBACK & BUG-FLAG TRIAGE -->
-          <aside class="ef-triage-col" id="forge-triage" aria-label="Human feedback and bug-flag triage">
-            <div class="ef-col-hd ef-triage-hd">
-              <div class="ef-title-grp">
-                <h3 class="ef-title">Human Triage</h3>
-                <span class="ef-triage-badge" id="forge-triage-open-cnt">0</span>
-              </div>
+            <div class="cpu-die-grid" id="engine-core-grid">
+              <div class="seed-empty" style="grid-column:1/-1">Connecting to pipeline daemon…</div>
             </div>
-            <div class="ef-triage-tabs" id="forge-triage-tabs" role="tablist" aria-label="Triage status filter">
-              <button type="button" class="ef-triage-tab on" data-triage-filter="open" role="tab" aria-selected="true">Open <span class="ef-tf-cnt" id="forge-tf-open">0</span></button>
-              <button type="button" class="ef-triage-tab" data-triage-filter="dispatched" role="tab" aria-selected="false">Dispatched <span class="ef-tf-cnt" id="forge-tf-dispatched">0</span></button>
-              <button type="button" class="ef-triage-tab" data-triage-filter="resolved" role="tab" aria-selected="false">Resolved <span class="ef-tf-cnt" id="forge-tf-resolved">0</span></button>
-            </div>
-            <div class="ef-triage-list" id="forge-triage-list">
-              <div class="ef-empty-inline">Loading human feedback &amp; flags…</div>
-            </div>
-          </aside>
-        </div>
-      </div>
-
-      <!-- PERSISTENT BOTTOM-CENTER LIQUID-GLASS SWARMANDEER COMMAND PILL (FLOATS ACROSS ENGINE, ATLAS & FORGE) -->
-      <div class="ef-cmd-dock" id="forge-cmd-dock" hidden>
-        <div class="ef-thread-tray" id="forge-thread-tray" hidden>
-          <div class="ef-tray-hd">
-            <div class="ef-tray-tabs" id="forge-tray-tabs" role="tablist">
-              <button type="button" class="ef-tray-tab on" data-tray-tab="thread" role="tab" aria-selected="true">Thread</button>
-              <button type="button" class="ef-tray-tab" data-tray-tab="board" role="tab" aria-selected="false">Live Board</button>
-            </div>
-            <span class="ef-dispatch-badge" id="forge-dispatch-badge">Swarmandeer</span>
-            <button type="button" class="ef-tray-close" id="forge-tray-close" title="Close tray (Esc)" aria-label="Close tray">✕</button>
-          </div>
-          <div class="ef-tray-body" id="forge-tray-body">
-            <div class="ef-empty-inline">Send a prompt to start a 1:1 Swarmandeer thread.</div>
           </div>
         </div>
-        <form class="ef-cmd-pill" id="forge-cmd-pill" autocomplete="off">
-          <span class="ef-pill-dot" id="forge-pill-dot" title="Swarmandeer ready"></span>
-          <div class="ef-ctx-chip" id="forge-ctx-chip" hidden>
-            <span class="ef-ctx-lbl" id="forge-ctx-lbl"></span>
-            <button type="button" class="ef-ctx-clr" id="forge-ctx-clr" title="Remove attached context" aria-label="Remove attached context">×</button>
+
+        <!-- FORGE RIGHT FACE: CENTERED 1:1 CONVERSATION STREAM ⇄ RIGHT WORKBENCH (REVIEW | SWARM | TASKS | GRAPH) -->
+        <div class="engine-forge-view" id="engine-forge-view">
+          <div class="ef-workspace" id="forge-workspace">
+            <!-- CENTER COLUMN: 1:1 LIVE CONVERSATION STREAM + FRONTIER COMPOSER -->
+            <div class="ef-thread-col" id="forge-thread-col">
+              <div class="ef-thread-topbar">
+                <div class="ef-thread-hd-l">
+                  <span class="ef-live-dot" id="forge-live-dot"></span>
+                  <h2 class="ef-thread-title" id="forge-session-title">Master</h2>
+                </div>
+                <div class="ef-thread-hd-r">
+                  <span class="ef-token-stat" id="forge-session-tokens" hidden></span>
+                  <button type="button" class="ef-icon-btn" id="forge-refresh-btn" title="Refresh session &amp; diffs" aria-label="Refresh Forge">↻</button>
+                  <button type="button" class="ef-icon-btn is-active" id="forge-atlas-toggle-btn" aria-pressed="true" title="Toggle Right Workbench">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="ef-thread-scroll" id="forge-thread-scroll">
+                <div class="ef-thread-stream" id="forge-thread-stream">
+                  <div class="ef-empty-inline">Syncing live transcript…</div>
+                </div>
+              </div>
+
+              <div class="ef-composer-outer">
+                <div class="ef-ac-pop" id="forge-ac-pop" hidden role="listbox" aria-label="Skills, plugins, and files"></div>
+                <div class="ef-model-pop" id="forge-model-pop" hidden role="menu" aria-label="Select model"></div>
+                <div class="ef-usage-pop" id="forge-usage-pop" hidden aria-label="AI usage quota"></div>
+                <div class="ef-ro-banner" id="forge-ro-banner" hidden>
+                  <span class="ef-ro-txt">Desktop mirror · read-only here (switch to a Forge or Codex session for live follow-ups)</span>
+                  <button type="button" class="ef-ro-btn" id="forge-ro-new">New Forge thread</button>
+                </div>
+                <form class="ef-chat-composer" id="forge-cmd-pill" autocomplete="off">
+                  <div class="ef-att-strip" id="forge-att-strip" hidden></div>
+                  <div class="ef-ctx-chip" id="forge-ctx-chip" hidden>
+                    <span class="ef-ctx-lbl" id="forge-ctx-lbl"></span>
+                    <button type="button" class="ef-ctx-clr" id="forge-ctx-clr" title="Remove attached context" aria-label="Remove attached context">×</button>
+                  </div>
+                  <textarea class="ef-cmd-inp" id="forge-cmd-inp" rows="1" placeholder="Message session… (/ skills · @ plugins &amp; files · ⌘V paste)" autocomplete="off" spellcheck="false" aria-label="Message active session"></textarea>
+                  <input type="file" id="forge-file-inp" multiple accept="image/*,.txt,.md,.rs,.js,.mjs,.ts,.css,.html,.json,.toml,.csv,.pdf" hidden>
+                  <div class="ef-composer-bar">
+                    <div class="ef-composer-pickers">
+                      <button type="button" class="ef-attach-btn" id="forge-attach-btn" title="Attach files or paste screenshots (⌘V)" aria-label="Attach files">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                      </button>
+                      <button type="button" class="ef-model-btn" id="forge-model-sel" aria-haspopup="menu" aria-expanded="false" title="Select AI model">
+                        <span class="ef-model-ico" id="forge-model-ico"></span>
+                        <span class="ef-model-lbl" id="forge-model-lbl">Neon</span>
+                        <span class="ef-model-chev">▾</span>
+                      </button>
+                    </div>
+                    <div class="ef-composer-right">
+                      <div class="ef-cx-slider-wrap" id="forge-effort-wrap" title="Reasoning effort">
+                        <span class="ef-cx-lbl" id="forge-effort-lbl">Med</span>
+                        <div class="ef-cx-track-box" id="forge-effort-track">
+                          <div class="ef-cx-rail">
+                            <div class="ef-cx-fill" id="forge-effort-fill"></div>
+                          </div>
+                          <div class="ef-cx-dots" id="forge-effort-dots" aria-hidden="true"></div>
+                          <div class="ef-cx-thumb" id="forge-effort-thumb" aria-hidden="true"></div>
+                          <input type="range" class="ef-cx-range" id="forge-effort-slider" min="0" max="3" step="1" value="1" aria-label="Reasoning effort">
+                        </div>
+                        <button type="button" class="ef-cx-icon-btn ef-cx-persist-btn" id="forge-persist-btn" hidden aria-pressed="false" title="Persistent mode (∞) — keep working on long-running tasks" aria-label="Toggle Persistent mode">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.178 8c5.096 0 5.096 8 0 8-5.095 0-7.133-8-12.739-8-4.585 0-4.585 8 0 8 5.606 0 7.644-8 12.74-8z"/></svg>
+                        </button>
+                        <button type="button" class="ef-cx-icon-btn ef-cx-fast-btn" id="forge-fast-btn" hidden aria-pressed="true" title="Fast mode (⚡) — 2x speed, increased usage" aria-label="Toggle Codex Fast mode">
+                          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                        </button>
+                      </div>
+                      <span class="ef-comp-sep" aria-hidden="true"></span>
+                      <button type="button" class="ef-usage-btn" id="forge-usage-btn" aria-expanded="false" title="Remaining AI usage (click for 5H &amp; weekly limits)">
+                        <svg class="ef-usage-ring" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+                          <circle class="ef-ur-track" cx="10" cy="10" r="7.5"/>
+                          <circle class="ef-ur-arc" id="forge-ur-arc" cx="10" cy="10" r="7.5" stroke-dasharray="47.12" stroke-dashoffset="0"/>
+                        </svg>
+                      </button>
+                      <button type="submit" class="ef-send-btn" id="forge-send-btn" title="Send (Enter)" aria-label="Send message">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <div class="pane-splitter pane-splitter-v app-v-splitter" id="forge-v-splitter" role="separator" aria-orientation="vertical" title="Drag to resize Workbench · Double-click to reset"><span class="pane-grip"></span><span class="pane-snap-tip"></span></div>
+
+            <!-- RIGHT WORKBENCH: SWARM (PRIMARY) | REVIEW (GIT DIFFS) | TASKS (LOGS & ARTIFACTS) | GRAPH (FULL-WIDTH AST) -->
+            <aside class="ef-wb-col" id="forge-wb-col" aria-label="Forge workbench">
+              <div class="ef-wb-tabs" id="forge-wb-tabs" role="tablist">
+                <button type="button" class="ef-wb-tab on" id="forge-wbt-swarm" data-wb-tab="swarm" role="tab" aria-selected="true">Swarm <span class="ef-wb-cnt is-live" id="forge-wb-swarm-cnt" hidden>0</span></button>
+                <button type="button" class="ef-wb-tab" id="forge-wbt-review" data-wb-tab="review" role="tab" aria-selected="false">Review <span class="ef-wb-cnt" id="forge-wb-review-cnt" hidden>0</span></button>
+                <button type="button" class="ef-wb-tab" id="forge-wbt-tasks" data-wb-tab="tasks" role="tab" aria-selected="false">Tasks <span class="ef-wb-cnt" id="forge-wb-tasks-cnt" hidden>0</span></button>
+                <button type="button" class="ef-wb-tab" id="forge-wbt-graph" data-wb-tab="graph" role="tab" aria-selected="false">Graph</button>
+                <button type="button" class="ef-wb-close" id="forge-wb-close" title="Close right panel" aria-label="Close right panel">×</button>
+              </div>
+
+              <!-- TAB 2: REVIEW (REAL LIVE GIT DIFFS) -->
+              <div class="ef-wb-pane" id="forge-wb-review" hidden>
+                <div class="ef-rev-hd">
+                  <span class="ef-rev-branch" id="forge-rev-branch">main</span>
+                  <span class="ef-rev-stats" id="forge-rev-stats">Clean working tree</span>
+                  <button type="button" class="ef-icon-btn xs" id="forge-rev-refresh" title="Refresh git diff">↻</button>
+                </div>
+                <div class="ef-rev-list" id="forge-rev-list">
+                  <div class="ef-empty-inline">Inspecting git status…</div>
+                </div>
+              </div>
+
+              <!-- TAB 1: SWARM (PRIMARY — LIVE SUBAGENT & WORKER CUBICLES + SIGNALS) -->
+              <div class="ef-wb-pane ef-swarm-col" id="forge-swarm-col">
+                <div class="ef-col-hd">
+                  <div class="ef-title-grp">
+                    <span class="ef-meta" id="forge-swarm-meta">0 working</span>
+                  </div>
+                  <div class="ef-hd-ctrls">
+                    <button type="button" class="ef-chip-btn is-accent" id="forge-spawn-toggle-btn" aria-expanded="false" title="Spawn a dedicated Codex (ChatGPT) or AGY worker cubicle">+ Worker</button>
+                    <button type="button" class="ef-chip-btn" id="forge-triage-toggle-btn" aria-pressed="false" title="Human Feedback &amp; Dict Flags">Triage <span class="ef-triage-mini-cnt" id="forge-triage-open-cnt">0</span></button>
+                    <button type="button" class="ef-chip-btn" id="forge-show-killed-btn" aria-pressed="false" title="Show finished workers">Finished</button>
+                  </div>
+                </div>
+
+                <form class="ef-spawn-bar" id="forge-spawn-bar" hidden autocomplete="off">
+                  <div class="ef-spawn-top">
+                    <span class="ef-spawn-label">New Worker Cubicle</span>
+                    <button type="button" class="ef-spawn-close" id="forge-spawn-close" title="Close (Esc)" aria-label="Close">✕</button>
+                  </div>
+                  <input type="text" class="ef-spawn-inp" id="forge-spawn-prompt" placeholder="Task for this worker…" spellcheck="false">
+                  <div class="ef-spawn-ctrls">
+                    <select class="ef-spawn-sel" id="forge-spawn-provider" aria-label="Worker model">
+                      <option value="auto">✦ Auto</option>
+                      <option value="gpt">GPT (ChatGPT)</option>
+                      <option value="agy">AGY</option>
+                    </select>
+                    <label class="ef-spawn-wt" title="Run in a separate temporary copy of the repo (git worktree) so parallel workers don't overwrite each other">
+                      <input type="checkbox" id="forge-spawn-worktree">
+                      <span>Isolated copy</span>
+                    </label>
+                    <div class="ef-spawn-btns">
+                      <button type="button" class="ef-act-btn" id="forge-spawn-cancel">Cancel</button>
+                      <button type="submit" class="ef-act-btn is-primary" id="forge-spawn-go">Spawn ↑</button>
+                    </div>
+                  </div>
+                </form>
+
+                <aside class="ef-triage-drawer" id="forge-triage" hidden aria-label="Human feedback and bug-flag triage">
+                  <div class="ef-triage-tabs" id="forge-triage-tabs" role="tablist" aria-label="Triage status filter">
+                    <button type="button" class="ef-triage-tab on" data-triage-filter="open" role="tab" aria-selected="true">Open <span class="ef-tf-cnt" id="forge-tf-open">0</span></button>
+                    <button type="button" class="ef-triage-tab" data-triage-filter="dispatched" role="tab" aria-selected="false">Dispatched <span class="ef-tf-cnt" id="forge-tf-dispatched">0</span></button>
+                    <button type="button" class="ef-triage-tab" data-triage-filter="resolved" role="tab" aria-selected="false">Resolved <span class="ef-tf-cnt" id="forge-tf-resolved">0</span></button>
+                  </div>
+                  <div class="ef-triage-list" id="forge-triage-list">
+                    <div class="ef-empty-inline">Loading human feedback &amp; flags…</div>
+                  </div>
+                </aside>
+
+                <div class="ef-swarm-scroll">
+                  <div class="ef-cubes-stage" id="forge-cubes-stage">
+                    <svg class="ef-arcs-svg" id="forge-arcs-svg" aria-hidden="true"></svg>
+                    <div class="ef-cubes-grid" id="forge-cubes-grid">
+                      <div class="ef-empty">No active worker cubicles.</div>
+                    </div>
+                  </div>
+                  <div class="ef-xray" id="forge-xray" hidden></div>
+                </div>
+
+                <div class="ef-signals-wrap" id="forge-signals-wrap" hidden>
+                  <div class="ef-sub-hd">
+                    <span>Live Signals</span>
+                    <span class="ef-sub-cnt" id="forge-signals-cnt">0</span>
+                  </div>
+                  <div class="ef-signals-list" id="forge-signals-list"></div>
+                </div>
+              </div>
+
+              <!-- TAB 3: TASKS (LIVE BACKGROUND TASKS + ARTIFACTS + BOARD) -->
+              <div class="ef-wb-pane" id="forge-wb-tasks" hidden>
+                <div class="ef-tasks-scroll" id="forge-tasks-list">
+                  <div class="ef-empty-inline">No background tasks in this session.</div>
+                </div>
+              </div>
+
+              <!-- TAB 4: GRAPH (SLICE 2: REAL RUST-PARSED STATIC AST GRAPH + LEGACY ATLAS TOGGLE) -->
+              <div class="ef-wb-pane ef-atlas-col" id="forge-atlas-pane" hidden>
+                <div class="ef-graph-modebar" id="forge-graph-modebar">
+                  <div class="ef-gmode-seg" role="tablist" aria-label="Graph engine">
+                    <button type="button" class="ef-gmode-btn on" id="forge-gmode-ast" data-gmode="ast" aria-selected="true">AST</button>
+                    <button type="button" class="ef-gmode-btn" id="forge-gmode-atlas" data-gmode="atlas" aria-selected="false">Atlas</button>
+                  </div>
+                  <input type="text" class="ef-ast-search" id="forge-ast-search" placeholder="Filter files, /api/ routes, symbols…" autocomplete="off" spellcheck="false">
+                  <span class="ef-ast-kpi" id="forge-ast-kpi">Scanning AST…</span>
+                  <button type="button" class="ef-icon-btn xs" id="forge-ast-refresh" title="Re-parse live Rust AST">↻</button>
+                  <button type="button" class="ef-icon-btn xs" id="forge-ast-expand" title="Expand Graph full-width">⤢</button>
+                </div>
+
+                <!-- SLICE 2: REAL RUST-PARSED STATIC AST CODEBASE GRAPH -->
+                <div class="ef-ast-wrap" id="forge-ast-wrap">
+                  <div class="ef-ast-canvas-wrap" id="forge-ast-canvas-wrap">
+                    <svg class="ef-ast-svg" id="forge-ast-svg" viewBox="0 0 1200 840" preserveAspectRatio="xMidYMin meet"></svg>
+                  </div>
+                  <div class="ef-ast-inspector" id="forge-ast-inspector" hidden></div>
+                </div>
+
+                <!-- LEGACY CARTOGRAPHIC ATLAS (OPTIONAL VIEW) -->
+                <div class="engine-atlas-view ef-embedded-atlas" id="engine-atlas-view" hidden>
+                  <div class="ea-topbar">
+                    <div class="ea-nav-left">
+                      <button type="button" class="seed-btn sec xs" id="engine-atlas-back" hidden>← Back</button>
+                      <div class="ea-crumb" id="engine-atlas-crumb" role="navigation" aria-label="Atlas path"></div>
+                    </div>
+                    <div class="ea-nav-right">
+                      <span class="ea-kpi-inline" id="engine-atlas-kpi">Scanning…</span>
+                      <button type="button" class="seed-btn sec xs is-on" id="engine-atlas-follow" aria-pressed="true" title="Auto-glide camera to actively mutated files">● Follow</button>
+                      <button type="button" class="seed-btn sec xs" id="engine-atlas-bp" title="Toggle proposed Blueprint overlays">✦ Blueprints</button>
+                      <button type="button" class="seed-btn sec xs" id="engine-atlas-rot" title="Highlight structural rot hotspots">Rot</button>
+                      <button type="button" class="seed-btn sec xs" id="engine-atlas-refresh" title="Re-scan live codebase">↻</button>
+                      <button type="button" class="seed-btn sec xs" id="engine-atlas-expand" title="Expand Graph full-width">⤢</button>
+                      <button type="button" class="seed-btn sec xs" id="engine-atlas-close" hidden title="Close Graph (Esc)">✕</button>
+                    </div>
+                  </div>
+                  <div class="ea-canvas-wrap" id="engine-atlas-l1">
+                    <svg id="engine-atlas-svg" viewBox="0 0 1840 1200" preserveAspectRatio="xMidYMid meet"></svg>
+                    <div class="ea-bp-hud" id="engine-atlas-bp-hud" hidden></div>
+                    <div class="ea-code-lens" id="engine-atlas-code-lens" hidden>
+                      <div class="ea-code-hd">
+                        <div class="ea-code-meta">
+                          <span class="ea-code-path" id="engine-atlas-code-path"></span>
+                          <span class="ea-code-stats" id="engine-atlas-code-stats"></span>
+                        </div>
+                        <div class="ea-code-actions">
+                          <input type="text" class="ea-code-find" id="engine-atlas-code-find" placeholder="Filter lines…" autocomplete="off" spellcheck="false">
+                          <button type="button" class="seed-btn sec xs" id="engine-atlas-code-ask" title="Attach this file to active session">→ Attach</button>
+                          <button type="button" class="seed-btn sec xs" id="engine-atlas-code-more" hidden>+ More lines</button>
+                          <button type="button" class="seed-btn sec xs" id="engine-atlas-code-close" title="Zoom back out (Esc)">← Back</button>
+                        </div>
+                      </div>
+                      <div class="ea-code-body" id="engine-atlas-code-body"></div>
+                    </div>
+                    <div class="ea-zoom-hud" aria-label="Atlas zoom controls">
+                      <span class="ea-lod-badge" id="engine-atlas-lod">MACHINE</span>
+                      <button type="button" class="ea-zoom-btn" id="engine-atlas-zoom-out" title="Zoom out (-)">−</button>
+                      <button type="button" class="ea-zoom-pct" id="engine-atlas-zoom-reset" title="Reset zoom &amp; pan (0)">100%</button>
+                      <button type="button" class="ea-zoom-btn" id="engine-atlas-zoom-in" title="Zoom in (+)">+</button>
+                    </div>
+                  </div>
+                  <div class="ea-l2-wrap" id="engine-atlas-l2" hidden></div>
+                  <div class="ea-readout" id="engine-atlas-readout">
+                    <span>Codebase Graph · Click any file to inspect</span>
+                    <span class="ea-readout-hint">Esc steps back</span>
+                  </div>
+                </div>
+              </div>
+            </aside>
           </div>
-          <input type="text" class="ef-cmd-inp" id="forge-cmd-inp" placeholder="Talk to Swarmandeer…" autocomplete="off" spellcheck="false" aria-label="Talk to Swarmandeer">
-          <button type="button" class="ef-pill-btn ef-thread-btn" id="forge-thread-btn" title="Toggle Swarmandeer thread &amp; live board" aria-expanded="false">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            <span class="ef-thread-cnt" id="forge-thread-cnt" hidden>0</span>
-          </button>
-          <button type="submit" class="ef-send-btn" id="forge-send-btn" title="Send to Swarmandeer" aria-label="Send to Swarmandeer">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
-          </button>
-        </form>
+        </div>
       </div>
 
       <!-- IMPORT / UPLOAD POPUP (Triggered by clicking the + CPU Core square) -->
@@ -1463,6 +1620,15 @@
               </div>
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- FORGE IMAGE LIGHTBOX POPUP (In-app preview — never opens a new browser tab) -->
+      <div class="ef-img-modal" id="forge-img-modal" hidden role="dialog" aria-modal="true" aria-label="Image preview">
+        <div class="ef-img-modal-box">
+          <button type="button" class="ef-img-modal-x" id="forge-img-modal-x" title="Close (Esc)" aria-label="Close image preview">×</button>
+          <img class="ef-img-modal-img" id="forge-img-modal-img" alt="Image preview">
+          <div class="ef-img-modal-cap" id="forge-img-modal-cap" hidden></div>
         </div>
       </div>
     </div>

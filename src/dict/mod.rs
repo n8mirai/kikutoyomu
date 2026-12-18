@@ -155,8 +155,14 @@ pub struct LocalJmDict {
     jp_prefix_index: Vec<(String, u32)>,
     /// Inverted index of every CJK kanji character -> deduplicated word IDs containing that kanji anywhere.
     kanji_char_index: HashMap<char, Vec<u32>>,
+    /// Interior characters of kanji forms, for sparse non-prefix substring matches.
+    jp_interior: HashMap<char, Vec<u32>>,
     /// Inverted index of lowercase ASCII gloss words -> deduplicated word IDs for O(1) English search.
     en_word_index: HashMap<String, Vec<u32>>,
+    /// Secondary index into unique gloss terms, preserving en_word_index iteration
+    /// order for capped prefixes. Never index the full text of individual senses.
+    en_terms: Vec<String>,
+    en_pairs: HashMap<[u8; 2], Vec<u32>>,
 }
 
 #[derive(Deserialize)]
@@ -428,8 +434,10 @@ impl LocalJmDict {
     /// Streams jmdict-eng.json line-by-line (each word entry is one line inside `"words": [...]`).
     pub fn load_from_file(path: &Path) -> Result<Self, String> {
         let file = File::open(path).map_err(|e| format!("Cannot open JMdict: {}", e))?;
-        let reader = BufReader::with_capacity(1 << 20, file);
+        Ok(Self::from_reader(BufReader::with_capacity(1 << 20, file)))
+    }
 
+    fn from_reader(reader: impl BufRead) -> Self {
         let mut dict = LocalJmDict {
             words: Vec::with_capacity(215_000),
             kanji_index: HashMap::with_capacity(220_000),
@@ -437,6 +445,7 @@ impl LocalJmDict {
             jp_prefix_index: Vec::with_capacity(420_000),
             kanji_char_index: HashMap::with_capacity(7_000),
             en_word_index: HashMap::with_capacity(110_000),
+            ..Default::default()
         };
 
         let mut in_words = false;
@@ -509,6 +518,15 @@ impl LocalJmDict {
                             seen_kanji_chars.push(ch);
                         }
                     }
+                    let mut inside = k.chars();
+                    inside.next();
+                    inside.next_back();
+                    for ch in inside {
+                        let ids = dict.jp_interior.entry(ch).or_default();
+                        if ids.last() != Some(&id) {
+                            ids.push(id);
+                        }
+                    }
                 }
                 for ch in seen_kanji_chars {
                     dict.kanji_char_index.entry(ch).or_default().push(id);
@@ -547,7 +565,16 @@ impl LocalJmDict {
         }
         dict.jp_prefix_index.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         dict.jp_prefix_index.dedup();
-        Ok(dict)
+        dict.en_terms = dict.en_word_index.keys().cloned().collect();
+        for (i, term) in dict.en_terms.iter().enumerate() {
+            for pair in term.as_bytes().windows(2) {
+                let ids = dict.en_pairs.entry([pair[0], pair[1]]).or_default();
+                if ids.last() != Some(&(i as u32)) {
+                    ids.push(i as u32);
+                }
+            }
+        }
+        dict
     }
 
     pub fn word_count(&self) -> usize {
@@ -1918,6 +1945,29 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
     use std::path::Path;
+
+    #[test]
+    fn indexed_search_preserves_japanese_infixes_and_english_fallbacks() {
+        let fixture = r#"{
+"words": [
+{"kanji":[{"text":"国立図書館"}],"kana":[{"text":"こくりつとしょかん"}],"sense":[{"gloss":[{"text":"National Library"}]}]},
+{"kanji":[{"text":"図書館"}],"kana":[{"text":"としょかん"}],"sense":[{"gloss":[{"text":"library"}]}]},
+{"kanji":[{"text":"図鑑"}],"kana":[{"text":"ずかん"}],"sense":[{"gloss":[{"text":"illustrated dictionary"}]}]}
+]
+}"#;
+        let dict = LocalJmDict::from_reader(fixture.as_bytes());
+        let words = |q| dict.search_dictionary(q, &[], None, 36).into_iter()
+            .map(|entry| entry.word).collect::<Vec<_>>();
+        assert_eq!(words("図書館"), ["図書館", "国立図書館"]);
+        assert_eq!(words("書館"), ["図書館", "国立図書館"]);
+        assert_eq!(words("LIBR"), ["国立図書館", "図書館"]);
+        assert_eq!(words("tional"), ["国立図書館"]);
+        assert_eq!(words("natio brary"), ["国立図書館"]);
+        assert_eq!(words("dictionary"), ["図鑑"]);
+        assert_eq!(words("toshokan"), ["図書館"]);
+        assert!(words("図書店").is_empty());
+        assert!(words("natio stranger").is_empty());
+    }
 
     #[test]
     fn test_canonical_lemma_identity_lock_and_homophone_safety() {

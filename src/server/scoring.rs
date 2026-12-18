@@ -241,9 +241,9 @@ pub(super) fn score_yt_feed_for_account(
         )
     };
     let mut mined_chs: HashSet<String> = HashSet::new();
-    for c in routes_cards::load_cards_cached(&app_root_c, acct_id) {
+    for c in routes_cards::load_cards_cached(&app_root_c, acct_id).iter() {
         if c.source_kind == "youtube" && !c.source_title.is_empty() {
-            mined_chs.insert(c.source_title);
+            mined_chs.insert(c.source_title.clone());
         }
     }
     let jm_g = jmdict_arc.lock().unwrap();
@@ -431,15 +431,12 @@ pub(super) fn tokenize_cues_with_oracle(
         .map(|c| {
             let (tokens, grammar_spans): (Vec<serde_json::Value>, Vec<crate::grammar_spans::GrammarSpan>) = if let Some(ref analyzer) = *guard {
                 let mut raw_toks = analyzer.tokenize_line_full(&c.text, dict_ref, name_ref, series_names);
-                let oracle_notes: Vec<Option<(String, String)>> = if let Some(or) = oracle {
+                let oracle_notes = if let Some(or) = oracle {
                     let (applied, notes) = or.apply_to_tokens(&c.text, &mut raw_toks);
                     total_oracle_applied += applied;
                     notes
-                        .into_iter()
-                        .map(|n| n.map(|(r, nt)| (r.to_string(), nt.to_string())))
-                        .collect()
                 } else {
-                    vec![None; raw_toks.len()]
+                    Vec::new()
                 };
                 // Layer 2: Non-destructive wholesale grammar spans over Track 1 tokens
                 let gspans = if let Some(gctx) = grammar_ctx {
@@ -504,10 +501,10 @@ pub(super) fn tokenize_cues_with_oracle(
                         if let Some(Some((reason, note))) = oracle_notes.get(ti) {
                             obj["oracle"] = serde_json::Value::Bool(true);
                             if !reason.is_empty() {
-                                obj["oracle_reason"] = serde_json::Value::String(reason.clone());
+                                obj["oracle_reason"] = serde_json::Value::String((*reason).into());
                             }
                             if !note.is_empty() {
-                                obj["oracle_note"] = serde_json::Value::String(note.clone());
+                                obj["oracle_note"] = serde_json::Value::String((*note).into());
                             }
                         }
                         obj
@@ -521,8 +518,9 @@ pub(super) fn tokenize_cues_with_oracle(
                 "start": c.start,
                 "end": c.end,
                 "text": c.text,
-                "tokens": tokens,
             });
+            // json! would recursively copy the token maps and every Japanese string.
+            cue_obj["tokens"] = serde_json::Value::Array(tokens);
             if !grammar_spans.is_empty() {
                 cue_obj["grammar_spans"] = serde_json::to_value(&grammar_spans)
                     .unwrap_or_else(|_| serde_json::Value::Array(Vec::new()));
@@ -554,7 +552,7 @@ pub(super) fn collect_calibration_words(
             }
         }
         (
-            st.get_profile_live(account_id).vocab,
+            st.vocab_snapshot(account_id),
             Arc::clone(&st.morph),
             Arc::clone(&st.jmdict),
             Arc::clone(&st.jmnedict),

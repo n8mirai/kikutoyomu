@@ -25,24 +25,29 @@ async function syncAppAmbientPalette(force = false) {
 let savedSubScrollTop = null;
 let savedYtScrollTop = null;
 let engineUnlocked = false;
-let engineIdeView = 'engine'; // 'engine' | 'atlas' | 'forge'
+let engineIdeView = 'forge'; // 'forge' (primary) | 'engine'
 
 function setEngineIdeView(nextView, opts = {}) {
-  const view = (nextView === 'atlas' || nextView === 'forge') ? nextView : 'engine';
+  // Collapse legacy 3-tab 'atlas' into unified 'forge' (The Glass Floor: Cubicles + Reactive Atlas)
+  const view = (nextView === 'forge' || nextView === 'atlas') ? 'forge' : 'engine';
   engineIdeView = view;
   const wb = $('#engine-workbench');
   const sh = $('#seed-head');
+  const cli = $('#engine-cli-pane');
+  const chat = $('#forge-chat-col');
   const av = $('#engine-atlas-view');
   const fv = $('#engine-forge-view');
-  const atlasBtn = $('#seed-atlas-btn');
 
   if (wb) wb.hidden = view !== 'engine';
   if (sh) sh.hidden = view !== 'engine';
-  if (av) av.hidden = view !== 'atlas';
+  if (cli) cli.hidden = view !== 'engine';
+  if (chat) chat.hidden = view !== 'forge';
   if (fv) fv.hidden = view !== 'forge';
+  if (av) av.hidden = (typeof forgeGraphMode !== 'undefined' ? forgeGraphMode !== 'atlas' : true);
 
-  if (typeof engineAtlasOpen !== 'undefined') engineAtlasOpen = view === 'atlas';
-  if (atlasBtn) atlasBtn.classList.toggle('is-open', view === 'atlas');
+  if (typeof engineAtlasOpen !== 'undefined') {
+    engineAtlasOpen = view === 'forge' && (typeof forgeWbTab !== 'undefined' ? forgeWbTab === 'graph' : false) && (typeof forgeGraphMode !== 'undefined' ? forgeGraphMode === 'atlas' : false);
+  }
 
   $$('#engine-ide-bar [data-ide-view]').forEach(btn => {
     const on = btn.dataset.ideView === view;
@@ -50,17 +55,17 @@ function setEngineIdeView(nextView, opts = {}) {
     btn.setAttribute('aria-selected', String(on));
   });
 
-  const onSeed = curTab === 'seed';
+  const onSeed = curTab === 'seed' || !!($('#v-seed') && !$('#v-seed').hidden);
   document.body.classList.toggle('ide-engine-view', onSeed && view === 'engine');
-  document.body.classList.toggle('ide-atlas-view', onSeed && view === 'atlas');
+  document.body.classList.toggle('ide-atlas-view', onSeed && view === 'forge');
   document.body.classList.toggle('ide-forge-view', onSeed && view === 'forge');
 
-  if (view !== 'atlas' && typeof eaCloseCodeLens === 'function') {
+  if (view !== 'forge' && typeof eaCloseCodeLens === 'function') {
     eaCloseCodeLens(false);
   }
-  if (view === 'atlas' && !opts.skipAtlasLoad) {
+  if (view === 'forge' && !opts.skipAtlasLoad) {
     if (typeof engineAtlasData !== 'undefined' && engineAtlasData && typeof renderEngineAtlas === 'function') {
-      renderEngineAtlas(true);
+      requestAnimationFrame(() => renderEngineAtlas(true));
     }
     if (typeof engineAtlasLoading !== 'undefined' && !engineAtlasLoading && typeof loadEngineAtlas === 'function') {
       loadEngineAtlas(false);
@@ -1662,28 +1667,69 @@ function loadPlayerPaneStates() {
       });
     }
 
-    // 3. Sango Forge IDE Human Triage rail (right side)
+    // 3a. Unified Engine ⇄ Forge Seamless Left Dock fault line (single shared splitter!)
+    const seedRoot = $('#v-seed');
+    const unifiedShell = $('#ide-unified-shell');
+    const dockSplit = $('#engine-v-splitter');
+    if (unifiedShell && dockSplit) {
+      registerAppFaultLine('ide-left-dock', {
+        axis: 'v',
+        splitter: dockSplit,
+        container: unifiedShell,
+        minViewport: 921,
+        minPrimary: 220,
+        minSecondary: 360,
+        snapStartPx: 130,
+        labels: { primary: 'Dock', secondary: 'Workspace' },
+        onApply: ({ size, locked }) => {
+          const collapsed = locked === 'start';
+          unifiedShell.classList.toggle('is-dock-collapsed', collapsed);
+          if (!collapsed && typeof size === 'number' && isFinite(size)) {
+            const w = Math.max(220, Math.min(500, Math.round(size)));
+            if (seedRoot) seedRoot.style.setProperty('--ef-left-w', `${w}px`);
+          } else if (seedRoot) {
+            seedRoot.style.removeProperty('--ef-left-w');
+          }
+          if (typeof forgeScheduleArcs === 'function') forgeScheduleArcs();
+          if (typeof engineAtlasData !== 'undefined' && engineAtlasData && typeof renderEngineAtlas === 'function') {
+            requestAnimationFrame(() => renderEngineAtlas(false));
+          }
+        },
+      });
+    }
+
+    // 3b. Sango Forge Frontier IDE — Center Thread ⇄ Right Workbench fault line
     const forgeWs = $('#engine-forge-view .ef-workspace');
     const forgeSplit = $('#forge-v-splitter');
     if (forgeWs && forgeSplit) {
-      registerAppFaultLine('forge-triage', {
+      registerAppFaultLine('forge-atlas-v2', {
         axis: 'v',
         splitter: forgeSplit,
         container: forgeWs,
-        minViewport: 981,
-        minPrimary: 380,
-        minSecondary: 260,
-        snapEndPx: 170,
-        labels: { primary: 'Swarm', secondary: 'Human Triage' },
+        minViewport: 921,
+        minPrimary: 360,
+        minSecondary: 280,
+        snapEndPx: 140,
+        labels: { primary: 'Thread', secondary: 'Workbench' },
         onApply: ({ size, locked }) => {
-          const collapsed = locked === 'end';
-          forgeWs.classList.toggle('is-rail-collapsed', collapsed);
-          if (!collapsed && typeof size === 'number' && isFinite(size)) {
+          const wbCollapsed = locked === 'end';
+          forgeWs.classList.toggle('is-rail-collapsed', wbCollapsed);
+          forgeWs.classList.remove('is-atlas-expanded');
+          const wbBtn = $('#forge-atlas-toggle-btn');
+          if (wbBtn) {
+            wbBtn.classList.toggle('is-active', !wbCollapsed);
+            wbBtn.setAttribute('aria-pressed', String(!wbCollapsed));
+          }
+          if (!wbCollapsed && typeof size === 'number' && isFinite(size)) {
             const totalW = forgeWs.getBoundingClientRect().width;
-            const railW = totalW > 0 ? Math.max(160, Math.min(580, Math.round(totalW - size))) : null;
-            if (railW) forgeWs.style.setProperty('--ef-triage-w', `${railW}px`);
+            const wbW = totalW > 0 ? Math.max(280, Math.min(totalW - 340, Math.round(totalW - size))) : null;
+            if (wbW) forgeWs.style.setProperty('--ef-atlas-w', `${wbW}px`);
           } else {
-            forgeWs.style.removeProperty('--ef-triage-w');
+            forgeWs.style.removeProperty('--ef-atlas-w');
+          }
+          if (typeof forgeScheduleArcs === 'function') forgeScheduleArcs();
+          if (!wbCollapsed && typeof engineAtlasData !== 'undefined' && engineAtlasData && typeof renderEngineAtlas === 'function') {
+            requestAnimationFrame(() => renderEngineAtlas(false));
           }
         },
       });
@@ -4251,7 +4297,7 @@ function renderSeedView() {
     }
     dl.innerHTML = opts.join('');
   }
-  setEngineIdeView(engineIdeView, { skipAtlasLoad: engineIdeView !== 'atlas' });
+  setEngineIdeView(engineIdeView, { skipAtlasLoad: engineIdeView !== 'forge' && engineIdeView !== 'atlas' });
   refreshSeedStatus();
   if (!seedPollTimer) {
     seedPollTimer = setInterval(() => {

@@ -6,9 +6,13 @@ let engineAtlasError = '';
 let engineAtlasFocusId = null;
 let engineAtlasFocusBiome = null;
 let engineAtlasRotXray = false;
-let engineAtlasBpOn = true;
+let engineAtlasBpOn = false;
 let engineAtlasBpPhase = 'ALL';
 let engineAtlasBpSelectedId = '';
+let engineAtlasFollowActive = true;
+let engineAtlasLastFollowedKey = '';
+let engineAtlasUserInteractedAt = 0;
+let engineAtlasLiveForgeState = null;
 let engineAtlasHoverId = null;
 let engineAtlasHoverFeatKey = '';
 let engineAtlasSvgBuiltAt = '';
@@ -195,16 +199,14 @@ function eaComputeHomeCam() {
 
 function setEngineAtlasOpen(open) {
   if (typeof setEngineIdeView === 'function') {
-    setEngineIdeView(open ? 'atlas' : 'engine');
+    setEngineIdeView(open ? 'forge' : 'engine');
     return;
   }
   engineAtlasOpen = !!open;
   const wb = $('#engine-workbench');
   const av = $('#engine-atlas-view');
-  const btn = $('#seed-atlas-btn');
   if (wb) wb.hidden = engineAtlasOpen;
   if (av) av.hidden = !engineAtlasOpen;
-  if (btn) btn.classList.toggle('is-open', engineAtlasOpen);
   if (!engineAtlasOpen) eaCloseCodeLens(false);
   if (engineAtlasOpen) {
     if (engineAtlasData) renderEngineAtlas(true);
@@ -987,8 +989,9 @@ function eaBuildWorldSvgOnce(d) {
     bpLayerSvg = `<g id="ea-blueprint-layer">${bpEdgesSvg}${bpNodesSvg}</g>`;
   }
 
-  svg.innerHTML = `${defs}${bgGrid}${cloudflareIslandSvg}${macMiniShellSvg}${factoryIslandSvg}${bottomExternalsSvg}${edgesSvg}${biomesSvg}${localDbsSvg}${bpLayerSvg}<g id="ea-edge-labels" pointer-events="none"></g>`;
+  svg.innerHTML = `${defs}${bgGrid}${cloudflareIslandSvg}${macMiniShellSvg}${factoryIslandSvg}${bottomExternalsSvg}${edgesSvg}${biomesSvg}${localDbsSvg}${bpLayerSvg}<g id="ea-edge-labels" pointer-events="none"></g><g id="ea-live-layer"></g>`;
   eaBindSvgEvents(svg);
+  if (engineAtlasLiveForgeState) eaRenderLiveForgeOverlay();
 }
 
 function eaApplyL1Highlights() {
@@ -1467,6 +1470,7 @@ function eaBindSvgEvents(svg) {
       if (!engineAtlasDrag.moved && Math.hypot(dx, dy) > 4) {
         engineAtlasDrag.moved = true;
         engineAtlasSuppressClick = true;
+        engineAtlasUserInteractedAt = Date.now();
         eaCancelAnim();
         svg.classList.add('is-panning');
         try { svg.setPointerCapture(e.pointerId); } catch (_) {}
@@ -1576,6 +1580,7 @@ function eaBindSvgEvents(svg) {
   svg.addEventListener('wheel', e => {
     if (!engineAtlasData) return;
     e.preventDefault();
+    engineAtlasUserInteractedAt = Date.now();
     const pt = eaClientToSvg(svg, e.clientX, e.clientY);
     const dy = Math.max(-180, Math.min(180, e.deltaY));
     const factor = Math.exp(-dy * (e.ctrlKey ? 0.008 : 0.0022));
@@ -1685,7 +1690,193 @@ function renderEngineAtlas(forceReset = false) {
   eaRenderBreadcrumb(d);
   eaApplyL1Highlights();
   eaRenderBpHud(d);
+  eaRenderLiveForgeOverlay();
   eaUpdateReadout(engineAtlasHoverId, null);
+}
+
+/* ================= LIVE REACTIVE FORGE OVERLAY (WORKERS, HEAT & SIGNAL ARCS ON ATLAS) ================= */
+function eaFindFileTargetId(relPath) {
+  const clean = String(relPath || '').trim().replace(/^\/+/, '');
+  if (!clean) return '';
+  const suffix = `::${clean}`;
+  for (const id of Object.keys(engineAtlasCameraTargets)) {
+    if (id.startsWith('file::') && id.endsWith(suffix)) return id;
+  }
+  const base = eaShortFile(clean);
+  if (base) {
+    for (const id of Object.keys(engineAtlasCameraTargets)) {
+      if (id.startsWith('file::') && id.endsWith(`/${base}`)) return id;
+    }
+  }
+  // Biome heuristic fallback for brand-new files not yet in chart_semantics.json
+  if (clean.includes('forge') || clean.includes('atlas') || clean.includes('seed')) return 'util_ops';
+  if (clean.includes('anki') || clean.includes('card')) return 'util_anki';
+  if (clean.includes('dict') || clean.includes('grammar') || clean.includes('vocab') || clean.includes('morph')) return 'biome_jp';
+  if (clean.includes('arena') || clean.includes('profile') || clean.includes('compare') || clean.includes('dm')) return 'biome_3d';
+  if (clean.includes('yt') || clean.includes('sub') || clean.includes('player') || clean.includes('media')) return 'biome_auto';
+  return 'mac_mini';
+}
+
+function eaTargetCoord(targetId) {
+  if (!targetId) return null;
+  const cam = engineAtlasCameraTargets[targetId];
+  if (cam) return { x: cam.cx, y: cam.cy, r: Math.max(10, Math.min(28, (cam.rw || 20) * 0.45)) };
+  const anc = EA_ANCHORS[targetId];
+  if (anc) return { x: anc.x, y: anc.y, r: anc.r || 18 };
+  return null;
+}
+
+function eaRenderLiveForgeOverlay() {
+  const layer = $('#ea-live-layer');
+  if (!layer) return;
+  const st = engineAtlasLiveForgeState;
+  if (!st || !engineAtlasData) {
+    layer.innerHTML = '';
+    return;
+  }
+
+  const heat = Array.isArray(st.atlas_heat) ? st.atlas_heat : [];
+  const members = Array.isArray(st.members) ? st.members : [];
+  const arcs = Array.isArray(st.arcs) ? st.arcs : [];
+
+  const chunks = [];
+  const agentPos = new Map();
+  const seenHotCoords = new Set();
+
+  // 1. Pulsing heat halos on actively mutated / dirty files
+  heat.slice(0, 14).forEach(h => {
+    const tid = eaFindFileTargetId(h.path);
+    const pt = eaTargetCoord(tid);
+    if (!pt) return;
+    const key = `${Math.round(pt.x)},${Math.round(pt.y)}`;
+    if (seenHotCoords.has(key)) return;
+    seenHotCoords.add(key);
+
+    const isGpt = String(h.provider || '').toLowerCase() === 'gpt';
+    const isWorkspace = h.agent === 'workspace';
+    const col = isGpt ? '#34D399' : (isWorkspace ? '#F59E0B' : '#38BDF8');
+    const r0 = Math.max(11, Math.min(22, pt.r));
+    const diffStat = (h.added || h.removed) ? ` (+${h.added}/-${h.removed})` : '';
+    const tip = `${h.path}${diffStat} · ${h.agent}`;
+
+    chunks.push(`
+      <g class="ea-live-hot" data-zoom-target="${esc(tid)}" style="cursor:pointer">
+        <title>${esc(tip)}</title>
+        <circle class="ea-live-ring" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${r0.toFixed(1)}" stroke="${col}" />
+        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${(r0 * 0.55).toFixed(1)}" fill="${col}" fill-opacity="0.28" stroke="${col}" stroke-width="1.6" />
+      </g>`);
+  });
+
+  // 2. Floating Worker Orbit Badges tethered to the exact file/biome each active worker is touching
+  const activeWorkers = members.filter(m => !m.killed && m.state !== 'killed' && (m.state === 'working' || (Array.isArray(m.touched_files) && m.touched_files.length)));
+  activeWorkers.slice(0, 8).forEach((m, idx) => {
+    const fp = (Array.isArray(m.touched_files) && m.touched_files[0]) || m.preview_file || '';
+    const tid = fp ? eaFindFileTargetId(fp) : (m.name === 'coordinator' ? 'util_ops' : 'biome_auto');
+    const pt = eaTargetCoord(tid);
+    if (!pt) return;
+
+    const isGpt = String(m.provider || '').toLowerCase() === 'gpt';
+    const isWorking = m.state === 'working';
+    const col = isGpt ? '#34D399' : '#38BDF8';
+    const angle = (-0.75 + idx * 0.85);
+    const ox = Math.cos(angle) * 62;
+    const oy = Math.sin(angle) * 44 - 16;
+    const bx = Math.max(82, Math.min(EA_WORLD.w - 82, pt.x + ox));
+    const by = Math.max(46, Math.min(EA_WORLD.h - 46, pt.y + oy));
+    agentPos.set(m.name, { x: bx, y: by, col });
+
+    const label = m.name === 'coordinator' ? 'Architect' : `@${m.name}`;
+    const tag = isGpt ? 'GPT' : 'AGY';
+    const fullLbl = `${tag} · ${label}`;
+    const bw = Math.max(76, fullLbl.length * 6.4 + 22);
+    const bh = 22;
+
+    chunks.push(`
+      <g class="ea-live-worker" data-zoom-target="${esc(tid)}" style="cursor:pointer">
+        <path class="ea-live-tether" d="M ${bx.toFixed(1)} ${by.toFixed(1)} Q ${((bx + pt.x) / 2).toFixed(1)} ${(Math.min(by, pt.y) - 18).toFixed(1)} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}" stroke="${col}" stroke-opacity="${isWorking ? '0.92' : '0.45'}" />
+        <g class="ea-live-badge" transform="translate(${(bx - bw / 2).toFixed(1)}, ${(by - bh / 2).toFixed(1)})">
+          <rect width="${bw.toFixed(1)}" height="${bh}" rx="11" fill="rgba(7,10,16,0.92)" stroke="${col}" stroke-width="${isWorking ? '1.8' : '1.1'}" />
+          <circle cx="10" cy="11" r="3.4" fill="${col}" fill-opacity="${isWorking ? '1' : '0.55'}" />
+          <text x="19" y="14.4" font-size="9.5" font-weight="800" fill="#F8FAFC" font-family="ui-monospace, monospace">${esc(fullLbl)}</text>
+        </g>
+      </g>`);
+  });
+
+  // 3. Inter-agent signal arcs sweeping across the Atlas when agents @mention each other
+  arcs.slice(-6).forEach((a, idx) => {
+    const p1 = agentPos.get(a.from);
+    const p2 = agentPos.get(a.to);
+    if (!p1 || !p2) return;
+    const mx = (p1.x + p2.x) / 2;
+    const my = (p1.y + p2.y) / 2 - 34 - (idx % 2) * 18;
+    chunks.push(`
+      <path class="ea-live-tether" d="M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}" stroke="#F59E0B" stroke-opacity="0.72" pointer-events="none" />`);
+  });
+
+  layer.innerHTML = chunks.join('');
+}
+
+function eaSyncForgeTelemetry(forgeState) {
+  engineAtlasLiveForgeState = forgeState || null;
+  if (!engineAtlasData) return;
+  eaRenderLiveForgeOverlay();
+
+  // Respectful Follow Active: glide to newly mutated working file only if user hasn't panned in the last 8s
+  if (!engineAtlasFollowActive || engineAtlasCodeOpenId || (Date.now() - engineAtlasUserInteractedAt) < 8000) {
+    return;
+  }
+  const heat = Array.isArray(forgeState?.atlas_heat) ? forgeState.atlas_heat : [];
+  const activeEdit = heat.find(h => h.action === 'edit' && h.agent !== 'workspace');
+  if (!activeEdit || !activeEdit.path) return;
+  const key = `${activeEdit.agent}:${activeEdit.path}`;
+  if (key === engineAtlasLastFollowedKey) return;
+  engineAtlasLastFollowedKey = key;
+  const tid = eaFindFileTargetId(activeEdit.path);
+  const pt = eaTargetCoord(tid);
+  if (pt) {
+    const cam = eaFitBox(pt.x, pt.y, 440, 320, 1.25);
+    eaAnimateTo(cam, 520);
+  }
+}
+
+function eaFocusFilePath(relPath) {
+  if (!relPath || !engineAtlasData) return;
+  const tid = eaFindFileTargetId(relPath);
+  if (!tid) return;
+  engineAtlasUserInteractedAt = Date.now();
+  eaFocusTarget(tid);
+}
+
+function eaFocusAgent(agentName) {
+  if (!agentName || !engineAtlasLiveForgeState || !engineAtlasData) return;
+  const m = (engineAtlasLiveForgeState.members || []).find(x => x.name === agentName);
+  const fp = m && ((Array.isArray(m.touched_files) && m.touched_files[0]) || m.preview_file);
+  if (fp) {
+    const tid = eaFindFileTargetId(fp);
+    const pt = eaTargetCoord(tid);
+    if (pt) {
+      engineAtlasUserInteractedAt = Date.now();
+      eaAnimateTo(eaFitBox(pt.x, pt.y, 420, 300, 1.25), 420);
+    }
+  }
+}
+
+if ($('#engine-atlas-follow')) {
+  $('#engine-atlas-follow').onclick = () => {
+    engineAtlasFollowActive = !engineAtlasFollowActive;
+    const btn = $('#engine-atlas-follow');
+    if (btn) {
+      btn.classList.toggle('is-on', engineAtlasFollowActive);
+      btn.setAttribute('aria-pressed', String(engineAtlasFollowActive));
+      btn.textContent = engineAtlasFollowActive ? '● Follow' : '○ Follow';
+    }
+  };
+}
+
+if (typeof window !== 'undefined') {
+  window.eaSyncForgeTelemetry = eaSyncForgeTelemetry;
+  window.eaFocusFilePath = eaFocusFilePath;
+  window.eaFocusAgent = eaFocusAgent;
 }
 
 window.addEventListener('resize', () => {
@@ -1694,9 +1885,6 @@ window.addEventListener('resize', () => {
   else eaFocusTarget(engineAtlasFocusId);
 });
 
-if ($('#seed-atlas-btn')) {
-  $('#seed-atlas-btn').onclick = () => setEngineAtlasOpen(true);
-}
 if ($('#engine-atlas-close')) {
   $('#engine-atlas-close').onclick = () => setEngineAtlasOpen(false);
 }

@@ -28,6 +28,11 @@
       { "file": "scripts/verify/suites/07_visual.mjs", "role": "Tier 7: Deterministic Golden Screenshots" },
       { "file": "scripts/verify/suites/08_sandbox_writes.mjs", "role": "Tier 8: Ephemeral Sandbox Write E2E" },
       { "file": "scripts/verify/suites/09_ux_aesthetic.mjs", "role": "Tier 9: UI/UX Aesthetic & App-Wide JP Brain Gate" },
+      { "file": "scripts/verify/suites/browser_perf.mjs", "role": "Headless player timing and DOM comparison" },
+      { "file": "scripts/verify/suites/frontend_perf.mjs", "role": "Playback cursor and transcript regression checks" },
+      { "file": "scripts/verify/suites/knowledge_perf.mjs", "role": "Vocabulary and profile comparison benchmark" },
+      { "file": "scripts/verify/suites/linguistics_perf.mjs", "role": "Dictionary and selection comparison benchmark" },
+      { "file": "scripts/verify/suites/workflow_perf.mjs", "role": "Paired release HTTP and response parity benchmark" },
       { "file": "scripts/verify/test_harness_honesty.mjs", "role": "Wave 1 Verification Harness Honesty Unit Tests (SG-028..SG-032)" },
       { "file": "scripts/verify/test_frontend_wave1.mjs", "role": "Wave 1 Frontend Identity, Anki & Watch Session Tests" },
       { "file": "scripts/verify/test_frontend_wave2.mjs", "role": "Wave 2 Security, SangOS & Playback Tests (SEC-004, UI-001, UI-002)" }
@@ -315,7 +320,8 @@
       ],
       "rustFiles": [
         { "file": "src/server/telemetry.rs", "role": "Client JS Error Beacon & Route Latency Rings" },
-        { "file": "src/server/routes_forge.rs", "role": "Padlock-Gated Forge Swarm Tail, Prompt Tunnel & Feedback Triage API" }
+        { "file": "src/server/routes_forge.rs", "role": "Padlock-Gated Forge 1:1 IDE, Sessions, Usage, Uploads, Skills & Swarm API" },
+        { "file": "src/server/forge_graph.rs", "role": "Pure-Rust Static AST Codebase Graph Analyzer (JS API Callers, Rust Imports, SQLite Stores)" }
       ],
       "features": [
         { "name": "Sango Forge IDE", "detail": "Padlock-gated live Agent Silicon Cubes, curved @mention signal arcs, transcript X-Ray & persistent liquid-glass Swarmandeer Command Pill across Engine | Atlas | Forge." },

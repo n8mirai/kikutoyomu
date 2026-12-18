@@ -716,14 +716,7 @@ let idleP = 0;
 let idleRenderedIdx = -2;
 
 function liveCueIndexFor(cues, t, maxLingerSecs = SUB_LINGER_SECS) {
-  let active = -1;
-  for (let i = 0; i < cues.length; i++) {
-    const endT = (Number(cues[i].end) > Number(cues[i].start)) ? cues[i].end : (cues[i].start + 2.5);
-    if (t >= cues[i].start - 0.08 && t <= endT + 0.35) active = i;
-    else if (t > endT + 0.35) active = (t <= endT + maxLingerSecs) ? i : -1;
-    else break;
-  }
-  return active;
+  return subtitlePosition(cues, t, false, maxLingerSecs).active;
 }
 
 function renderIdleSubtitles() {}

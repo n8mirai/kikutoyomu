@@ -2548,7 +2548,7 @@ function scrollYtToBottom(smooth = true) {
   ensureYtCameraRunning();
 }
 
-function updateYtWaterfallDepth() {
+function updateYtWaterfallDepth(depthFrom = null) {
   const feed = $('#yt-feed');
   if (ytAudioOnly) {
     updateYtDepthOptics();
@@ -2556,9 +2556,7 @@ function updateYtWaterfallDepth() {
   }
   const sc = $('#yt-scroll');
   const inspecting = !!(sc && (sc.classList.contains('subs-inspect') || sc.scrollTop > 4));
-  const allRows = [...feed.querySelectorAll('.sub-row')];
-  const pastRows = allRows.filter(r => !r.classList.contains('submerged') && (ytRevealAll || !r.classList.contains('cur')));
-  applyCylinderShizumu(pastRows, ytRevealAll || inspecting, allRows);
+  paintVideoWaterfall(feed, ytRevealAll || inspecting, depthFrom);
 }
 
 function rebuildYtFeed() {
@@ -2587,15 +2585,17 @@ function rebuildYtFeed() {
 
 function applyYtCueStates(forceScroll = false) {
   const feed = $('#yt-feed');
-  const rows = feed.querySelectorAll('.sub-row');
-  if (!rows.length) {
+  const rows = feed.children;
+  if (!rows.length || !rows[0].classList.contains('sub-row')) {
     if (typeof syncStageSubDock === 'function') syncStageSubDock(true, true);
     return;
   }
   const revealThrough = Math.max(ytCueIdx, ytMaxSeen);
   const newlyRevealed = [];
   const isVid = !ytAudioOnly;
-  rows.forEach((r, i) => {
+  const span = videoCueWindow(rows, ytCueIdx, ytMaxSeen, isVid && !ytRevealAll);
+  for (let i = span.from; i < span.until; i++) {
+    const r = rows[i];
     const isCur = i === ytCueIdx;
     const isPast = i < ytCueIdx || (ytCueIdx < 0 && i <= ytMaxSeen);
     const shouldSub = !ytRevealAll && i > revealThrough;
@@ -2618,9 +2618,9 @@ function applyYtCueStates(forceScroll = false) {
       if (r.classList.contains('has-priority')) playPriorityChime();
       else if (r.classList.contains('t1') && !r.classList.contains('star-hl-none')) playT1Ping(parseFloat(r.dataset.t1Score || '0.85'));
     }
-  });
+  }
   if (typeof syncStageSubDock === 'function') syncStageSubDock(true);
-  updateYtWaterfallDepth();
+  updateYtWaterfallDepth(span.depthFrom);
 
   // Audio mode uses seamless 60fps bottom-to-top scrolling ukabu reader; Video mode uses snappy top-to-bottom waterfall!
   if (ytAudioOnly) {
@@ -2752,20 +2752,9 @@ function syncYtSubtitles(force = false) {
   if (!ytCues.length) return;
   const t = ytAdapter.getTime() + ytOffset;
   const holdingStageLookup = popOpen && !!popAnchorEl?.closest('#yt-stage-sub, #fs-sub-yt, #pip-sub-tab');
-  let active = -1;
-  let latestPassed = -1;
-  for (let i = 0; i < ytCues.length; i++) {
-    const endT = (Number(ytCues[i].end) > Number(ytCues[i].start)) ? ytCues[i].end : (ytCues[i].start + 2.5);
-    if (t >= ytCues[i].start - 0.08 && t <= endT + 0.35) {
-      active = i;
-      latestPassed = i;
-    } else if (t > endT + 0.35) {
-      latestPassed = i;
-      active = (t <= endT + SUB_LINGER_SECS || holdingStageLookup) ? i : -1;
-    } else {
-      break;
-    }
-  }
+  const position = subtitlePosition(ytCues, t, holdingStageLookup);
+  const latestPassed = position.latestPassed;
+  let active = position.active;
   // Hold the active YT stage cue frozen through incoming subtitles while a lookup is open
   if (holdingStageLookup && ytCueIdx >= 0 && !force) {
     active = ytCueIdx;

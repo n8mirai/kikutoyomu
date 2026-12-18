@@ -2,10 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::dict::LocalJmDict;
+use crate::dict::{FreqStore, LocalJmDict};
 use crate::timeutil;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,8 +30,46 @@ impl WordStatus {
     }
 }
 
+/// Immutable snapshots are shared by requests, profile saves and rollback guards.
+/// Every mutation (including direct field edits) detaches from active readers.
+/// The wire and on-disk format is still the same flat vocabulary object.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct VocabStore {
+#[serde(transparent)]
+pub struct VocabStore(Arc<VocabSnapshot>);
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(transparent)]
+struct VocabSnapshot {
+    data: VocabData,
+    // Cold-start and JPDB models must not shadow one another when the dictionary loads.
+    #[serde(skip)]
+    models: [OnceLock<Arc<crate::knowledge::KnowledgeModel>>; 2],
+    // Keep only the permutation of the sorted known set, never a copy of its strings.
+    #[serde(skip)]
+    known_order: OnceLock<(Arc<()>, Arc<[usize]>)>,
+}
+
+impl std::ops::Deref for VocabStore {
+    type Target = VocabData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0.data
+    }
+}
+
+impl std::ops::DerefMut for VocabStore {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        let snapshot = Arc::make_mut(&mut self.0);
+        for model in &mut snapshot.models {
+            model.take();
+        }
+        snapshot.known_order.take();
+        &mut snapshot.data
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct VocabData {
     #[serde(default)]
     pub known: BTreeSet<String>,
     #[serde(default)]
@@ -387,6 +426,50 @@ pub fn write_rotating_profile_backups(
 }
 
 impl VocabStore {
+    pub(crate) fn model_slot(&self, has_freq: bool) -> &OnceLock<Arc<crate::knowledge::KnowledgeModel>> {
+        &self.0.models[usize::from(has_freq)]
+    }
+
+    /// Dictionary Studio pages use JPDB rank, then the BTreeSet's lexical order.
+    pub(crate) fn browse_page(
+        &self,
+        filter: &str,
+        freq: Option<&FreqStore>,
+        offset: usize,
+        limit: usize,
+    ) -> (usize, Vec<&str>) {
+        let pool = match filter {
+            "learning" => &self.learning,
+            "priority" => &self.priority,
+            _ => &self.known,
+        };
+        let total = pool.len();
+        if offset >= total || limit == 0 {
+            return (total, Vec::new());
+        }
+        let Some(fr) = freq else {
+            return (total, pool.iter().skip(offset).take(limit).map(String::as_str).collect());
+        };
+        let words: Vec<_> = pool.iter().map(String::as_str).collect();
+        let rank = || {
+            let mut order: Vec<_> = words.iter().enumerate()
+                .map(|(i, word)| (fr.jpdb_rank(word).unwrap_or(999_999), i))
+                .collect();
+            order.sort_unstable();
+            order.into_iter().map(|(_, i)| i).collect::<Arc<[usize]>>()
+        };
+        let page = |order: &[usize]| {
+            order.iter().skip(offset).take(limit).map(|&i| words[i]).collect()
+        };
+        if filter == "known" {
+            let (id, order) = self.0.known_order.get_or_init(|| (Arc::clone(fr.identity()), rank()));
+            if Arc::ptr_eq(id, fr.identity()) {
+                return (total, page(order));
+            }
+        }
+        (total, page(&rank()))
+    }
+
     pub fn load(path: &Path) -> Self {
         if path.exists() {
             if let Ok(raw) = fs::read_to_string(path) {
@@ -410,7 +493,8 @@ impl VocabStore {
         self.updated_at = timeutil::now_utc_rfc3339();
         if self.updated_at.len() >= 10 {
             let day_key = self.updated_at[..10].to_string();
-            self.daily_known.insert(day_key, self.known.len());
+            let count = self.known.len();
+            self.daily_known.insert(day_key, count);
         }
     }
 
@@ -589,18 +673,19 @@ impl VocabStore {
         }
         let canon = canonicalize_word_safe(dict, raw);
         let key = if canon.is_empty() { raw.to_string() } else { canon };
+        let distinct = raw != key;
 
         if self.ignored.contains(&key) {
             return (WordStatus::Ignored, key);
         }
-        if self.ignored.contains(raw) {
+        if distinct && self.ignored.contains(raw) {
             return (WordStatus::Ignored, raw.to_string());
         }
 
         if self.known.contains(&key) {
             return (WordStatus::Known, key);
         }
-        if self.known.contains(raw) {
+        if distinct && self.known.contains(raw) {
             return (WordStatus::Known, raw.to_string());
         }
         // Cross-entry JMdict equivalence for いい <-> 良い
@@ -614,7 +699,7 @@ impl VocabStore {
             if let Some(k_alias) = jm.find_known_kanji_alias(&key, &self.known) {
                 return (WordStatus::Known, k_alias);
             }
-            if raw != key {
+            if distinct {
                 if let Some(k_alias) = jm.find_known_kanji_alias(raw, &self.known) {
                     return (WordStatus::Known, k_alias);
                 }
@@ -629,17 +714,17 @@ impl VocabStore {
         if self.learning.contains(&key) {
             return (WordStatus::Learning, key);
         }
-        if self.learning.contains(raw) {
+        if distinct && self.learning.contains(raw) {
             return (WordStatus::Learning, raw.to_string());
         }
         if self.priority.contains(&key) {
             return (WordStatus::Priority, key);
         }
-        if self.priority.contains(raw) {
+        if distinct && self.priority.contains(raw) {
             return (WordStatus::Priority, raw.to_string());
         }
         // Explicit one-time un-ignore override: NEVER let parser auto-ignore override the user again!
-        if self.unignored.contains(&key) || self.unignored.contains(raw) {
+        if auto_ignored && (self.unignored.contains(&key) || (distinct && self.unignored.contains(raw))) {
             return (WordStatus::Unknown, key);
         }
 
@@ -661,22 +746,22 @@ impl VocabStore {
     /// into a content word or inflate Brain Comprehension %!
     pub fn overrides_auto_ignore(&self, dict: Option<&LocalJmDict>, lemma: &str, _reading: &str) -> bool {
         let raw = lemma.trim();
-        if raw.is_empty() {
+        if raw.is_empty() || (self.unignored.is_empty() && self.learning.is_empty() && self.priority.is_empty()) {
             return false;
         }
+        let tracked = |key: &str| {
+            self.unignored.contains(key) || self.learning.contains(key) || self.priority.contains(key)
+        };
+        if tracked(raw) {
+            return true;
+        }
         let canon = canonicalize_word_safe(dict, raw);
-        let key = if canon.is_empty() { raw } else { canon.as_str() };
-        self.unignored.contains(key)
-            || self.unignored.contains(raw)
-            || self.learning.contains(key)
-            || self.learning.contains(raw)
-            || self.priority.contains(key)
-            || self.priority.contains(raw)
+        canon != raw && !canon.is_empty() && tracked(&canon)
     }
 
     pub fn import_bulk(&mut self, text: &str, default_status: &str) -> usize {
         // Support full exported JSON format first
-        if let Ok(parsed) = serde_json::from_str::<VocabStore>(text) {
+        if let Ok(parsed) = serde_json::from_str::<VocabData>(text) {
             let mut count = 0;
             for w in parsed.known {
                 self.set_status(&w, "known");
@@ -827,6 +912,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shared_snapshot_preserves_flat_json_and_isolates_edits() {
+        let legacy = serde_json::json!({
+            "known": ["猫"], "learning": ["犬"], "ignored": ["蛙"], "priority": ["鳥"],
+            "unignored": ["は"], "daily_known": {"2026-01-01": 1},
+            "updated_at": "2026-01-01T00:00:00Z", "word_edited_at": {"猫": 12}
+        });
+        let mut live: VocabStore = serde_json::from_value(legacy.clone()).unwrap();
+        let prior = live.clone();
+        assert!(Arc::ptr_eq(&prior.0, &live.0));
+        crate::knowledge::KnowledgeModel::build_with_freq(&live, None);
+        assert_eq!(serde_json::to_value(&live).unwrap(), legacy);
+        live.set_status("猫", "learning");
+        live.daily_known.clear();
+        assert!(!Arc::ptr_eq(&prior.0, &live.0));
+        assert_eq!(live.status_of("猫"), WordStatus::Learning);
+        assert_eq!(serde_json::to_value(&prior).unwrap(), legacy);
+        let reloaded: VocabStore = serde_json::from_slice(&serde_json::to_vec(&live).unwrap()).unwrap();
+        assert_eq!(reloaded.status_of("猫"), WordStatus::Learning);
+        assert!(reloaded.model_slot(false).get().is_none());
+    }
+
+    #[test]
+    fn browse_page_preserves_ties_and_refreshes_after_edits_or_frequency_changes() {
+        let dir = std::env::temp_dir().join(format!("sango-rank-{}-{}", std::process::id(), timeutil::now_unix_millis()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("jpdb.tsv"), "鳥\t1\n猫\t2\n犬\t2\n").unwrap();
+        let freq = FreqStore::load_from_dir(&dir);
+        fs::remove_dir_all(dir).unwrap();
+        let mut words = VocabStore::default();
+        words.import_bulk("犬,猫,鳥,海", "known");
+        let previous = words.clone();
+        assert_eq!(words.browse_page("known", Some(&freq), 0, 3), (4, vec!["鳥", "犬", "猫"]));
+        assert_eq!(words.browse_page("known", Some(&freq), 3, 3), (4, vec!["海"]));
+        words.set_status("鳥", "learning");
+        assert_eq!(words.browse_page("known", Some(&freq), 0, 1), (3, vec!["犬"]));
+        assert_eq!(words.browse_page("learning", Some(&freq), 0, 1), (1, vec!["鳥"]));
+        assert_eq!(words.browse_page("known", Some(&freq), 3, 1), (3, vec![]));
+        assert_eq!(previous.browse_page("known", Some(&freq), 0, 1), (4, vec!["鳥"]));
+        for alt in [None, Some(&FreqStore::default())] {
+            assert_eq!(previous.browse_page("known", alt, 0, 4), (4, vec!["海", "犬", "猫", "鳥"]));
+        }
+    }
+
+    #[test]
     fn test_vocab_save_creates_bak_and_recovers_from_corruption() {
         let dir = std::env::temp_dir().join(format!("sango_vocab_test_{}", timeutil::now_unix_millis()));
         let _ = fs::create_dir_all(&dir);
@@ -963,11 +1092,11 @@ mod tests {
                 // Lossless serde JSON round-trip
                 let raw = serde_json::to_string(&store).expect("serialize VocabStore");
                 let back: VocabStore = serde_json::from_str(&raw).expect("deserialize VocabStore");
-                prop_assert_eq!(back.known, store.known);
-                prop_assert_eq!(back.learning, store.learning);
-                prop_assert_eq!(back.priority, store.priority);
-                prop_assert_eq!(back.ignored, store.ignored);
-                prop_assert_eq!(back.unignored, store.unignored);
+                prop_assert_eq!(&back.known, &store.known);
+                prop_assert_eq!(&back.learning, &store.learning);
+                prop_assert_eq!(&back.priority, &store.priority);
+                prop_assert_eq!(&back.ignored, &store.ignored);
+                prop_assert_eq!(&back.unignored, &store.unignored);
             }
         }
     }

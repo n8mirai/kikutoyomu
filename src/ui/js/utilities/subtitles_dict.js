@@ -1559,8 +1559,50 @@ function bindWaterfallInspect(scrollEl, isVidFn, refreshFn) {
   };
 }
 
+// A normal video feed is a visible prefix ending at the current cue, then
+// submerged rows. Remember the *rendered* position (seeks may set the player
+// index before repainting). Replacing the first row invalidates the snapshot.
+const renderedCuePositions = new WeakMap();
+function videoCueWindow(rows, current, latest, enabled) {
+  const first = rows[0];
+  const prev = renderedCuePositions.get(first);
+  const normal = enabled && !modeTransitioning && current === latest && current >= 0 && current < rows.length;
+  if (normal) {
+    renderedCuePositions.set(first, { current, count: rows.length, depthReady: false });
+    if (prev && prev.count === rows.length) {
+      const from = Math.min(prev.current, current);
+      return {
+        from,
+        until: Math.max(prev.current, current) + 1,
+        depthFrom: prev.depthReady ? Math.max(0, from - 4) : null,
+      };
+    }
+  } else {
+    // Audio pre-reveal, silence, lookup holds, reveal-all and mode changes.
+    renderedCuePositions.delete(first);
+  }
+  return { from: 0, until: rows.length, depthFrom: null };
+}
+
+function paintVideoWaterfall(feed, clear, depthFrom) {
+  const rows = feed.children;
+  const pos = renderedCuePositions.get(rows[0]);
+  if (pos) pos.depthReady = !clear;
+  if (pos && !clear && depthFrom != null) {
+    // Only the last four visible rows have depth. Include the old four too
+    // on forward seeks so lines that just left the window get buried.
+    const past = [];
+    for (let i = depthFrom; i < pos.current; i++) past.push(rows[i]);
+    applyCylinderShizumu(past, false, [rows[pos.current]]);
+    return;
+  }
+  const all = [...feed.querySelectorAll('.sub-row')];
+  const past = clear ? [] : all.filter(r => !r.classList.contains('submerged') && !r.classList.contains('cur'));
+  applyCylinderShizumu(past, clear, all);
+}
+
 let subFlipTimer = 0;
-function updateSubWaterfallDepth() {
+function updateSubWaterfallDepth(depthFrom = null) {
   const feed = $('#sub-feed');
   if (!feed) return;
   if (!$('#v-subs')?.classList.contains('vid-mode')) {
@@ -1569,9 +1611,7 @@ function updateSubWaterfallDepth() {
   }
   const sc = $('#sub-scroll');
   const inspecting = !!(sc && (sc.classList.contains('subs-inspect') || !isWaterfallAtRestScroll(sc)));
-  const allRows = [...feed.querySelectorAll('.sub-row')];
-  const pastRows = allRows.filter(r => !r.classList.contains('submerged') && (subRevealAll || !r.classList.contains('cur')));
-  applyCylinderShizumu(pastRows, subRevealAll || inspecting, allRows);
+  paintVideoWaterfall(feed, subRevealAll || inspecting, depthFrom);
 }
 
 function applyCueStatesInPlace(shouldSnap) {
@@ -1583,7 +1623,8 @@ function applyCueStatesInPlace(shouldSnap) {
   const newlyRevealed = [];
   feed.classList.toggle('reveal-all', subRevealAll);
 
-  for (let i = 0; i < rows.length; i++) {
+  const span = videoCueWindow(rows, subCueIdx, subMaxSeen, isVid && !subRevealAll);
+  for (let i = span.from; i < span.until; i++) {
     const r = rows[i];
     if (!r.classList.contains('sub-row')) continue;
     const idx = Number(r.dataset.subIdx);
@@ -1615,7 +1656,7 @@ function applyCueStatesInPlace(shouldSnap) {
   const wfVisible = curTab === 'subs' || (typeof window !== 'undefined' && window.SangOS && window.SangOS.isOn() && window.SangOS.isTabVisible('waterfall'));
   if (wfVisible) {
     if (isVid) {
-      updateSubWaterfallDepth();
+      updateSubWaterfallDepth(span.depthFrom);
       const wfSide = getSangosWaterfallSide();
       // Axis-aware FLIP liquid pour: flows away from the Stage seam (down, up, right->left, or left->right!)
       if (!subRevealAll && newlyRevealed.length > 0 && newlyRevealed.length <= 3 && userAtBottom) {
@@ -1683,27 +1724,46 @@ function applyCueStatesInPlace(shouldSnap) {
 
 // Runs smoothly every ~160ms — ZERO innerHTML rebuilds, identical sticky-active cue logic & FLIP waterfall as ImmersionTube!
 const SUB_LINGER_SECS = 5.0; // Lower main video subtitle to join the waterfall after 5s of silence
+
+// Cue timing is fixed for the lifetime of a track array. Shared by the player,
+// mini-player and attention tracker, but never keyed by an account or media ID.
+const subtitleCursors = new WeakMap();
+function subtitlePosition(cues, t, holding = false, linger = SUB_LINGER_SECS) {
+  let cursor = subtitleCursors.get(cues);
+  if (!cursor || cursor.length !== cues.length) {
+    cursor = { length: cues.length, time: -Infinity, index: -1 };
+    subtitleCursors.set(cues, cursor);
+  }
+  // A passed prefix stays passed as time advances. Recheck its final cue
+  // (linger and lookup can change), then visit only newly reached cues.
+  // On a rewind, replay the original scan even for unsorted/overlapping cues.
+  const from = typeof t === 'number' && typeof cursor.time === 'number' && t >= cursor.time ? Math.max(0, cursor.index) : 0;
+  let active = -1;
+  let latestPassed = -1;
+  for (let i = from; i < cues.length; i++) {
+    const cue = cues[i];
+    const endT = Number(cue.end) > Number(cue.start) ? cue.end : cue.start + 2.5;
+    if (t >= cue.start - 0.08 && t <= endT + 0.35) {
+      active = i;
+    } else if (t > endT + 0.35) {
+      active = (t <= endT + linger || holding) ? i : -1;
+    } else {
+      break;
+    }
+    latestPassed = i;
+  }
+  cursor.index = latestPassed;
+  cursor.time = t;
+  return { active, latestPassed };
+}
+
 function syncSubtitleToAudio(forceScroll = false) {
   if (!subCues.length || subGenerating) return;
   const t = audio.currentTime + subOffset;
   const isVid = $('#v-subs')?.classList.contains('vid-mode');
   const holdingStageLookup = popOpen && !!popAnchorEl?.closest('#local-stage-sub, #fs-sub-local, #pip-sub-tab');
-  let found = -1;
-  let latestPassed = -1;
-  for (let i = 0; i < subCues.length; i++) {
-    const endT = (Number(subCues[i].end) > Number(subCues[i].start)) ? subCues[i].end : (subCues[i].start + 2.5);
-    if (t >= subCues[i].start - 0.08 && t <= endT + 0.35) {
-      found = i;
-      latestPassed = i;
-    } else if (t > endT + 0.35) {
-      // Linger gently up to 5s across short gaps (or while inspecting a word lookup on it),
-      // then lower into the subtitle waterfall during wordless scenes!
-      latestPassed = i;
-      found = (t <= endT + SUB_LINGER_SECS || holdingStageLookup) ? i : -1;
-    } else {
-      break;
-    }
-  }
+  const { active, latestPassed } = subtitlePosition(subCues, t, holdingStageLookup);
+  let found = active;
   // Hold the active stage cue frozen through incoming subtitles while a dictionary lookup is open
   // (even when pause-on-hover is OFF) so new cues never rip the anchor out from under your lookup!
   if (holdingStageLookup && subCueIdx >= 0 && !forceScroll) {
@@ -1733,7 +1793,7 @@ function syncSubtitleToAudio(forceScroll = false) {
     if (idleP > 0.04) renderIdleSubtitles();
     // Priority Purple chime (for flagged high-confidence unknown words!) or organic T1 (i+1) chime
     if (found >= 0 && !audio.paused && !pingedCues.has(found)) {
-      const curRow = $('#sub-feed').querySelector(`.sub-row[data-sub-idx="${found}"]`);
+      const curRow = $('#sub-feed').children[found];
       if (curRow && curRow.classList.contains('has-priority')) {
         pingedCues.add(found);
         playPriorityChime();

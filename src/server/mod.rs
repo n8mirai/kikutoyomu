@@ -55,6 +55,7 @@ mod routes_tql;
 mod routes_arena;
 mod routes_cards;
 mod routes_dict_vocab;
+mod forge_graph;
 mod routes_forge;
 
 fn engine_pin_matches(pin: &str, configured: Option<&str>) -> bool {
@@ -923,6 +924,14 @@ impl SharedState {
             })
     }
 
+    /// Snapshot just the requested account's words with the same unloaded-account
+    /// fallback as get_profile_live. Never substitute the default user's vocabulary.
+    fn vocab_snapshot(&self, acct_id: &str) -> VocabStore {
+        self.user(acct_id)
+            .map(|u| u.vocab.clone())
+            .unwrap_or_else(|| self.get_profile_live(acct_id).vocab)
+    }
+
     /// Single authoritative source of truth for reading ANY account's live profile:
     /// checks in-memory `loaded_users` HashMap -> safe disk fallback (with `.bak` recovery).
     pub fn get_profile_live(&self, acct_id: &str) -> UserProfile {
@@ -984,7 +993,7 @@ impl SharedState {
             );
         }
         let p = self.get_profile_live(acct_id);
-        (p.vocab.known.len(), p.vocab.daily_known, build_mins(&p.history))
+        (p.vocab.known.len(), p.vocab.daily_known.clone(), build_mins(&p.history))
     }
 
     pub fn rank_for_account(&self, acct_id: &str) -> serde_json::Value {
@@ -4706,7 +4715,7 @@ pub fn run_server(port: u16, state: Arc<Mutex<SharedState>>) -> Result<(u16, Ser
                         let (mut snap_vocab, snap_rev, is_corrupt) = {
                             let st = st_clone.lock().unwrap();
                             (
-                                st.get_profile_live(&aid).vocab,
+                                st.vocab_snapshot(&aid),
                                 st.vocab_rev(&aid),
                                 st.corrupt_accounts.contains(&aid),
                             )
@@ -4870,7 +4879,8 @@ pub fn serve_loop(server: Server, state: Arc<Mutex<SharedState>>) {
             || u.starts_with("/api/transcode")
             || u.starts_with("/api/yt/stream")
             || u.starts_with("/api/anki/tunnel/poll")
-            || u.starts_with("/api/dictionaries/import");
+            || u.starts_with("/api/dictionaries/import")
+            || u.starts_with("/api/forge/stream");
         if is_long_stream {
             let st = Arc::clone(&state);
             thread::spawn(move || {

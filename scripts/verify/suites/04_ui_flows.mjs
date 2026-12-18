@@ -23,6 +23,41 @@ export async function runUiFlowsSuite(ctx) {
     `));
   }
 
+  // Synthetic cues keep this regression check independent of the local media library.
+  const cueCheck = await cdp.eval(`(() => {
+    let reads = 0;
+    const cues = Array.from({ length: 1200 }, (_, i) => ({
+      get start() { reads++; return i * 10; }, end: i * 10 + 2,
+    }));
+    const first = liveCueIndexFor(cues, 10000);
+    reads = 0;
+    const same = liveCueIndexFor(cues, 10000.15);
+    const bounded = reads < 10;
+    const gap = liveCueIndexFor(cues, 10008);
+    const held = subtitlePosition(cues, 10008, true).active;
+    const rewind = liveCueIndexFor(cues, 10);
+    const feed = document.createElement('div');
+    feed.innerHTML = '<div class="sub-row"></div>'.repeat(30);
+    const rows = feed.children;
+    rows[12].classList.add('cur');
+    for (let i = 13; i < rows.length; i++) rows[i].classList.add('submerged');
+    videoCueWindow(rows, 12, 12, true);
+    paintVideoWaterfall(feed, false, null);
+    rows[12].classList.remove('cur');
+    rows[13].className = 'sub-row cur';
+    const span = videoCueWindow(rows, 13, 13, true);
+    paintVideoWaterfall(feed, false, span.depthFrom);
+    const buried = rows[8].style.opacity === '0' && rows[12].style.opacity !== '0';
+    const rebuilt = videoCueWindow(feed.cloneNode(true).children, 14, 14, true);
+    return { first, same, bounded, gap, held, rewind, buried, changed: span.until - span.from, rebuilt: rebuilt.until - rebuilt.from };
+  })()`);
+  reporter.check(
+    'Subtitle cursor, linger, lookup hold, rewind and incremental waterfall updates',
+    cueCheck.first === 1000 && cueCheck.same === 1000 && cueCheck.bounded && cueCheck.gap === -1 &&
+      cueCheck.held === 1000 && cueCheck.rewind === 1 && cueCheck.buried && cueCheck.changed === 2 && cueCheck.rebuilt === 30,
+    JSON.stringify(cueCheck),
+  );
+
   // 1. Persistent social chrome 0px drift across 5 states
   const rectOf = () => cdp.eval(`(() => {
     const n = document.getElementById('fr-prof-notif-btn')?.getBoundingClientRect();
@@ -348,6 +383,7 @@ export async function runUiFlowsSuite(ctx) {
     window._sangoEnginePin = ${JSON.stringify(['127.0.0.1', 'localhost', '[::1]'].includes(new URL(cdp.baseUrl).hostname) ? process.env.SANGO_TEST_ENGINE_PIN || '' : '')};
     if (typeof engineUnlocked !== 'undefined') engineUnlocked = true;
     setTab('seed');
+    document.getElementById('engine-ide-engine')?.click();
     if (typeof renderSeedView === 'function') renderSeedView();
   })()`);
   await cdp.waitFor(`document.querySelectorAll('#v-seed .cpu-core:not(.cpu-core-add)').length > 0`, 6000);
@@ -378,17 +414,33 @@ export async function runUiFlowsSuite(ctx) {
     `cores=${engCheck.coreCount}, tabs=[${(engCheck.filterTabs || []).join(',')}], modSel=${engCheck.hasModSel}, termBar=${engCheck.hasTermStatus}, hints=${engCheck.diagHints}`,
   );
 
-  // 7b. Cartographic Living Vector Atlas (3-Island, spacious biomes, circular features, dot-free code squares + live source inspector)
+  // 7b. Forge 1:1 Frontier IDE (3-column Sessions | 1:1 Stream + Model Picker | Workbench Review/Swarm/Tasks/Graph)
   const cliBottomOk = await cdp.eval(`(() => {
     const el = document.getElementById('seed-list');
     if (!el) return false;
     return el.scrollHeight <= el.clientHeight + 4 || (el.scrollHeight - el.scrollTop - el.clientHeight) <= 48;
   })()`);
   const wbPageOverY = await cdp.eval(`document.documentElement.scrollHeight - window.innerHeight`);
-  await cdp.eval(`document.getElementById('seed-atlas-btn')?.click()`);
+  await cdp.eval(`document.getElementById('engine-ide-forge')?.click()`);
+  await cdp.waitFor(`!document.getElementById('engine-forge-view')?.hidden && !!document.getElementById('forge-model-sel') && !!document.getElementById('forge-thread-stream')`, 6000);
+  await cdp.eval(`document.getElementById('forge-wbt-graph')?.click()`);
+  await cdp.waitFor(`!document.getElementById('forge-atlas-pane')?.hidden && document.querySelectorAll('#forge-ast-svg .ef-ast-node').length >= 15`, 6000);
+  const astNodesCount = await cdp.eval(`document.querySelectorAll('#forge-ast-svg .ef-ast-node').length`);
+  await cdp.eval(`document.getElementById('forge-gmode-atlas')?.click()`);
   await cdp.waitFor(`!document.getElementById('engine-atlas-view')?.hidden && document.querySelectorAll('#engine-atlas-svg .bp-node').length >= 12`, 6000);
   const atlasUi = await cdp.eval(`(async () => {
+    const ideTabs = document.querySelectorAll('#engine-ide-bar [data-ide-view]').length;
     const wbHidden = !!document.getElementById('engine-workbench')?.hidden;
+    const wbTabCount = document.querySelectorAll('#forge-wb-tabs [data-wb-tab]').length;
+    const hasSessions = !!document.getElementById('forge-sessions-list');
+    const hasThread = !!document.getElementById('forge-thread-stream');
+    const hasModelPicker = !!document.getElementById('forge-model-sel');
+    const hasLiveLayer = !!document.getElementById('ea-live-layer');
+    // Ratchet: focusing the Forge composer textarea MUST NEVER show a green outline!
+    const inp = document.getElementById('forge-cmd-inp');
+    if (inp) inp.focus();
+    const inpOutline = inp ? getComputedStyle(inp).outlineStyle : 'none';
+    const noGreenOutline = inpOutline === 'none';
     const svg = document.getElementById('engine-atlas-svg');
     const l1Nodes = svg ? svg.querySelectorAll('.bp-node').length : 0;
     const l1Edges = svg ? svg.querySelectorAll('.bp-edge').length : 0;
@@ -416,17 +468,18 @@ export async function runUiFlowsSuite(ctx) {
     const pageOverYCode = document.documentElement.scrollHeight - window.innerHeight;
     document.getElementById('engine-atlas-code-close')?.click();
     await new Promise(r => setTimeout(r, 140));
-    document.getElementById('engine-atlas-close')?.click();
+    document.getElementById('forge-wbt-review')?.click();
+    document.getElementById('engine-ide-engine')?.click();
     await new Promise(r => setTimeout(r, 120));
-    const closedCleanly = !!document.getElementById('engine-atlas-view')?.hidden && !document.getElementById('engine-workbench')?.hidden;
+    const closedCleanly = !!document.getElementById('engine-forge-view')?.hidden && !document.getElementById('engine-workbench')?.hidden;
     if (typeof engineUnlocked !== 'undefined') engineUnlocked = false;
     window._sangoEnginePin = '';
-    return { wbHidden, l1Nodes, l1Edges, l1FeatCircles, macDotsInFiles, hasCloudflare, biomeGapPx, overflowL1, pageOverYL1, pageOverYCode, crumbBtns, backVisible, lensOpen, codeRows, closedCleanly };
+    return { ideTabs, wbHidden, wbTabCount, hasSessions, hasThread, hasModelPicker, hasLiveLayer, noGreenOutline, l1Nodes, l1Edges, l1FeatCircles, macDotsInFiles, hasCloudflare, biomeGapPx, overflowL1, pageOverYL1, pageOverYCode, crumbBtns, backVisible, lensOpen, codeRows, closedCleanly };
   })()`);
   reporter.check(
-    'Cartographic Vector Atlas (Cloudflare island, spacious biomes, circular features, dot-free code squares & live source viewer)',
-    cliBottomOk && wbPageOverY <= 2 && atlasUi.pageOverYL1 <= 2 && atlasUi.pageOverYCode <= 2 && atlasUi.wbHidden && atlasUi.hasCloudflare && atlasUi.l1Nodes >= 12 && atlasUi.l1Edges >= 20 && atlasUi.l1FeatCircles >= 25 && atlasUi.macDotsInFiles === 0 && atlasUi.biomeGapPx >= 36 && atlasUi.crumbBtns >= 1 && atlasUi.backVisible && atlasUi.lensOpen && atlasUi.codeRows >= 50 && atlasUi.closedCleanly && atlasUi.overflowL1 <= 2,
-    `cliBottom=${cliBottomOk}, cf=${atlasUi.hasCloudflare}, biomeGap=${atlasUi.biomeGapPx}px, featCircles=${atlasUi.l1FeatCircles}, macDots=${atlasUi.macDotsInFiles}, codeRows=${atlasUi.codeRows}, overY=(${wbPageOverY},${atlasUi.pageOverYL1},${atlasUi.pageOverYCode})`,
+    'Forge 1:1 Frontier IDE + Workbench (Sessions, Model Picker, 0 green focus ring, Graph Atlas & source viewer)',
+    cliBottomOk && wbPageOverY <= 2 && atlasUi.ideTabs === 2 && atlasUi.wbTabCount === 4 && atlasUi.hasSessions && atlasUi.hasThread && atlasUi.hasModelPicker && atlasUi.noGreenOutline && atlasUi.hasLiveLayer && atlasUi.pageOverYL1 <= 2 && atlasUi.pageOverYCode <= 2 && atlasUi.wbHidden && atlasUi.hasCloudflare && atlasUi.l1Nodes >= 12 && atlasUi.l1Edges >= 20 && atlasUi.l1FeatCircles >= 25 && atlasUi.macDotsInFiles === 0 && atlasUi.biomeGapPx >= 36 && atlasUi.crumbBtns >= 1 && atlasUi.backVisible && atlasUi.lensOpen && atlasUi.codeRows >= 50 && atlasUi.closedCleanly && atlasUi.overflowL1 <= 2,
+    `ideTabs=${atlasUi.ideTabs}, wbTabs=${atlasUi.wbTabCount}, modelPicker=${atlasUi.hasModelPicker}, noGreenOutline=${atlasUi.noGreenOutline}, liveLayer=${atlasUi.hasLiveLayer}, cf=${atlasUi.hasCloudflare}, biomeGap=${atlasUi.biomeGapPx}px, codeRows=${atlasUi.codeRows}, overY=(${wbPageOverY},${atlasUi.pageOverYL1},${atlasUi.pageOverYCode})`,
   );
 
   // 7c. Native Liquid Glass Watch Party Pill & Popover (Zero legacy orbit rings or SVG tethers!)

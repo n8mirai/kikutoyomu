@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// FSRS-5 power-law forgetting curve constants:
@@ -75,7 +75,7 @@ struct RwkvDiskStore {
 struct CachedDiskEntry {
     mtime: Option<SystemTime>,
     bak_mtime: Option<SystemTime>,
-    store: RwkvDiskStore,
+    store: Arc<RwkvDiskStore>,
 }
 
 fn disk_cache() -> &'static Mutex<HashMap<(PathBuf, String), CachedDiskEntry>> {
@@ -177,7 +177,7 @@ fn load_store_checked_disk(app_root: &Path, acct_id: &str) -> Result<RwkvDiskSto
         .map_err(|e| format!("Corrupt RWKV stats file {}: {}", path.display(), e))
 }
 
-fn load_store(app_root: &Path, acct_id: &str) -> RwkvDiskStore {
+fn load_store(app_root: &Path, acct_id: &str) -> Arc<RwkvDiskStore> {
     let safe = sanitize_acct_id(acct_id);
     let path = stats_file_path(app_root, &safe);
     let bak_path = crate::vocab::backup_path_for(&path);
@@ -195,7 +195,7 @@ fn load_store(app_root: &Path, acct_id: &str) -> RwkvDiskStore {
 
     match crate::vocab::load_json_checked::<RwkvDiskStore>(&path) {
         Ok(opt) => {
-            let store = opt.unwrap_or_default();
+            let store = Arc::new(opt.unwrap_or_default());
             if let Ok(mut guard) = disk_cache().lock() {
                 guard.insert(
                     key,
@@ -215,7 +215,7 @@ fn load_store(app_root: &Path, acct_id: &str) -> RwkvDiskStore {
                 path.display(),
                 e
             );
-            RwkvDiskStore::default()
+            Arc::default()
         }
     }
 }
@@ -235,7 +235,7 @@ fn save_store(app_root: &Path, acct_id: &str, store: &RwkvDiskStore) -> Result<(
             CachedDiskEntry {
                 mtime: disk_mtime,
                 bak_mtime,
-                store: store.clone(),
+                store: Arc::new(store.clone()),
             },
         );
     }
@@ -666,7 +666,7 @@ pub fn load_user_summary(app_root: &Path, acct_id: &str) -> RwkvUserSummary {
 
 /// Returns up to 120 days of `YYYY-MM-DD -> review_count` history for the Living Timeline.
 pub fn load_user_daily_reviews(app_root: &Path, acct_id: &str) -> BTreeMap<String, u32> {
-    load_store(app_root, acct_id).daily_reviews
+    load_store(app_root, acct_id).daily_reviews.clone()
 }
 
 /// Loads a rolling-7-day RWKV summary anchored at a specific `YYYY-MM-DD` day
@@ -1092,6 +1092,7 @@ mod tests {
             r_after_stale
         );
         let stored = load_store(&root, "audit");
+        assert!(Arc::ptr_eq(&stored, &load_store(&root, "audit")));
         let card = stored.cards.get("冒険").expect("冒険 stored");
         assert_eq!(card.interval_days, 30.0);
         assert_eq!(card.reps, 5);
@@ -1112,7 +1113,7 @@ mod tests {
             }]
         });
         sync_user_revlog(&root, "audit", &eq_regress).unwrap();
-        let card_eq = load_store(&root, "audit").cards.remove("冒険").unwrap();
+        let card_eq = load_store(&root, "audit").cards["冒険"].clone();
         assert_eq!(card_eq.interval_days, 30.0, "equal-timestamp weaker card must not overwrite");
 
         // 4. Legitimate NEWER lapse (higher last_review_ms) -> MUST apply!
@@ -1130,7 +1131,7 @@ mod tests {
             }]
         });
         sync_user_revlog(&root, "audit", &newer_lapse).unwrap();
-        let card_lapsed = load_store(&root, "audit").cards.remove("冒険").unwrap();
+        let card_lapsed = load_store(&root, "audit").cards["冒険"].clone();
         assert_eq!(card_lapsed.interval_days, 1.0, "newer real lapse must apply");
         assert_eq!(card_lapsed.reps, 6);
         assert_eq!(card_lapsed.lapses, 1);
@@ -1151,7 +1152,7 @@ mod tests {
             }]
         });
         sync_user_revlog(&root, "audit", &zero_ts).unwrap();
-        let card_after_zero = load_store(&root, "audit").cards.remove("冒険").unwrap();
+        let card_after_zero = load_store(&root, "audit").cards["冒険"].clone();
         assert_eq!(card_after_zero.last_review_ms, newer_lapse_ts);
         assert_eq!(card_after_zero.reps, 6);
 

@@ -154,6 +154,8 @@ pub struct GrammarCorpus {
     pub constellations: Vec<GrammarConstellation>,
     pub index_by_id: HashMap<String, usize>,
     pub max_pedagogical_order: u32,
+    // Compiled once per loaded corpus so hot-reloads also replace the matching indexes.
+    pub(crate) span_index: OnceLock<crate::grammar_spans::SpanIndex>,
 }
 
 impl GrammarCorpus {
@@ -181,6 +183,7 @@ impl GrammarCorpus {
             constellations,
             index_by_id,
             max_pedagogical_order,
+            span_index: OnceLock::new(),
         }
     }
 
@@ -1409,32 +1412,27 @@ fn tokenize_line_cached(
     jmdict: Option<&LocalJmDict>,
     jmnedict: Option<&LocalNameDict>,
 ) -> Arc<Vec<MorphToken>> {
-    static GRAMMAR_TOK_CACHE: OnceLock<RwLock<HashMap<u64, Arc<Vec<MorphToken>>>>> = OnceLock::new();
-    let mut h: u64 = 0xcbf29ce484222325;
-    for &b in text.as_bytes() {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x100000001b3);
+    // Only cache after JMdict is loaded. Resolve hash collisions by the actual
+    // source, and separate analyses made before/after the name dictionary loads.
+    type TokenMap = HashMap<String, Arc<Vec<MorphToken>>>;
+    static GRAMMAR_TOK_CACHE: OnceLock<RwLock<[TokenMap; 2]>> = OnceLock::new();
+    if jmdict.is_none() {
+        return Arc::new(mp.tokenize_line_full(text, jmdict, jmnedict, None));
     }
-    if jmdict.is_some() {
-        h ^= 0x517cc1b727220a95;
-    }
-    if jmnedict.is_some() {
-        h ^= 0x9e3779b97f4a7c15;
-    }
-    let cache = GRAMMAR_TOK_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    let slot = usize::from(jmnedict.is_some());
+    let cache = GRAMMAR_TOK_CACHE.get_or_init(Default::default);
     if let Ok(r) = cache.read() {
-        if let Some(hit) = r.get(&h) {
+        if let Some(hit) = r[slot].get(text) {
             return Arc::clone(hit);
         }
     }
     let toks = Arc::new(mp.tokenize_line_full(text, jmdict, jmnedict, None));
-    if jmdict.is_some() {
-        if let Ok(mut w) = cache.write() {
-            if w.len() >= 8192 {
-                w.clear();
-            }
-            w.insert(h, Arc::clone(&toks));
+    if let Ok(mut w) = cache.write() {
+        if w[0].len() + w[1].len() >= 8192 {
+            w[0].clear();
+            w[1].clear();
         }
+        w[slot].insert(text.to_owned(), Arc::clone(&toks));
     }
     toks
 }
@@ -2701,7 +2699,7 @@ fn extract_grammar_morphemes(
     let clean_primary = clean_jp(primary_clause);
     let mut first_tok_pos: Option<String> = None;
     if let Some(morph) = ctx.morph {
-        for tk in morph.tokenize_line_full(primary_clause, ctx.jmdict, ctx.jmnedict, None) {
+        for tk in tokenize_line_cached(primary_clause, morph, ctx.jmdict, ctx.jmnedict).iter() {
             if tk.annotation || tk.pos == "記号" || tk.pos == "補助記号" {
                 continue;
             }
@@ -2953,6 +2951,15 @@ pub fn predict_grammar_prob(
     progress: &GrammarProgress,
     ctx: &UserGrammarContext<'_>,
 ) -> f64 {
+    predict_with_exposure(entry, progress, ctx, estimate_user_watched_cues(ctx))
+}
+
+fn predict_with_exposure(
+    entry: &GrammarEntry,
+    progress: &GrammarProgress,
+    ctx: &UserGrammarContext<'_>,
+    watched_cues: f64,
+) -> f64 {
     // Signal D1: exact persisted continuum override takes absolute precedence
     if let Some(&ov) = progress.continuum_overrides.get(&entry.id) {
         if ov.is_finite() {
@@ -3059,7 +3066,6 @@ pub fn predict_grammar_prob(
     let effective_lex_p = mean_core_p.max(max_expr_p);
 
     // Signal B: Difficulty-scaled empirical exposure saturation from actual watched cue volume × hits_per_100k
-    let watched_cues = estimate_user_watched_cues(ctx);
     let rate_per_100k = if entry.hits_per_100k > 0.0 {
         entry.hits_per_100k
     } else if entry.corpus_hits > 0 {
@@ -3236,10 +3242,11 @@ pub fn hydrate_auto_settled_for_vocab(
         show_titles: HashMap::new(),
         ep_labels: HashMap::new(),
     };
+    let watched_cues = estimate_user_watched_cues(&ctx);
     let mut inferred_settled: HashSet<String> = HashSet::new();
     let mut predicted_map: HashMap<String, f64> = HashMap::with_capacity(corpus.entries.len());
     for e in &corpus.entries {
-        let p = predict_grammar_prob(e, progress, &ctx);
+        let p = predict_with_exposure(e, progress, &ctx, watched_cues);
         if !progress.states.contains_key(&e.id)
             && !progress.continuum_overrides.contains_key(&e.id)
             && p >= GRAMMAR_INFERRED_SETTLED_MIN
@@ -3252,20 +3259,21 @@ pub fn hydrate_auto_settled_for_vocab(
     progress.set_predicted_probs(predicted_map);
 }
 
-/// Returns entry indices sorted by continuous Bayesian Marginal Immersion Gain (`gain(g)`).
-/// Points with inferred `P(g) >= 0.82` (and no explicit `"reading"`/`"unseen"` override) settle
-/// naturally behind the live frontier while remaining browsable in the Overview Map & Search.
-pub fn rank_entry_indices(
+/// Search needs the same probabilities and inferred states as the map,
+/// but supplies its own ordering. Compute exposure once per request, since
+/// it scans the entire user's evidence and is independent of the entry.
+pub(crate) fn populate_predictions(
     corpus: &GrammarCorpus,
     progress: &GrammarProgress,
     ctx: &UserGrammarContext<'_>,
-) -> Vec<usize> {
+) -> Vec<f64> {
+    let watched_cues = estimate_user_watched_cues(ctx);
     // 1. Compute continuous Bayesian P(g) for every entry and populate ephemeral `auto_settled` + `predicted_probs`
     let mut probs: Vec<f64> = Vec::with_capacity(corpus.entries.len());
     let mut inferred_settled: HashSet<String> = HashSet::new();
     let mut predicted_map: HashMap<String, f64> = HashMap::with_capacity(corpus.entries.len());
     for e in &corpus.entries {
-        let p = predict_grammar_prob(e, progress, ctx);
+        let p = predict_with_exposure(e, progress, ctx, watched_cues);
         if !progress.states.contains_key(&e.id)
             && !progress.continuum_overrides.contains_key(&e.id)
             && p >= GRAMMAR_INFERRED_SETTLED_MIN
@@ -3280,6 +3288,18 @@ pub fn rank_entry_indices(
         store_cached_probs(&progress.acct_key, predicted_map.clone());
     }
     progress.set_predicted_probs(predicted_map);
+    probs
+}
+
+/// Returns entry indices sorted by continuous Bayesian Marginal Immersion Gain (`gain(g)`).
+/// Points with inferred `P(g) >= 0.82` (and no explicit `"reading"`/`"unseen"` override) settle
+/// naturally behind the live frontier while remaining browsable in the Overview Map & Search.
+pub fn rank_entry_indices(
+    corpus: &GrammarCorpus,
+    progress: &GrammarProgress,
+    ctx: &UserGrammarContext<'_>,
+) -> Vec<usize> {
+    let probs = populate_predictions(corpus, progress, ctx);
 
     // 2. Rank live frontier points:
     //    Bucket 0 = Priority active items (user-starred ★)

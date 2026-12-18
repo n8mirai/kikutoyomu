@@ -406,11 +406,18 @@ function alignDockButtonsToBaseText(dock) {
   }
 }
 
+function currentTranscriptRow(isYt) {
+  const feed = $(isYt ? '#yt-feed' : '#sub-feed');
+  const row = feed?.children[isYt ? ytCueIdx : subCueIdx];
+  // A pending seek or background player may have advanced before the feed.
+  return row?.classList.contains('cur') ? row : feed?.querySelector('.sub-row.cur');
+}
+
 function syncStageSubDock(isYt = false, force = false) {
   const dock = $(isYt ? '#yt-stage-sub' : '#local-stage-sub');
   if (!dock) return;
   if (!force && popOpen && popAnchorEl && dock.contains(popAnchorEl)) return;
-  const curRow = $(isYt ? '#yt-feed .sub-row.cur' : '#sub-feed .sub-row.cur');
+  const curRow = currentTranscriptRow(isYt);
   const cues = isYt ? ytCues : subCues;
   if (!curRow) {
     if (dock.dataset.curKey !== '' || dock.innerHTML !== '') {
@@ -460,7 +467,7 @@ function syncStageSubDock(isYt = false, force = false) {
   chkBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
   dock.appendChild(chkBtn);
   dock.appendChild(clone);
-  if (typeof applyVideoSubFilterToNodes === 'function') applyVideoSubFilterToNodes();
+  if (typeof applyVideoSubFilterToNodes === 'function') applyVideoSubFilterToNodes(undefined, clone);
 
   let mineBtn;
   if (sameCueMining) {
@@ -516,7 +523,7 @@ function syncFullscreenOverlay() {
     if (trEl.textContent !== txt) trEl.textContent = txt;
   }
   if (subEl && !(popOpen && popAnchorEl && subEl.contains(popAnchorEl))) {
-    const curRow = $(isYt ? '#yt-feed .sub-row.cur' : '#sub-feed .sub-row.cur');
+    const curRow = currentTranscriptRow(isYt);
     const cues = isYt ? ytCues : subCues;
     const fsIdxNum = curRow ? Number(curRow.dataset.subIdx) : -1;
     const cueObj = curRow ? cues[fsIdxNum] : null;
@@ -552,7 +559,7 @@ function syncFullscreenOverlay() {
         fsChk.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
         subEl.appendChild(fsChk);
         subEl.appendChild(clone);
-        if (typeof applyVideoSubFilterToNodes === 'function') applyVideoSubFilterToNodes();
+        if (typeof applyVideoSubFilterToNodes === 'function') applyVideoSubFilterToNodes(undefined, clone);
         const mineDot = document.createElement('button');
         mineDot.type = 'button';
         mineDot.className = 'fs-sub-mine';

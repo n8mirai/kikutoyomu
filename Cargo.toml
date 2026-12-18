@@ -6,7 +6,7 @@ description = "Split Flame Japanese Immersion Audio Desk with Toggl Track auto-l
 
 [dependencies]
 tiny_http = "0.12"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 base64 = "0.22"
 percent-encoding = "2"

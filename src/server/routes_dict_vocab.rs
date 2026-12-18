@@ -242,7 +242,8 @@ pub(super) fn handle(
                         if it.lemma.is_empty() || it.count == 0 {
                             continue;
                         }
-                        let is_override = vocab_snap.overrides_auto_ignore(dict_ref, &it.lemma, &it.reading);
+                        let is_override = (it.auto_ignore || !it.content)
+                            && vocab_snap.overrides_auto_ignore(dict_ref, &it.lemma, &it.reading);
                         if it.auto_ignore && !is_override {
                             continue;
                         }
@@ -300,7 +301,8 @@ pub(super) fn handle(
                         if tok.annotation || tok.pos == "記号" || tok.lemma.is_empty() {
                             continue;
                         }
-                        let is_override = vocab_snap.overrides_auto_ignore(dict_ref, &tok.lemma, &tok.reading);
+                        let is_override = (tok.ignore || !tok.content)
+                            && vocab_snap.overrides_auto_ignore(dict_ref, &tok.lemma, &tok.reading);
                         if tok.ignore && !is_override {
                             continue;
                         }
@@ -1074,28 +1076,24 @@ pub(super) fn handle(
         };
         let grammar_match: Option<crate::grammar_spans::GrammarSpan> = if exact_sel {
             let g_corpus = crate::grammar::load_corpus(&app_root);
-            let fg = freq_arc.lock().unwrap();
-            let (g_prog, g_probs) = crate::grammar_spans::load_or_prime_grammar_progress(
-                &app_root,
-                &caller_acct_id,
-                &g_corpus,
-                &vocab_snap,
-                fg.as_ref(),
-            );
-            drop(fg);
-            let mp_g = morph_arc.lock().unwrap();
-            let jm_g = jmdict_arc.lock().unwrap();
-            let nm_g = jmnedict_arc.lock().unwrap();
-            crate::grammar_spans::match_selection_grammar(
-                &q,
-                &sent,
-                &g_corpus,
-                &g_prog,
-                Some(&g_probs),
-                mp_g.as_ref(),
-                jm_g.as_ref(),
-                nm_g.as_ref(),
-            )
+            let g_prog = crate::grammar::load_progress(&app_root, &caller_acct_id);
+            let cached = crate::grammar::lookup_all_cached_probs(&caller_acct_id);
+            let mut selected = {
+                let mp_g = morph_arc.lock().unwrap();
+                let jm_g = jmdict_arc.lock().unwrap();
+                let nm_g = jmnedict_arc.lock().unwrap();
+                crate::grammar_spans::match_selection_grammar(
+                    &q, &sent, &g_corpus, &g_prog, cached.as_ref(),
+                    mp_g.as_ref(), jm_g.as_ref(), nm_g.as_ref(),
+                )
+            };
+            if let (Some(span), None) = (&mut selected, cached) {
+                let fg = freq_arc.lock().unwrap();
+                crate::grammar_spans::stamp_uncached_selection(
+                    span, &g_corpus, &g_prog, &vocab_snap, fg.as_ref(),
+                );
+            }
+            selected
         } else {
             None
         };
@@ -1551,25 +1549,10 @@ pub(super) fn handle(
                 }
                 total_pool = entries.len();
             } else if matches!(filter.as_str(), "learning" | "priority" | "known") {
-                let pool: Vec<&String> = match filter.as_str() {
-                    "learning" => vocab_snap.learning.iter().collect(),
-                    "priority" => vocab_snap.priority.iter().collect(),
-                    _ => vocab_snap.known.iter().collect(),
-                };
-                // Rank browse list by JPDB frequency (most useful everyday words first!)
-                let mut ranked_pool: Vec<(u32, &str)> = pool
-                    .into_iter()
-                    .map(|w| {
-                        let r = fr_ref
-                            .and_then(|f| f.jpdb_rank(w))
-                            .unwrap_or(999_999);
-                        (r, w.as_str())
-                    })
-                    .collect();
-                ranked_pool.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-                total_pool = ranked_pool.len();
+                let (total, page) = vocab_snap.browse_page(&filter, fr_ref, offset, limit);
+                total_pool = total;
                 has_more = offset.saturating_add(limit) < total_pool;
-                for (_r, w) in ranked_pool.into_iter().skip(offset).take(limit) {
+                for w in page {
                     if let Some(e) = jm.lookup_exact_best(w, "", fr_ref)
                         .or_else(|| jm.lookup(w, w, "", "", nm_guard.as_ref()).into_iter().next())
                     {
@@ -2751,7 +2734,7 @@ pub(super) fn handle(
                 let mut st = state_arc.lock().unwrap();
                 let _ = st.ensure_loaded_account(&caller_acct_id);
                 let ks = if parsed.status == "unknown" {
-                    Some(st.user_ref(&caller_acct_id).vocab.known.clone())
+                    Some(st.user_ref(&caller_acct_id).vocab.clone())
                 } else {
                     None
                 };
@@ -2768,7 +2751,8 @@ pub(super) fn handle(
                     && alt_w != raw_w
                     && jm_ref.map_or(false, |jm| jm.are_same_entry_variants(&cw, &alt_w));
                 let mut aliases: Vec<String> = Vec::new();
-                if let (Some(jm), Some(ref known_set)) = (jm_ref, known_snap_opt) {
+                if let (Some(jm), Some(snapshot)) = (jm_ref, known_snap_opt) {
+                    let known_set = &snapshot.known;
                     // Only unmark unambiguous 1-to-1 kana->kanji aliases; NEVER let unmarking
                     // a multi-homophone kana word (like ちち) silently delete 父 from Known!
                     if let Some(k_alias) = jm.find_unambiguous_kanji_alias(&raw_w, known_set) {
@@ -2871,17 +2855,17 @@ pub(super) fn handle(
             let _ = st.ensure_loaded_account(&caller_acct_id);
             let rev = match st.edit_vocab(&caller_acct_id, |user| {
                 // Union-merge the imported words into live user.vocab so concurrent clicks during import aren't lost!
-                for w in imported_v.known {
-                    user.vocab.set_status(&w, "known");
+                for w in &imported_v.known {
+                    user.vocab.set_status(w, "known");
                 }
-                for w in imported_v.learning {
-                    if !user.vocab.known.contains(&w) && !user.vocab.ignored.contains(&w) {
-                        user.vocab.set_status(&w, "learning");
+                for w in &imported_v.learning {
+                    if !user.vocab.known.contains(w) && !user.vocab.ignored.contains(w) {
+                        user.vocab.set_status(w, "learning");
                     }
                 }
-                for w in imported_v.ignored {
-                    if !user.vocab.known.contains(&w) {
-                        user.vocab.set_status(&w, "ignore");
+                for w in &imported_v.ignored {
+                    if !user.vocab.known.contains(w) {
+                        user.vocab.set_status(w, "ignore");
                     }
                 }
             }) {
@@ -2906,9 +2890,8 @@ pub(super) fn handle(
     // GET /api/vocab/export?format=json|txt
     if method == Method::Get && path_only == "/api/vocab/export" {
         let is_txt = query.contains("format=txt");
+        let vb = state_arc.lock().unwrap().vocab_snapshot(&caller_acct_id);
         let (content, mime, fname) = {
-            let st = state_arc.lock().unwrap();
-            let vb = st.get_profile_live(&caller_acct_id).vocab;
             if is_txt {
                 (
                     vb.export_txt(),

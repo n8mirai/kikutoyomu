@@ -187,11 +187,10 @@ fn snapshot_for_grammar(
     }
 }
 
-fn ranked_reading_id_fast(
-    corpus: &GrammarCorpus,
+fn with_ranking_context<R>(
     snap: &GrammarRequestSnapshot,
-    progress: &grammar::GrammarProgress,
-) -> (Vec<usize>, String) {
+    run: impl FnOnce(&UserGrammarContext<'_>) -> R,
+) -> R {
     let (_, ev_map) = build_continuum_evidence_map(&snap.app_root, &snap.acct_id);
     let mp_g = snap.morph_arc.lock().unwrap();
     let jm_g = snap.jmdict_arc.lock().unwrap();
@@ -216,7 +215,15 @@ fn ranked_reading_id_fast(
         show_titles: snap.show_titles.clone(),
         ep_labels: snap.ep_labels.clone(),
     };
-    let ranked = grammar::rank_entry_indices(corpus, progress, &ctx);
+    run(&ctx)
+}
+
+fn ranked_reading_id_fast(
+    corpus: &GrammarCorpus,
+    snap: &GrammarRequestSnapshot,
+    progress: &grammar::GrammarProgress,
+) -> (Vec<usize>, String) {
+    let ranked = with_ranking_context(snap, |ctx| grammar::rank_entry_indices(corpus, progress, ctx));
     let reading_id = grammar::resolve_reading_id(corpus, &ranked, progress);
     (ranked, reading_id)
 }
@@ -378,7 +385,6 @@ pub(super) fn handle(
         let snap = snapshot_for_grammar(&state_arc, &caller_acct_id);
         let corpus = grammar::load_corpus(&snap.app_root);
         let progress = grammar::load_progress(&snap.app_root, &snap.acct_id);
-        let _ = ranked_reading_id_fast(&corpus, &snap, &progress);
         let (ranked, reading_id) = ranked_reading_id_fast(&corpus, &snap, &progress);
         let constellations = grammar::build_constellation_summaries(&corpus, &progress);
         let chapters = grammar::build_chapter_summaries(&corpus, &progress);
@@ -640,7 +646,9 @@ pub(super) fn handle(
         let snap = snapshot_for_grammar(&state_arc, &caller_acct_id);
         let corpus = grammar::load_corpus(&snap.app_root);
         let progress = grammar::load_progress(&snap.app_root, &snap.acct_id);
-        let _ = ranked_reading_id_fast(&corpus, &snap, &progress);
+        with_ranking_context(&snap, |ctx| {
+            grammar::populate_predictions(&corpus, &progress, ctx);
+        });
 
         let mut scored: Vec<(usize, i32, u32)> = corpus
             .entries

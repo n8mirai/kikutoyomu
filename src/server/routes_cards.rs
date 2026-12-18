@@ -153,7 +153,13 @@ pub(super) fn cards_global_rev() -> u64 {
     CARDS_CACHE_REV.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-type CardCache = RwLock<HashMap<PathBuf, (u64, Arc<Vec<MingoCard>>)>>;
+struct DeckSnapshot {
+    signature: u64,
+    cards: Arc<Vec<MingoCard>>,
+    response: Option<CachedJsonPayload>,
+}
+
+type CardCache = RwLock<HashMap<PathBuf, DeckSnapshot>>;
 static CARDS_MEM: OnceLock<CardCache> = OnceLock::new();
 
 fn read_deck(path: &Path) -> std::io::Result<Vec<MingoCard>> {
@@ -180,32 +186,78 @@ fn read_deck_or_backup(path: &Path) -> std::io::Result<(Vec<MingoCard>, bool)> {
     }
 }
 
-pub(super) fn load_cards_cached(app_root: &Path, acct_id: &str) -> Vec<MingoCard> {
+pub(super) fn load_cards_cached(app_root: &Path, acct_id: &str) -> Arc<Vec<MingoCard>> {
     let path = app_root.join("data").join("cards").join(acct_id).join("cards.json");
     // Only read-only scoring has an empty fallback. Never cache a failed read.
     cached_deck(&path).unwrap_or_default()
 }
 
-fn cached_deck(path: &Path) -> std::io::Result<Vec<MingoCard>> {
+pub(super) fn cached_deck(path: &Path) -> std::io::Result<Arc<Vec<MingoCard>>> {
     let sig = file_mtime_sig(path);
     let cache = CARDS_MEM.get_or_init(|| RwLock::new(HashMap::new()));
     if let Ok(r) = cache.read() {
-        if let Some((csig, arc)) = r.get(path) {
-            if *csig == sig {
-                return Ok((**arc).clone());
+        if let Some(snapshot) = r.get(path) {
+            if snapshot.signature == sig {
+                return Ok(Arc::clone(&snapshot.cards));
             }
         }
     }
     let (loaded, primary) = read_deck_or_backup(path)?;
+    let loaded = Arc::new(loaded);
     if !primary {
         return Ok(loaded);
     }
     if let Ok(mut w) = cache.write() {
         if sig != 0 && file_mtime_sig(path) == sig {
-            w.insert(path.to_path_buf(), (sig, Arc::new(loaded.clone())));
+            w.insert(path.to_path_buf(), DeckSnapshot {
+                signature: sig,
+                cards: Arc::clone(&loaded),
+                response: None,
+            });
         }
     }
     Ok(loaded)
+}
+
+// Reuse only the response for this exact, still-live primary file snapshot.
+// DeckWrite invalidates the entire entry. Never publish an in-flight encode
+// after a write, or retain a response produced from a recovered backup.
+fn deck_response(path: &Path, cards: &Arc<Vec<MingoCard>>) -> CachedJsonPayload {
+    let cache = CARDS_MEM.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(r) = cache.read() {
+        if let Some(hit) = r.get(path)
+            .filter(|d| Arc::ptr_eq(&d.cards, cards))
+            .and_then(|d| d.response.clone())
+        {
+            return hit;
+        }
+    }
+    #[derive(Serialize)]
+    struct CardList<'a> {
+        cards: &'a [MingoCard],
+        total: usize,
+    }
+    let payload = CachedJsonPayload::from_value(&CardList { cards, total: cards.len() });
+    // Bound the additional retained buffers across accounts. Scoring-only
+    // readers keep sharing the parsed cards without paying for serialization.
+    const MAX_BYTES: usize = 32 * 1024 * 1024;
+    let bytes = |p: &CachedJsonPayload| p.raw.capacity() + p.gzip.as_ref().map_or(0, |g| g.capacity());
+    if bytes(&payload) <= MAX_BYTES {
+        if let Ok(mut w) = cache.write() {
+            if w.get(path).is_some_and(|d| Arc::ptr_eq(&d.cards, cards) && d.response.is_none()) {
+                let used: usize = w.values().filter_map(|d| d.response.as_ref()).map(bytes).sum();
+                if used + bytes(&payload) > MAX_BYTES {
+                    for d in w.values_mut() {
+                        d.response = None;
+                    }
+                }
+                if let Some(d) = w.get_mut(path) {
+                    d.response = Some(payload.clone());
+                }
+            }
+        }
+    }
+    payload
 }
 
 // Mining and cloning may finish together, or during Anki sync. Lock only the
@@ -291,7 +343,7 @@ pub(super) fn handle(
                 Ok(cards) => cards,
                 Err(e) => return deck_error(req, e),
             };
-            respond_json(req, 200, &serde_json::json!({ "cards": cards, "total": cards.len() }));
+            deck_response(&cards_file, &cards).respond(req, 200);
             return;
         }
 
@@ -1700,6 +1752,35 @@ mod deck_tests {
         serde_json::from_value(serde_json::json!({
             "id": new_card_id(), "created_at": "", "source_kind": "anime", "sentence": "猫です。"
         })).unwrap()
+    }
+
+    #[test]
+    fn cached_card_responses_follow_primary_writes_and_backup_changes() {
+        let path = temp_deck();
+        let first = card();
+        insert_card(&path, &first).unwrap();
+        let old = cached_deck(&path).unwrap();
+        let payload = deck_response(&path, &old);
+        assert!(Arc::ptr_eq(&old, &cached_deck(&path).unwrap()));
+        assert!(Arc::ptr_eq(&payload.raw, &deck_response(&path, &old).raw));
+        let second = card();
+        insert_card(&path, &second).unwrap();
+        let latest = cached_deck(&path).unwrap();
+        assert_eq!(latest.len(), 2);
+        // Simulate a slow reader finishing after the commit.
+        deck_response(&path, &old);
+        let check = |expected: &[MingoCard]| {
+            let cards = cached_deck(&path).unwrap();
+            let bytes = deck_response(&path, &cards).raw;
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(json, serde_json::json!({ "cards": expected, "total": expected.len() }));
+        };
+        check(&latest);
+        fs::write(&path, b"[").unwrap();
+        check(&old);
+        fs::write(path.with_extension("json.bak"), serde_json::to_vec(&[&second]).unwrap()).unwrap();
+        check(&[second]);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

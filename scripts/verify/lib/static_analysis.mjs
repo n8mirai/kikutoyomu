@@ -444,6 +444,16 @@ export function checkArchitectureRules(root) {
     failures.push('fault-line-ratchet: 02_subtitles_dict.css globally hides .app-v-splitter at <=980px (breaks Sangoland viewports)');
   }
 
+  // Rule L: Forge Anti-Frosted-Text-Pill Ratchet (/sweep + /fix) — cubicles & X-ray headers must use
+  // AI brand logos and crisp minimalist icons, NEVER colored frosted text-filled pills (.ef-prov-tag / .ef-wt-tag).
+  const forgeCss = stripCssCommentsAndStrings(fs.readFileSync(path.join(uiDir, 'css', '08_engine_forge.css'), 'utf8'));
+  const forgeJs = fs.readFileSync(path.join(uiDir, 'js', 'features', 'engine_forge.js'), 'utf8');
+  for (const banned of ['ef-prov-tag', 'ef-wt-tag']) {
+    if (forgeCss.includes(`.${banned}`) || forgeJs.includes(banned)) {
+      failures.push(`forge-no-frosted-pills: "${banned}" frosted text pill detected in Forge (use AI brand logos + minimalist icons instead)`);
+    }
+  }
+
   return { ok: failures.length === 0, failures };
 }
 

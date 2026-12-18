@@ -257,6 +257,8 @@ pub fn jpdb_rank_band(rank: Option<u32>) -> usize {
 
 #[derive(Default)]
 pub struct FreqStore {
+    // A new load gets a new identity even if its tables occupy the same address.
+    identity: std::sync::Arc<()>,
     jpdb: HashMap<String, u32>,
     bccwj: HashMap<String, u32>,
     jpdb_band_totals: [u32; 8],
@@ -292,7 +294,11 @@ impl FreqStore {
         for &r in jpdb.values() {
             jpdb_band_totals[jpdb_rank_band(Some(r))] += 1;
         }
-        Self { jpdb, bccwj, jpdb_band_totals }
+        Self { identity: Default::default(), jpdb, bccwj, jpdb_band_totals }
+    }
+
+    pub(crate) fn identity(&self) -> &std::sync::Arc<()> {
+        &self.identity
     }
 
     pub fn jpdb_count(&self) -> usize {
