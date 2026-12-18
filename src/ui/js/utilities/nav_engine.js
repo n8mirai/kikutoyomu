@@ -1702,7 +1702,7 @@ function loadPlayerPaneStates() {
     const forgeWs = $('#engine-forge-view .ef-workspace');
     const forgeSplit = $('#forge-v-splitter');
     if (forgeWs && forgeSplit) {
-      registerAppFaultLine('forge-atlas-v2', {
+      registerAppFaultLine('forge-atlas-v3', {
         axis: 'v',
         splitter: forgeSplit,
         container: forgeWs,

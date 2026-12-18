@@ -2597,11 +2597,16 @@ function forgeToggleRightWorkbench(forceCollapse = null) {
   const ws = $('#forge-workspace');
   if (!ws) return;
   const collapsed = typeof forceCollapse === 'boolean'
-    ? (ws.classList.toggle('is-rail-collapsed', forceCollapse), forceCollapse)
-    : ws.classList.toggle('is-rail-collapsed');
-  ws.classList.remove('is-atlas-expanded');
-  $('#forge-atlas-toggle-btn')?.classList.toggle('is-active', !collapsed);
-  $('#forge-atlas-toggle-btn')?.setAttribute('aria-pressed', String(!collapsed));
+    ? forceCollapse
+    : !ws.classList.contains('is-rail-collapsed');
+  if (typeof syncAppFaultLineState === 'function') {
+    syncAppFaultLineState('forge-atlas-v3', { locked: collapsed ? 'end' : null }, true);
+  } else {
+    ws.classList.toggle('is-rail-collapsed', collapsed);
+    ws.classList.remove('is-atlas-expanded');
+    $('#forge-atlas-toggle-btn')?.classList.toggle('is-active', !collapsed);
+    $('#forge-atlas-toggle-btn')?.setAttribute('aria-pressed', String(!collapsed));
+  }
   forgeScheduleArcs();
 }
 $('#forge-atlas-toggle-btn')?.addEventListener('click', () => forgeToggleRightWorkbench(null));

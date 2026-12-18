@@ -1105,18 +1105,18 @@ body.seed-mode.ide-engine-view #v-seed{
 }
 .ef-live-focus-txt{
   display:inline-block;
-  background:linear-gradient(105deg,rgba(242,244,248,.46) 0%,rgba(242,244,248,.46) 36%,rgba(255,255,255,.96) 50%,rgba(242,244,248,.46) 64%,rgba(242,244,248,.46) 100%);
+  background:linear-gradient(105deg,rgba(242,244,248,.48) 0%,rgba(242,244,248,.48) 38%,rgba(255,255,255,.96) 50%,rgba(242,244,248,.48) 62%,rgba(242,244,248,.48) 100%);
   background-size:200% 100%;
-  background-repeat:no-repeat;
+  background-repeat:repeat;
   -webkit-background-clip:text;
   background-clip:text;
   color:transparent;
   -webkit-text-fill-color:transparent;
-  animation:efFocusShimmer 3.8s linear infinite;
+  animation:efFocusShimmer 3.6s linear infinite;
 }
 @keyframes efFocusShimmer{
   0%{background-position:200% 0}
-  100%{background-position:-200% 0}
+  100%{background-position:0% 0}
 }
 .ef-live-elapsed{
   font-family:var(--cli-mono);
@@ -3945,9 +3945,9 @@ body.seed-mode.ide-engine-view #v-seed{
   color:#64748B!important;
 }
 :root[data-theme="washi"] .ef-live-focus-txt{
-  background:linear-gradient(105deg,rgba(15,23,42,.42) 0%,rgba(15,23,42,.42) 36%,#0F172A 50%,rgba(15,23,42,.42) 64%,rgba(15,23,42,.42) 100%)!important;
+  background:linear-gradient(105deg,rgba(15,23,42,.44) 0%,rgba(15,23,42,.44) 38%,#0F172A 50%,rgba(15,23,42,.44) 62%,rgba(15,23,42,.44) 100%)!important;
   background-size:200% 100%!important;
-  background-repeat:no-repeat!important;
+  background-repeat:repeat!important;
   -webkit-background-clip:text!important;
   background-clip:text!important;
   color:transparent!important;
