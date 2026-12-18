@@ -2599,18 +2599,21 @@ function forgeToggleRightWorkbench(forceCollapse = null) {
   const collapsed = typeof forceCollapse === 'boolean'
     ? forceCollapse
     : !ws.classList.contains('is-rail-collapsed');
+  ws.classList.toggle('is-rail-collapsed', collapsed);
+  ws.classList.remove('is-atlas-expanded');
+  if (!collapsed) {
+    const curW = parseInt(ws.style.getPropertyValue('--ef-atlas-w'), 10);
+    if (Number.isFinite(curW) && curW < 260) ws.style.removeProperty('--ef-atlas-w');
+  }
+  $('#forge-atlas-toggle-btn')?.classList.toggle('is-active', !collapsed);
+  $('#forge-atlas-toggle-btn')?.setAttribute('aria-pressed', String(!collapsed));
   if (typeof syncAppFaultLineState === 'function') {
     syncAppFaultLineState('forge-atlas-v3', { locked: collapsed ? 'end' : null }, true);
-  } else {
-    ws.classList.toggle('is-rail-collapsed', collapsed);
-    ws.classList.remove('is-atlas-expanded');
-    $('#forge-atlas-toggle-btn')?.classList.toggle('is-active', !collapsed);
-    $('#forge-atlas-toggle-btn')?.setAttribute('aria-pressed', String(!collapsed));
   }
+  if (!collapsed && forgeWbTab === 'swarm') renderForgeCubes();
   forgeScheduleArcs();
 }
 $('#forge-atlas-toggle-btn')?.addEventListener('click', () => forgeToggleRightWorkbench(null));
-$('#forge-wb-close')?.addEventListener('click', () => forgeToggleRightWorkbench(true));
 $('#forge-ro-new')?.addEventListener('click', () => {
   forgeStartNewSession();
   forgeSyncDesktopReadonlyUi();

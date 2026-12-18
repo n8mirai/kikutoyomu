@@ -383,7 +383,8 @@ body.seed-mode.ide-engine-view #v-seed{
     display:none!important;
   }
   #v-seed .ef-workspace.is-rail-collapsed{
-    grid-template-rows:minmax(0,1fr) 0px;
+    grid-template-columns:minmax(0,1fr)!important;
+    grid-template-rows:minmax(0,1fr) 0px!important;
   }
 }
 
